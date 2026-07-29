@@ -116,6 +116,7 @@ import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.RootCallTarget;
 import com.oracle.truffle.api.TruffleContext;
+import com.oracle.truffle.api.strings.TruffleString;
 import com.oracle.truffle.api.exception.AbstractTruffleException;
 import com.oracle.truffle.api.staticobject.StaticProperty;
 
@@ -313,6 +314,17 @@ public class Linker {
 
     void resolveGlobalImport(WasmStore store, WasmInstance instance, ImportDescriptor importDescriptor, int globalIndex, int valueType, byte mutability, ImportValueSupplier imports) {
         instance.globals().setInitialized(globalIndex, false);
+        if (instance.module().compileTimeImport(importDescriptor) == WasmCompileTimeImport.StringConstant.INSTANCE) {
+            Runnable resolveAction = () -> {
+                TruffleString value = TruffleString.fromJavaStringUncached(importDescriptor.memberName(), TruffleString.Encoding.UTF_16);
+                instance.setExternalGlobal(globalIndex, new WasmGlobal(globalIndex, instance.symbolTable(), value));
+                instance.globals().setInitialized(globalIndex, true);
+            };
+            ImportGlobalSym importGlobalSym = new ImportGlobalSym(instance.name(), importDescriptor, globalIndex);
+            resolutionDag.resolveLater(importGlobalSym, ResolutionDag.NO_DEPENDENCIES, resolveAction);
+            resolutionDag.resolveLater(new InitializeGlobalSym(instance.name(), globalIndex), new Sym[]{importGlobalSym}, NO_RESOLVE_ACTION);
+            return;
+        }
         final String importedGlobalName = importDescriptor.memberName();
         final String importedModuleName = importDescriptor.moduleName();
         final Runnable resolveAction = () -> {
@@ -401,9 +413,19 @@ public class Linker {
     }
 
     void resolveFunctionImport(WasmStore store, WasmInstance instance, WasmFunction function, ImportValueSupplier imports) {
+        WasmModule module = instance.module();
+        ImportDescriptor importDescriptor = function.importDescriptor();
+        WasmCompileTimeImport compileTimeImport = module.compileTimeImport(importDescriptor);
+        if (compileTimeImport instanceof WasmCompileTimeImport.Builtin builtinImport) {
+            Runnable resolveAction = () -> {
+                WasmFunctionInstance functionInstance = instance.getOrCreateBuiltin(builtinImport.builtin(), function);
+                instance.setTarget(function.index(), functionInstance.target());
+                instance.setFunctionInstance(function.index(), functionInstance);
+            };
+            resolutionDag.resolveLater(new ImportFunctionSym(instance.name(), importDescriptor, function.index()), ResolutionDag.NO_DEPENDENCIES, resolveAction);
+            return;
+        }
         final Runnable resolveAction = () -> {
-            WasmModule module = instance.module();
-            ImportDescriptor importDescriptor = function.importDescriptor();
             assert module.importedFunction(importDescriptor) == function;
             Object externalFunctionInstance = lookupImportObject(instance, importDescriptor, imports, Object.class);
             if (externalFunctionInstance != null) {
@@ -449,8 +471,8 @@ public class Linker {
             instance.setTarget(function.index(), target);
             instance.setFunctionInstance(function.index(), functionInstance);
         };
-        final Sym[] dependencies = new Sym[]{new ExportFunctionSym(function.importDescriptor().moduleName(), function.importDescriptor().memberName())};
-        resolutionDag.resolveLater(new ImportFunctionSym(instance.name(), function.importDescriptor(), function.index()), dependencies, resolveAction);
+        final Sym[] dependencies = new Sym[]{new ExportFunctionSym(importDescriptor.moduleName(), importDescriptor.memberName())};
+        resolutionDag.resolveLater(new ImportFunctionSym(instance.name(), importDescriptor, function.index()), dependencies, resolveAction);
     }
 
     void resolveFunctionExport(WasmModule module, int functionIndex, String exportedFunctionName) {

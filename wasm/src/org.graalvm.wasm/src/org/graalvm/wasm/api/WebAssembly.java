@@ -312,6 +312,9 @@ public class WebAssembly extends Dictionary {
         final EconomicMap<ImportDescriptor, Integer> importedTagDescriptors = module.importTagDescriptors();
         final ArrayList<ModuleImportDescriptor> list = new ArrayList<>();
         for (ImportDescriptor descriptor : module.importedSymbols()) {
+            if (module.isImplicitImport(descriptor)) {
+                continue;
+            }
             switch (descriptor.identifier()) {
                 case ImportIdentifier.FUNCTION:
                     final WasmFunction f = module.importedFunction(descriptor);
