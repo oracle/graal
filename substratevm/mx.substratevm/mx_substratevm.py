@@ -2601,6 +2601,9 @@ libgraal_build_args = [
     # Need jdk.internal.module.Modules to do exporting
     '-J--add-exports=java.base/jdk.internal.module=ALL-UNNAMED',
 
+    # The libgraal loader links FieldOffsetsTransformer in its unnamed module before feature callbacks.
+    '-J--add-exports=org.graalvm.nativeimage/org.graalvm.nativeimage.impl=ALL-UNNAMED',
+
     # This is the truffle:TRUFFLE_COMPILER dependency that defines
     # the Truffle compiler API.
     '--initialize-at-build-time=com.oracle.truffle.compiler',

@@ -49,6 +49,7 @@ import java.util.function.Function;
 import java.util.stream.IntStream;
 import java.util.stream.StreamSupport;
 
+import com.oracle.graal.pointsto.infrastructure.SubstitutionProcessor;
 import org.graalvm.collections.EconomicMap;
 import org.graalvm.nativeimage.ImageSingletons;
 import org.graalvm.nativeimage.c.function.CEntryPoint;
@@ -578,6 +579,12 @@ public class SVMImageLayerLoader extends ImageLayerLoader implements AutoCloseab
             return -1;
         }
         return id;
+    }
+
+    @Override
+    public boolean hasHostedTypeInBaseLayer(ResolvedJavaType type, SubstitutionProcessor substitutions) {
+        String typeDescriptor = imageLayerSnapshotUtil.getTypeDescriptor(type, substitutions);
+        return typeDescriptorToBaseLayerId.containsKey(typeDescriptor);
     }
 
     private static int getBaseLayerTypeId(AnalysisType type) {
