@@ -217,6 +217,7 @@ import com.oracle.svm.hosted.code.HostedRuntimeConfigurationBuilder;
 import com.oracle.svm.hosted.code.NativeMethodSubstitutionProcessor;
 import com.oracle.svm.hosted.code.RestrictHeapAccessCalleesImpl;
 import com.oracle.svm.hosted.code.SnippetCompilationPolicy;
+import com.oracle.svm.hosted.classinitialization.pbti.PredictableBuildTimeInitializationFeature;
 import com.oracle.svm.hosted.diagnostic.HostedHeapDumpHandler;
 import com.oracle.svm.hosted.heap.ObservableImageHeapMapProviderImpl;
 import com.oracle.svm.hosted.heap.SVMImageHeapScanner;
@@ -793,6 +794,11 @@ public class NativeImageGenerator {
                 BuildPhaseProviderImpl.markCompilationFinished();
                 /* Runtime metadata and feature callbacks no longer need the compile queue maps. */
                 compileQueue.purge();
+
+                // if (FutureDefaultsOptions.predictableBuildTimeInitialization()) {
+                /* Handle values available after compilation finishes, before the heap verifier. */
+                ImageSingletons.lookup(PredictableBuildTimeInitializationFeature.class).afterCompilationFinishes();
+                // }
             }
 
             /* Re-run shadow heap verification after compilation. */
@@ -853,6 +859,9 @@ public class NativeImageGenerator {
                 BeforeImageWriteAccessImpl beforeConfig = new BeforeImageWriteAccessImpl(featureHandler, loader, imageName, image,
                                 runtimeConfiguration, aUniverse, hUniverse, optionProvider, hMetaAccess, debug);
                 featureHandler.forEachFeature(feature -> feature.beforeImageWrite(beforeConfig));
+                // if (FutureDefaultsOptions.predictableBuildTimeInitialization()) {
+                ImageSingletons.lookup(PredictableBuildTimeInitializationFeature.class).afterBeforeImageWrite();
+                // }
 
                 /*
                  * This will write the debug info too -- i.e. we may be writing more than one file,
@@ -962,6 +971,11 @@ public class NativeImageGenerator {
                 bb.getHostVM().checkWellKnownStableFieldsBeforeAnalysis(bb);
                 ServiceCatalogSupport.singleton().seal();
                 bb.getHostVM().getClassInitializationSupport().sealConfiguration();
+                FieldValueInterceptionSupport.singleton().sealHandlerRegistration();
+                // if (FutureDefaultsOptions.predictableBuildTimeInitialization()) {
+                /* At this point, class initialization configuration is sealed. */
+                ImageSingletons.lookup(PredictableBuildTimeInitializationFeature.class).afterBeforeAnalysis();
+                // }
                 if (ImageLayerBuildingSupport.buildingImageLayer()) {
                     ImageSingletons.lookup(AccessImageSingletonFeature.class).processRegisteredSingletons(aUniverse);
                     if (ImageLayerBuildingSupport.buildingSharedLayer()) {
