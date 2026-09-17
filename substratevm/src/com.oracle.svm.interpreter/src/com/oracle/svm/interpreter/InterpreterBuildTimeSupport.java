@@ -38,4 +38,5 @@ public interface InterpreterBuildTimeSupport {
 
     void buildMethodIdMapping(ResolvedJavaMethod[] encodedMethods);
 
+    boolean isInterpreterBytecodeHandlerStub(ResolvedJavaMethod method);
 }

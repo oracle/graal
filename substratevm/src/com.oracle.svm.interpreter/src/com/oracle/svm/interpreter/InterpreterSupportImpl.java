@@ -42,7 +42,6 @@ import org.graalvm.word.SignedWord;
 import org.graalvm.word.UnsignedWord;
 import org.graalvm.word.impl.Word;
 
-import com.oracle.graal.pointsto.infrastructure.WrappedJavaMethod;
 import com.oracle.svm.core.SubstrateOptions;
 import com.oracle.svm.core.code.CodeInfoQueryResult;
 import com.oracle.svm.core.code.FrameInfoEncoder.ValueRetentionPolicy;
@@ -73,7 +72,6 @@ import com.oracle.svm.espresso.classfile.descriptors.Type;
 import com.oracle.svm.espresso.shared.lookup.LookupSuccessInvocationFailure;
 import com.oracle.svm.guest.staging.core.heap.RestrictHeapAccess;
 import com.oracle.svm.guest.staging.log.Log;
-import com.oracle.svm.hosted.SubstrateBytecodeHandlerStub;
 import com.oracle.svm.interpreter.metadata.InterpreterResolvedJavaField;
 import com.oracle.svm.interpreter.metadata.InterpreterResolvedJavaMethod;
 import com.oracle.svm.interpreter.metadata.InterpreterResolvedJavaType;
@@ -86,7 +84,6 @@ import com.oracle.svm.shared.singletons.traits.BuiltinTraits.DisallowLayered;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.NoLayeredCallbacks;
 import com.oracle.svm.shared.singletons.traits.SingletonTraits;
 import com.oracle.svm.shared.util.VMError;
-import com.oracle.svm.util.OriginalClassProvider;
 
 import jdk.vm.ci.code.BytecodeFrame;
 import jdk.vm.ci.code.CallingConvention;
@@ -508,12 +505,8 @@ public final class InterpreterSupportImpl extends InterpreterSupport {
     @Override
     @Platforms(Platform.HOSTED_ONLY.class)
     public boolean isInterpreterBytecodeHandlerStub(ResolvedJavaMethod method) {
-        ResolvedJavaMethod unwrapped = method;
-        while (unwrapped instanceof WrappedJavaMethod wrapped) {
-            unwrapped = wrapped.getWrapped();
-        }
-        return unwrapped instanceof SubstrateBytecodeHandlerStub stub && !stub.isDefaultStub() &&
-                        OriginalClassProvider.getJavaClass(stub.getDeclaringClass()) == Interpreter.Root.class;
+        assert ImageSingletons.contains(InterpreterBuildTimeSupport.class);
+        return ImageSingletons.lookup(InterpreterBuildTimeSupport.class).isInterpreterBytecodeHandlerStub(method);
     }
 
     @Override
