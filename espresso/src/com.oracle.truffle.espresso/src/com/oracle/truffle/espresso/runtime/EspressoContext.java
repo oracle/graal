@@ -904,7 +904,8 @@ public final class EspressoContext implements RuntimeAccess<Klass, Method, Field
         } else {
             assert espressoEnv.JImageMode == EspressoOptions.JImageMode.JAVA;
             try {
-                return new JavaJImageHelper(BasicImageReader.open(Paths.get(jimagePath)), this);
+                TruffleFile jimageTruffleFile = getEnv().getInternalTruffleFile(jimagePath);
+                return new JavaJImageHelper(BasicImageReader.open(jimageTruffleFile, Paths.get(jimagePath)), this);
             } catch (BasicImageReader.NotAnImageFile e) {
                 return null;
             } catch (IOException e) {
@@ -966,6 +967,19 @@ public final class EspressoContext implements RuntimeAccess<Klass, Method, Field
         // dispose LibsState
         if (language.useEspressoLibs()) {
             libsState.disposeLibsState();
+        }
+        // dispose bootClassPath
+        if (bootClasspath != null) {
+            for (ClasspathEntry entry : bootClasspath.entries()) {
+                try {
+                    entry.close();
+                } catch (IOException e) {
+                    getLogger().log(Level.WARNING,
+                                    "While disposing the context, closing ClasspathEntry " +
+                                                    entry + " threw an exception",
+                                    e);
+                }
+            }
         }
     }
 

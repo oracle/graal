@@ -25,6 +25,7 @@
 package com.oracle.truffle.espresso.classfile;
 
 import java.io.File;
+import java.io.IOException;
 
 import com.oracle.truffle.espresso.classfile.descriptors.ByteSequence;
 
@@ -32,7 +33,7 @@ import com.oracle.truffle.espresso.classfile.descriptors.ByteSequence;
  * An entry in a classpath is a file system path that denotes an existing directory, an existing
  * zip/jar file or a file.
  */
-public abstract class ClasspathEntry {
+public abstract class ClasspathEntry implements AutoCloseable {
 
     /**
      * Gets the string representing the underlying path of this entry.
@@ -62,6 +63,12 @@ public abstract class ClasspathEntry {
     public boolean isArchive() {
         return false;
     }
+
+    /**
+     * Closes resources owned by this classpath entry.
+     */
+    @Override
+    public abstract void close() throws IOException;
 
     @Override
     public String toString() {

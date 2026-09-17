@@ -22,8 +22,10 @@
  */
 package com.oracle.truffle.espresso.substitutions.standard;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Set;
+import java.util.logging.Level;
 
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.espresso.EspressoLanguage;
@@ -220,6 +222,7 @@ public final class Target_sun_instrument_InstrumentationImpl {
     }
 
     @Substitution(hasReceiver = true)
+    @TruffleBoundary
     public static void appendToClassLoaderSearch0(
                     @SuppressWarnings("unused") StaticObject self,
                     @SuppressWarnings("unused") long agentId,
@@ -233,6 +236,14 @@ public final class Target_sun_instrument_InstrumentationImpl {
         } else {
             ClasspathEntry entry = Classpath.createEntry(meta.toHostString(jarFile));
             if (!entry.isArchive()) {
+                try {
+                    entry.close();
+                } catch (IOException e) {
+                    context.getLogger().log(Level.WARNING,
+                                    "Closing ClasspathEntry " +
+                                                    entry + " threw an exception",
+                                    e);
+                }
                 // we only accept valid archives here so throw IllegalArgumentException
                 throw meta.throwExceptionWithMessage(meta.java_lang_IllegalArgumentException, notValidJarMessage(jarFile, meta));
             }
