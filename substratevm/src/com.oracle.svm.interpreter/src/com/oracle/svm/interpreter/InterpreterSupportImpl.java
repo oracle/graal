@@ -127,11 +127,12 @@ public final class InterpreterSupportImpl extends InterpreterSupport {
     private final int intrinsicMethodSlot;
     private final int intrinsicFrameSlot;
     private final int interpreterJNIDowncallMethodSlot;
+    private final int gotNoEntry;
     private final ConcurrentHashMap<PreparedSignature, PreparedSignature> preparedSignatures;
     private final ConcurrentHashMap<PreparedSignature, PreparedSignature> preparedJNISignatures;
 
     InterpreterSupportImpl(int bciSlot, int startBCISlot, int interpretedMethodSlot, int interpretedFrameSlot, int intrinsicMethodSlot, int intrinsicFrameSlot, int interpreterJNIDowncallMethodSlot,
-                    InterpreterFrameAccess frameAccess) {
+                    InterpreterFrameAccess frameAccess, int gotNoEntry) {
         this.frameAccess = frameAccess;
         this.bciSlot = bciSlot;
         this.startBCISlot = startBCISlot;
@@ -140,6 +141,7 @@ public final class InterpreterSupportImpl extends InterpreterSupport {
         this.intrinsicMethodSlot = intrinsicMethodSlot;
         this.intrinsicFrameSlot = intrinsicFrameSlot;
         this.interpreterJNIDowncallMethodSlot = interpreterJNIDowncallMethodSlot;
+        this.gotNoEntry = gotNoEntry;
         this.preparedSignatures = new ConcurrentHashMap<>();
         this.preparedJNISignatures = new ConcurrentHashMap<>();
     }
@@ -266,6 +268,11 @@ public final class InterpreterSupportImpl extends InterpreterSupport {
     public Object getJNIStaticFieldBase(JNIFieldId fieldId, boolean primitive) {
         InterpreterResolvedObjectType type = (InterpreterResolvedObjectType) DynamicHubUtils.getInterpreterType(InterpreterJNIFieldIds.getStaticFieldHolder(fieldId));
         return type.getStaticStorage(primitive, InterpreterJNIFieldIds.getStaticFieldLayerNum(fieldId));
+    }
+
+    @Override
+    public int getGOTNoEntry() {
+        return gotNoEntry;
     }
 
     @Override

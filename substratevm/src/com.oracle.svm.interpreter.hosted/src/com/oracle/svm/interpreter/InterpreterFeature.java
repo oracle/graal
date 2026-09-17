@@ -67,6 +67,7 @@ import com.oracle.svm.hosted.code.SubstrateCompilationDirectives;
 import com.oracle.svm.hosted.image.NativeImageCodeCache;
 import com.oracle.svm.hosted.meta.HostedMetaAccess;
 import com.oracle.svm.hosted.meta.HostedMethod;
+import com.oracle.svm.hosted.pltgot.GOTEntryAllocator;
 import com.oracle.svm.interpreter.debug.DebuggerEventsFeature;
 import com.oracle.svm.interpreter.metadata.InterpreterResolvedJavaMethod;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.BuildtimeAccessOnly;
@@ -290,7 +291,7 @@ public class InterpreterFeature implements InternalFeature {
         InterpreterFrameAccess frameAccess = new HeapInterpreterFrame.Access();
         ImageSingletons.add(InterpreterFrameAccess.class, frameAccess);
         ImageSingletons.add(InterpreterSupport.class, new InterpreterSupportImpl(bciSlot, interpreterStartBCISlot, interpreterMethodSlot, interpreterFrameSlot, intrinsicMethodSlot, intrinsicFrameSlot,
-                        interpreterJNIDowncallMethodSlot, frameAccess));
+                        interpreterJNIDowncallMethodSlot, frameAccess, GOTEntryAllocator.GOT_NO_ENTRY));
         ImageSingletons.add(InterpreterDirectivesSupport.class, new InterpreterDirectivesSupportImpl());
 
         MethodRef methodNotCompiledFtnPtr = InterpreterResolvedJavaMethod.createMethodRef(metaAccess.lookupJavaMethod(InvalidMethodPointerHandler.METHOD_POINTER_NOT_COMPILED_HANDLER_METHOD));

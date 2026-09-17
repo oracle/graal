@@ -574,6 +574,8 @@ public abstract class InterpreterSupport {
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
     public abstract Object getJNIStaticFieldBase(JNIFieldId fieldId, boolean primitive);
 
+    public abstract int getGOTNoEntry();
+
     public abstract PreparedSignature prepareSignature(Signature signature, boolean hasReceiver, ResolvedJavaType accessingClass);
 
     public abstract PreparedSignature prepareJNIDowncallSignature(Signature signature, boolean hasReceiver, ResolvedJavaType accessingClass);
