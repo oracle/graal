@@ -151,7 +151,7 @@ import jdk.vm.ci.meta.UnresolvedJavaMethod;
 @AutomaticallyRegisteredFeature
 public class DebuggerFeature implements InternalFeature {
     private AnalysisMethod enterInterpreterMethod;
-    private InterpreterStubTable enterStubTable = null;
+    private InterpreterStubTableBuilder enterStubTable = null;
     private final List<ResolvedJavaType> classesUsedByInterpreter = new ArrayList<>();
     private Set<AnalysisMethod> methodsProcessedDuringAnalysis;
     private InvocationPlugins invocationPlugins;
@@ -195,7 +195,7 @@ public class DebuggerFeature implements InternalFeature {
 
     @Override
     public void afterRegistration(AfterRegistrationAccess access) {
-        enterStubTable = new InterpreterStubTable();
+        enterStubTable = new InterpreterStubTableBuilder();
 
         VMError.guarantee(PLTGOTOptions.EnablePLTGOT.getValue());
     }
