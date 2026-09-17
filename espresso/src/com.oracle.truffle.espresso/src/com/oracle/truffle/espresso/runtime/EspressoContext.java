@@ -962,6 +962,11 @@ public final class EspressoContext implements RuntimeAccess<Klass, Method, Field
             }
             disposeCalled = true;
         }
+
+        // dispose LibsState
+        if (language.useEspressoLibs()) {
+            libsState.disposeLibsState();
+        }
     }
 
     public void cleanupNativeEnv() {

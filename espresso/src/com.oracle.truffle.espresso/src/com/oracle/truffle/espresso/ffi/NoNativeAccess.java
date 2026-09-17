@@ -151,27 +151,38 @@ public class NoNativeAccess implements NativeAccess {
             return new NoNativeAccess(nativeMemory);
         }
 
+        private static final String PREFERRED_NATIVE_MEMORY = "MemorySegmentChunkedMemory";
+
         private static NativeMemory createNativeMemory(TruffleLanguage.Env env) {
-            String name = env.getOptions().get(EspressoOptions.NativeMemory);
-            if (name == null || name.isEmpty()) {
-                // default NativeMemory
-                return new TruffleByteArrayChunkedMemoryImpl();
-            }
-            // try to find the user nativeMemory
+            String option = env.getOptions().get(EspressoOptions.NativeMemory);
+            boolean useDefault = option == null || option.isEmpty();
+            String requestedName = useDefault ? PREFERRED_NATIVE_MEMORY : option;
+
             List<String> available = new ArrayList<>();
-            ServiceLoader<NativeMemory.Provider> loader = ServiceLoader.load(NativeMemory.Provider.class);
-            boolean isNativeAccessAllowed = env.isNativeAccessAllowed();
-            for (NativeMemory.Provider provider : loader) {
-                available.add(provider.id());
-                if (provider.id().equals(name)) {
-                    // Security check
-                    if (!isNativeAccessAllowed && provider.needsNativeAccess()) {
-                        throw EspressoError.fatal("Native access is disabled, but the selected NativeMemory requires it. Please choose a different NativeMemory or allow native access");
+            boolean nativeAccessAllowed = env.isNativeAccessAllowed();
+
+            for (NativeMemory.Provider provider : ServiceLoader.load(NativeMemory.Provider.class)) {
+                if (provider.isAvailable()) {
+                    available.add(provider.id());
+                    if (provider.id().equals(requestedName)) {
+                        if (!nativeAccessAllowed && provider.needsNativeAccess()) {
+                            throw EspressoError.fatal(
+                                            "Native access is disabled, but the selected NativeMemory requires it. " +
+                                                            "Please choose a different NativeMemory or allow native access");
+                        }
+                        return provider.create();
                     }
-                    return provider.create();
                 }
             }
-            throw EspressoError.fatal("Cannot find native backend: '" + name + "'. Available backends: " + available);
+
+            if (useDefault) {
+                // The preferred implementation is not available, for example, on JDK 21.
+                return new TruffleByteArrayChunkedMemoryImpl();
+            }
+
+            throw EspressoError.fatal(
+                            "Cannot find native backend: '" + requestedName +
+                                            "'. Available backends: " + available);
         }
     }
 }

@@ -93,7 +93,6 @@ public final class Target_jdk_internal_misc_ScopedMemoryAccess {
                 logger.warning("ScopedMemoryAccess.closeScope() not supported in this Java version, and is currently a no-op.");
             }
         }
-
     }
 
     static final class Once {

@@ -103,7 +103,7 @@ import com.oracle.truffle.espresso.substitutions.standard.Target_sun_misc_Unsafe
                 implementationName = EspressoLanguage.IMPLEMENTATION_NAME, //
                 contextPolicy = TruffleLanguage.ContextPolicy.SHARED, //
                 dependentLanguages = {"nfi"}, //
-                website = "https://www.graalvm.org/dev/reference-manual/java-on-truffle/")
+                website = "https://www.graalvm.org/latest/reference-manual/espresso/")
 @ProvidedTags({StandardTags.RootTag.class, StandardTags.RootBodyTag.class, StandardTags.StatementTag.class})
 public final class EspressoLanguage extends TruffleLanguage<EspressoContext> implements SymbolPool {
     public static final String ID = "java";

@@ -786,6 +786,9 @@ public class EspressoSymbols {
         public static final Symbol<Name> OTHERS_EXECUTE_VALUE = SYMBOLS.putName("OTHERS_EXECUTE_VALUE");
         // sun.nio.ch.FileChannelImpl
         public static final Symbol<Name> MAP_RW = SYMBOLS.putName("MAP_RW");
+        public static final Symbol<Name> MAP_INVALID = SYMBOLS.putName("MAP_INVALID");
+        public static final Symbol<Name> MAP_RO = SYMBOLS.putName("MAP_RO");
+        public static final Symbol<Name> MAP_PV = SYMBOLS.putName("MAP_PV");
         // java.util.zip
         public static final Symbol<Name> HIDDEN_value = SYMBOLS.putName("0value");
         public static final Symbol<Name> inputConsumed = SYMBOLS.putName("inputConsumed");

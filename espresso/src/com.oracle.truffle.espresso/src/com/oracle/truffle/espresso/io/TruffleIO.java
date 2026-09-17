@@ -45,6 +45,7 @@ import java.nio.channels.Channel;
 import java.nio.channels.Channels;
 import java.nio.channels.ClosedByInterruptException;
 import java.nio.channels.DatagramChannel;
+import java.nio.channels.FileChannel.MapMode;
 import java.nio.channels.GatheringByteChannel;
 import java.nio.channels.NetworkChannel;
 import java.nio.channels.NonReadableChannelException;
@@ -76,6 +77,8 @@ import java.util.jar.JarFile;
 import java.util.logging.Level;
 import java.util.zip.ZipFile;
 
+import org.graalvm.polyglot.io.FileChannel;
+
 import com.oracle.truffle.api.CompilerAsserts;
 import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.CompilerDirectives.CompilationFinal;
@@ -86,6 +89,7 @@ import com.oracle.truffle.espresso.descriptors.EspressoSymbols;
 import com.oracle.truffle.espresso.descriptors.EspressoSymbols.Names;
 import com.oracle.truffle.espresso.descriptors.EspressoSymbols.Signatures;
 import com.oracle.truffle.espresso.descriptors.EspressoSymbols.Types;
+import com.oracle.truffle.espresso.ffi.memory.HostMemoryMap;
 import com.oracle.truffle.espresso.ffi.memory.NativeMemory;
 import com.oracle.truffle.espresso.impl.ContextAccess;
 import com.oracle.truffle.espresso.impl.Field;
@@ -798,7 +802,7 @@ public final class TruffleIO implements ContextAccess {
         try {
             return writeBytes(self, fdAccess, context.getNativeAccess().nativeMemory().wrapNativeMemory(address, length));
         } catch (IllegalMemoryAccessException e) {
-            throw Throw.throwIOException("Invalid memory access: Trying to access memory outside the allocated region", getContext());
+            throw Throw.throwIllegalArgumentException("Invalid memory access: Trying to access memory outside the allocated region", getContext());
         }
     }
 
@@ -1034,7 +1038,7 @@ public final class TruffleIO implements ContextAccess {
         try {
             return readBytes(self, fdAccess, context.getNativeAccess().nativeMemory().wrapNativeMemory(addr, length));
         } catch (IllegalMemoryAccessException e) {
-            throw Throw.throwIOException("Invalid memory access: Trying to access memory outside the allocated region", getContext());
+            throw Throw.throwIllegalArgumentException("Invalid memory access: Trying to access memory outside the allocated region", getContext());
         }
     }
 
@@ -1096,6 +1100,91 @@ public final class TruffleIO implements ContextAccess {
     public long position(@JavaType(Object.class) StaticObject self,
                     FDAccess fdAccess) {
         return position(getFD(self, fdAccess));
+    }
+
+    /**
+     * Implements native file truncation, shrinking or extending the file to the given size.
+     *
+     * <p>
+     * Unlike {@link SeekableByteChannel#truncate(long)}, this operation also grows the
+     * file when the requested size exceeds its current. Additionally, position is never changed
+     * by the native truncation, even when shrinking the file.
+     *
+     * @param self the file descriptor holder
+     * @param fdAccess how to get the file descriptor from the holder
+     * @param size the new size, a non-negative byte count
+     */
+    @TruffleBoundary
+    public void truncate(@JavaType(Object.class) StaticObject self,
+                    FDAccess fdAccess, long size) {
+        SeekableByteChannel seekableChannel = getSeekableChannel(getFD(self, fdAccess));
+        /*
+         * Native truncate preserves the file position, but SeekableByteChannel.truncate
+         * may change it, and our file growing logic moves it temporarily. Save and restore
+         * the position to preserve native semantics. This sequence is not thread-safe.
+         */
+        long position = -1;
+        try {
+            position = seekableChannel.position();
+            if (size <= seekableChannel.size()) {
+                seekableChannel.truncate(size);
+            } else {
+                // we need to grow the file
+                seekableChannel.position(size - 1);
+                ByteBuffer zero = ByteBuffer.allocate(1);
+                if (seekableChannel.write(zero) != 1) {
+                    throw new IOException("Failed to extend file");
+                }
+            }
+        } catch (IOException e) {
+            throw Throw.throwIOException(e, context);
+        } finally {
+            if (position != -1) {
+                try {
+                    seekableChannel.position(position);
+                } catch (IOException warn) {
+                    LibsState.getLogger().warning("Restoring position in truncate threw: " + warn);
+                }
+            }
+        }
+    }
+
+    /**
+     * Maps a region of the file associated with the given file descriptor holder into memory.
+     * <p>
+     * The underlying channel must have been opened for reading to create a read-only mapping.
+     * It must have been opened for both reading and writing to create a read/write or private
+     * mapping.
+     * Closing the channel does not invalidate the returned map.
+     *
+     * @param self the object containing the file descriptor
+     * @param fdAccess the accessor used to retrieve the file descriptor from {@code self}
+     * @param mode the mode in which to map the file region
+     * @param offset the offset, in bytes, from the beginning of the file at which the mapped region
+     *            starts; must be non-negative
+     * @param size the size of the mapped region, in bytes; must be non-negative and no greater than
+     *            {@link Integer#MAX_VALUE}
+     * @return a wrapper around the version-specific object representing the mapped memory region.
+     * @throws NonReadableChannelException if the requested mapping requires read access and the
+     *             channel was not opened for reading
+     * @throws NonWritableChannelException if the requested mapping requires write access and the
+     *             channel was not opened for both reading and writing
+     * @throws UnsupportedOperationException if memory mapping or {@code mode} is not supported
+     * @throws IllegalArgumentException if {@code offset} or {@code size} does not satisfy the stated
+     *             constraints
+     * @throws SecurityException if the filesystem denies the operation
+     * @since 25.3
+     */
+    @TruffleBoundary
+    public HostMemoryMap map(@JavaType(Object.class) StaticObject self,
+                    FDAccess fdAccess,
+                    MapMode mode, long offset, long size) {
+        FileChannel fileChannel = getFileChannel(getFD(self, fdAccess));
+        try {
+            return HostMemoryMap.create(fileChannel, mode, offset, size);
+        } catch (IOException e) {
+            throw Throw.throwIOException(e, context);
+        }
     }
 
     /**
@@ -1171,7 +1260,12 @@ public final class TruffleIO implements ContextAccess {
         if (fd == -1) {
             return null;
         }
-        return getFileChannel(fd);
+
+        ChannelWrapper channelWrapper = files.getOrDefault(fd, null);
+        if (channelWrapper != null) {
+            return channelWrapper.channel;
+        }
+        return null;
     }
 
     private int getFD(StaticObject self, FDAccess fdAccess) {
@@ -1384,14 +1478,6 @@ public final class TruffleIO implements ContextAccess {
         return false;
     }
 
-    private Channel getFileChannel(int fd) {
-        ChannelWrapper channelWrapper = files.getOrDefault(fd, null);
-        if (channelWrapper != null) {
-            return channelWrapper.channel;
-        }
-        return null;
-    }
-
     private boolean closeImpl(int fd) {
         try {
             return removeFD(fd);
@@ -1509,7 +1595,7 @@ public final class TruffleIO implements ContextAccess {
                 try {
                     buffs.add(nativeMemory.wrapNativeMemory(currAddr + wrappedBytes, (int) nextWrap));
                 } catch (IllegalMemoryAccessException e) {
-                    throw Throw.throwIOException("Invalid memory access: Trying to access memory outside the allocated region", getContext());
+                    throw Throw.throwIllegalArgumentException("Invalid memory access: Trying to access memory outside the allocated region", getContext());
                 }
                 wrappedBytes += nextWrap;
             } while (wrappedBytes < bytesToWrap);
@@ -1533,7 +1619,7 @@ public final class TruffleIO implements ContextAccess {
                 nextAddr = nativeMemory.getAddress(curIOVecAddr);
                 nextLen = nativeMemory.getAddress(curIOVecAddr + lenOffset);
             } catch (IllegalMemoryAccessException e) {
-                throw Throw.throwIOException("Invalid memory access: Trying to access memory outside the allocated region", getContext());
+                throw Throw.throwIllegalArgumentException("Invalid memory access: Trying to access memory outside the allocated region", getContext());
             }
             fullLen = Math.addExact(fullLen, nextLen);
             addressLengthPairs[i] = new AddressLengthPair(nextAddr, nextLen);
@@ -1668,10 +1754,18 @@ public final class TruffleIO implements ContextAccess {
 
     private SeekableByteChannel getSeekableChannel(int fd) {
         Channel channel = Checks.ensureOpen(getChannel(fd), getContext());
-        if (channel instanceof SeekableByteChannel seekableChannel) {
-            return seekableChannel;
+        if (channel instanceof SeekableByteChannel seekableByteChannel) {
+            return seekableByteChannel;
         }
         throw Throw.throwNonSeekable(context);
+    }
+
+    private FileChannel getFileChannel(int fd) {
+        Channel channel = Checks.ensureOpen(getChannel(fd), getContext());
+        if (channel instanceof FileChannel fileChannel) {
+            return fileChannel;
+        }
+        throw Throw.throwNonMappable(context);
     }
 
     // Checkstyle: stop field name check
@@ -1739,10 +1833,16 @@ public final class TruffleIO implements ContextAccess {
 
     public static final class FileChannelImpl_Sync {
         public final int MAP_RW;
+        public final int MAP_INVALID;
+        public final int MAP_RO;
+        public final int MAP_PV;
 
         public FileChannelImpl_Sync(TruffleIO io) {
             // if this would fail we would need to load the class at post system init.
             this.MAP_RW = Meta.getIntConstant(io.sun_nio_ch_FileChannelImpl, Names.MAP_RW, false);
+            this.MAP_INVALID = Meta.getIntConstant(io.sun_nio_ch_FileChannelImpl, Names.MAP_INVALID, false);
+            this.MAP_RO = Meta.getIntConstant(io.sun_nio_ch_FileChannelImpl, Names.MAP_RO, false);
+            this.MAP_PV = Meta.getIntConstant(io.sun_nio_ch_FileChannelImpl, Names.MAP_PV, false);
         }
     }
 

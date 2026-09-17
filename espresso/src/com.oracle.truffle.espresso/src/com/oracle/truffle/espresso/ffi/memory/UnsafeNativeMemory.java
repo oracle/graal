@@ -88,11 +88,22 @@ public class UnsafeNativeMemory implements NativeMemory {
     }
 
     @Override
-    public void putBoolean(long address, boolean value, MemoryAccessMode accessMode) {
-        switch (accessMode) {
-            case PLAIN -> UNSAFE.putBoolean(null, address, value);
-            case OPAQUE, RELEASE_ACQUIRE, VOLATILE -> UNSAFE.putBooleanVolatile(null, address, value);
+    public long registerMemoryMap(HostMemoryMap map) {
+        // The reference is kept by LibsState because NativeMemory does not own the memory.
+        long address = map.getHostAddress();
+        if (address == -1) {
+            throw new UnsupportedOperationException("MemoryMap is backed by the heap!");
         }
+        return address;
+    }
+
+    @Override
+    public void deregisterMemoryMap(long address) {
+        /*
+         * We only need to clean up what registerMappedMemory did.
+         * Since it only extracted the host-address, there is nothing to do here.
+         * LibState owns the MappedMemory and takes care of keeping it alive and freeing it.
+         */
     }
 
     @Override

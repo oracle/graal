@@ -35,20 +35,6 @@ import java.nio.ByteBuffer;
  * and the size) to the base address.
  * </p>
  * <p>
- * <b>Maximum allocation size in No-Native Mode:</b>
- * <p>
- * In no-native mode, the default implementation ({@link TruffleByteArrayChunkedMemoryImpl}) uses
- * Java byte arrays as the backing memory. As a result, each continuous memory region can only hold
- * up to {@link Integer#MAX_VALUE} bytes. If you try to allocate more than that, an
- * {@link MemoryAllocationException} is thrown.
- * </p>
- *
- * <p>
- * If you need to use memory regions larger than {@link Integer#MAX_VALUE} (up to
- * {@link Long#MAX_VALUE}), you can specify "MemorySegmentChunkedMemory" as the nativeMemory
- * implementation in {@link com.oracle.truffle.espresso.EspressoOptions#NativeMemory}.
- * </p>
- * <p>
  * <b>Exceptions</b>
  * <p>
  * All implementations throw {@link MemoryAllocationException} if an error occurs during allocation
@@ -389,6 +375,31 @@ public interface NativeMemory {
     void setMemory(long address, long bytes, byte value) throws IllegalMemoryAccessException;
 
     /**
+     * Registers the {@link HostMemoryMap} in the guest memory address space.
+     * Accesses at offsets from zero, inclusive, to {@code size}, exclusive, operate on the
+     * corresponding bytes of the map.
+     * <p>
+     * Crucially, NativeMemory does not own the actual mapped host memory.
+     * It just provides a way to access the mapped memory region that aligns with how the guest usually accesses memory.
+     * To reflect this design, the reference to the MappedMemory is kept in {@link com.oracle.truffle.espresso.libs.LibsState}.
+     * This also implies that the implementation of this method does not need to keep the reference to prevent unmapping.
+     * However, registration must remain valid until {@link #deregisterMemoryMap(long)} is called.
+     *
+     * @param map the mapped memory
+     * @return the base address of the registered region
+     * @throws MemoryAllocationException if the region cannot be registered
+     */
+    long registerMemoryMap(HostMemoryMap map) throws MemoryAllocationException;
+
+    /**
+     * Cleans up a memory map registration created by {@link NativeMemory#registerMemoryMap(HostMemoryMap)}.
+     *
+     * @param address a base address returned by {@link #registerMemoryMap(HostMemoryMap)}
+     * @throws IllegalMemoryAccessException if {@code address} does not identify a registered buffer
+     */
+    void deregisterMemoryMap(long address) throws IllegalMemoryAccessException;
+
+    /**
      * Copies bytes-many bytes from the source address to the destination address. This method works
      * in plain accessMode.
      *
@@ -502,6 +513,14 @@ public interface NativeMemory {
          *         ({@code env.isNativeAccessAllowed() == false}).
          */
         boolean needsNativeAccess();
+
+        /**
+         * @return whether the NativeMemory is available. Used to handle version-specific NativeMemories such as
+         * {@code MemorySegmentChunkedMemoryImpl}.
+         */
+        default boolean isAvailable() {
+            return true;
+        }
     }
 
     /**

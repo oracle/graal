@@ -106,4 +106,14 @@ public abstract class ByteArrayChunkedMemory extends ChunkedNativeMemory<byte[]>
         assert chunkOffset <= Integer.MAX_VALUE;
         return ByteBuffer.wrap(chunk, (int) chunkOffset, bytes);
     }
+
+    @Override
+    public byte[] mappedMemoryAsChunk(HostMemoryMap map) {
+        throw new UnsupportedOperationException("MappedMemory cannot be converted to a byte array!");
+    }
+
+    @Override
+    public void freeChunk(byte[] chunk) {
+        // nop: byte arrays are gc'ed
+    }
 }
