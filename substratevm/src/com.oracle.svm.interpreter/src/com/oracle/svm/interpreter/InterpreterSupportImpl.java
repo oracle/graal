@@ -904,8 +904,8 @@ public final class InterpreterSupportImpl extends InterpreterSupport {
     @Override
     public void buildMethodIdMapping(ResolvedJavaMethod[] encodedMethods) {
         if (InterpreterOptions.DebuggerWithInterpreter.getValue()) {
-            assert ImageSingletons.contains(DebuggerSupport.class);
-            ImageSingletons.lookup(DebuggerSupport.class).buildMethodIdMapping(encodedMethods);
+            assert ImageSingletons.contains(InterpreterBuildTimeSupport.class);
+            ImageSingletons.lookup(InterpreterBuildTimeSupport.class).buildMethodIdMapping(encodedMethods);
         }
     }
 }

@@ -51,7 +51,6 @@ import com.oracle.svm.guest.staging.c.CGlobalData;
 import com.oracle.svm.guest.staging.c.CGlobalDataFactory;
 import com.oracle.svm.guest.staging.core.heap.UnknownObjectField;
 import com.oracle.svm.shared.Uninterruptible;
-import com.oracle.svm.interpreter.metadata.InterpreterResolvedJavaMethod;
 import com.oracle.svm.interpreter.metadata.InterpreterResolvedJavaType;
 import com.oracle.svm.interpreter.metadata.InterpreterUniverse;
 import com.oracle.svm.interpreter.metadata.InterpreterUniverseImpl;
@@ -201,15 +200,4 @@ public class DebuggerSupport {
         }
     }
 
-    @Platforms(Platform.HOSTED_ONLY.class)
-    public void buildMethodIdMapping(ResolvedJavaMethod[] encodedMethods) {
-        assert encodedMethods[0] == null;
-        for (int i = 1; i < encodedMethods.length; i++) {
-            ResolvedJavaMethod method = encodedMethods[i];
-            if (method != null) {
-                InterpreterResolvedJavaMethod interpreterMethod = BuildTimeInterpreterUniverse.singleton().getMethod(method);
-                interpreterMethod.setMethodId(i);
-            }
-        }
-    }
 }

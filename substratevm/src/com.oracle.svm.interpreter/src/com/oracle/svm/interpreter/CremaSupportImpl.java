@@ -73,18 +73,13 @@ import java.util.concurrent.ConcurrentHashMap;
 import org.graalvm.collections.EconomicMap;
 import org.graalvm.collections.Equivalence;
 import org.graalvm.collections.UnmodifiableEconomicMap;
+import org.graalvm.nativeimage.ImageSingletons;
 import org.graalvm.nativeimage.Platform;
 import org.graalvm.nativeimage.Platforms;
 import org.graalvm.nativeimage.c.function.CFunctionPointer;
 import org.graalvm.word.Pointer;
 import org.graalvm.word.impl.Word;
 
-import com.oracle.graal.pointsto.constraints.UnsupportedPlatformException;
-import com.oracle.graal.pointsto.meta.AnalysisField;
-import com.oracle.graal.pointsto.meta.AnalysisMethod;
-import com.oracle.graal.pointsto.meta.AnalysisType;
-import com.oracle.graal.pointsto.meta.AnalysisUniverse;
-import com.oracle.svm.core.MethodRefHolder;
 import com.oracle.svm.core.SubstrateOptions;
 import com.oracle.svm.core.SubstrateTarget;
 import com.oracle.svm.core.graal.meta.KnownOffsets;
@@ -141,7 +136,6 @@ import com.oracle.svm.guest.staging.core.graal.KnownIntrinsics;
 import com.oracle.svm.guest.staging.core.heap.UnknownPrimitiveField;
 import com.oracle.svm.guest.staging.jdk.InternalVMMethod;
 import com.oracle.svm.guest.staging.log.Log;
-import com.oracle.svm.hosted.substitute.DeletedElementException;
 import com.oracle.svm.interpreter.fieldlayout.FieldLayout;
 import com.oracle.svm.interpreter.metadata.AccessChecks;
 import com.oracle.svm.interpreter.metadata.CremaFieldAccess;
@@ -176,134 +170,14 @@ public class CremaSupportImpl implements CremaSupport {
     private final MethodHandleIntrinsics<InterpreterResolvedJavaType, InterpreterResolvedJavaMethod, InterpreterResolvedJavaField> methodHandleIntrinsics = new MethodHandleIntrinsics<>();
     private final CremaLoadingConstraints loadingConstraints = new CremaLoadingConstraints();
     private final CanonicalMetaspaceLongArrayCache canonicalMetaspaceInterfaceHashTableCache = new CanonicalMetaspaceLongArrayCache();
-    private final CremaSubstitutions cremaSubstitutions = new CremaSubstitutions();
-
     @UnknownPrimitiveField(availability = ReadyForCompilation.class) //
     private CFunctionPointer enterDirectInterpreterStubEntryPoint;
 
     @Platforms(Platform.HOSTED_ONLY.class)
     @Override
     public ResolvedJavaType createInterpreterType(DynamicHub hub, ResolvedJavaType type) {
-        BuildTimeInterpreterUniverse btiUniverse = BuildTimeInterpreterUniverse.singleton();
-        AnalysisType analysisType = (AnalysisType) type;
-        AnalysisUniverse analysisUniverse = analysisType.getUniverse();
-
-        /* query type from universe, maybe already exists (due to method creation) */
-        InterpreterResolvedJavaType interpreterType = btiUniverse.getOrCreateType(analysisType);
-
-        if (analysisType.isPrimitive()) {
-            return interpreterType;
-        }
-
-        InterpreterResolvedObjectType objectType = (InterpreterResolvedObjectType) interpreterType;
-
-        ResolvedJavaMethod[] declaredMethods = objectType.getAllDeclaredMethods();
-        assert declaredMethods == null || declaredMethods == InterpreterResolvedJavaMethod.EMPTY_ARRAY : "should only be set once";
-
-        List<InterpreterResolvedJavaMethod> methods = buildInterpreterMethods(analysisType, analysisUniverse, btiUniverse);
-        List<InterpreterResolvedJavaField> fields = buildInterpreterFields(analysisType, analysisUniverse, btiUniverse);
-
-        objectType.setDeclaredMethods(methods.toArray(InterpreterResolvedJavaMethod.EMPTY_ARRAY));
-        objectType.setDeclaredFields(fields.toArray(InterpreterResolvedJavaField.EMPTY_ARRAY));
-
-        return interpreterType;
-    }
-
-    @Platforms(Platform.HOSTED_ONLY.class)
-    private List<InterpreterResolvedJavaMethod> buildInterpreterMethods(AnalysisType analysisType, AnalysisUniverse analysisUniverse, BuildTimeInterpreterUniverse btiUniverse) {
-        List<InterpreterResolvedJavaMethod> methods = new ArrayList<>();
-
-        // add declared methods
-        for (ResolvedJavaMethod wrappedMethod : analysisType.getWrapped().getDeclaredMethods(false)) {
-            addSupportedElements(btiUniverse, analysisUniverse, methods, wrappedMethod);
-        }
-        // add declared constructors
-        for (ResolvedJavaMethod wrappedMethod : analysisType.getWrapped().getDeclaredConstructors(false)) {
-            addSupportedElements(btiUniverse, analysisUniverse, methods, wrappedMethod);
-        }
-
-        return methods;
-    }
-
-    @Platforms(Platform.HOSTED_ONLY.class)
-    private void addSupportedElements(BuildTimeInterpreterUniverse btiUniverse, AnalysisUniverse analysisUniverse, List<InterpreterResolvedJavaMethod> methods,
-                    ResolvedJavaMethod wrappedMethod) {
-        if (!analysisUniverse.hostVM().platformSupported(wrappedMethod)) {
-            /* ignore e.g. hosted methods */
-            return;
-        }
-
-        AnalysisMethod analysisMethod;
-        try {
-            analysisMethod = analysisUniverse.lookup(wrappedMethod);
-        } catch (DeletedElementException e) {
-            /* deleted via substitution */
-            return;
-        } catch (UnsupportedPlatformException e) {
-            /* Method has hosted type in signature */
-            return;
-        }
-        InterpreterResolvedJavaMethod method = btiUniverse.getOrCreateMethod(analysisMethod, shouldRetainMethodCode(analysisMethod));
-        if (!method.isAbstract()) {
-            MethodRefHolder substitution = cremaSubstitutions.get(method);
-            if (substitution != null) {
-                method.setNativeEntryPoint(substitution);
-            } else {
-                method.setNativeEntryPoint(MethodRefUtils.create(analysisMethod));
-            }
-        } else {
-            method.setNativeEntryPoint(InterpreterKnownCompiledEntryPoints.getThrowAbstractMethodErrorStub());
-        }
-        methods.add(method);
-    }
-
-    @Platforms(Platform.HOSTED_ONLY.class)
-    private static boolean shouldRetainMethodCode(AnalysisMethod analysisMethod) {
-        /*
-         * AOT methods normally should not retain bytecodes: they increase image heap size and are
-         * usually unusable at runtime because constant-pool accesses cannot be resolved against a
-         * proper runtime constant pool.
-         *
-         * Keep bytecodes for java.lang.Object::<init> as a temporary exception. Its body is
-         * effectively just a ret instruction, and Ristretto currently relies on that behavior.
-         */
-        return analysisMethod.isConstructor() && analysisMethod.getDeclaringClass().toJavaName().equals(Object.class.getName());
-    }
-
-    @Platforms(Platform.HOSTED_ONLY.class)
-    private static List<InterpreterResolvedJavaField> buildInterpreterFields(AnalysisType analysisType, AnalysisUniverse analysisUniverse, BuildTimeInterpreterUniverse btiUniverse) {
-        List<InterpreterResolvedJavaField> fields = new ArrayList<>();
-        buildInterpreterFieldsFromArray(analysisUniverse, btiUniverse, analysisType.getWrapped().getInstanceFields(false), fields);
-        buildInterpreterFieldsFromArray(analysisUniverse, btiUniverse, analysisType.getWrapped().getStaticFields(), fields);
-        return fields;
-    }
-
-    @Platforms(Platform.HOSTED_ONLY.class)
-    private static void buildInterpreterFieldsFromArray(AnalysisUniverse analysisUniverse, BuildTimeInterpreterUniverse btiUniverse, ResolvedJavaField[] declaredFields,
-                    List<InterpreterResolvedJavaField> fields) {
-        for (ResolvedJavaField wrappedField : declaredFields) {
-            if (wrappedField.isInternal()) {
-                /* ignore internal fields */
-                continue;
-            }
-            if (!analysisUniverse.hostVM().platformSupported(wrappedField)) {
-                /* ignore e.g. hosted fields */
-                continue;
-            }
-            if (wrappedField.getType() instanceof ResolvedJavaType resolvedFieldType && !analysisUniverse.hostVM().platformSupported(resolvedFieldType)) {
-                /* ignore fields with unsupported types */
-                continue;
-            }
-            AnalysisField analysisField;
-            try {
-                analysisField = analysisUniverse.lookup(wrappedField);
-            } catch (DeletedElementException e) {
-                /* deleted */
-                continue;
-            }
-            InterpreterResolvedJavaField field = btiUniverse.getOrCreateField(analysisField);
-            fields.add(field);
-        }
+        assert ImageSingletons.contains(InterpreterBuildTimeSupport.class);
+        return ImageSingletons.lookup(InterpreterBuildTimeSupport.class).createInterpreterType(hub, type);
     }
 
     @Override

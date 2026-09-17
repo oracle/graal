@@ -254,6 +254,7 @@ public class InterpreterFeature implements InternalFeature {
         FeatureImpl.BeforeAnalysisAccessImpl accessImpl = (FeatureImpl.BeforeAnalysisAccessImpl) access;
 
         BuildTimeInterpreterUniverse.freshSingletonInstance();
+        ImageSingletons.add(InterpreterBuildTimeSupport.class, new InterpreterBuildTimeSupportImpl());
         AnalysisMetaAccess metaAccess = accessImpl.getMetaAccess();
 
         AnalysisMethod interpreterRoot = (AnalysisMethod) getExecuteBodyFromBCIMethod(metaAccess);
