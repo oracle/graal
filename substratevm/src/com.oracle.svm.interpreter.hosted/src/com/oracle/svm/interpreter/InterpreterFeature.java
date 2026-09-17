@@ -44,6 +44,7 @@ import org.graalvm.word.WordBase;
 
 import com.oracle.graal.pointsto.meta.AnalysisMetaAccess;
 import com.oracle.graal.pointsto.meta.AnalysisMethod;
+import com.oracle.svm.core.InvalidMethodPointerHandler;
 import com.oracle.svm.core.ParsingReason;
 import com.oracle.svm.core.UninterruptibleAnnotationUtils;
 import com.oracle.svm.core.UninterruptibleGuestValue;
@@ -54,6 +55,7 @@ import com.oracle.svm.core.graal.code.InterpreterAccessStubData;
 import com.oracle.svm.core.graal.code.StubCallingConvention;
 import com.oracle.svm.core.interpreter.InterpreterSupport;
 import com.oracle.svm.core.meta.MethodRefSupport;
+import com.oracle.svm.guest.staging.meta.MethodRef;
 import com.oracle.svm.core.stack.ThreadStackPrinter;
 import com.oracle.svm.core.thread.ThreadListenerSupport;
 import com.oracle.svm.espresso.shared.meta.SignaturePolymorphicIntrinsic;
@@ -290,8 +292,14 @@ public class InterpreterFeature implements InternalFeature {
         ImageSingletons.add(InterpreterSupport.class, new InterpreterSupportImpl(bciSlot, interpreterStartBCISlot, interpreterMethodSlot, interpreterFrameSlot, intrinsicMethodSlot, intrinsicFrameSlot,
                         interpreterJNIDowncallMethodSlot, frameAccess));
         ImageSingletons.add(InterpreterDirectivesSupport.class, new InterpreterDirectivesSupportImpl());
-        ImageSingletons.add(InterpreterKnownCompiledEntryPoints.class, new InterpreterKnownCompiledEntryPoints(accessImpl, accessImpl.getMetaAccess()));
 
+        MethodRef methodNotCompiledFtnPtr = InterpreterResolvedJavaMethod.createMethodRef(metaAccess.lookupJavaMethod(InvalidMethodPointerHandler.METHOD_POINTER_NOT_COMPILED_HANDLER_METHOD));
+        ImageSingletons.add(InterpreterKnownCompiledEntryPoints.class,
+                        InterpreterKnownCompiledEntryPoints.create(methodNotCompiledFtnPtr,
+                                        (m, s) -> {
+                                            accessImpl.registerAsRoot(m, false, s);
+                                            return InterpreterResolvedJavaMethod.createMethodRef(metaAccess.lookupJavaMethod(m));
+                                        }));
         // Locals must be available at runtime to retrieve BCI, interpreted method and interpreter
         // frame.
         SubstrateCompilationDirectives.singleton().registerFrameInformationRequired(interpreterRoot);
