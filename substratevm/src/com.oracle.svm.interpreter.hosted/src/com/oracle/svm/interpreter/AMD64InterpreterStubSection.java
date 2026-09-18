@@ -54,11 +54,24 @@ import jdk.graal.compiler.asm.amd64.AMD64MacroAssembler;
 import jdk.graal.compiler.core.common.NumUtil;
 
 @SingletonTraits(access = AllAccess.class, layeredCallbacks = NoLayeredCallbacks.class, other = DisallowLayered.class)
-class AMD64InterpreterStubSection extends InterpreterStubSection {
+class AMD64InterpreterStubSection extends InterpreterStubSectionBuilder {
+    @Platforms(Platform.HOSTED_ONLY.class)
     AMD64InterpreterStubSection() {
     }
 
     @Override
+    public int getVTableStubSize() {
+        int branchTargetAlignment = SubstrateTarget.getWordSize() * 2;
+        int stubSize = 10;
+        if (SubstrateControlFlowIntegrity.enabled()) {
+            stubSize += 4; // endbr64
+        }
+
+        return NumUtil.roundUp(stubSize, branchTargetAlignment);
+    }
+
+    @Override
+    @Platforms(Platform.HOSTED_ONLY.class)
     protected byte[] generateEnterStubs(SubstrateBackendWithAssembler<?> backend, Collection<InterpreterResolvedJavaMethod> methods) {
         AMD64MacroAssembler masm = (AMD64MacroAssembler) backend.createAssembler(HostedOptionValues.singleton().get());
 
@@ -85,17 +98,7 @@ class AMD64InterpreterStubSection extends InterpreterStubSection {
     }
 
     @Override
-    public int getVTableStubSize() {
-        int branchTargetAlignment = SubstrateTarget.getWordSize() * 2;
-        int stubSize = 10;
-        if (SubstrateControlFlowIntegrity.enabled()) {
-            stubSize += 4; // endbr64
-        }
-
-        return NumUtil.roundUp(stubSize, branchTargetAlignment);
-    }
-
-    @Override
+    @Platforms(Platform.HOSTED_ONLY.class)
     protected byte[] generateVTableEnterStubs(SubstrateBackendWithAssembler<?> backend, int maxVTableIndex) {
         AMD64MacroAssembler masm = (AMD64MacroAssembler) backend.createAssembler(HostedOptionValues.singleton().get());
 
@@ -126,10 +129,14 @@ class AMD64InterpreterStubSection extends InterpreterStubSection {
         return masm.close(true);
     }
 
+    @Platforms(Platform.HOSTED_ONLY.class) //
     private int resolverPatchOffset;
+    @Platforms(Platform.HOSTED_ONLY.class) //
     private int resolverKindAddend;
+    @Platforms(Platform.HOSTED_ONLY.class) //
     private ObjectFile.RelocationKind resolverPatchRelocationKind = null;
 
+    @Platforms(Platform.HOSTED_ONLY.class)
     private void recordEnterStubForPatching(Assembler.CodeAnnotation a) {
         if (resolverPatchRelocationKind != null) {
             return;

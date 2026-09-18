@@ -273,7 +273,7 @@ public class CremaFeature implements InternalFeature {
     @Override
     public void afterAbstractImageCreation(AfterAbstractImageCreationAccess access) {
         FeatureImpl.AfterAbstractImageCreationAccessImpl accessImpl = ((FeatureImpl.AfterAbstractImageCreationAccessImpl) access);
-        InterpreterStubSection stubSection = ImageSingletons.lookup(InterpreterStubSection.class);
+        InterpreterStubSectionBuilder stubSection = (InterpreterStubSectionBuilder) ImageSingletons.lookup(InterpreterStubSection.class);
 
         SubstrateBackend b = accessImpl.getRuntimeConfiguration().getBackendForNormalMethod();
         if (b instanceof SubstrateBackendWithAssembler<?> bAsm) {
@@ -286,7 +286,7 @@ public class CremaFeature implements InternalFeature {
     @Override
     public void beforeImageWrite(BeforeImageWriteAccess access) {
         FeatureImpl.BeforeImageWriteAccessImpl accessImpl = (FeatureImpl.BeforeImageWriteAccessImpl) access;
-        InterpreterStubSection stubSection = ImageSingletons.lookup(InterpreterStubSection.class);
+        InterpreterStubSectionBuilder stubSection = (InterpreterStubSectionBuilder) ImageSingletons.lookup(InterpreterStubSection.class);
         stubSection.markEnterStubPatch(accessImpl.getHostedUniverse().lookup(enterVTableInterpreterStub));
     }
 }

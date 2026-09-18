@@ -27,15 +27,10 @@ package com.oracle.svm.interpreter;
 
 import static com.oracle.svm.shared.Uninterruptible.CALLED_FROM_UNINTERRUPTIBLE_CODE;
 
-import java.util.Collection;
-import java.util.HashMap;
-import java.util.Map;
-
 import org.graalvm.nativeimage.ImageSingletons;
 import org.graalvm.nativeimage.Isolate;
 import org.graalvm.nativeimage.ObjectHandle;
 import org.graalvm.nativeimage.Platform;
-import org.graalvm.nativeimage.Platforms;
 import org.graalvm.nativeimage.StackValue;
 import org.graalvm.nativeimage.c.function.CEntryPoint;
 import org.graalvm.nativeimage.c.function.CFunctionPointer;
@@ -44,9 +39,6 @@ import org.graalvm.word.Pointer;
 import org.graalvm.word.PointerBase;
 import org.graalvm.word.impl.Word;
 
-import com.oracle.objectfile.BasicProgbitsSectionImpl;
-import com.oracle.objectfile.ObjectFile;
-import com.oracle.objectfile.SectionName;
 import com.oracle.svm.core.ForeignSupport;
 import com.oracle.svm.core.SubstrateOptions;
 import com.oracle.svm.core.SubstrateTarget;
@@ -55,7 +47,6 @@ import com.oracle.svm.jvmci.shared.meta.DeoptStub;
 import com.oracle.svm.core.graal.code.InterpreterAccessStubData;
 import com.oracle.svm.core.graal.code.PreparedSignature;
 import com.oracle.svm.core.graal.code.PreparedSignature.ArgumentAdaptation;
-import com.oracle.svm.core.graal.code.SubstrateBackendWithAssembler;
 import com.oracle.svm.core.graal.code.SubstrateRegisterConfigFactory;
 import com.oracle.svm.core.graal.meta.SubstrateRegisterConfig;
 import com.oracle.svm.core.graal.nodes.VaListInitializationNode;
@@ -97,10 +88,6 @@ import com.oracle.svm.guest.staging.core.threadlocal.FastThreadLocalBytes;
 import com.oracle.svm.guest.staging.core.threadlocal.FastThreadLocalFactory;
 import com.oracle.svm.guest.staging.core.threadlocal.FastThreadLocalObject;
 import com.oracle.svm.guest.staging.jdk.InternalVMMethod;
-import com.oracle.svm.hosted.image.AbstractImage;
-import com.oracle.svm.hosted.image.NativeImage;
-import com.oracle.svm.hosted.image.RelocatableBuffer;
-import com.oracle.svm.hosted.meta.HostedMethod;
 import com.oracle.svm.interpreter.metadata.InterpreterResolvedJavaMethod;
 import com.oracle.svm.interpreter.metadata.InterpreterResolvedObjectType;
 import com.oracle.svm.interpreter.metadata.InterpreterUniverse;
@@ -139,9 +126,6 @@ import jdk.vm.ci.meta.JavaKind;
  */
 @InternalVMMethod
 public abstract class InterpreterStubSection {
-    @Platforms(Platform.HOSTED_ONLY.class) //
-    public static final SectionName SVM_INTERP = new SectionName.ProgbitsSectionName("svm_interp");
-
     private static final CGlobalData<Pointer> BASE = CGlobalDataFactory.forSymbol(nameForVTableIndex(0));
 
     private static final CGlobalData<CCharPointer> FFM_UPCALL_ENTER_ERROR = CGlobalDataFactory.createCString("Could not enter isolate for FFM upcall.");
@@ -162,42 +146,10 @@ public abstract class InterpreterStubSection {
     protected final RegisterConfig registerConfig;
     protected final ValueKindFactory<LIRKind> valueKindFactory;
 
-    @Platforms(Platform.HOSTED_ONLY.class) //
-    private ObjectFile.ProgbitsSectionImpl stubsBufferImpl;
-
-    @Platforms(Platform.HOSTED_ONLY.class) //
-    private final Map<InterpreterResolvedJavaMethod, Integer> enterTrampolineOffsets = new HashMap<>();
-    @Platforms(Platform.HOSTED_ONLY.class) //
-    private int vTableStubBaseOffset = -1;
-
     protected InterpreterStubSection() {
         this.target = SubstrateTarget.singleton();
         this.registerConfig = SubstrateRegisterConfigFactory.singleton().newRegisterFactory(SubstrateRegisterConfig.ConfigKind.NATIVE_TO_JAVA, null, this.target, true);
         this.valueKindFactory = javaKind -> LIRKind.fromJavaKind(this.target.arch, javaKind);
-    }
-
-    @Platforms(Platform.HOSTED_ONLY.class)
-    public void createInterpreterEnterStubSection(AbstractImage image, Collection<InterpreterResolvedJavaMethod> methods, SubstrateBackendWithAssembler<?> backend) {
-        ObjectFile objectFile = image.getObjectFile();
-        byte[] stubsBlob = generateEnterStubs(backend, methods);
-
-        RelocatableBuffer stubsBuffer = new RelocatableBuffer(stubsBlob.length, objectFile.getByteOrder());
-        stubsBufferImpl = new BasicProgbitsSectionImpl(stubsBuffer.getBackingArray());
-        ObjectFile.Section stubsSection = objectFile.newProgbitsSection(SVM_INTERP.getFormatDependentName(objectFile.getFormat()), objectFile.getPageSize(), false, true, stubsBufferImpl);
-
-        stubsBuffer.getByteBuffer().put(stubsBlob, 0, stubsBlob.length);
-
-        boolean internalSymbolsAreGlobal = SubstrateOptions.InternalSymbolsAreGlobal.getValue();
-        objectFile.createDefinedSymbol("interp_enter_trampoline", stubsSection, 0, 0, true, internalSymbolsAreGlobal, internalSymbolsAreGlobal);
-
-        for (InterpreterResolvedJavaMethod method : enterTrampolineOffsets.keySet()) {
-            int offset = enterTrampolineOffsets.get(method);
-            objectFile.createDefinedSymbol(nameForInterpMethod(method), stubsSection, offset, target.wordSize, true, internalSymbolsAreGlobal, internalSymbolsAreGlobal);
-        }
-    }
-
-    public static String nameForInterpMethod(InterpreterResolvedJavaMethod method) {
-        return "interp_enter_" + NativeImage.localSymbolNameForMethod(method);
     }
 
     public static String nameForVTableIndex(int vTableIndex) {
@@ -209,54 +161,7 @@ public abstract class InterpreterStubSection {
         return BASE.get().add(vTableIndex * ImageSingletons.lookup(InterpreterStubSection.class).getVTableStubSize());
     }
 
-    @Platforms(Platform.HOSTED_ONLY.class)
-    public void createInterpreterVTableEnterStubSection(AbstractImage image, SubstrateBackendWithAssembler<?> backend) {
-        ObjectFile objectFile = image.getObjectFile();
-        byte[] stubsBlob = generateVTableEnterStubs(backend, MAX_VTABLE_STUBS);
-
-        RelocatableBuffer stubsBuffer = new RelocatableBuffer(stubsBlob.length, objectFile.getByteOrder());
-        stubsBufferImpl = new BasicProgbitsSectionImpl(stubsBuffer.getBackingArray());
-
-        // TODO: if the section should be re-used, we need to respect the offsets into this section.
-        // or just a new dedicated section?
-        ObjectFile.Section stubsSection = objectFile.newProgbitsSection(SVM_INTERP.getFormatDependentName(objectFile.getFormat()), objectFile.getPageSize(), false, true, stubsBufferImpl);
-
-        stubsBuffer.getByteBuffer().put(stubsBlob, 0, stubsBlob.length);
-
-        boolean internalSymbolsAreGlobal = SubstrateOptions.InternalSymbolsAreGlobal.getValue();
-        objectFile.createDefinedSymbol("crema_enter_trampoline", stubsSection, 0, 0, true, internalSymbolsAreGlobal, internalSymbolsAreGlobal);
-
-        assert vTableStubBaseOffset != -1;
-        for (int vTableIndex = 0; vTableIndex < MAX_VTABLE_STUBS; vTableIndex++) {
-            int codeOffset = vTableStubBaseOffset + vTableIndex * getVTableStubSize();
-            String symbolName = nameForVTableIndex(vTableIndex);
-            objectFile.createDefinedSymbol(symbolName, stubsSection, codeOffset, target.wordSize, true, internalSymbolsAreGlobal, internalSymbolsAreGlobal);
-        }
-    }
-
-    protected void recordVTableStubBaseOffset(int codeOffset) {
-        assert vTableStubBaseOffset == -1;
-        vTableStubBaseOffset = codeOffset;
-    }
-
-    @Platforms(Platform.HOSTED_ONLY.class)
-    protected void recordEnterTrampoline(InterpreterResolvedJavaMethod m, int position) {
-        enterTrampolineOffsets.put(m, position);
-    }
-
-    protected abstract byte[] generateEnterStubs(SubstrateBackendWithAssembler<?> backend, Collection<InterpreterResolvedJavaMethod> methods);
-
-    protected abstract byte[] generateVTableEnterStubs(SubstrateBackendWithAssembler<?> backend, int maxVTableIndex);
-
     public abstract int getVTableStubSize();
-
-    @Platforms(Platform.HOSTED_ONLY.class)
-    public void markEnterStubPatch(HostedMethod enterStub) {
-        markEnterStubPatch(stubsBufferImpl, enterStub);
-    }
-
-    @Platforms(Platform.HOSTED_ONLY.class)
-    protected abstract void markEnterStubPatch(ObjectFile.ProgbitsSectionImpl pltBuffer, HostedMethod enterStub);
 
     interface ThreadLocalInterpreterHandle extends ObjectHandle, PointerBase {
     }

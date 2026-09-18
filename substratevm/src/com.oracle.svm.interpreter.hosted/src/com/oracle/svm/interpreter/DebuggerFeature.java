@@ -699,7 +699,7 @@ public class DebuggerFeature implements InternalFeature {
                         .collect(Collectors.toList());
 
         /* create enter stubs */
-        InterpreterStubSection stubSection = ImageSingletons.lookup(InterpreterStubSection.class);
+        InterpreterStubSectionBuilder stubSection = (InterpreterStubSectionBuilder) ImageSingletons.lookup(InterpreterStubSection.class);
         SubstrateBackend b = accessImpl.getRuntimeConfiguration().getBackendForNormalMethod();
         if (b instanceof SubstrateBackendWithAssembler<?> bAsm) {
             stubSection.createInterpreterEnterStubSection(accessImpl.getImage(), includedMethods, bAsm);
@@ -780,7 +780,7 @@ public class DebuggerFeature implements InternalFeature {
             }
         }
 
-        InterpreterStubSection stubSection = ImageSingletons.lookup(InterpreterStubSection.class);
+        InterpreterStubSectionBuilder stubSection = (InterpreterStubSectionBuilder) ImageSingletons.lookup(InterpreterStubSection.class);
 
         stubSection.markEnterStubPatch(accessImpl.getHostedUniverse().lookup(enterInterpreterMethod));
         enterStubTable.writeMetadataHashString(hashString.getBytes(StandardCharsets.UTF_8));

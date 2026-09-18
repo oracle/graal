@@ -72,7 +72,7 @@ public class InterpreterStubTableBuilder {
         for (InterpreterResolvedJavaMethod method : methods) {
             int offset = wordSize * method.getEnterStubOffset();
             assert offset < size;
-            tableBufferImpl.markRelocationSite(offset, relocationKind, InterpreterStubSection.nameForInterpMethod(method), 0L);
+            tableBufferImpl.markRelocationSite(offset, relocationKind, InterpreterStubSectionBuilder.nameForInterpMethod(method), 0L);
         }
     }
 
