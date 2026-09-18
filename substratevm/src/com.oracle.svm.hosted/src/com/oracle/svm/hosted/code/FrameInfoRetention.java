@@ -26,6 +26,7 @@ package com.oracle.svm.hosted.code;
 
 import com.oracle.svm.core.SubstrateOptions;
 import com.oracle.svm.core.code.FrameInfoEncoder.ValueRetentionPolicy;
+import com.oracle.svm.core.interpreter.InterpreterHostedSupport;
 import com.oracle.svm.core.interpreter.InterpreterSupport;
 import com.oracle.svm.hosted.image.NativeImageCodeCache;
 import com.oracle.svm.hosted.meta.HostedMethod;
@@ -62,7 +63,7 @@ public final class FrameInfoRetention {
                 return ValueRetentionPolicy.ALL;
             }
         }
-        return InterpreterSupport.singleton().getBytecodeHandlerValueRetentionPolicy();
+        return InterpreterHostedSupport.singleton().getBytecodeHandlerValueRetentionPolicy();
     }
 
     /**
@@ -85,7 +86,7 @@ public final class FrameInfoRetention {
                 return ValueRetentionPolicy.ALL;
             }
         }
-        return InterpreterSupport.singleton().getBytecodeHandlerValueRetentionPolicy();
+        return InterpreterHostedSupport.singleton().getBytecodeHandlerValueRetentionPolicy();
     }
 
     /**
@@ -103,6 +104,6 @@ public final class FrameInfoRetention {
     }
 
     private static boolean isInterpreterBytecodeHandlerStub(ResolvedJavaMethod method) {
-        return InterpreterSupport.isEnabled() && InterpreterSupport.singleton().isInterpreterBytecodeHandlerStub(method);
+        return InterpreterSupport.isEnabled() && InterpreterHostedSupport.singleton().isInterpreterBytecodeHandlerStub(method);
     }
 }

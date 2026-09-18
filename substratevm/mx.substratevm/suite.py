@@ -2021,7 +2021,6 @@ suite = {
             "sourceDirs": ["src"],
             "dependencies": [
                 "com.oracle.svm.interpreter.metadata",
-                "com.oracle.svm.core.graal.aarch64",
                 "com.oracle.svm.graal",
             ],
             "requires" : [
@@ -2053,19 +2052,15 @@ suite = {
             "subDir": "src",
             "sourceDirs": ["src"],
             "dependencies": [
-                "com.oracle.svm.interpreter",
-                "com.oracle.svm.interpreter.metadata",
-                "com.oracle.svm.hosted",
-                "com.oracle.graal.pointsto",
                 "com.oracle.svm.core.graal.aarch64",
-                "com.oracle.svm.graal",
-                "compiler:GRAAL",
+                "com.oracle.svm.interpreter",
             ],
             "requires" : [
                 "java.base"
             ],
             "requiresConcealed" : {
                 "jdk.internal.vm.ci" : [
+                    "jdk.vm.ci.amd64",
                     "jdk.vm.ci.meta",
                     "jdk.vm.ci.meta.annotation",
                     "jdk.vm.ci.code",
@@ -2089,10 +2084,7 @@ suite = {
             "subDir": "src",
             "sourceDirs": ["src"],
             "dependencies": [
-                "com.oracle.svm.interpreter",
-                "com.oracle.svm.interpreter.metadata",
-                "com.oracle.svm.core.graal.aarch64",
-                "com.oracle.svm.graal",
+                "com.oracle.svm.interpreter.hosted",
                 "compiler:GRAAL",
             ],
             "requires" : [
@@ -2171,7 +2163,7 @@ suite = {
             "subDir": "src",
             "sourceDirs": ["src"],
             "dependencies": [
-                "com.oracle.svm.interpreter",
+                "com.oracle.svm.interpreter.hosted",
                 "com.oracle.svm.jdwp.bridge",
             ],
             "requiresConcealed" : {

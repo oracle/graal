@@ -45,14 +45,14 @@ import com.oracle.svm.core.util.UserError;
 import com.oracle.svm.guest.staging.core.heap.RestrictHeapAccess;
 import com.oracle.svm.hosted.SVMHost;
 import com.oracle.svm.hosted.bootstrap.BootstrapMethodConfiguration;
-import com.oracle.svm.interpreter.InterpreterFeature;
 import com.oracle.svm.hosted.code.RestrictHeapAccessCalleesImpl;
 import com.oracle.svm.hosted.substitute.SubstitutionMethod;
+import com.oracle.svm.interpreter.hosted.InterpreterFeature;
 import com.oracle.svm.interpreter.metadata.BytecodeStream;
 import com.oracle.svm.interpreter.metadata.Bytecodes;
 import com.oracle.svm.shared.option.HostedOptionValues;
-import com.oracle.svm.util.GuestAnnotationAccess;
 import com.oracle.svm.util.GuestAccess;
+import com.oracle.svm.util.GuestAnnotationAccess;
 
 import jdk.vm.ci.meta.ConstantPool;
 import jdk.vm.ci.meta.JavaConstant;

@@ -40,10 +40,10 @@ import com.oracle.svm.core.util.UserError;
 import com.oracle.svm.guest.staging.core.heap.RestrictHeapAccess;
 import com.oracle.svm.hosted.FeatureImpl;
 import com.oracle.svm.hosted.SVMHost;
+import com.oracle.svm.hosted.code.RestrictHeapAccessCalleesImpl;
 import com.oracle.svm.hosted.code.SubstrateCompilationDirectives;
 import com.oracle.svm.hosted.meta.HostedMethod;
-import com.oracle.svm.interpreter.BuildTimeInterpreterUniverse;
-import com.oracle.svm.hosted.code.RestrictHeapAccessCalleesImpl;
+import com.oracle.svm.interpreter.hosted.BuildTimeInterpreterUniverse;
 import com.oracle.svm.interpreter.metadata.InterpreterResolvedJavaMethod;
 
 import jdk.graal.compiler.debug.DebugContext;

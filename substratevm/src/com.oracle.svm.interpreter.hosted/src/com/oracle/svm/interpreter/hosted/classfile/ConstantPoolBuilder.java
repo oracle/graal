@@ -22,17 +22,17 @@
  * or visit www.oracle.com if you need additional information or have any
  * questions.
  */
-package com.oracle.svm.interpreter.classfile;
+package com.oracle.svm.interpreter.hosted.classfile;
 
-import static com.oracle.svm.interpreter.classfile.ClassFile.REF_getField;
-import static com.oracle.svm.interpreter.classfile.ClassFile.REF_getStatic;
-import static com.oracle.svm.interpreter.classfile.ClassFile.REF_invokeInterface;
-import static com.oracle.svm.interpreter.classfile.ClassFile.REF_invokeSpecial;
-import static com.oracle.svm.interpreter.classfile.ClassFile.REF_invokeStatic;
-import static com.oracle.svm.interpreter.classfile.ClassFile.REF_invokeVirtual;
-import static com.oracle.svm.interpreter.classfile.ClassFile.REF_newInvokeSpecial;
-import static com.oracle.svm.interpreter.classfile.ClassFile.REF_putField;
-import static com.oracle.svm.interpreter.classfile.ClassFile.REF_putStatic;
+import static com.oracle.svm.interpreter.hosted.classfile.ClassFile.REF_getField;
+import static com.oracle.svm.interpreter.hosted.classfile.ClassFile.REF_getStatic;
+import static com.oracle.svm.interpreter.hosted.classfile.ClassFile.REF_invokeInterface;
+import static com.oracle.svm.interpreter.hosted.classfile.ClassFile.REF_invokeSpecial;
+import static com.oracle.svm.interpreter.hosted.classfile.ClassFile.REF_invokeStatic;
+import static com.oracle.svm.interpreter.hosted.classfile.ClassFile.REF_invokeVirtual;
+import static com.oracle.svm.interpreter.hosted.classfile.ClassFile.REF_newInvokeSpecial;
+import static com.oracle.svm.interpreter.hosted.classfile.ClassFile.REF_putField;
+import static com.oracle.svm.interpreter.hosted.classfile.ClassFile.REF_putStatic;
 
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodType;
@@ -42,7 +42,6 @@ import java.util.List;
 import java.util.Map;
 
 import com.oracle.svm.core.hub.registry.SymbolsSupport;
-import com.oracle.svm.shared.util.VMError;
 import com.oracle.svm.espresso.classfile.ConstantPool;
 import com.oracle.svm.espresso.classfile.ParserConstantPool;
 import com.oracle.svm.espresso.classfile.descriptors.Descriptor;
@@ -59,6 +58,7 @@ import com.oracle.svm.interpreter.metadata.InterpreterResolvedJavaMethod;
 import com.oracle.svm.interpreter.metadata.InterpreterResolvedJavaType;
 import com.oracle.svm.interpreter.metadata.InterpreterResolvedObjectType;
 import com.oracle.svm.interpreter.metadata.ReferenceConstant;
+import com.oracle.svm.shared.util.VMError;
 
 import jdk.vm.ci.meta.JavaConstant;
 import jdk.vm.ci.meta.JavaField;

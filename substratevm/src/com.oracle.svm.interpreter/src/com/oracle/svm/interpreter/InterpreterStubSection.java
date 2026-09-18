@@ -30,7 +30,6 @@ import static com.oracle.svm.shared.Uninterruptible.CALLED_FROM_UNINTERRUPTIBLE_
 import org.graalvm.nativeimage.ImageSingletons;
 import org.graalvm.nativeimage.Isolate;
 import org.graalvm.nativeimage.ObjectHandle;
-import org.graalvm.nativeimage.Platform;
 import org.graalvm.nativeimage.StackValue;
 import org.graalvm.nativeimage.c.function.CEntryPoint;
 import org.graalvm.nativeimage.c.function.CFunctionPointer;
@@ -43,7 +42,7 @@ import com.oracle.svm.core.ForeignSupport;
 import com.oracle.svm.core.SubstrateOptions;
 import com.oracle.svm.core.SubstrateTarget;
 import com.oracle.svm.guest.staging.core.hub.DynamicHub;
-import com.oracle.svm.jvmci.shared.meta.DeoptStub;
+import com.oracle.svm.core.deopt.SubstrateInstalledCode;
 import com.oracle.svm.core.graal.code.InterpreterAccessStubData;
 import com.oracle.svm.core.graal.code.PreparedSignature;
 import com.oracle.svm.core.graal.code.PreparedSignature.ArgumentAdaptation;
@@ -58,7 +57,6 @@ import com.oracle.svm.core.interpreter.InterpreterJNIMethodIds;
 import com.oracle.svm.core.hub.crema.CremaResolvedJavaMethod;
 import com.oracle.svm.core.hub.crema.CremaSupport;
 import com.oracle.svm.core.interpreter.InterpreterEnterStub;
-import com.oracle.svm.core.interpreter.InterpreterForeignFunctionsSupport;
 import com.oracle.svm.core.interpreter.InterpreterForeignFunctionsSupport.ForeignDowncallPlan;
 import com.oracle.svm.core.interpreter.InterpreterForeignFunctionsSupport.ForeignUpcallData;
 import com.oracle.svm.core.interpreter.InterpreterForeignFunctionsSupport.ForeignUpcallPlan;
@@ -75,7 +73,6 @@ import com.oracle.svm.core.nodes.CFunctionEpilogueNode;
 import com.oracle.svm.core.nodes.CFunctionPrologueNode;
 import com.oracle.svm.core.thread.VMThreads.StatusSupport;
 import com.oracle.svm.espresso.shared.resolver.CallKind;
-import com.oracle.svm.graal.meta.SubstrateInstalledCodeImpl;
 import com.oracle.svm.guest.staging.c.CGlobalData;
 import com.oracle.svm.guest.staging.c.CGlobalDataFactory;
 import com.oracle.svm.guest.staging.c.function.CEntryPointActions;
@@ -83,7 +80,6 @@ import com.oracle.svm.guest.staging.c.function.CEntryPointErrors;
 import com.oracle.svm.guest.staging.c.function.CEntryPointOptions;
 import com.oracle.svm.guest.staging.core.graal.KnownIntrinsics;
 import com.oracle.svm.guest.staging.core.handles.ThreadLocalHandles;
-import com.oracle.svm.guest.staging.core.heap.UnknownPrimitiveField;
 import com.oracle.svm.guest.staging.core.threadlocal.FastThreadLocalBytes;
 import com.oracle.svm.guest.staging.core.threadlocal.FastThreadLocalFactory;
 import com.oracle.svm.guest.staging.core.threadlocal.FastThreadLocalObject;
@@ -91,6 +87,7 @@ import com.oracle.svm.guest.staging.jdk.InternalVMMethod;
 import com.oracle.svm.interpreter.metadata.InterpreterResolvedJavaMethod;
 import com.oracle.svm.interpreter.metadata.InterpreterResolvedObjectType;
 import com.oracle.svm.interpreter.metadata.InterpreterUniverse;
+import com.oracle.svm.jvmci.shared.meta.DeoptStub;
 import com.oracle.svm.shared.AlwaysInline;
 import com.oracle.svm.shared.NeverInline;
 import com.oracle.svm.shared.Uninterruptible;
@@ -125,7 +122,8 @@ import jdk.vm.ci.meta.JavaKind;
  * callers observe the same exception they would have seen from a compiled call.
  */
 @InternalVMMethod
-public abstract class InterpreterStubSection {
+@SingletonTraits(access = AllAccess.class, layeredCallbacks = NoLayeredCallbacks.class, other = DisallowLayered.class)
+public final class InterpreterStubSection {
     private static final CGlobalData<Pointer> BASE = CGlobalDataFactory.forSymbol(nameForVTableIndex(0));
 
     private static final CGlobalData<CCharPointer> FFM_UPCALL_ENTER_ERROR = CGlobalDataFactory.createCString("Could not enter isolate for FFM upcall.");
@@ -140,16 +138,18 @@ public abstract class InterpreterStubSection {
      * On AMD64, the 16-byte trampoline, 4,094 16-byte stubs, and the 13-byte .fini section
      * fit in one 64-KiB interval. One more stub would move .fini into the next interval.
      */
-    static final int MAX_VTABLE_STUBS = 4 * 1024 - 2;
+    public static final int MAX_VTABLE_STUBS = 4 * 1024 - 2;
 
-    protected final SubstrateTarget target;
-    protected final RegisterConfig registerConfig;
-    protected final ValueKindFactory<LIRKind> valueKindFactory;
+    final SubstrateTarget target;
+    final RegisterConfig registerConfig;
+    final ValueKindFactory<LIRKind> valueKindFactory;
+    final int vtableStubSize;
 
-    protected InterpreterStubSection() {
+    public InterpreterStubSection(int vtableStubSize) {
         this.target = SubstrateTarget.singleton();
         this.registerConfig = SubstrateRegisterConfigFactory.singleton().newRegisterFactory(SubstrateRegisterConfig.ConfigKind.NATIVE_TO_JAVA, null, this.target, true);
         this.valueKindFactory = javaKind -> LIRKind.fromJavaKind(this.target.arch, javaKind);
+        this.vtableStubSize = vtableStubSize;
     }
 
     public static String nameForVTableIndex(int vTableIndex) {
@@ -161,7 +161,9 @@ public abstract class InterpreterStubSection {
         return BASE.get().add(vTableIndex * ImageSingletons.lookup(InterpreterStubSection.class).getVTableStubSize());
     }
 
-    public abstract int getVTableStubSize();
+    public int getVTableStubSize() {
+        return vtableStubSize;
+    }
 
     interface ThreadLocalInterpreterHandle extends ObjectHandle, PointerBase {
     }
@@ -629,11 +631,11 @@ public abstract class InterpreterStubSection {
      * entrypoint.
      * <p>
      * The low-level stubs calling this helper spill native ABI arguments to the stack frame, see
-     * {@link com.oracle.svm.core.graal.amd64.AMD64InterpreterStubs.InterpreterEnterStubContext} and
-     * {@link com.oracle.svm.core.graal.aarch64.AArch64InterpreterStubs.InterpreterEnterStubContext}.
+     * {@code com.oracle.svm.core.graal.amd64.AMD64InterpreterStubs.InterpreterEnterStubContext} and
+     * {@code com.oracle.svm.core.graal.aarch64.AArch64InterpreterStubs.InterpreterEnterStubContext}.
      * Its layout is defined in
-     * {@link com.oracle.svm.core.graal.amd64.AMD64InterpreterStubs.InterpreterDataAMD64} and
-     * {@link com.oracle.svm.core.graal.aarch64.AArch64InterpreterStubs.InterpreterDataAArch64}.
+     * {@code com.oracle.svm.core.graal.amd64.AMD64InterpreterStubs.InterpreterDataAMD64} and
+     * {@code com.oracle.svm.core.graal.aarch64.AArch64InterpreterStubs.InterpreterDataAArch64}.
      * <p>
      * The ABI arguments can contain references which the GC is not aware of, so until they are
      * moved to a known location, a safepoint must be avoided. ThreadLocalHandles are used for that.
@@ -1306,7 +1308,7 @@ public abstract class InterpreterStubSection {
              * interruptible compile helper returns only a success signal; re-read the installed
              * entry point in this uninterruptible context before transferring to compiled code.
              */
-            SubstrateInstalledCodeImpl installedCode = compileImmediatelyForXCompInterruptibly(interpreterMethod);
+            SubstrateInstalledCode installedCode = compileImmediatelyForXCompInterruptibly(interpreterMethod);
             if (installedCode != null) {
                 CFunctionPointer xcompEntryPoint = getInstalledCodeEntryPoint(interpreterMethod);
                 if (xcompEntryPoint.isNonNull()) {
@@ -1319,8 +1321,8 @@ public abstract class InterpreterStubSection {
     }
 
     @Uninterruptible(reason = "Ristretto compilation is interruptible.", calleeMustBe = false)
-    private static SubstrateInstalledCodeImpl compileImmediatelyForXCompInterruptibly(InterpreterResolvedJavaMethod interpreterMethod) {
-        return (SubstrateInstalledCodeImpl) RistrettoInterpreterSupport.singleton().compileImmediatelyForXComp(interpreterMethod);
+    private static SubstrateInstalledCode compileImmediatelyForXCompInterruptibly(InterpreterResolvedJavaMethod interpreterMethod) {
+        return RistrettoInterpreterSupport.singleton().compileImmediatelyForXComp(interpreterMethod);
     }
 
     @Uninterruptible(reason = "No JIT compiled code found, so it is safe to switch to interruptible code.", calleeMustBe = false)
@@ -1331,27 +1333,5 @@ public abstract class InterpreterStubSection {
     @SuppressWarnings("unchecked")
     private static <T extends Throwable> RuntimeException uncheckedThrow(Throwable t) throws T {
         throw (T) t;
-    }
-}
-
-@SingletonTraits(access = AllAccess.class, layeredCallbacks = NoLayeredCallbacks.class, other = DisallowLayered.class)
-@InternalVMMethod
-final class InterpreterForeignFunctionsSupportImpl implements InterpreterForeignFunctionsSupport {
-    @UnknownPrimitiveField(availability = com.oracle.svm.shared.BuildPhaseProvider.ReadyForCompilation.class) //
-    private CFunctionPointer upcallStubPointer;
-
-    @Override
-    public Object linkToNative(ForeignDowncallPlan plan, Object[] arguments, int captureMask) {
-        return InterpreterStubSection.leaveInterpreterForForeignDowncall(plan, arguments, captureMask);
-    }
-
-    @Override
-    public CFunctionPointer getUpcallStubPointer() {
-        return upcallStubPointer;
-    }
-
-    @Override
-    public void setUpcallStubPointer(CFunctionPointer pointer) {
-        upcallStubPointer = pointer;
     }
 }

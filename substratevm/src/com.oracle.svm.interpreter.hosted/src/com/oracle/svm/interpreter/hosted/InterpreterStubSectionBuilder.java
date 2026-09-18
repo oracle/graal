@@ -23,7 +23,7 @@
  * questions.
  */
 
-package com.oracle.svm.interpreter;
+package com.oracle.svm.interpreter.hosted;
 
 import java.util.Collection;
 import java.util.HashMap;
@@ -36,17 +36,24 @@ import com.oracle.objectfile.BasicProgbitsSectionImpl;
 import com.oracle.objectfile.ObjectFile;
 import com.oracle.objectfile.SectionName;
 import com.oracle.svm.core.SubstrateOptions;
+import com.oracle.svm.core.SubstrateTarget;
 import com.oracle.svm.core.graal.code.SubstrateBackendWithAssembler;
 import com.oracle.svm.hosted.image.AbstractImage;
 import com.oracle.svm.hosted.image.NativeImage;
 import com.oracle.svm.hosted.image.RelocatableBuffer;
 import com.oracle.svm.hosted.meta.HostedMethod;
+import com.oracle.svm.interpreter.InterpreterStubSection;
 import com.oracle.svm.interpreter.metadata.InterpreterResolvedJavaMethod;
 
-abstract class InterpreterStubSectionBuilder extends InterpreterStubSection {
+abstract class InterpreterStubSectionBuilder {
+    private final SubstrateTarget target;
+
     @Platforms(Platform.HOSTED_ONLY.class)
     InterpreterStubSectionBuilder() {
+        this.target = SubstrateTarget.singleton();
     }
+
+    public abstract int getVTableStubSize();
 
     @Platforms(Platform.HOSTED_ONLY.class) //
     static final SectionName SVM_INTERP = new SectionName.ProgbitsSectionName("svm_interp");
@@ -87,7 +94,7 @@ abstract class InterpreterStubSectionBuilder extends InterpreterStubSection {
     @Platforms(Platform.HOSTED_ONLY.class)
     public void createInterpreterVTableEnterStubSection(AbstractImage image, SubstrateBackendWithAssembler<?> backend) {
         ObjectFile objectFile = image.getObjectFile();
-        byte[] stubsBlob = generateVTableEnterStubs(backend, MAX_VTABLE_STUBS);
+        byte[] stubsBlob = generateVTableEnterStubs(backend, InterpreterStubSection.MAX_VTABLE_STUBS);
 
         RelocatableBuffer stubsBuffer = new RelocatableBuffer(stubsBlob.length, objectFile.getByteOrder());
         stubsBufferImpl = new BasicProgbitsSectionImpl(stubsBuffer.getBackingArray());
@@ -102,9 +109,9 @@ abstract class InterpreterStubSectionBuilder extends InterpreterStubSection {
         objectFile.createDefinedSymbol("crema_enter_trampoline", stubsSection, 0, 0, true, internalSymbolsAreGlobal, internalSymbolsAreGlobal);
 
         assert vTableStubBaseOffset != -1;
-        for (int vTableIndex = 0; vTableIndex < MAX_VTABLE_STUBS; vTableIndex++) {
+        for (int vTableIndex = 0; vTableIndex < InterpreterStubSection.MAX_VTABLE_STUBS; vTableIndex++) {
             int codeOffset = vTableStubBaseOffset + vTableIndex * getVTableStubSize();
-            String symbolName = nameForVTableIndex(vTableIndex);
+            String symbolName = InterpreterStubSection.nameForVTableIndex(vTableIndex);
             objectFile.createDefinedSymbol(symbolName, stubsSection, codeOffset, target.wordSize, true, internalSymbolsAreGlobal, internalSymbolsAreGlobal);
         }
     }

@@ -73,7 +73,6 @@ import java.util.concurrent.ConcurrentHashMap;
 import org.graalvm.collections.EconomicMap;
 import org.graalvm.collections.Equivalence;
 import org.graalvm.collections.UnmodifiableEconomicMap;
-import org.graalvm.nativeimage.ImageSingletons;
 import org.graalvm.nativeimage.Platform;
 import org.graalvm.nativeimage.Platforms;
 import org.graalvm.nativeimage.c.function.CFunctionPointer;
@@ -97,7 +96,6 @@ import com.oracle.svm.core.hub.registry.SymbolsSupport;
 import com.oracle.svm.core.hub.registry.TypeIDs;
 import com.oracle.svm.core.invoke.ResolvedMember;
 import com.oracle.svm.core.invoke.Target_java_lang_invoke_MemberName;
-import com.oracle.svm.core.meta.MethodRefUtils;
 import com.oracle.svm.guest.staging.core.metaspace.Metaspace;
 import com.oracle.svm.espresso.classfile.ConstantPool;
 import com.oracle.svm.espresso.classfile.Constants;
@@ -172,13 +170,6 @@ public class CremaSupportImpl implements CremaSupport {
     private final CanonicalMetaspaceLongArrayCache canonicalMetaspaceInterfaceHashTableCache = new CanonicalMetaspaceLongArrayCache();
     @UnknownPrimitiveField(availability = ReadyForCompilation.class) //
     private CFunctionPointer enterDirectInterpreterStubEntryPoint;
-
-    @Platforms(Platform.HOSTED_ONLY.class)
-    @Override
-    public ResolvedJavaType createInterpreterType(DynamicHub hub, ResolvedJavaType type) {
-        assert ImageSingletons.contains(InterpreterBuildTimeSupport.class);
-        return ImageSingletons.lookup(InterpreterBuildTimeSupport.class).createInterpreterType(hub, type);
-    }
 
     @Override
     public DynamicHub createHub(ParserKlass parsed, ClassDefinitionInfo info, int typeID, String externalName,

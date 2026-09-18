@@ -57,7 +57,7 @@ import jdk.vm.ci.meta.ResolvedJavaMethod;
 
 @InternalVMMethod
 @SingletonTraits(access = RuntimeAccessOnly.class, layeredCallbacks = NoLayeredCallbacks.class, other = DisallowLayered.class)
-final class InterpreterDirectivesSupportImpl implements InterpreterDirectivesSupport {
+public final class InterpreterDirectivesSupportImpl implements InterpreterDirectivesSupport {
     final Map<InterpreterResolvedJavaMethod, Long> rememberCompiledEntry = new HashMap<>();
 
     @Override

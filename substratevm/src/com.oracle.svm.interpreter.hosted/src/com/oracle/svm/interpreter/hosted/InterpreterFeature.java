@@ -22,7 +22,7 @@
  * or visit www.oracle.com if you need additional information or have any
  * questions.
  */
-package com.oracle.svm.interpreter;
+package com.oracle.svm.interpreter.hosted;
 
 import static jdk.graal.compiler.nodeinfo.NodeCycles.CYCLES_0;
 import static jdk.graal.compiler.nodeinfo.NodeSize.SIZE_0;
@@ -53,6 +53,7 @@ import com.oracle.svm.core.graal.aarch64.AArch64InterpreterStubs;
 import com.oracle.svm.core.graal.amd64.AMD64InterpreterStubs;
 import com.oracle.svm.core.graal.code.InterpreterAccessStubData;
 import com.oracle.svm.core.graal.code.StubCallingConvention;
+import com.oracle.svm.core.interpreter.InterpreterHostedSupport;
 import com.oracle.svm.core.interpreter.InterpreterSupport;
 import com.oracle.svm.core.meta.MethodRefSupport;
 import com.oracle.svm.guest.staging.meta.MethodRef;
@@ -68,6 +69,16 @@ import com.oracle.svm.hosted.image.NativeImageCodeCache;
 import com.oracle.svm.hosted.meta.HostedMetaAccess;
 import com.oracle.svm.hosted.meta.HostedMethod;
 import com.oracle.svm.hosted.pltgot.GOTEntryAllocator;
+import com.oracle.svm.interpreter.Interpreter;
+import com.oracle.svm.interpreter.InterpreterDirectives;
+import com.oracle.svm.interpreter.InterpreterDirectivesSupport;
+import com.oracle.svm.interpreter.InterpreterDirectivesSupportImpl;
+import com.oracle.svm.interpreter.InterpreterFrame;
+import com.oracle.svm.interpreter.InterpreterFrameAccess;
+import com.oracle.svm.interpreter.InterpreterKnownCompiledEntryPoints;
+import com.oracle.svm.interpreter.InterpreterStubSection;
+import com.oracle.svm.interpreter.InterpreterSupportImpl;
+import com.oracle.svm.interpreter.ThreadListenerThreadLocalHandlesAllocator;
 import com.oracle.svm.interpreter.debug.DebuggerEventsFeature;
 import com.oracle.svm.interpreter.metadata.InterpreterResolvedJavaMethod;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.BuildtimeAccessOnly;
@@ -233,14 +244,16 @@ public class InterpreterFeature implements InternalFeature {
     @Override
     public void duringSetup(DuringSetupAccess access) {
         if (Platform.includedIn(Platform.AARCH64.class)) {
-            ImageSingletons.add(InterpreterStubSection.class, new AArch64InterpreterStubSection());
+            ImageSingletons.add(InterpreterStubSectionBuilder.class, new AArch64InterpreterStubSection());
             ImageSingletons.add(InterpreterAccessStubData.class, new AArch64InterpreterStubs.AArch64InterpreterAccessStubData());
         } else if (Platform.includedIn(Platform.AMD64.class)) {
-            ImageSingletons.add(InterpreterStubSection.class, new AMD64InterpreterStubSection());
+            ImageSingletons.add(InterpreterStubSectionBuilder.class, new AMD64InterpreterStubSection());
             ImageSingletons.add(InterpreterAccessStubData.class, new AMD64InterpreterStubs.AMD64InterpreterAccessStubData());
         } else {
             throw VMError.unsupportedFeature("Platform not supported yet: " + ImageSingletons.lookup(Platform.class));
         }
+        int vTableStubSize = ImageSingletons.lookup(InterpreterStubSectionBuilder.class).getVTableStubSize();
+        ImageSingletons.add(InterpreterStubSection.class, new InterpreterStubSection(vTableStubSize));
     }
 
     private static int findLocalSlotByName(String localName, Local[] locals) {
@@ -257,7 +270,8 @@ public class InterpreterFeature implements InternalFeature {
         FeatureImpl.BeforeAnalysisAccessImpl accessImpl = (FeatureImpl.BeforeAnalysisAccessImpl) access;
 
         BuildTimeInterpreterUniverse.freshSingletonInstance();
-        ImageSingletons.add(InterpreterBuildTimeSupport.class, new InterpreterBuildTimeSupportImpl());
+        InterpreterHostedSupportImpl hostedSupport = new InterpreterHostedSupportImpl();
+        ImageSingletons.add(InterpreterHostedSupport.class, hostedSupport);
         AnalysisMetaAccess metaAccess = accessImpl.getMetaAccess();
 
         AnalysisMethod interpreterRoot = (AnalysisMethod) getExecuteBodyFromBCIMethod(metaAccess);
@@ -288,7 +302,7 @@ public class InterpreterFeature implements InternalFeature {
         LocalVariableTable interpreterJNIDowncallVariableTable = interpreterJNIDowncallRoot.getLocalVariableTable();
         int interpreterJNIDowncallMethodSlot = findLocalSlotByName("seedMethod", interpreterJNIDowncallVariableTable.getLocalsAt(0)); // parameter
 
-        InterpreterFrameAccess frameAccess = new HeapInterpreterFrame.Access();
+        InterpreterFrameAccess frameAccess = InterpreterSupportImpl.createHeapFrameAccess();
         ImageSingletons.add(InterpreterFrameAccess.class, frameAccess);
         ImageSingletons.add(InterpreterSupport.class, new InterpreterSupportImpl(bciSlot, interpreterStartBCISlot, interpreterMethodSlot, interpreterFrameSlot, intrinsicMethodSlot, intrinsicFrameSlot,
                         interpreterJNIDowncallMethodSlot, frameAccess, GOTEntryAllocator.GOT_NO_ENTRY));

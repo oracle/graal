@@ -23,7 +23,7 @@
  * questions.
  */
 
-package com.oracle.svm.interpreter.classfile;
+package com.oracle.svm.interpreter.hosted.classfile;
 
 import static com.oracle.svm.interpreter.metadata.Bytecodes.ANEWARRAY;
 import static com.oracle.svm.interpreter.metadata.Bytecodes.CHECKCAST;
@@ -57,7 +57,6 @@ import org.graalvm.nativeimage.Platform;
 import org.graalvm.nativeimage.Platforms;
 
 import com.oracle.svm.core.hub.registry.SymbolsSupport;
-import com.oracle.svm.shared.util.VMError;
 import com.oracle.svm.espresso.classfile.ParserConstantPool;
 import com.oracle.svm.espresso.classfile.descriptors.ByteSequence;
 import com.oracle.svm.espresso.classfile.descriptors.ModifiedUTF8;
@@ -72,6 +71,7 @@ import com.oracle.svm.interpreter.metadata.InterpreterResolvedJavaType;
 import com.oracle.svm.interpreter.metadata.InterpreterResolvedObjectType;
 import com.oracle.svm.interpreter.metadata.InterpreterUniverse;
 import com.oracle.svm.interpreter.metadata.ReferenceConstant;
+import com.oracle.svm.shared.util.VMError;
 
 import jdk.vm.ci.meta.ConstantPool;
 import jdk.vm.ci.meta.ExceptionHandler;

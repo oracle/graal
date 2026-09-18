@@ -22,7 +22,7 @@
  * or visit www.oracle.com if you need additional information or have any
  * questions.
  */
-package com.oracle.svm.interpreter;
+package com.oracle.svm.interpreter.hosted;
 
 import java.nio.ByteBuffer;
 import java.util.Collection;
@@ -34,6 +34,8 @@ import com.oracle.svm.core.SubstrateOptions;
 import com.oracle.svm.core.SubstrateTarget;
 import com.oracle.svm.hosted.image.AbstractImage;
 import com.oracle.svm.hosted.image.RelocatableBuffer;
+import com.oracle.svm.interpreter.DebuggerSupport;
+import com.oracle.svm.interpreter.InterpreterStubTable;
 import com.oracle.svm.interpreter.metadata.InterpreterResolvedJavaMethod;
 import com.oracle.svm.shared.util.VMError;
 

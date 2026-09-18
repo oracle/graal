@@ -34,7 +34,6 @@ import java.util.function.Function;
 
 import org.graalvm.nativeimage.ImageSingletons;
 import org.graalvm.nativeimage.Platform;
-import org.graalvm.nativeimage.Platforms;
 import org.graalvm.nativeimage.c.function.CodePointer;
 import org.graalvm.nativeimage.impl.InternalPlatform;
 import org.graalvm.word.Pointer;
@@ -44,7 +43,6 @@ import org.graalvm.word.impl.Word;
 
 import com.oracle.svm.core.SubstrateOptions;
 import com.oracle.svm.core.code.CodeInfoQueryResult;
-import com.oracle.svm.core.code.FrameInfoEncoder.ValueRetentionPolicy;
 import com.oracle.svm.core.code.FrameInfoQueryResult;
 import com.oracle.svm.core.code.FrameInfoQueryResult.ValueType;
 import com.oracle.svm.core.code.FrameSourceInfo;
@@ -100,21 +98,7 @@ import jdk.vm.ci.meta.Signature;
 @SingletonTraits(access = BuildtimeAccessOnly.class, layeredCallbacks = NoLayeredCallbacks.class, other = DisallowLayered.class)
 public final class InterpreterSupportImpl extends InterpreterSupport {
     /* The uniform handler ABI starts with the static long curBCI parameter. */
-    private static final int BYTECODE_HANDLER_BCI_LOCAL = 0;
-
-    @Platforms(Platform.HOSTED_ONLY.class) private final ValueRetentionPolicy bytecodeHandlerValueRetentionPolicy = new ValueRetentionPolicy() {
-        @Override
-        public boolean retainLocalValue(ResolvedJavaMethod method, ResolvedJavaMethod caller, int localIndex) {
-            /* Stack walking consumes the BCI in the stub or its immediate inlined Java handler. */
-            return localIndex == BYTECODE_HANDLER_BCI_LOCAL &&
-                            (isInterpreterBytecodeHandlerStub(method) || (caller != null && isInterpreterBytecodeHandlerStub(caller)));
-        }
-
-        @Override
-        public boolean retainStackOperand(ResolvedJavaMethod method, ResolvedJavaMethod caller, int stackIndex) {
-            return false;
-        }
-    };
+    public static final int BYTECODE_HANDLER_BCI_LOCAL = 0;
 
     private static final int MAX_SYMBOL_LOG_LENGTH = 255;
     private static final String BYTECODE_ROOT_METHOD_NAME = "executeBodyFromBCI";
@@ -131,8 +115,12 @@ public final class InterpreterSupportImpl extends InterpreterSupport {
     private final ConcurrentHashMap<PreparedSignature, PreparedSignature> preparedSignatures;
     private final ConcurrentHashMap<PreparedSignature, PreparedSignature> preparedJNISignatures;
 
-    InterpreterSupportImpl(int bciSlot, int startBCISlot, int interpretedMethodSlot, int interpretedFrameSlot, int intrinsicMethodSlot, int intrinsicFrameSlot, int interpreterJNIDowncallMethodSlot,
-                    InterpreterFrameAccess frameAccess, int gotNoEntry) {
+    public static InterpreterFrameAccess createHeapFrameAccess() {
+        return new HeapInterpreterFrame.Access();
+    }
+
+    public InterpreterSupportImpl(int bciSlot, int startBCISlot, int interpretedMethodSlot, int interpretedFrameSlot, int intrinsicMethodSlot, int intrinsicFrameSlot,
+                    int interpreterJNIDowncallMethodSlot, InterpreterFrameAccess frameAccess, int gotNoEntry) {
         this.frameAccess = frameAccess;
         this.bciSlot = bciSlot;
         this.startBCISlot = startBCISlot;
@@ -510,19 +498,6 @@ public final class InterpreterSupportImpl extends InterpreterSupport {
     }
 
     @Override
-    @Platforms(Platform.HOSTED_ONLY.class)
-    public boolean isInterpreterBytecodeHandlerStub(ResolvedJavaMethod method) {
-        assert ImageSingletons.contains(InterpreterBuildTimeSupport.class);
-        return ImageSingletons.lookup(InterpreterBuildTimeSupport.class).isInterpreterBytecodeHandlerStub(method);
-    }
-
-    @Override
-    @Platforms(Platform.HOSTED_ONLY.class)
-    public ValueRetentionPolicy getBytecodeHandlerValueRetentionPolicy() {
-        return bytecodeHandlerValueRetentionPolicy;
-    }
-
-    @Override
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
     public int getInterpreterBytecodeHandlerBCI(FrameInfoQueryResult frameInfo, Pointer sp) {
         /*
@@ -897,15 +872,6 @@ public final class InterpreterSupportImpl extends InterpreterSupport {
         }
         if (byteSequence.length() > MAX_SYMBOL_LOG_LENGTH) {
             log.string("...");
-        }
-    }
-
-    @Platforms(Platform.HOSTED_ONLY.class)
-    @Override
-    public void buildMethodIdMapping(ResolvedJavaMethod[] encodedMethods) {
-        if (InterpreterOptions.DebuggerWithInterpreter.getValue()) {
-            assert ImageSingletons.contains(InterpreterBuildTimeSupport.class);
-            ImageSingletons.lookup(InterpreterBuildTimeSupport.class).buildMethodIdMapping(encodedMethods);
         }
     }
 }

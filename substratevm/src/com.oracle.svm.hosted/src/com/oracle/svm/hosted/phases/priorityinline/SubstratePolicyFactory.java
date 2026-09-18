@@ -46,6 +46,7 @@ import org.graalvm.nativeimage.ImageSingletons;
 import org.graalvm.nativeimage.Platform;
 import org.graalvm.nativeimage.Platforms;
 
+import com.oracle.svm.core.interpreter.InterpreterHostedSupport;
 import com.oracle.svm.core.interpreter.InterpreterSupport;
 import com.oracle.svm.hosted.BytecodeHandlerFeature;
 import com.oracle.svm.shared.option.HostedOptionKey;
@@ -126,7 +127,7 @@ public class SubstratePolicyFactory extends DefaultPolicyFactory {
         @Override
         protected boolean appliesTo(CallTreeNode node) {
             ResolvedJavaMethod rootMethod = node.callTree().root().getReadonlySubgraph().method();
-            return InterpreterSupport.singleton().isInterpreterBytecodeHandlerStub(rootMethod);
+            return InterpreterHostedSupport.singleton().isInterpreterBytecodeHandlerStub(rootMethod);
         }
 
         @Override

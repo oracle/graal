@@ -22,7 +22,9 @@
  * or visit www.oracle.com if you need additional information or have any
  * questions.
  */
-package com.oracle.svm.interpreter;
+package com.oracle.svm.interpreter.hosted;
+
+import static com.oracle.svm.interpreter.InterpreterSupportImpl.BYTECODE_HANDLER_BCI_LOCAL;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -37,24 +39,48 @@ import com.oracle.graal.pointsto.meta.AnalysisMethod;
 import com.oracle.graal.pointsto.meta.AnalysisType;
 import com.oracle.graal.pointsto.meta.AnalysisUniverse;
 import com.oracle.svm.core.MethodRefHolder;
-import com.oracle.svm.core.hub.DynamicHub;
+import com.oracle.svm.core.code.FrameInfoEncoder;
+import com.oracle.svm.core.interpreter.InterpreterHostedSupport;
+import com.oracle.svm.guest.staging.core.hub.DynamicHub;
 import com.oracle.svm.guest.staging.jdk.InternalVMMethod;
 import com.oracle.svm.hosted.SubstrateBytecodeHandlerStub;
 import com.oracle.svm.hosted.substitute.DeletedElementException;
+import com.oracle.svm.interpreter.Interpreter;
+import com.oracle.svm.interpreter.InterpreterKnownCompiledEntryPoints;
+import com.oracle.svm.interpreter.InterpreterOptions;
 import com.oracle.svm.interpreter.metadata.InterpreterResolvedJavaField;
 import com.oracle.svm.interpreter.metadata.InterpreterResolvedJavaMethod;
 import com.oracle.svm.interpreter.metadata.InterpreterResolvedJavaType;
 import com.oracle.svm.interpreter.metadata.InterpreterResolvedObjectType;
+import com.oracle.svm.shared.singletons.traits.BuiltinTraits.BuildtimeAccessOnly;
+import com.oracle.svm.shared.singletons.traits.BuiltinTraits.DisallowLayered;
+import com.oracle.svm.shared.singletons.traits.BuiltinTraits.NoLayeredCallbacks;
+import com.oracle.svm.shared.singletons.traits.SingletonTraits;
 import com.oracle.svm.util.OriginalClassProvider;
 
 import jdk.vm.ci.meta.ResolvedJavaField;
 import jdk.vm.ci.meta.ResolvedJavaMethod;
 import jdk.vm.ci.meta.ResolvedJavaType;
 
-@Platforms(Platform.HOSTED_ONLY.class)
 @InternalVMMethod
-final class InterpreterBuildTimeSupportImpl implements InterpreterBuildTimeSupport {
+@Platforms(Platform.HOSTED_ONLY.class)
+@SingletonTraits(access = BuildtimeAccessOnly.class, layeredCallbacks = NoLayeredCallbacks.class, other = DisallowLayered.class)
+final class InterpreterHostedSupportImpl implements InterpreterHostedSupport {
     private final CremaSubstitutions cremaSubstitutions = new CremaSubstitutions();
+
+    private final FrameInfoEncoder.ValueRetentionPolicy bytecodeHandlerValueRetentionPolicy = new FrameInfoEncoder.ValueRetentionPolicy() {
+        @Override
+        public boolean retainLocalValue(ResolvedJavaMethod method, ResolvedJavaMethod caller, int localIndex) {
+            /* Stack walking consumes the BCI in the stub or its immediate inlined Java handler. */
+            return localIndex == BYTECODE_HANDLER_BCI_LOCAL &&
+                            (isInterpreterBytecodeHandlerStub(method) || (caller != null && isInterpreterBytecodeHandlerStub(caller)));
+        }
+
+        @Override
+        public boolean retainStackOperand(ResolvedJavaMethod method, ResolvedJavaMethod caller, int stackIndex) {
+            return false;
+        }
+    };
 
     @Override
     public ResolvedJavaType createInterpreterType(DynamicHub hub, ResolvedJavaType type) {
@@ -177,6 +203,9 @@ final class InterpreterBuildTimeSupportImpl implements InterpreterBuildTimeSuppo
 
     @Override
     public void buildMethodIdMapping(ResolvedJavaMethod[] encodedMethods) {
+        if (!InterpreterOptions.DebuggerWithInterpreter.getValue()) {
+            return;
+        }
         assert encodedMethods[0] == null;
         for (int i = 1; i < encodedMethods.length; i++) {
             ResolvedJavaMethod method = encodedMethods[i];
@@ -194,5 +223,10 @@ final class InterpreterBuildTimeSupportImpl implements InterpreterBuildTimeSuppo
         }
         return unwrapped instanceof SubstrateBytecodeHandlerStub stub && !stub.isDefaultStub() &&
                         OriginalClassProvider.getJavaClass(stub.getDeclaringClass()) == Interpreter.Root.class;
+    }
+
+    @Override
+    public FrameInfoEncoder.ValueRetentionPolicy getBytecodeHandlerValueRetentionPolicy() {
+        return bytecodeHandlerValueRetentionPolicy;
     }
 }

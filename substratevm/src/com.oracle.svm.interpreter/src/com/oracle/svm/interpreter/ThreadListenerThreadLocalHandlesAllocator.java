@@ -28,7 +28,7 @@ import com.oracle.svm.core.graal.code.InterpreterAccessStubData;
 import com.oracle.svm.guest.staging.core.handles.ThreadLocalHandles;
 import com.oracle.svm.guest.staging.core.thread.ThreadListener;
 
-class ThreadListenerThreadLocalHandlesAllocator implements ThreadListener {
+public class ThreadListenerThreadLocalHandlesAllocator implements ThreadListener {
     @Override
     public void beforeThreadRun() {
         InterpreterStubSection.TL_HANDLES.set(new ThreadLocalHandles<>(InterpreterAccessStubData.MAX_ARGUMENT_HANDLES));

@@ -22,7 +22,7 @@
  * or visit www.oracle.com if you need additional information or have any
  * questions.
  */
-package com.oracle.svm.interpreter;
+package com.oracle.svm.interpreter.hosted;
 
 import static com.oracle.svm.interpreter.metadata.Bytecodes.GETFIELD;
 import static com.oracle.svm.interpreter.metadata.Bytecodes.GETSTATIC;
@@ -67,7 +67,8 @@ import com.oracle.svm.hosted.meta.HostedUniverse;
 import com.oracle.svm.hosted.meta.MaterializedConstantFields;
 import com.oracle.svm.hosted.pltgot.GOTEntryAllocator;
 import com.oracle.svm.hosted.substitute.SubstitutionMethod;
-import com.oracle.svm.interpreter.classfile.ClassFile;
+import com.oracle.svm.interpreter.InterpreterUtil;
+import com.oracle.svm.interpreter.hosted.classfile.ClassFile;
 import com.oracle.svm.interpreter.metadata.BytecodeStream;
 import com.oracle.svm.interpreter.metadata.InterpreterResolvedJavaField;
 import com.oracle.svm.interpreter.metadata.InterpreterResolvedJavaMethod;

@@ -24,8 +24,8 @@
  */
 package com.oracle.svm.interpreter;
 
-import static com.oracle.svm.shared.Uninterruptible.CALLED_FROM_UNINTERRUPTIBLE_CODE;
 import static com.oracle.svm.interpreter.InterpreterUtil.traceInterpreter;
+import static com.oracle.svm.shared.Uninterruptible.CALLED_FROM_UNINTERRUPTIBLE_CODE;
 
 import java.io.IOException;
 import java.lang.reflect.Executable;
@@ -45,12 +45,10 @@ import org.graalvm.nativeimage.ProcessProperties;
 import org.graalvm.word.Pointer;
 
 import com.oracle.graal.pointsto.heap.ImageHeapConstant;
-import com.oracle.svm.shared.BuildPhaseProvider;
 import com.oracle.svm.core.MethodRefHolder;
 import com.oracle.svm.guest.staging.c.CGlobalData;
 import com.oracle.svm.guest.staging.c.CGlobalDataFactory;
 import com.oracle.svm.guest.staging.core.heap.UnknownObjectField;
-import com.oracle.svm.shared.Uninterruptible;
 import com.oracle.svm.interpreter.metadata.InterpreterResolvedJavaType;
 import com.oracle.svm.interpreter.metadata.InterpreterUniverse;
 import com.oracle.svm.interpreter.metadata.InterpreterUniverseImpl;
@@ -58,6 +56,8 @@ import com.oracle.svm.interpreter.metadata.Lazy;
 import com.oracle.svm.interpreter.metadata.MetadataUtil;
 import com.oracle.svm.interpreter.metadata.serialization.SerializationContext;
 import com.oracle.svm.interpreter.metadata.serialization.Serializers;
+import com.oracle.svm.shared.BuildPhaseProvider;
+import com.oracle.svm.shared.Uninterruptible;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.AllAccess;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.DisallowLayered;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.NoLayeredCallbacks;
@@ -176,14 +176,14 @@ public class DebuggerSupport {
     }
 
     @Platforms(Platform.HOSTED_ONLY.class)
-    void trimForcedReferencesInImageHeap() {
+    public void trimForcedReferencesInImageHeap() {
         Set<Object> unique = Collections.newSetFromMap(new IdentityHashMap<>());
         unique.addAll(this.referencesInImage);
         this.referencesInImage = new ArrayList<>(unique);
     }
 
     @Platforms(Platform.HOSTED_ONLY.class)
-    void ensureConstantIsInImageHeap(SnippetReflectionProvider snippetReflectionProvider, ImageHeapConstant imageHeapConstant) {
+    public void ensureConstantIsInImageHeap(SnippetReflectionProvider snippetReflectionProvider, ImageHeapConstant imageHeapConstant) {
         if (imageHeapConstant.isBackedByHostedObject()) {
             Object value = snippetReflectionProvider.asObject(Object.class, imageHeapConstant.getHostedObject());
             VMError.guarantee(value != null);

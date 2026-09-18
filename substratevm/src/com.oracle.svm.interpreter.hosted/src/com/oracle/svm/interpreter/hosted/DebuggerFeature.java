@@ -22,7 +22,7 @@
  * or visit www.oracle.com if you need additional information or have any
  * questions.
  */
-package com.oracle.svm.interpreter;
+package com.oracle.svm.interpreter.hosted;
 
 import static com.oracle.svm.hosted.pltgot.GOTEntryAllocator.GOT_NO_ENTRY;
 import static com.oracle.svm.interpreter.metadata.Bytecodes.INVOKEDYNAMIC;
@@ -100,7 +100,12 @@ import com.oracle.svm.hosted.pltgot.IdentityMethodAddressResolverFeature;
 import com.oracle.svm.hosted.pltgot.PLTGOTOptions;
 import com.oracle.svm.hosted.snippets.SubstrateGraphBuilderPlugins;
 import com.oracle.svm.hosted.substitute.SubstitutionMethod;
-import com.oracle.svm.interpreter.classfile.ClassFile;
+import com.oracle.svm.interpreter.DebuggerSupport;
+import com.oracle.svm.interpreter.InterpreterDirectives;
+import com.oracle.svm.interpreter.InterpreterOptions;
+import com.oracle.svm.interpreter.InterpreterStubSection;
+import com.oracle.svm.interpreter.InterpreterUtil;
+import com.oracle.svm.interpreter.hosted.classfile.ClassFile;
 import com.oracle.svm.interpreter.metadata.BytecodeStream;
 import com.oracle.svm.interpreter.metadata.InterpreterResolvedJavaField;
 import com.oracle.svm.interpreter.metadata.InterpreterResolvedJavaMethod;
@@ -699,7 +704,7 @@ public class DebuggerFeature implements InternalFeature {
                         .collect(Collectors.toList());
 
         /* create enter stubs */
-        InterpreterStubSectionBuilder stubSection = (InterpreterStubSectionBuilder) ImageSingletons.lookup(InterpreterStubSection.class);
+        InterpreterStubSectionBuilder stubSection = ImageSingletons.lookup(InterpreterStubSectionBuilder.class);
         SubstrateBackend b = accessImpl.getRuntimeConfiguration().getBackendForNormalMethod();
         if (b instanceof SubstrateBackendWithAssembler<?> bAsm) {
             stubSection.createInterpreterEnterStubSection(accessImpl.getImage(), includedMethods, bAsm);
@@ -780,7 +785,7 @@ public class DebuggerFeature implements InternalFeature {
             }
         }
 
-        InterpreterStubSectionBuilder stubSection = (InterpreterStubSectionBuilder) ImageSingletons.lookup(InterpreterStubSection.class);
+        InterpreterStubSectionBuilder stubSection = ImageSingletons.lookup(InterpreterStubSectionBuilder.class);
 
         stubSection.markEnterStubPatch(accessImpl.getHostedUniverse().lookup(enterInterpreterMethod));
         enterStubTable.writeMetadataHashString(hashString.getBytes(StandardCharsets.UTF_8));

@@ -81,7 +81,7 @@ public class InterpreterKnownCompiledEntryPoints {
     private final MethodRefHolder returnsFalse;
 
     @Platforms(Platform.HOSTED_ONLY.class)
-    InterpreterKnownCompiledEntryPoints(MethodRef methodNotCompiledFtnPtr, BiFunction<Executable, String, MethodRef> registrationCallback) {
+    public InterpreterKnownCompiledEntryPoints(MethodRef methodNotCompiledFtnPtr, BiFunction<Executable, String, MethodRef> registrationCallback) {
         this.methodNotCompiledFtnPtr = new MethodRefHolder(methodNotCompiledFtnPtr);
 
         this.throwIllegalAccessError = new MethodRefHolder(registrationCallback.apply(

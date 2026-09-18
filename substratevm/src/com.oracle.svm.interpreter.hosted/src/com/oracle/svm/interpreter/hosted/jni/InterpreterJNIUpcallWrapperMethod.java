@@ -22,7 +22,7 @@
  * or visit www.oracle.com if you need additional information or have any
  * questions.
  */
-package com.oracle.svm.interpreter.jni;
+package com.oracle.svm.interpreter.hosted.jni;
 
 import static com.oracle.svm.util.GuestAnnotationAccess.newAnnotationValue;
 
