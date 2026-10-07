@@ -28,6 +28,7 @@ import static com.oracle.graal.pointsto.ObjectScanner.OtherReason;
 import static com.oracle.graal.pointsto.ObjectScanner.ScanReason;
 import static jdk.graal.compiler.options.OptionStability.EXPERIMENTAL;
 
+import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.graalvm.collections.EconomicMap;
@@ -35,15 +36,16 @@ import org.graalvm.collections.EconomicSet;
 import org.graalvm.nativeimage.ImageSingletons;
 import org.graalvm.nativeimage.Platform;
 import org.graalvm.nativeimage.Platforms;
+import org.graalvm.nativeimage.hosted.Feature;
 
 import com.oracle.svm.core.ParsingReason;
 import com.oracle.svm.core.feature.InternalFeature;
 import com.oracle.svm.core.graal.code.PendingExceptionStateSupport;
 import com.oracle.svm.guest.staging.meta.MethodPointer;
 import com.oracle.svm.core.thread.ThreadListenerSupport;
-import com.oracle.svm.core.threadlocal.VMThreadLocalOffsetProvider;
 import com.oracle.svm.hosted.FeatureImpl.AfterAnalysisAccessImpl;
 import com.oracle.svm.hosted.FeatureImpl.BeforeAnalysisAccessImpl;
+import com.oracle.svm.hosted.thread.VMThreadFeature;
 import com.oracle.svm.shared.option.HostedOptionKey;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.BuildtimeAccessOnly;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.DisallowLayered;
@@ -108,6 +110,11 @@ public final class BytecodeHandlerFeature implements InternalFeature {
         ImageSingletons.add(BytecodeHandlerFeature.class, this);
     }
 
+    @Override
+    public List<Class<? extends Feature>> getRequiredFeatures() {
+        return List.of(VMThreadFeature.class);
+    }
+
     public boolean isBytecodeHandler(ResolvedJavaMethod method) {
         if (bytecodeHandlers == null) {
             throw new IllegalStateException("Bytecode handlers not yet initialized");
@@ -157,11 +164,9 @@ public final class BytecodeHandlerFeature implements InternalFeature {
 
     @Override
     public void beforeCompilation(BeforeCompilationAccess access) {
-        if (ImageSingletons.contains(VMThreadLocalOffsetProvider.class)) {
-            PendingExceptionStateSupport.singleton().setMaxSlots(maxPendingStateSlots.get());
-            PendingExceptionStateSupport.singleton().setUseSlotSentinel(Options.BytecodeHandlerSlotSentinel.getValue());
-            PendingExceptionStateSupport.singleton().initializeThreadLocalOffset();
-        }
+        PendingExceptionStateSupport.singleton().setMaxSlots(maxPendingStateSlots.get());
+        PendingExceptionStateSupport.singleton().setUseSlotSentinel(Options.BytecodeHandlerSlotSentinel.getValue());
+        PendingExceptionStateSupport.singleton().initializeThreadLocalOffset();
         if (Options.BytecodeInterpreterTailCallThreading.getValue()) {
             for (MethodPointer[] handlers : stubHelper.getAllBytecodeHandlers()) {
                 access.registerAsImmutable(handlers);
