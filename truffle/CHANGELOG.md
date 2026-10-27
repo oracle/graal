@@ -37,6 +37,7 @@ This changelog summarizes major changes between Truffle versions relevant to lan
 ## Version 25.6
 
 * GR-81694: `SandboxPolicy.UNTRUSTED` now automatically enables `engine.ForceStaticObjectSafetyChecks`. Explicitly setting this option to `false` in an untrusted context is rejected.
+* GR-79669: Instrument lookup is now supported during context preinitialization. Added `TruffleInstrument.onPreinitialize(Env)` for instruments to support retention during engine preinitialization.
 
 ## Version 25.5
 
