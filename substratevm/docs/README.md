@@ -43,6 +43,10 @@ Consulting the CI configurations in ci/ci.jsonnet may help understand how `mx ga
 
 - [Building a Custom Runtime with Embedded Java Libraries](custom-runtimes.md): embed picocli in a JVM library and load an application at run time.
 
+## AWT and Swing Support
+
+- [AWT and Swing Support](awt-swing.md): build AWT and Swing native executables, collect reachability metadata, package a Windows GUI executable, and handle runtime `java.home` requirements.
+
 ## Project Terminus
 
 - [Project Terminus](project-terminus.md): overview and design direction for self-hosting Native Image.
