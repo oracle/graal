@@ -42,15 +42,11 @@ import com.oracle.svm.guest.staging.c.function.FunctionPointerHolder;
 import com.oracle.svm.shared.NeverInline;
 import com.oracle.svm.guest.staging.c.function.InvokeJavaFunctionPointer;
 import com.oracle.svm.core.hub.DynamicHub;
-import com.oracle.svm.core.hub.PredefinedClassesSupport;
-import com.oracle.svm.core.hub.RuntimeClassLoading;
 import com.oracle.svm.core.hub.crema.CremaSupport;
 import com.oracle.svm.core.image.DefaultImageHeapObjectSorter;
-import com.oracle.svm.core.jdk.StackTraceUtils;
+import com.oracle.svm.guest.staging.GuestStagingDependencyBridge;
 import com.oracle.svm.guest.staging.snippets.SubstrateForeignCallTarget;
 import com.oracle.svm.guest.staging.core.stack.StackOverflowCheck;
-import com.oracle.svm.core.thread.JavaThreads;
-import com.oracle.svm.core.thread.RecurringCallbackSupport;
 import com.oracle.svm.guest.staging.jdk.InternalVMMethod;
 import com.oracle.svm.shared.util.BasedOnJDKFile;
 import com.oracle.svm.shared.util.VMError;
@@ -199,7 +195,7 @@ public final class ClassInitializationInfo {
 
     /** For classes that are loaded at run-time. */
     private ClassInitializationInfo(boolean isArray, boolean hasClassInitializer) {
-        assert RuntimeClassLoading.isSupported();
+        assert GuestStagingDependencyBridge.singleton().isRuntimeClassLoadingSupported();
 
         this.buildTimeInitialized = false;
         this.hasInitializer = hasClassInitializer;
@@ -371,7 +367,7 @@ public final class ClassInitializationInfo {
         if (Platform.includedIn(NATIVE_ONLY.class) && !hub.isLoaded()) {
             Class<?> callerClass = getClassInitializationCallerClass();
             if (callerClass != null && DynamicHub.fromClass(callerClass).isLoaded()) {
-                PredefinedClassesSupport.loadClassIfNotLoaded(callerClass.getClassLoader(), null, DynamicHub.toClass(hub));
+                GuestStagingDependencyBridge.singleton().loadPredefinedClassIfNotLoaded(callerClass.getClassLoader(), null, DynamicHub.toClass(hub));
             }
         }
 
@@ -387,14 +383,14 @@ public final class ClassInitializationInfo {
          */
         if (Platform.includedIn(NATIVE_ONLY.class) && !superClassInitialization) {
             StackOverflowCheck.singleton().makeYellowZoneAvailable();
-            RecurringCallbackSupport.suspendCallbackTimer("Prevent deadlocks and other issues.");
+            GuestStagingDependencyBridge.singleton().suspendCallbackTimer("Prevent deadlocks and other issues.");
         }
         try {
             ensureLinked0(hub);
             tryInitialize0(hub);
         } finally {
             if (Platform.includedIn(NATIVE_ONLY.class) && !superClassInitialization) {
-                RecurringCallbackSupport.resumeCallbackTimer();
+                GuestStagingDependencyBridge.singleton().resumeCallbackTimer();
                 StackOverflowCheck.singleton().protectYellowZone();
             }
         }
@@ -408,7 +404,7 @@ public final class ClassInitializationInfo {
          * `@InternalVMMethod`-class so unlike Reflection.getCallerClass, we don't need to ignore
          * the first frame.
          */
-        return StackTraceUtils.getCallerClass(readCallerStackPointer(), false);
+        return GuestStagingDependencyBridge.singleton().getClassInitializationCallerClass(readCallerStackPointer());
     }
 
     /**
@@ -443,7 +439,7 @@ public final class ClassInitializationInfo {
     }
 
     public void ensureLinked(DynamicHub hub) {
-        if (!RuntimeClassLoading.isSupported()) {
+        if (!GuestStagingDependencyBridge.singleton().isRuntimeClassLoadingSupported()) {
             return;
         }
 
@@ -457,20 +453,20 @@ public final class ClassInitializationInfo {
          */
         if (Platform.includedIn(NATIVE_ONLY.class)) {
             StackOverflowCheck.singleton().makeYellowZoneAvailable();
-            RecurringCallbackSupport.suspendCallbackTimer("Prevent deadlocks and other issues.");
+            GuestStagingDependencyBridge.singleton().suspendCallbackTimer("Prevent deadlocks and other issues.");
         }
         try {
             ensureLinked0(hub);
         } finally {
             if (Platform.includedIn(NATIVE_ONLY.class)) {
-                RecurringCallbackSupport.resumeCallbackTimer();
+                GuestStagingDependencyBridge.singleton().resumeCallbackTimer();
                 StackOverflowCheck.singleton().protectYellowZone();
             }
         }
     }
 
     private void ensureLinked0(DynamicHub hub) {
-        if (!RuntimeClassLoading.isSupported()) {
+        if (!GuestStagingDependencyBridge.singleton().isRuntimeClassLoadingSupported()) {
             return;
         }
 
@@ -731,7 +727,7 @@ public final class ClassInitializationInfo {
     @NeverInline(CALLER_CATCHES_IMPLICIT_EXCEPTIONS)
     private void setInitThread0() {
         assert initThread.isNull();
-        JavaThreads.VirtualThreadPinning.pinCurrentThreadIfVirtual();
+        GuestStagingDependencyBridge.singleton().pinCurrentThreadIfVirtual();
         initThread = CurrentIsolate.getCurrentThread();
     }
 
@@ -748,7 +744,7 @@ public final class ClassInitializationInfo {
     private void clearInitThread0() {
         assert initThread == CurrentIsolate.getCurrentThread();
         initThread = Word.nullPointer();
-        JavaThreads.VirtualThreadPinning.unpinCurrentThreadIfVirtual();
+        GuestStagingDependencyBridge.singleton().unpinCurrentThreadIfVirtual();
     }
 
     /** Eagerly initialize superinterfaces that declare default methods. May throw exceptions. */
@@ -845,7 +841,7 @@ public final class ClassInitializationInfo {
     }
 
     private void invokeClassInitializer0(DynamicHub hub) {
-        if (RuntimeClassLoading.isSupported() && runtimeClassInitializer == INTERPRETER_INITIALIZATION_MARKER) {
+        if (GuestStagingDependencyBridge.singleton().isRuntimeClassLoadingSupported() && runtimeClassInitializer == INTERPRETER_INITIALIZATION_MARKER) {
             CremaSupport.singleton().executeClassInitializer(hub);
         } else {
             ClassInitializerFunctionPointer functionPointer = (ClassInitializerFunctionPointer) runtimeClassInitializer.functionPointer;

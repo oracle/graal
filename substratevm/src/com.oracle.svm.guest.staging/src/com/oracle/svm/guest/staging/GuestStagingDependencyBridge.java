@@ -29,6 +29,7 @@ import static com.oracle.svm.shared.Uninterruptible.CALLED_FROM_UNINTERRUPTIBLE_
 import java.io.PrintStream;
 import java.lang.reflect.Executable;
 import java.lang.reflect.Parameter;
+import java.security.ProtectionDomain;
 
 import org.graalvm.nativeimage.ImageSingletons;
 import org.graalvm.nativeimage.MissingReflectionRegistrationError;
@@ -289,6 +290,49 @@ public interface GuestStagingDependencyBridge {
      * Remove this method when runtime class loading (aka Crema) options move to guest/staging.
      */
     boolean isRuntimeClassLoadingSupported();
+
+    /**
+     * Delegates to {@code com.oracle.svm.core.jdk.StackTraceUtils.getCallerClass(startSP, false)}.
+     * <p>
+     * Remove this method when caller-class lookup becomes directly available to guest/staging.
+     */
+    Class<?> getClassInitializationCallerClass(Pointer startSP);
+
+    /**
+     * Delegates to {@code com.oracle.svm.core.hub.PredefinedClassesSupport.loadClassIfNotLoaded}.
+     * <p>
+     * Remove this method when predefined-class loading becomes directly available to guest/staging.
+     */
+    boolean loadPredefinedClassIfNotLoaded(ClassLoader loader, ProtectionDomain protectionDomain, Class<?> clazz);
+
+    /**
+     * Delegates to {@code com.oracle.svm.core.thread.JavaThreads.VirtualThreadPinning.pinCurrentThreadIfVirtual()}.
+     * <p>
+     * Remove this method when virtual-thread pinning becomes directly available to guest/staging.
+     */
+    void pinCurrentThreadIfVirtual();
+
+    /**
+     * Delegates to {@code com.oracle.svm.core.thread.JavaThreads.VirtualThreadPinning.unpinCurrentThreadIfVirtual()}.
+     * <p>
+     * Remove this method when virtual-thread pinning becomes directly available to guest/staging.
+     */
+    void unpinCurrentThreadIfVirtual();
+
+    /**
+     * Delegates to {@code com.oracle.svm.core.thread.RecurringCallbackSupport.suspendCallbackTimer(reason)}.
+     * <p>
+     * Remove this method when recurring-callback timer control becomes directly available to guest/staging.
+     */
+    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
+    void suspendCallbackTimer(String reason);
+
+    /**
+     * Delegates to {@code com.oracle.svm.core.thread.RecurringCallbackSupport.resumeCallbackTimer()}.
+     * <p>
+     * Remove this method when recurring-callback timer control becomes directly available to guest/staging.
+     */
+    void resumeCallbackTimer();
 
     /**
      * Returns checked constant-pool access for a run-time-loaded class, or {@code null} when runtime

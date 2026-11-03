@@ -30,6 +30,7 @@ import java.io.PrintStream;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Executable;
 import java.lang.reflect.Parameter;
+import java.security.ProtectionDomain;
 
 import org.graalvm.nativeimage.MissingReflectionRegistrationError;
 import org.graalvm.nativeimage.Platform;
@@ -60,6 +61,7 @@ import com.oracle.svm.core.heap.ReferenceAccess;
 import com.oracle.svm.core.headers.LibC;
 import com.oracle.svm.core.hub.DynamicHub;
 import com.oracle.svm.core.hub.DynamicHubIntrinsics;
+import com.oracle.svm.core.hub.PredefinedClassesSupport;
 import com.oracle.svm.core.hub.RuntimeClassLoading;
 import com.oracle.svm.core.hub.crema.CremaSupport;
 import com.oracle.svm.core.hub.registry.AbstractRuntimeClassRegistry;
@@ -70,7 +72,10 @@ import com.oracle.svm.core.metadata.MetadataTracer;
 import com.oracle.svm.core.reflect.MissingReflectionRegistrationUtils;
 import com.oracle.svm.core.reflect.RuntimeConstantPoolImpl;
 import com.oracle.svm.core.reflect.RuntimeReflectionSupport;
+import com.oracle.svm.core.thread.JavaThreads;
+import com.oracle.svm.core.thread.RecurringCallbackSupport;
 import com.oracle.svm.guest.staging.GuestStagingDependencyBridge;
+import com.oracle.svm.guest.staging.jdk.InternalVMMethod;
 import com.oracle.svm.guest.staging.jdk.RuntimeSupport;
 import com.oracle.svm.guest.staging.log.Log;
 import com.oracle.svm.guest.staging.reflect.RuntimeConstantPool;
@@ -88,11 +93,43 @@ import jdk.graal.compiler.nodes.NamedLocationIdentity;
 
 /**
  * Provides core implementations for runtime services that guest-staging code cannot yet access
- * directly.
+ * directly. The implementation's service-plumbing frames are hidden from exception stack traces.
  */
+@InternalVMMethod
 @AutomaticallyRegisteredImageSingleton(GuestStagingDependencyBridge.class)
 @SingletonTraits(access = AllAccess.class, layeredCallbacks = NoLayeredCallbacks.class, layeredInstallationKind = Duplicable.class)
 final class GuestStagingDependencyBridgeImpl implements GuestStagingDependencyBridge {
+
+    @Override
+    public Class<?> getClassInitializationCallerClass(Pointer startSP) {
+        return StackTraceUtils.getCallerClass(startSP, false);
+    }
+
+    @Override
+    public boolean loadPredefinedClassIfNotLoaded(ClassLoader loader, ProtectionDomain protectionDomain, Class<?> clazz) {
+        return PredefinedClassesSupport.loadClassIfNotLoaded(loader, protectionDomain, clazz);
+    }
+
+    @Override
+    public void pinCurrentThreadIfVirtual() {
+        JavaThreads.VirtualThreadPinning.pinCurrentThreadIfVirtual();
+    }
+
+    @Override
+    public void unpinCurrentThreadIfVirtual() {
+        JavaThreads.VirtualThreadPinning.unpinCurrentThreadIfVirtual();
+    }
+
+    @Override
+    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
+    public void suspendCallbackTimer(String reason) {
+        RecurringCallbackSupport.suspendCallbackTimer(reason);
+    }
+
+    @Override
+    public void resumeCallbackTimer() {
+        RecurringCallbackSupport.resumeCallbackTimer();
+    }
 
     @Override
     @Platforms(Platform.HOSTED_ONLY.class)
