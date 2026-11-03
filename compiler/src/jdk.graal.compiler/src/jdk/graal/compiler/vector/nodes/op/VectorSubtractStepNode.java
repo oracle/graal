@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2023, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -174,11 +174,15 @@ public class VectorSubtractStepNode extends FoldVectorNode.BinaryMacroNode {
 
     @Override
     public Stamp foldStamp(Stamp stampX, Stamp stampY) {
-        return stampX.join(stampY);
+        return ArithmeticOpTable.forStamp(stampX).getSub().foldStamp(stampX, stampY);
     }
 
     @Override
     public Node canonical(CanonicalizerTool tool, ValueNode forX, ValueNode forY) {
+        /* Zero is neutral for both subtraction steps and the final horizontal addition. */
+        if (forY.isDefaultConstant()) {
+            return forX;
+        }
         return this;
     }
 }
