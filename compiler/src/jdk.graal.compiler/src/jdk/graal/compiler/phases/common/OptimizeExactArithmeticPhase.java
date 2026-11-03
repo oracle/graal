@@ -118,6 +118,11 @@ public class OptimizeExactArithmeticPhase extends BasePhase<CoreProviders> imple
         ValueNode counter = loop.counted().getLimitCheckedIV().valueNode();
         IntegerAddExactOverflowNode overFlowAddExactNode = null;
         if (counter instanceof IntegerAddExactNode integerAddExactNode) {
+            // A head-counted loop evaluates init + stride before the first limit test. The
+            // loop's overflow protection does not cover this initial addition.
+            if (!loop.counted().isInverted()) {
+                return null;
+            }
             for (IntegerExactOverflowNode overflowCheck : integerAddExactNode.getX().usages().filter(IntegerExactOverflowNode.class).snapshot()) {
                 if (overflowCheck instanceof IntegerAddExactOverflowNode) {
                     if (overflowCheck.getY() == integerAddExactNode.getY()) {
