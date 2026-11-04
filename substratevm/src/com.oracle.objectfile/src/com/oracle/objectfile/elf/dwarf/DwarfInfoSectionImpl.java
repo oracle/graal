@@ -39,6 +39,7 @@ import com.oracle.objectfile.debugentry.ForeignStructTypeEntry;
 import com.oracle.objectfile.debugentry.HeaderTypeEntry;
 import com.oracle.objectfile.debugentry.InterfaceClassEntry;
 import com.oracle.objectfile.debugentry.LocalEntry;
+import com.oracle.objectfile.debugentry.MemberEntry;
 import com.oracle.objectfile.debugentry.MethodEntry;
 import com.oracle.objectfile.debugentry.PointerToTypeEntry;
 import com.oracle.objectfile.debugentry.PrimitiveTypeEntry;
@@ -181,6 +182,22 @@ public class DwarfInfoSectionImpl extends DwarfSectionImpl {
         return pos;
     }
 
+    private void logAttrString(DebugContext context, String format, int pos, String name) {
+        logAttrString(context, format, pos, name, name);
+    }
+
+    private void logAttrString(DebugContext context, String format, int pos, String indexString, String displayString) {
+        if (isLogEnabled(context)) {
+            log(context, format, pos, debugStringIndex(indexString), displayString);
+        }
+    }
+
+    private void logAttrAccessibility(DebugContext context, String format, int pos, MemberEntry member) {
+        if (isLogEnabled(context)) {
+            log(context, format, pos, member.getModifiersString());
+        }
+    }
+
     private int writeSkeletonClassLayout(DebugContext context, ClassEntry classEntry, byte[] buffer, int p) {
         int pos = p;
         log(context, "  [0x%08x] class layout", pos);
@@ -188,7 +205,7 @@ public class DwarfInfoSectionImpl extends DwarfSectionImpl {
         log(context, "  [0x%08x] <1> Abbrev Number %d", pos, abbrevCode.ordinal());
         pos = writeAbbrevCode(abbrevCode, buffer, pos);
         String name = uniqueDebugString(classEntry.getTypeName());
-        log(context, "  [0x%08x]     name  0x%x (%s)", pos, debugStringIndex(name), name);
+        logAttrString(context, "  [0x%08x]     name  0x%x (%s)", pos, name);
         pos = writeStrSectionOffset(name, buffer, pos);
         log(context, "  [0x%08x]     declaration true", pos);
         pos = writeFlag(DwarfFlag.DW_FLAG_true, buffer, pos);
@@ -264,10 +281,10 @@ public class DwarfInfoSectionImpl extends DwarfSectionImpl {
         log(context, "  [0x%08x]     use_UTF8", pos);
         pos = writeFlag(DwarfFlag.DW_FLAG_true, buffer, pos);
         String name = uniqueDebugString("JAVA");
-        log(context, "  [0x%08x]     name  0x%x (%s)", pos, debugStringIndex(name), name);
+        logAttrString(context, "  [0x%08x]     name  0x%x (%s)", pos, name);
         pos = writeStrSectionOffset(name, buffer, pos);
         String compilationDirectory = uniqueDebugString(dwarfSections.getCachePath());
-        log(context, "  [0x%08x]     comp_dir  0x%x (%s)", pos, debugStringIndex(compilationDirectory), compilationDirectory);
+        logAttrString(context, "  [0x%08x]     comp_dir  0x%x (%s)", pos, compilationDirectory);
         pos = writeStrSectionOffset(compilationDirectory, buffer, pos);
 
         /* Write the location for the special Class object pseudo-static field for all types */
@@ -307,7 +324,7 @@ public class DwarfInfoSectionImpl extends DwarfSectionImpl {
         log(context, "  [0x%08x]     encoding  0x%x", pos, encoding.value());
         pos = writeAttrEncoding(encoding, buffer, pos);
         String name = uniqueDebugString(primitiveTypeEntry.getTypeName());
-        log(context, "  [0x%08x]     name  0x%x (%s)", pos, debugStringIndex(name), name);
+        logAttrString(context, "  [0x%08x]     name  0x%x (%s)", pos, name);
         pos = writeStrSectionOffset(name, buffer, pos);
 
         /* Write a terminating null attribute. */
@@ -331,7 +348,7 @@ public class DwarfInfoSectionImpl extends DwarfSectionImpl {
         log(context, "  [0x%08x] <1> Abbrev Number %d", pos, abbrevCode.ordinal());
         pos = writeAbbrevCode(abbrevCode, buffer, pos);
         String name = uniqueDebugString(primitiveTypeEntry.getTypeName());
-        log(context, "  [0x%08x]     name  0x%x (%s)", pos, debugStringIndex(name), name);
+        logAttrString(context, "  [0x%08x]     name  0x%x (%s)", pos, name);
         pos = writeStrSectionOffset(name, buffer, pos);
 
         /* Write a terminating null attribute. */
@@ -433,7 +450,7 @@ public class DwarfInfoSectionImpl extends DwarfSectionImpl {
         log(context, "  [0x%08x] <1> Abbrev Number %d", pos, abbrevCode.ordinal());
         pos = writeAbbrevCode(abbrevCode, buffer, pos);
         String name = uniqueDebugString(DwarfDebugInfo.HUB_TYPE_NAME);
-        log(context, "  [0x%08x]     name  0x%x (%s)", pos, debugStringIndex(name), name);
+        logAttrString(context, "  [0x%08x]     name  0x%x (%s)", pos, name);
         pos = writeStrSectionOffset(name, buffer, pos);
         int hubTypeSize = hubType.getSize();
         log(context, "  [0x%08x]     byte_size 0x%x", pos, hubTypeSize);
@@ -473,7 +490,7 @@ public class DwarfInfoSectionImpl extends DwarfSectionImpl {
         abbrevCode = AbbrevCode.OBJECT_HEADER;
         log(context, "  [0x%08x] <1> Abbrev Number %d", pos, abbrevCode.ordinal());
         pos = writeAbbrevCode(abbrevCode, buffer, pos);
-        log(context, "  [0x%08x]     name  0x%x (%s)", pos, debugStringIndex(name), name);
+        logAttrString(context, "  [0x%08x]     name  0x%x (%s)", pos, name);
         pos = writeStrSectionOffset(name, buffer, pos);
         log(context, "  [0x%08x]     byte_size  0x%x", pos, headerSize);
         pos = writeAttrData1((byte) headerSize, buffer, pos);
@@ -499,7 +516,7 @@ public class DwarfInfoSectionImpl extends DwarfSectionImpl {
         log(context, "  [0x%08x] <2> Abbrev Number %d", pos, abbrevCode.ordinal());
         pos = writeAbbrevCode(abbrevCode, buffer, pos);
         String fieldName = uniqueDebugString(hubFieldEntry.fieldName());
-        log(context, "  [0x%08x]     name  0x%x (%s)", pos, debugStringIndex(fieldName), fieldName);
+        logAttrString(context, "  [0x%08x]     name  0x%x (%s)", pos, fieldName);
         pos = writeStrSectionOffset(fieldName, buffer, pos);
         log(context, "  [0x%08x]     type 0x%x (%s)", pos, hubTypeIdx, DwarfDebugInfo.HUB_TYPE_NAME);
         pos = writeInfoSectionOffset(hubTypeIdx, buffer, pos);
@@ -508,7 +525,7 @@ public class DwarfInfoSectionImpl extends DwarfSectionImpl {
         log(context, "  [0x%08x]     offset 0x%x (size 0x%x)", pos, offset, size);
         pos = writeAttrData2(offset, buffer, pos);
         int modifiers = hubFieldEntry.getModifiers();
-        log(context, "  [0x%08x]     modifiers %s", pos, hubFieldEntry.getModifiersString());
+        logAttrAccessibility(context, "  [0x%08x]     modifiers %s", pos, hubFieldEntry);
         return writeAttrAccessibility(modifiers, buffer, pos);
     }
 
@@ -568,7 +585,7 @@ public class DwarfInfoSectionImpl extends DwarfSectionImpl {
         log(context, "  [0x%08x] struct field", pos);
         log(context, "  [0x%08x] <2> Abbrev Number %d", pos, abbrevCode.ordinal());
         pos = writeAbbrevCode(abbrevCode, buffer, pos);
-        log(context, "  [0x%08x]     name  0x%x (%s)", pos, debugStringIndex(fieldName), fieldName);
+        logAttrString(context, "  [0x%08x]     name  0x%x (%s)", pos, fieldName);
         pos = writeStrSectionOffset(fieldName, buffer, pos);
         if (abbrevCode == AbbrevCode.STRUCT_FIELD_SIG) {
             log(context, "  [0x%08x]     type 0x%x (%s)", pos, typeSignature, valueType.getTypeName());
@@ -582,7 +599,7 @@ public class DwarfInfoSectionImpl extends DwarfSectionImpl {
         log(context, "  [0x%08x]     offset 0x%x (size 0x%x)", pos, offset, size);
         pos = writeAttrData2(offset, buffer, pos);
         int modifiers = fieldEntry.getModifiers();
-        log(context, "  [0x%08x]     modifiers %s", pos, fieldEntry.getModifiersString());
+        logAttrAccessibility(context, "  [0x%08x]     modifiers %s", pos, fieldEntry);
         return writeAttrAccessibility(modifiers, buffer, pos);
     }
 
@@ -771,7 +788,7 @@ public class DwarfInfoSectionImpl extends DwarfSectionImpl {
         pos = writeAbbrevCode(abbrevCode, buffer, pos);
         String compressedName = uniqueDebugString(DwarfDebugInfo.COMPRESSED_PREFIX + typeEntry.getTypeName());
         String name = typeEntry.getTypeName();
-        log(context, "  [0x%08x]     name  0x%x (%s)", pos, debugStringIndex(compressedName), name);
+        logAttrString(context, "  [0x%08x]     name  0x%x (%s)", pos, compressedName, name);
         pos = writeStrSectionOffset(compressedName, buffer, pos);
         int size = typeEntry.getSize();
         log(context, "  [0x%08x]     byte_size 0x%x", pos, size);
@@ -799,7 +816,7 @@ public class DwarfInfoSectionImpl extends DwarfSectionImpl {
         log(context, "  [0x%08x] <1> Abbrev Number %d", pos, abbrevCode.ordinal());
         pos = writeAbbrevCode(abbrevCode, buffer, pos);
         String name = uniqueDebugString(interfaceClassEntry.getTypeName());
-        log(context, "  [0x%08x]     name  0x%x (%s)", pos, debugStringIndex(name), name);
+        logAttrString(context, "  [0x%08x]     name  0x%x (%s)", pos, name);
         pos = writeStrSectionOffset(name, buffer, pos);
 
         /* Now write references to all class layouts that implement this interface. */
@@ -835,7 +852,7 @@ public class DwarfInfoSectionImpl extends DwarfSectionImpl {
         log(context, "  [0x%08x] <1> Abbrev Number %d", pos, abbrevCode.ordinal());
         pos = writeAbbrevCode(abbrevCode, buffer, pos);
         String name = uniqueDebugString(classEntry.getTypeName());
-        log(context, "  [0x%08x]     name  0x%x (%s)", pos, debugStringIndex(name), name);
+        logAttrString(context, "  [0x%08x]     name  0x%x (%s)", pos, name);
         pos = writeStrSectionOffset(name, buffer, pos);
         int size = classEntry.getSize();
         log(context, "  [0x%08x]     byte_size 0x%x", pos, size);
@@ -982,7 +999,7 @@ public class DwarfInfoSectionImpl extends DwarfSectionImpl {
         } else {
             name = uniqueDebugString(typeEntry.getTypeName());
         }
-        log(context, "  [0x%08x]     name  0x%x (%s)", pos, debugStringIndex(name), name);
+        logAttrString(context, "  [0x%08x]     name  0x%x (%s)", pos, name);
         pos = writeStrSectionOffset(name, buffer, pos);
         log(context, "  [0x%08x]     declaration true", pos);
         pos = writeFlag(DwarfFlag.DW_FLAG_true, buffer, pos);
@@ -1022,7 +1039,7 @@ public class DwarfInfoSectionImpl extends DwarfSectionImpl {
         log(context, "  [0x%08x] <1> Abbrev Number %d", pos, abbrevCode.ordinal());
         pos = writeAbbrevCode(abbrevCode, buffer, pos);
         String typedefName = uniqueDebugString(foreignStructTypeEntry.getTypedefName());
-        log(context, "  [0x%08x]     name  0x%x (%s)", pos, debugStringIndex(typedefName), typedefName);
+        logAttrString(context, "  [0x%08x]     name  0x%x (%s)", pos, typedefName);
         pos = writeStrSectionOffset(typedefName, buffer, pos);
         log(context, "  [0x%08x]     byte_size  0x%x", pos, size);
         pos = writeAttrData1((byte) size, buffer, pos);
@@ -1076,10 +1093,10 @@ public class DwarfInfoSectionImpl extends DwarfSectionImpl {
             name = classEntry.getTypeName().replace('.', '/') + ".java";
         }
         name = uniqueDebugString(name);
-        log(context, "  [0x%08x]     name  0x%x (%s)", pos, debugStringIndex(name), name);
+        logAttrString(context, "  [0x%08x]     name  0x%x (%s)", pos, name);
         pos = writeStrSectionOffset(name, buffer, pos);
         String compilationDirectory = uniqueDebugString(dwarfSections.getCachePath());
-        log(context, "  [0x%08x]     comp_dir  0x%x (%s)", pos, debugStringIndex(compilationDirectory), compilationDirectory);
+        logAttrString(context, "  [0x%08x]     comp_dir  0x%x (%s)", pos, compilationDirectory);
         pos = writeStrSectionOffset(compilationDirectory, buffer, pos);
         if (abbrevCode == AbbrevCode.CLASS_UNIT_2 || abbrevCode == AbbrevCode.CLASS_UNIT_3) {
             int codeRangesIndex = getCodeRangesIndex(classEntry);
@@ -1148,7 +1165,7 @@ public class DwarfInfoSectionImpl extends DwarfSectionImpl {
         AbbrevCode abbrevCode = AbbrevCode.NAMESPACE;
         log(context, "  [0x%08x] <1> Abbrev Number %d", pos, abbrevCode.ordinal());
         pos = writeAbbrevCode(abbrevCode, buffer, pos);
-        log(context, "  [0x%08x]     name  0x%x (%s)", pos, debugStringIndex(name), name);
+        logAttrString(context, "  [0x%08x]     name  0x%x (%s)", pos, name);
         pos = writeStrSectionOffset(name, buffer, pos);
         return pos;
     }
@@ -1167,7 +1184,7 @@ public class DwarfInfoSectionImpl extends DwarfSectionImpl {
         pos = writeAbbrevCode(abbrevCode, buffer, pos);
 
         String name = uniqueDebugString(typeEntry.getTypeName() + ".class");
-        log(context, "  [0x%08x]     name  0x%x (%s)", pos, debugStringIndex(name), name);
+        logAttrString(context, "  [0x%08x]     name  0x%x (%s)", pos, name);
         pos = writeStrSectionOffset(name, buffer, pos);
         /*
          * This is a direct reference to the object rather than a compressed oop reference. So, we
@@ -1240,7 +1257,7 @@ public class DwarfInfoSectionImpl extends DwarfSectionImpl {
         pos = writeAbbrevCode(abbrevCode, buffer, pos);
 
         String name = uniqueDebugString(fieldEntry.fieldName());
-        log(context, "  [0x%08x]     name  0x%x (%s)", pos, debugStringIndex(name), name);
+        logAttrString(context, "  [0x%08x]     name  0x%x (%s)", pos, name);
         pos = writeStrSectionOffset(name, buffer, pos);
         /* We may not have a file and line for a field. */
         if (hasFile) {
@@ -1261,7 +1278,7 @@ public class DwarfInfoSectionImpl extends DwarfSectionImpl {
             log(context, "  [0x%08x]     member offset 0x%x", pos, memberOffset);
             pos = writeAttrData2((short) memberOffset, buffer, pos);
         }
-        log(context, "  [0x%08x]     accessibility %s", pos, fieldEntry.getModifiersString());
+        logAttrAccessibility(context, "  [0x%08x]     accessibility %s", pos, fieldEntry);
         pos = writeAttrAccessibility(fieldEntry.getModifiers(), buffer, pos);
         /* Static fields are only declared here and are external. */
         if (isStatic) {
@@ -1296,7 +1313,7 @@ public class DwarfInfoSectionImpl extends DwarfSectionImpl {
         log(context, "  [0x%08x]     external  true", pos);
         pos = writeFlag(DwarfFlag.DW_FLAG_true, buffer, pos);
         String name = uniqueDebugString(method.getMethodName());
-        log(context, "  [0x%08x]     name 0x%x (%s)", pos, debugStringIndex(name), name);
+        logAttrString(context, "  [0x%08x]     name 0x%x (%s)", pos, name);
         pos = writeStrSectionOffset(name, buffer, pos);
         String linkageName = uniqueDebugString(method.getSymbolName());
         log(context, "  [0x%08x]     linkage_name %s", pos, linkageName);
@@ -1308,7 +1325,7 @@ public class DwarfInfoSectionImpl extends DwarfSectionImpl {
         log(context, "  [0x%08x]     artificial %s", pos, method.isDeopt() ? "true" : "false");
         pos = writeFlag((method.isDeopt() ? DwarfFlag.DW_FLAG_true : DwarfFlag.DW_FLAG_false), buffer, pos);
         int modifiers = method.getModifiers();
-        log(context, "  [0x%08x]     accessibility %s", pos, method.getModifiersString());
+        logAttrAccessibility(context, "  [0x%08x]     accessibility %s", pos, method);
         pos = writeAttrAccessibility(modifiers, buffer, pos);
         log(context, "  [0x%08x]     declaration true", pos);
         pos = writeFlag(DwarfFlag.DW_FLAG_true, buffer, pos);
@@ -1387,7 +1404,7 @@ public class DwarfInfoSectionImpl extends DwarfSectionImpl {
         log(context, "  [0x%08x]     external  true", pos);
         pos = writeFlag(DwarfFlag.DW_FLAG_true, buffer, pos);
         String name = uniqueDebugString(method.getMethodName());
-        log(context, "  [0x%08x]     name 0x%x (%s)", pos, debugStringIndex(name), name);
+        logAttrString(context, "  [0x%08x]     name 0x%x (%s)", pos, name);
         pos = writeStrSectionOffset(name, buffer, pos);
         FileEntry fileEntry = method.getFileEntry();
         if (fileEntry == null) {
@@ -1395,7 +1412,9 @@ public class DwarfInfoSectionImpl extends DwarfSectionImpl {
         }
         assert fileEntry != null;
         int fileIdx = classEntry.getFileIdx(fileEntry);
-        log(context, "  [0x%08x]     file 0x%x (%s)", pos, fileIdx, fileEntry.getFullName());
+        if (isLogEnabled(context)) {
+            log(context, "  [0x%08x]     file 0x%x (%s)", pos, fileIdx, fileEntry.getFullName());
+        }
         pos = writeAttrData2((short) fileIdx, buffer, pos);
         int line = method.getLine();
         log(context, "  [0x%08x]     line 0x%x", pos, line);
@@ -1537,7 +1556,7 @@ public class DwarfInfoSectionImpl extends DwarfSectionImpl {
         log(context, "  [0x%08x] <2> Abbrev Number %d", pos, abbrevCode.ordinal());
         pos = writeAbbrevCode(abbrevCode, buffer, pos);
         String name = uniqueDebugString("_" + classEntry.getTypeName());
-        log(context, "  [0x%08x]     name  0x%x (%s)", pos, debugStringIndex(name), name);
+        logAttrString(context, "  [0x%08x]     name  0x%x (%s)", pos, name);
         pos = writeStrSectionOffset(name, buffer, pos);
         long typeSignature = classEntry.getLayoutTypeSignature();
         log(context, "  [0x%08x]     type  0x%x (%s)", pos, typeSignature, classEntry.getTypeName());
@@ -1598,7 +1617,7 @@ public class DwarfInfoSectionImpl extends DwarfSectionImpl {
         pos = writeAbbrevCode(abbrevCode, buffer, pos);
 
         String name = uniqueDebugString(fieldEntry.fieldName());
-        log(context, "  [0x%08x]     name  0x%x (%s)", pos, debugStringIndex(name), name);
+        logAttrString(context, "  [0x%08x]     name  0x%x (%s)", pos, name);
         pos = writeStrSectionOffset(name, buffer, pos);
         /* We may not have a file and line for a field. */
         if (hasFile) {
@@ -1613,7 +1632,7 @@ public class DwarfInfoSectionImpl extends DwarfSectionImpl {
         long typeSignature = valueType.getTypeSignatureForCompressed();
         log(context, "  [0x%08x]     type  0x%x (%s)", pos, typeSignature, valueType.getTypeName());
         pos = writeTypeSignature(typeSignature, buffer, pos);
-        log(context, "  [0x%08x]     accessibility %s", pos, fieldEntry.getModifiersString());
+        logAttrAccessibility(context, "  [0x%08x]     accessibility %s", pos, fieldEntry);
         pos = writeAttrAccessibility(fieldEntry.getModifiers(), buffer, pos);
         /* Static fields are only declared here and are external. */
         log(context, "  [0x%08x]     external(true)", pos);
@@ -1665,7 +1684,7 @@ public class DwarfInfoSectionImpl extends DwarfSectionImpl {
         log(context, "  [0x%08x] <1> Abbrev Number %d", pos, abbrevCode.ordinal());
         pos = writeAbbrevCode(abbrevCode, buffer, pos);
         String name = uniqueDebugString(arrayTypeEntry.getTypeName());
-        log(context, "  [0x%08x]     name 0x%x (%s)", pos, debugStringIndex(name), name);
+        logAttrString(context, "  [0x%08x]     name 0x%x (%s)", pos, name);
         pos = writeStrSectionOffset(name, buffer, pos);
         log(context, "  [0x%08x]     byte_size  0x%x", pos, size);
         pos = writeAttrData2((short) size, buffer, pos);
@@ -1717,10 +1736,10 @@ public class DwarfInfoSectionImpl extends DwarfSectionImpl {
         log(context, "  [0x%08x]     use_UTF8", pos);
         pos = writeFlag(DwarfFlag.DW_FLAG_true, buffer, pos);
         String name = uniqueDebugString("JAVA");
-        log(context, "  [0x%08x]     name  0x%x (%s)", pos, debugStringIndex(name), name);
+        logAttrString(context, "  [0x%08x]     name  0x%x (%s)", pos, name);
         pos = writeStrSectionOffset(name, buffer, pos);
         String compilationDirectory = uniqueDebugString(dwarfSections.getCachePath());
-        log(context, "  [0x%08x]     comp_dir  0x%x (%s)", pos, debugStringIndex(compilationDirectory), compilationDirectory);
+        logAttrString(context, "  [0x%08x]     comp_dir  0x%x (%s)", pos, compilationDirectory);
         pos = writeStrSectionOffset(compilationDirectory, buffer, pos);
 
         /* if the array base type is a class with a loader then embed the children in a namespace */
@@ -1755,7 +1774,7 @@ public class DwarfInfoSectionImpl extends DwarfSectionImpl {
         log(context, "  [0x%08x] <1> Abbrev Number %d", pos, abbrevCode.ordinal());
         pos = writeAbbrevCode(abbrevCode, buffer, pos);
         String name = uniqueDebugString(arrayTypeEntry.getTypeName());
-        log(context, "  [0x%08x]     name  0x%x (%s)", pos, debugStringIndex(name), name);
+        logAttrString(context, "  [0x%08x]     name  0x%x (%s)", pos, name);
         pos = writeStrSectionOffset(name, buffer, pos);
         log(context, "  [0x%08x]     declaration true", pos);
         pos = writeFlag(DwarfFlag.DW_FLAG_true, buffer, pos);
@@ -1847,7 +1866,7 @@ public class DwarfInfoSectionImpl extends DwarfSectionImpl {
         log(context, "  [0x%08x] <2> Abbrev Number %d", pos, abbrevCode.ordinal());
         pos = writeAbbrevCode(abbrevCode, buffer, pos);
         String fieldName = uniqueDebugString("data");
-        log(context, "  [0x%08x]     name  0x%x (%s)", pos, debugStringIndex(fieldName), fieldName);
+        logAttrString(context, "  [0x%08x]     name  0x%x (%s)", pos, fieldName);
         pos = writeStrSectionOffset(fieldName, buffer, pos);
         log(context, "  [0x%08x]     type idx 0x%x", pos, arrayDataTypeIdx);
         pos = writeInfoSectionOffset(arrayDataTypeIdx, buffer, pos);
@@ -1968,7 +1987,9 @@ public class DwarfInfoSectionImpl extends DwarfSectionImpl {
             return p;
         }
         int pos = p;
-        log(context, "  [0x%08x] concrete entries [0x%x,0x%x] %s", pos, primary.getLo(), primary.getHi(), primary.getFullMethodName());
+        if (isLogEnabled(context)) {
+            log(context, "  [0x%08x] concrete entries [0x%x,0x%x] %s", pos, primary.getLo(), primary.getHi(), primary.getFullMethodName());
+        }
         int depth = 0;
         for (Range subrange : compiledEntry.callRangeStream().toList()) {
             // if we just stepped out of a child range write nulls for each step up
@@ -2015,7 +2036,9 @@ public class DwarfInfoSectionImpl extends DwarfSectionImpl {
         assert callLine >= -1 : callLine;
         int fileIndex;
         if (callLine == -1) {
-            log(context, "  Unable to retrieve call line for inlined method %s", callee.getFullMethodName());
+            if (isLogEnabled(context)) {
+                log(context, "  Unable to retrieve call line for inlined method %s", callee.getFullMethodName());
+            }
             /* continue with line 0 and fileIndex 1 as we must insert a tree node */
             callLine = 0;
             fileIndex = classEntry.getFileIdx();
@@ -2024,7 +2047,9 @@ public class DwarfInfoSectionImpl extends DwarfSectionImpl {
             if (subFileEntry != null) {
                 fileIndex = classEntry.getFileIdx(subFileEntry);
             } else {
-                log(context, "  Unable to retrieve caller FileEntry for inlined method %s (caller method %s)", callee.getFullMethodName(), caller.getFullMethodName());
+                if (isLogEnabled(context)) {
+                    log(context, "  Unable to retrieve caller FileEntry for inlined method %s (caller method %s)", callee.getFullMethodName(), caller.getFullMethodName());
+                }
                 fileIndex = classEntry.getFileIdx();
             }
         }
@@ -2070,7 +2095,9 @@ public class DwarfInfoSectionImpl extends DwarfSectionImpl {
         if (primary.isLeaf()) {
             return;
         }
-        verboseLog(context, "  [0x%08x] collect abstract inlined methods %s", p, primary.getFullMethodName());
+        if (isVerboseLogEnabled(context)) {
+            verboseLog(context, "  [0x%08x] collect abstract inlined methods %s", p, primary.getFullMethodName());
+        }
         for (Range subrange : compiledEntry.callRangeStream().toList()) {
             // the subrange covers an inline call and references the caller method entry. its
             // child ranges all reference the same inlined called method. leaf children cover code

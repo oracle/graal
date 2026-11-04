@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023, 2024, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2023, 2026, Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2023, 2023, Red Hat Inc. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
@@ -119,7 +119,9 @@ public class DwarfRangesSectionImpl extends DwarfSectionImpl {
 
             long loOffset = compiledMethodEntry.primary().getLo() - base;
             long hiOffset = compiledMethodEntry.primary().getHi() - base;
-            log(context, "  [0x%08x] lo 0x%x (%s)", pos, loOffset, compiledMethodEntry.primary().getFullMethodNameWithParams());
+            if (isLogEnabled(context)) {
+                log(context, "  [0x%08x] lo 0x%x (%s)", pos, loOffset, compiledMethodEntry.primary().getFullMethodNameWithParams());
+            }
             pos = writeULEB(loOffset, buffer, pos);
             log(context, "  [0x%08x] hi 0x%x", pos, hiOffset);
             pos = writeULEB(hiOffset, buffer, pos);

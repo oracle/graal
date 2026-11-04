@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2022, 2024, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2022, 2026, Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2022, 2022, Red Hat Inc. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
@@ -334,7 +334,9 @@ public class DwarfLocSectionImpl extends DwarfSectionImpl {
             long l = (kind == JavaKind.Long ? constant.asLong() : Double.doubleToRawLongBits(constant.asDouble()));
             pos = writeLong(l, buffer, pos);
         }
-        verboseLog(context, "  [0x%08x]     CONSTANT (primitive) %s", pos, constant.toValueString());
+        if (isVerboseLogEnabled(context)) {
+            verboseLog(context, "  [0x%08x]     CONSTANT (primitive) %s", pos, constant.toValueString());
+        }
         return pos;
     }
 
@@ -349,7 +351,9 @@ public class DwarfLocSectionImpl extends DwarfSectionImpl {
         pos = writeExprOpcode(op, buffer, pos);
         pos = writeULEB(dataByteCount, buffer, pos);
         pos = writeAttrData8(0, buffer, pos);
-        verboseLog(context, "  [0x%08x]     CONSTANT (null) %s", pos, constant.toValueString());
+        if (isVerboseLogEnabled(context)) {
+            verboseLog(context, "  [0x%08x]     CONSTANT (null) %s", pos, constant.toValueString());
+        }
         return pos;
     }
 
@@ -357,7 +361,9 @@ public class DwarfLocSectionImpl extends DwarfSectionImpl {
         assert constant.getJavaKind() == JavaKind.Object && !constant.isNull();
         int pos = p;
         pos = writeHeapLocationLocList(heapOffset, buffer, pos);
-        verboseLog(context, "  [0x%08x]     CONSTANT (object) %s", pos, constant.toValueString());
+        if (isVerboseLogEnabled(context)) {
+            verboseLog(context, "  [0x%08x]     CONSTANT (object) %s", pos, constant.toValueString());
+        }
         return pos;
     }
 

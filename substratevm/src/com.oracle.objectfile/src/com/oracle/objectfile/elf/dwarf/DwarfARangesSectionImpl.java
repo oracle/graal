@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2020, 2024, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2020, 2026, Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2020, 2020, Red Hat Inc. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
@@ -118,8 +118,9 @@ public class DwarfARangesSectionImpl extends DwarfSectionImpl {
         log(context, "  [0x%08x] DEBUG_ARANGES", pos);
         for (ClassEntry classEntry : getInstanceClassesWithCompilation()) {
             int lengthPos = pos;
-            log(context, "  [0x%08x] class %s CU 0x%x", lengthPos, classEntry.getTypeName(), getCUIndex(classEntry));
-            pos = writeHeader(getCUIndex(classEntry), buffer, pos);
+            int cuIndex = getCUIndex(classEntry);
+            log(context, "  [0x%08x] class %s CU 0x%x", lengthPos, classEntry.getTypeName(), cuIndex);
+            pos = writeHeader(cuIndex, buffer, pos);
             for (CompiledMethodEntry compiledMethodEntry : classEntry.compiledMethods()) {
                 pos = writeARange(context, compiledMethodEntry, buffer, pos);
             }
@@ -155,7 +156,9 @@ public class DwarfARangesSectionImpl extends DwarfSectionImpl {
     int writeARange(DebugContext context, CompiledMethodEntry compiledMethod, byte[] buffer, int p) {
         int pos = p;
         Range primary = compiledMethod.primary();
-        log(context, "  [0x%08x] %016x %016x %s", pos, primary.getLo(), primary.getHi() - primary.getLo(), primary.getFullMethodNameWithParams());
+        if (isLogEnabled(context)) {
+            log(context, "  [0x%08x] %016x %016x %s", pos, primary.getLo(), primary.getHi() - primary.getLo(), primary.getFullMethodNameWithParams());
+        }
         pos = writeCodeOffset(primary.getLo(), buffer, pos);
         pos = writeLong(primary.getHi() - primary.getLo(), buffer, pos);
         return pos;

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2020, 2024, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2020, 2026, Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2020, 2020, Red Hat Inc. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
@@ -345,8 +345,10 @@ public class DwarfLineSectionImpl extends DwarfSectionImpl {
         // the compiled method might be a substitution and not in the file of the class entry
         FileEntry fileEntry = primaryRange.getFileEntry();
         if (fileEntry == null) {
-            log(context, "  [0x%08x] primary range [0x%08x, 0x%08x] skipped (no file) %s", pos, primaryRange.getLo(), primaryRange.getHi(),
-                            primaryRange.getFullMethodNameWithParams());
+            if (isLogEnabled(context)) {
+                log(context, "  [0x%08x] primary range [0x%08x, 0x%08x] skipped (no file) %s", pos, primaryRange.getLo(), primaryRange.getHi(),
+                                primaryRange.getFullMethodNameWithParams());
+            }
             return pos;
         }
         String file = fileEntry.fileName();
@@ -378,9 +380,11 @@ public class DwarfLineSectionImpl extends DwarfSectionImpl {
         /*
          * Set state for primary.
          */
-        log(context, "  [0x%08x] primary range [0x%08x, 0x%08x] %s %s:%d", pos, primaryRange.getLo(), primaryRange.getHi(),
-                        primaryRange.getFullMethodNameWithParams(),
-                        file, primaryRange.getLine());
+        if (isLogEnabled(context)) {
+            log(context, "  [0x%08x] primary range [0x%08x, 0x%08x] %s %s:%d", pos, primaryRange.getLo(), primaryRange.getHi(),
+                            primaryRange.getFullMethodNameWithParams(),
+                            file, primaryRange.getLine());
+        }
 
         /*
          * Initialize and write a row for the start of the compiled method.
@@ -419,8 +423,10 @@ public class DwarfLineSectionImpl extends DwarfSectionImpl {
             long subLine = subrange.getLine();
             long subAddressLo = subrange.getLo();
             long subAddressHi = subrange.getHi();
-            log(context, "  [0x%08x] sub range [0x%08x, 0x%08x] %s %s:%d", pos, subAddressLo, subAddressHi, subrange.getFullMethodNameWithParams(), subfile,
-                            subLine);
+            if (isLogEnabled(context)) {
+                log(context, "  [0x%08x] sub range [0x%08x, 0x%08x] %s %s:%d", pos, subAddressLo, subAddressHi,
+                                subrange.getFullMethodNameWithParams(), subfile, subLine);
+            }
             if (subLine < 0) {
                 /*
                  * No line info so stay at previous file:line.
@@ -541,9 +547,11 @@ public class DwarfLineSectionImpl extends DwarfSectionImpl {
     private int writeLineNumberTable(DebugContext context, ClassEntry classEntry, byte[] buffer, int p) {
         int pos = p;
         for (CompiledMethodEntry compiledMethod : classEntry.compiledMethods()) {
-            String methodName = compiledMethod.primary().getFullMethodNameWithParams();
-            String fileName = compiledMethod.ownerType().getFullFileName();
-            log(context, "  [0x%08x] %s %s", pos, methodName, fileName);
+            if (isLogEnabled(context)) {
+                String methodName = compiledMethod.primary().getFullMethodNameWithParams();
+                String fileName = compiledMethod.ownerType().getFullFileName();
+                log(context, "  [0x%08x] %s %s", pos, methodName, fileName);
+            }
             pos = writeCompiledMethodLineInfo(context, classEntry, compiledMethod, buffer, pos);
         }
         return pos;
