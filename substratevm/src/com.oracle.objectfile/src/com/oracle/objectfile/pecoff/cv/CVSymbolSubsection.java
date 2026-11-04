@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2020, 2020, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2020, 2026, Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2020, 2020, Red Hat Inc. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
@@ -64,7 +64,7 @@ final class CVSymbolSubsection extends CVSymbolRecord {
     public void logContents() {
         CVSectionImpl section = cvDebugInfo.getCVSymbolSection();
         for (CVSymbolSubrecord subcmd : subcmds) {
-            section.log("     [0x%08x]  %s", subcmd.getPos(), subcmd.toString());
+            section.log("     [0x%08x]  %s", subcmd.getPos(), subcmd);
         }
     }
 

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2020, 2021, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2020, 2026, Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2020, 2021, Red Hat Inc. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
@@ -94,7 +94,7 @@ public final class CVTypeSectionImpl extends CVSectionImpl {
         verboseLog("  [0x%08x] CV_SIGNATURE_C13", pos);
         pos = CVUtil.putInt(CV_SIGNATURE_C13, buffer, pos);
         for (CVTypeRecord record : typeMap.values()) {
-            verboseLog("  [0x%08x] 0x%06x %s", pos, record.getSequenceNumber(), record.toString());
+            verboseLog("  [0x%08x] 0x%06x %s", pos, record.getSequenceNumber(), record);
             pos = record.computeFullContents(buffer, pos);
         }
         verboseLog("CVTypeSectionImpl.writeContent() end");
