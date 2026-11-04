@@ -457,7 +457,9 @@ public final class PGOApplyProfilesPhase extends SingleRunSubphase<HighTierConte
             Set<ResolvedJavaMethod> possibleTargets = getVirtualMethodImplementations(callTarget);
             JavaMethodProfile newMethodProfile = PGOUtils.overwriteJavaMethodProfile(staticMethodProfile, methodOccurrences.get(), possibleTargets, hUniverse, true);
             if (newMethodProfile.getMethods().length > 0) {
-                callTarget.graph().getDebug().log("Created method profile for context:%n%s%nProfile: %s", context, formatJavaMethodProfile(newMethodProfile));
+                if (callTarget.graph().getDebug().isLogEnabled()) {
+                    callTarget.graph().getDebug().log("Created method profile for context:%n%s%nProfile: %s", context, formatJavaMethodProfile(newMethodProfile));
+                }
                 substrateCallTarget.setJavaMethodProfile(newMethodProfile);
                 appliedProfile = true;
             }
@@ -466,7 +468,9 @@ public final class PGOApplyProfilesPhase extends SingleRunSubphase<HighTierConte
             SubstrateMethodCallTargetNode substrateCallTarget = (SubstrateMethodCallTargetNode) callTarget;
             JavaTypeProfile javaTypeProfile = PGOUtils.updateJavaTypeProfile(substrateCallTarget.getTypeProfile(), typeOccurrences, hUniverse, true);
             JavaMethodProfile javaMethodProfile = PGOUtils.updateJavaMethodProfile(substrateCallTarget.getMethodProfile(), javaTypeProfile);
-            callTarget.graph().getDebug().log("Inferred method profile for context:%n%s%nProfile: %s", context, formatJavaMethodProfile(javaMethodProfile));
+            if (callTarget.graph().getDebug().isLogEnabled()) {
+                callTarget.graph().getDebug().log("Inferred method profile for context:%n%s%nProfile: %s", context, formatJavaMethodProfile(javaMethodProfile));
+            }
             substrateCallTarget.setDynamicProfiles(javaTypeProfile, javaMethodProfile);
             appliedProfile = true;
         }
