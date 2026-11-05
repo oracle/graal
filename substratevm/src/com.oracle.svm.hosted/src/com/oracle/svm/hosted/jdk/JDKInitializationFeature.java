@@ -168,6 +168,7 @@ public class JDKInitializationFeature extends JNIRegistrationUtil implements Int
                  * the runtime process.
                  */
                 rci.initializeAtRunTime("java.util.PropertyResourceBundle", FutureDefaultsOptions.RUN_TIME_INITIALIZE_RESOURCE_BUNDLES_REASON);
+                rci.initializeAtRunTime("com.sun.org.apache.xerces.internal.dom.DOMMessageFormatter", "Holds java.util.PropertyResourceBundle which might not be initialized at build-time");
             }
             rci.initializeAtRunTime("sun.util.locale.provider.LocaleProviderAdapter", FutureDefaultsOptions.RUN_TIME_INITIALIZE_RESOURCE_BUNDLES_REASON);
             rci.initializeAtRunTime("sun.util.locale.provider.LocaleServiceProviderPool", FutureDefaultsOptions.RUN_TIME_INITIALIZE_RESOURCE_BUNDLES_REASON);
@@ -243,8 +244,20 @@ public class JDKInitializationFeature extends JNIRegistrationUtil implements Int
             rci.initializeAtBuildTime("com.sun.org.apache.xml.internal.utils.res.LongArrayWrapper", bundleContentReason);
             rci.initializeAtBuildTime("com.sun.org.apache.xml.internal.utils.res.StringArrayWrapper", bundleContentReason);
         } else {
-            rci.initializeAtBuildTime("javax.xml", JDK_CLASS_REASON);
             rci.initializeAtBuildTime("jdk.xml", JDK_CLASS_REASON);
+
+            /* Legacy Java EE APIs use javax.xml.bind, rpc, soap, and ws, but are not part of the JDK. */
+            rci.initializeAtBuildTime("javax.xml.XMLConstants", JDK_CLASS_REASON);
+            rci.initializeAtBuildTime("javax.xml.catalog", JDK_CLASS_REASON);
+            rci.initializeAtBuildTime("javax.xml.crypto", JDK_CLASS_REASON);
+            rci.initializeAtBuildTime("javax.xml.datatype", JDK_CLASS_REASON);
+            rci.initializeAtBuildTime("javax.xml.namespace", JDK_CLASS_REASON);
+            rci.initializeAtBuildTime("javax.xml.parsers", JDK_CLASS_REASON);
+            rci.initializeAtBuildTime("javax.xml.stream", JDK_CLASS_REASON);
+            rci.initializeAtBuildTime("javax.xml.transform", JDK_CLASS_REASON);
+            rci.initializeAtBuildTime("javax.xml.validation", JDK_CLASS_REASON);
+            rci.initializeAtBuildTime("javax.xml.xpath", JDK_CLASS_REASON);
+
             /*
              * The XML classes have cyclic class initializer dependencies, and class initialization
              * can deadlock/fail when initialization is started at the "wrong part" of the cycle.
@@ -253,10 +266,13 @@ public class JDKInitializationFeature extends JNIRegistrationUtil implements Int
              * initilalization here before the static analysis is started.
              */
             rci.initializeAtBuildTime("jdk.xml.internal.JdkXmlUtils", JDK_CLASS_REASON);
-            rci.initializeAtBuildTime("com.sun.xml", JDK_CLASS_REASON);
             rci.initializeAtBuildTime("com.sun.org.apache", JDK_CLASS_REASON);
             rci.initializeAtBuildTime("com.sun.org.slf4j.internal", JDK_CLASS_REASON);
             rci.initializeAtRunTime("com.sun.org.apache.xml.internal.serialize.HTMLdtd", "Fails build-time initialization");
+
+            /* com.sun.xml.bind, ws, etc. are third-party packages and shouldn't be initialized at build-time */
+            rci.initializeAtBuildTime("com.sun.xml.internal", JDK_CLASS_REASON);
+            rci.initializeAtBuildTime("org.xml.sax", JDK_CLASS_REASON);
         }
 
         /* Security services */
