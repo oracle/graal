@@ -217,6 +217,12 @@ final class PolyglotHostAccess extends AbstractHostAccess {
             // for host exceptions no guest values are bound therefore it can also be
             // unboxed
             Throwable original = ((PolyglotExceptionImpl) api.getPolyglotExceptionReceiver(polyglotException)).exception;
+            if (exceptionImpl.context != null && exceptionImpl.context != context &&
+                            (original instanceof OtherContextGuestObject.OtherContextException || EngineAccessor.ISOLATE.isGuestExceptionReference(original))) {
+                // A host exception that passed through an isolate is a reference to that isolate,
+                // so it is bound to its context like any other guest value.
+                throw OtherContextGuestObject.migrateException(context, original, exceptionImpl.context);
+            }
             if (original instanceof RuntimeException) {
                 throw (RuntimeException) original;
             } else if (original instanceof Error) {

@@ -190,11 +190,16 @@ final class PolyglotIsolateAccessor extends Accessor {
             if (exception instanceof NativeTruffleException nativeTruffleException) {
                 // Delegate to isolate to get the exception stack trace
                 ForeignContext foreignContext = nativeTruffleException.reference.context;
-                long handle = foreignContext.getPolyglotIsolateServices().getEmbedderExceptionStackTrace(foreignContext, exception, fromHost);
+                long handle = foreignContext.getPolyglotIsolateServices().getEmbedderExceptionStackTrace(foreignContext, nativeTruffleException.reference.getGuestReferenceId(), fromHost);
                 return NativeTruffleObject.createReference(handle, foreignContext);
             } else {
                 return PolyglotIsolateAccessor.EXCEPTION.getEmbedderStackTrace(exception, engine, fromHost);
             }
+        }
+
+        @Override
+        public boolean isGuestExceptionReference(Throwable exception) {
+            return isIsolateHost() && exception instanceof NativeTruffleException;
         }
 
         @Override

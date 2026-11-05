@@ -1297,6 +1297,125 @@ public class PolyglotIsolateTest {
         }
     }
 
+    private static final String CALL_OTHER_CONTEXT = "hostObjectCall(call(),1)";
+    private static final String GUEST_EXCEPTION_MESSAGE = "Test Truffle Runtime Error";
+    private static final String THROW_GUEST_EXCEPTION = "guestToHostThrow(callThrowObject(TruffleException),1)";
+    private static final String HOST_EXCEPTION_MESSAGE = "Host exception from other context";
+    private static final String THROW_HOST_EXCEPTION = "hostObjectCall(throwHostException(),1)";
+
+    /**
+     * Tests exceptions thrown by a context in another isolate passing through a host call into a guest.
+     */
+    @Test
+    public void testExceptionFromOtherIsolate() {
+        try (Context outer = newOtherContextTestContext(true); Context inner = newOtherContextTestContext(true)) {
+            assertExceptionFromOtherContext(outer, inner);
+        }
+    }
+
+    /**
+     * Tests exceptions thrown by another context of the same isolate, where an exception reference
+     * is resolvable but belongs to a different context.
+     */
+    @Test
+    public void testExceptionFromOtherContextInSameIsolate() {
+        try (Engine engine = Engine.newBuilder("triste").allowExperimentalOptions(true).option("engine.SpawnIsolate", "true").build();
+                        Context outer = Context.newBuilder("triste").engine(engine).allowHostAccess(HostAccess.ALL).build();
+                        Context inner = Context.newBuilder("triste").engine(engine).allowHostAccess(HostAccess.ALL).build()) {
+            assertExceptionFromOtherContext(outer, inner);
+        }
+    }
+
+    @Test
+    public void testExceptionFromLocalContextToIsolate() {
+        try (Context outer = newOtherContextTestContext(true); Context inner = newOtherContextTestContext(false)) {
+            assertExceptionFromOtherContext(outer, inner);
+        }
+    }
+
+    @Test
+    public void testExceptionFromIsolateToLocalContext() {
+        try (Context outer = newOtherContextTestContext(false); Context inner = newOtherContextTestContext(true)) {
+            assertExceptionFromOtherContext(outer, inner);
+        }
+    }
+
+    private static Context newOtherContextTestContext(boolean isolated) {
+        return Context.newBuilder("triste").allowHostAccess(HostAccess.ALL).allowExperimentalOptions(true).option("engine.SpawnIsolate", String.valueOf(isolated)).build();
+    }
+
+    private static void assertExceptionFromOtherContext(Context outer, Context inner) {
+        Value outerBindings = outer.getBindings("triste");
+        Value innerBindings = inner.getBindings("triste");
+
+        // outer guest -> host -> inner guest throws
+        outerBindings.putMember("hostObject", new OtherContextCall(inner, THROW_GUEST_EXCEPTION));
+        innerBindings.putMember("hostObject", new OtherContextCall(null, null));
+        assertPropagated(outer, CALL_OTHER_CONTEXT, GUEST_EXCEPTION_MESSAGE);
+        outer.eval("triste", "hostToGuestCatch(callCatch(TruffleException),1)");
+
+        // outer guest -> host -> inner guest -> host throws
+        outerBindings.putMember("hostObject", new OtherContextCall(inner, THROW_HOST_EXCEPTION));
+        assertPropagated(outer, CALL_OTHER_CONTEXT, HOST_EXCEPTION_MESSAGE);
+        outer.eval("triste", "hostToGuestCatch(callCatch(TruffleException),1)");
+
+        // outer guest -> host -> inner guest -> host -> outer guest throws
+        outerBindings.putMember("hostObject", new OtherContextCall(inner, CALL_OTHER_CONTEXT));
+        innerBindings.putMember("hostObject", new OtherContextCall(outer, THROW_GUEST_EXCEPTION));
+        assertPropagated(outer, CALL_OTHER_CONTEXT, GUEST_EXCEPTION_MESSAGE);
+
+        // outer guest -> host -> inner guest -> host -> outer guest -> host throws
+        innerBindings.putMember("hostObject", new OtherContextCall(outer, THROW_HOST_EXCEPTION));
+        assertPropagated(outer, CALL_OTHER_CONTEXT, HOST_EXCEPTION_MESSAGE);
+
+        // Both contexts stay usable after the exceptions unwound through them.
+        outerBindings.putMember("hostObject", new OtherContextCall(null, null));
+        innerBindings.putMember("hostObject", new OtherContextCall(null, null));
+        outer.eval("triste", "hostObjectCall(noop(),1)");
+        inner.eval("triste", "hostObjectCall(noop(),1)");
+    }
+
+    private static void assertPropagated(Context context, String source, String expectedMessage) {
+        AbstractPolyglotTest.assertFails(() -> context.eval("triste", source), PolyglotException.class, (e) -> {
+            assertTrue(e.getMessage(), e.getMessage().contains(expectedMessage));
+            assertTrue(e.toString(), e.isHostException());
+        });
+    }
+
+    @HostReflection
+    public static final class OtherContextCall {
+
+        private final Context context;
+        private final String source;
+
+        OtherContextCall(Context context, String source) {
+            this.context = context;
+            this.source = source;
+        }
+
+        public void call() {
+            context.eval("triste", source);
+        }
+
+        @SuppressWarnings("unused")
+        public void callCatch(String exceptionType) {
+            call();
+        }
+
+        @SuppressWarnings("static-method")
+        public void callThrowObject(Function<String, Object> throwObject) {
+            throwObject.apply("");
+        }
+
+        @SuppressWarnings("static-method")
+        public void throwHostException() {
+            throw new IllegalStateException(HOST_EXCEPTION_MESSAGE);
+        }
+
+        public void noop() {
+        }
+    }
+
     private static Path getJavaExecutable() {
         String value = System.getProperty("java.home");
         if (value == null) {

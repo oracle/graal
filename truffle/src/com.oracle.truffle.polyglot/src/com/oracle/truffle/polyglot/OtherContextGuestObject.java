@@ -180,27 +180,32 @@ final class OtherContextGuestObject implements TruffleObject {
     @SuppressWarnings("unchecked")
     @TruffleBoundary
     static <T extends Throwable> RuntimeException migrateException(PolyglotContextImpl receiverContext, Throwable e, PolyglotContextImpl valueContext) throws T {
+        throw (T) migrateExceptionImpl(receiverContext, e, valueContext);
+    }
+
+    @TruffleBoundary
+    static Throwable migrateExceptionImpl(PolyglotContextImpl receiverContext, Throwable e, PolyglotContextImpl valueContext) {
         if (e instanceof OtherContextException) {
             // Same logic as in migrateValue()
             OtherContextException other = (OtherContextException) e;
             if (other.receiverContext == receiverContext && other.delegateContext == valueContext) {
                 // reuse wrapper it is already wrapped
-                throw other;
+                return other;
             } else if (other.receiverContext == valueContext && other.delegateContext == receiverContext) {
                 // unpack foreign value it belongs to that context
-                throw (T) other.delegate;
+                return other.delegate;
             } else {
                 // Preserve original context of the delegate when forwarding through third context
-                throw new OtherContextException(receiverContext, other.delegate, other.delegateContext);
+                return new OtherContextException(receiverContext, other.delegate, other.delegateContext);
             }
         } else if (InteropLibrary.getUncached().isException(e)) {
             if (e instanceof AbstractTruffleException) {
-                throw new OtherContextException(receiverContext, (AbstractTruffleException) e, valueContext);
+                return new OtherContextException(receiverContext, (AbstractTruffleException) e, valueContext);
             } else {
-                throw new OtherContextException(receiverContext, (Exception) e, valueContext);
+                return new OtherContextException(receiverContext, (Exception) e, valueContext);
             }
         } else {
-            throw (T) e;
+            return e;
         }
     }
 

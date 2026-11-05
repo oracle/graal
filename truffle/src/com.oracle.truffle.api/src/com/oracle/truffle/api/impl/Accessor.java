@@ -895,6 +895,8 @@ public abstract class Accessor {
         public abstract TruffleLogger getEngineLogger(Object polyglotEngine);
 
         public abstract long getPlatformStackEnd();
+
+        public abstract Throwable migrateTruffleException(Object receivingContext, RuntimeException exception, Object valueContext);
     }
 
     public abstract static class LanguageSupport extends Support {
@@ -1592,6 +1594,8 @@ public abstract class Accessor {
         public abstract <T extends Throwable> T mergeHostStackTrace(Throwable forException, T hostException);
 
         public abstract Object getEmbedderExceptionStackTrace(Object engine, Throwable exception, boolean fromHost);
+
+        public abstract boolean isGuestExceptionReference(Throwable exception);
 
         // Accessor methods used by unittests
 

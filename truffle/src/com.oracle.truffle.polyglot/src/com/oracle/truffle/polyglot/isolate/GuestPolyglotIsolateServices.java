@@ -303,8 +303,9 @@ final class GuestPolyglotIsolateServices implements PolyglotIsolateServices {
     }
 
     @Override
-    public long getEmbedderExceptionStackTrace(Object receiver, Throwable exception, boolean inHost) {
+    public long getEmbedderExceptionStackTrace(Object receiver, long exceptionReference, boolean inHost) {
         GuestContext guestContext = (GuestContext) receiver;
+        Throwable exception = (Throwable) guestContext.hostToGuestObjectReferences.getObject(exceptionReference);
         Object engineReceiver = polyglot.getAPIAccess().getEngineReceiver(guestContext.context.getEngine());
         Object contextReceiver = guestContext.polyglotContextReceiver;
         boolean enterNeeded = !PolyglotIsolateAccessor.ENGINE.isContextEntered(contextReceiver);

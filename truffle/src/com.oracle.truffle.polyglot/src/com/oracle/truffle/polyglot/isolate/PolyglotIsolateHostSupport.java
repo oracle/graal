@@ -573,7 +573,7 @@ final class PolyglotIsolateHostSupport {
             if (engineReceiver instanceof ForeignEngine) {
                 return ((ForeignEngine) engineReceiver).getPeer().getHandle();
             } else {
-                throw new IllegalArgumentException(String.valueOf(engineReceiver));
+                return 0L;
             }
         }
     }
@@ -587,7 +587,7 @@ final class PolyglotIsolateHostSupport {
             if (contextReceiver instanceof ForeignContext) {
                 return ((ForeignContext) contextReceiver).getPeer().getHandle();
             } else {
-                throw new IllegalArgumentException(String.valueOf(contextReceiver));
+                return 0L;
             }
         }
     }
