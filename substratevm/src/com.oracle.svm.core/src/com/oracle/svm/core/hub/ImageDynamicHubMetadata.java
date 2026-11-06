@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025, 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2025, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -29,6 +29,7 @@ import static com.oracle.svm.guest.staging.reflect.RuntimeMetadataDecoder.NO_DAT
 import org.graalvm.nativeimage.ImageSingletons;
 
 import com.oracle.svm.shared.BuildPhaseProvider;
+import com.oracle.svm.shared.util.VMError;
 import com.oracle.svm.guest.staging.core.heap.UnknownPrimitiveField;
 import com.oracle.svm.guest.staging.reflect.RuntimeMetadataDecoder;
 
@@ -123,6 +124,16 @@ final class ImageDynamicHubMetadata implements DynamicHubMetadata {
             PredefinedClassesSupport.throwIfUnresolvable(clazz, declaringClass.getClassLoader0());
         }
         return nestMembers;
+    }
+
+    @Override
+    public Class<?> getNestHost(DynamicHub declaringClass) {
+        throw VMError.shouldNotReachHere("Nest host should only be uninitialized for runtime loaded classes.");
+    }
+
+    @Override
+    public void setSigners(DynamicHub declaringClass, Object[] signers) {
+        throw VMError.unsupportedFeature("Class metadata cannot be changed at run time");
     }
 
     @Override

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2021, 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2021, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -129,14 +129,14 @@ public final class DynamicHubCompanion {
      * Metadata for querying the reflection data. When using layered images this field is always
      * null and should not be queried. Instead, use {@link LayeredReflectionMetadataSingleton}.
      */
-    @UnknownObjectField(canBeNull = true, types = ImageReflectionMetadata.class, availability = BuildPhaseProvider.AfterCompilation.class) //
+    @UnknownObjectField(canBeNull = true, fullyQualifiedTypes = "com.oracle.svm.core.hub.ImageReflectionMetadata", availability = BuildPhaseProvider.AfterCompilation.class) //
     @Stable ReflectionMetadata reflectionMetadata;
 
     /** Encoded compact image reflection metadata for non-layered image classes. */
     @UnknownPrimitiveField(availability = BuildPhaseProvider.AfterCompilation.class) //
     @Stable int encodedReflectionMetadata;
 
-    @UnknownObjectField(canBeNull = true, types = ImageDynamicHubMetadata.class, availability = BuildPhaseProvider.AfterCompilation.class) //
+    @UnknownObjectField(canBeNull = true, fullyQualifiedTypes = "com.oracle.svm.core.hub.ImageDynamicHubMetadata", availability = BuildPhaseProvider.AfterCompilation.class) //
     @Stable DynamicHubMetadata hubMetadata;
 
     @Platforms(Platform.HOSTED_ONLY.class) //
@@ -199,11 +199,11 @@ public final class DynamicHubCompanion {
         this.protectionDomain = protectionDomain;
     }
 
-    public void setHubMetadata(RuntimeDynamicHubMetadata hubMetadata) {
+    public void setHubMetadata(DynamicHubMetadata hubMetadata) {
         this.hubMetadata = hubMetadata;
     }
 
-    public void setReflectionMetadata(RuntimeReflectionMetadata reflectionMetadata) {
+    public void setReflectionMetadata(ReflectionMetadata reflectionMetadata) {
         this.reflectionMetadata = reflectionMetadata;
     }
 

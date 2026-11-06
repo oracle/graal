@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025, 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2025, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -59,9 +59,13 @@ public final class RuntimeDynamicHubMetadata implements DynamicHubMetadata {
         return signers.clone();
     }
 
-    public void setSigners(Object[] signers) {
-        assert this.signers == null : "setSigners should only be called once";
-        this.signers = signers;
+    @Override
+    public void setSigners(DynamicHub declaringClass, Object[] signers) {
+        assert !declaringClass.isPrimitive();
+        if (!declaringClass.hubIsArray()) {
+            assert this.signers == null : "setSigners should only be called once";
+            this.signers = signers;
+        }
     }
 
     @Override
@@ -119,7 +123,8 @@ public final class RuntimeDynamicHubMetadata implements DynamicHubMetadata {
         }
     }
 
-    public Class<?> getNestHost() {
+    @Override
+    public Class<?> getNestHost(DynamicHub declaringClass) {
         return InterpreterSupport.singleton().toClass(type.getNestHost());
     }
 }

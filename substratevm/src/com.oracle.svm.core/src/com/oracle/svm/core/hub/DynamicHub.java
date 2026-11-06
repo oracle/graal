@@ -2276,8 +2276,7 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
              * hosted Dynamic hubs, the nest host is determined during creation. Hence, we know that
              * in this branch, we're dealing with a Crema dynamic hub.
              */
-            assert hubMetadata() instanceof RuntimeDynamicHubMetadata;
-            return companion.nestHost = ((RuntimeDynamicHubMetadata) hubMetadata()).getNestHost();
+            return companion.nestHost = hubMetadata().getNestHost(this);
         } else {
             throw VMError.shouldNotReachHere("Nest host should only be uninitialized for runtime loaded classes.");
         }
@@ -2377,11 +2376,9 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
 
     @Substitute
     private void setSigners(Object[] signers) {
-        if (hubMetadata() instanceof RuntimeDynamicHubMetadata runtimeDynamicHubMetadata) {
-            assert !isPrimitive();
-            if (!hubIsArray()) {
-                runtimeDynamicHubMetadata.setSigners(signers);
-            }
+        DynamicHubMetadata metadata = hubMetadata();
+        if (metadata != null) {
+            metadata.setSigners(this, signers);
             return;
         }
         throw VMError.unsupportedFeature("Class metadata cannot be changed at run time");
