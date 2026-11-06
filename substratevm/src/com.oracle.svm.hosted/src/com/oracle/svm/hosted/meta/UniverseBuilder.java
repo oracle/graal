@@ -51,6 +51,7 @@ import org.graalvm.nativeimage.Platform;
 import org.graalvm.nativeimage.Platforms;
 import org.graalvm.nativeimage.c.function.CEntryPointLiteral;
 import org.graalvm.nativeimage.c.function.CFunction;
+import org.graalvm.word.impl.Word;
 
 import com.oracle.graal.pointsto.BigBang;
 import com.oracle.graal.pointsto.ObjectScanner.OtherReason;
@@ -960,25 +961,27 @@ public class UniverseBuilder {
                 if (instanceClass.isAbstract()) {
                     layoutHelper = LayoutEncoding.forAbstract();
                 } else if (dynamicHubLayout.isDynamicHub(type)) {
-                    layoutHelper = LayoutEncoding.forDynamicHub(type, dynamicHubLayout.vTableOffset(), ObjectLayoutCompilerSupport.getArrayIndexShift(ol, dynamicHubLayout.getVTableSlotStorageKind()));
+                    layoutHelper = forArrayLike(type, true, false, dynamicHubLayout.vTableOffset(),
+                                    ObjectLayoutCompilerSupport.getArrayIndexShift(ol, dynamicHubLayout.getVTableSlotStorageKind()));
                 } else if (HybridLayout.isHybrid(type)) {
                     HybridLayout hybridLayout = new HybridLayout(instanceClass, ol, hMetaAccess);
                     JavaKind storageKind = hybridLayout.getArrayElementStorageKind();
                     boolean isObject = (storageKind == JavaKind.Object);
-                    layoutHelper = LayoutEncoding.forHybrid(type, isObject, hybridLayout.getArrayBaseOffset(), ObjectLayoutCompilerSupport.getArrayIndexShift(ol, storageKind));
+                    layoutHelper = forArrayLike(type, true, isObject, hybridLayout.getArrayBaseOffset(),
+                                    ObjectLayoutCompilerSupport.getArrayIndexShift(ol, storageKind));
                 } else {
                     int instanceSize = instanceClass.getInstanceSize();
                     long sizeWithIdentityHash = LayoutEncoding.getPureInstanceSize(instanceSize, instanceClass.getIdentityHashOffset(), true);
                     UserError.guarantee(instanceSize > 0 && sizeWithIdentityHash <= Heap.getHeap().getMaxInstanceSize(),
                                     "Size of %s exceeds the maximum supported by the garbage collector.", type.toJavaName());
-                    layoutHelper = LayoutEncoding.forPureInstance(type, instanceSize);
+                    layoutHelper = forPureInstance(type, instanceSize);
                 }
                 monitorOffset = instanceClass.getMonitorFieldOffset();
                 identityHashOffset = instanceClass.getIdentityHashOffset();
             } else if (type.isArray()) {
                 JavaKind storageKind = type.getComponentType().getStorageKind();
                 boolean isObject = (storageKind == JavaKind.Object);
-                layoutHelper = LayoutEncoding.forArray(type, isObject, ObjectLayoutCompilerSupport.getArrayBaseOffset(ol, storageKind), ObjectLayoutCompilerSupport.getArrayIndexShift(ol,
+                layoutHelper = forArrayLike(type, false, isObject, ObjectLayoutCompilerSupport.getArrayBaseOffset(ol, storageKind), ObjectLayoutCompilerSupport.getArrayIndexShift(ol,
                                 storageKind));
                 if (ol.isIdentityHashFieldInObjectHeader() || ol.isIdentityHashFieldAtTypeSpecificOffset()) {
                     identityHashOffset = NumUtil.safeToInt(ol.getObjectHeaderIdentityHashOffset());
@@ -1013,6 +1016,56 @@ public class UniverseBuilder {
             } else {
                 setOpenTypeWorldData(type, dynamicHubLayout, hub, useOffsets, interfaceHashTables);
             }
+        }
+    }
+
+    private static int forPureInstance(HostedType type, int size) {
+        guaranteeEncoding(type, true, LayoutEncoding.isPureInstance(size),
+                        "Instance type size must be above special values for encoding: " + size);
+        int encoding = LayoutEncoding.forPureInstance(size);
+        guaranteeEncoding(type, true, LayoutEncoding.isPureInstance(encoding), "Instance type encoding denotes an instance");
+        guaranteeEncoding(type, false, LayoutEncoding.isArray(encoding) || LayoutEncoding.isArrayLike(encoding),
+                        "Instance type encoding denotes an array-like object");
+        guaranteeEncoding(type, false, LayoutEncoding.isHybrid(encoding), "Instance type encoding denotes a hybrid");
+        guaranteeEncoding(type, false, LayoutEncoding.isObjectArray(encoding) || LayoutEncoding.isArrayLikeWithObjectElements(encoding),
+                        "Instance type encoding denotes an object array");
+        guaranteeEncoding(type, false, LayoutEncoding.isPrimitiveArray(encoding) || LayoutEncoding.isArrayLikeWithPrimitiveElements(encoding),
+                        "Instance type encoding denotes a primitive array");
+        guaranteeEncoding(type, true, LayoutEncoding.getPureInstanceAllocationSize(encoding).equal(Word.unsigned(size)),
+                        "Instance type encoding size matches type size");
+        return encoding;
+    }
+
+    private static int forArrayLike(HostedType type, boolean isHybrid, boolean objectElements, int arrayBaseOffset, int arrayIndexShift) {
+        assert isHybrid != type.isArray();
+        int encoding = isHybrid ? LayoutEncoding.forHybrid(objectElements, arrayBaseOffset, arrayIndexShift)
+                        : LayoutEncoding.forArray(objectElements, arrayBaseOffset, arrayIndexShift);
+
+        guaranteeEncoding(type, true, LayoutEncoding.isArrayLike(encoding), "Array-like object encoding denotes an array-like object");
+        guaranteeEncoding(type, !isHybrid, LayoutEncoding.isArray(encoding), "Encoding denotes an array");
+        guaranteeEncoding(type, isHybrid, LayoutEncoding.isHybrid(encoding), "Encoding denotes a hybrid");
+        guaranteeEncoding(type, false, LayoutEncoding.isPureInstance(encoding), "Array-like object encoding denotes an instance type");
+        guaranteeEncoding(type, objectElements, LayoutEncoding.isArrayLikeWithObjectElements(encoding),
+                        "Encoding denotes an array-like object with object elements");
+        guaranteeEncoding(type, !objectElements, LayoutEncoding.isArrayLikeWithPrimitiveElements(encoding),
+                        "Encoding denotes an array-like object with primitive elements");
+        guaranteeEncoding(type, !isHybrid && objectElements, LayoutEncoding.isObjectArray(encoding), "Encoding denotes an object array");
+        guaranteeEncoding(type, !isHybrid && !objectElements, LayoutEncoding.isPrimitiveArray(encoding), "Encoding denotes a primitive array");
+        guaranteeEncoding(type, true, LayoutEncoding.getArrayBaseOffset(encoding).equal(Word.unsigned(arrayBaseOffset)),
+                        "Encoding denotes a base offset of " + arrayBaseOffset + " (actual value: " + LayoutEncoding.getArrayBaseOffset(encoding) + ')');
+        guaranteeEncoding(type, true, LayoutEncoding.getArrayIndexShift(encoding) == arrayIndexShift,
+                        "Encoding denotes an index shift of " + arrayIndexShift + " (actual value: " + LayoutEncoding.getArrayIndexShift(encoding) + ')');
+        return encoding;
+    }
+
+    private static void guaranteeEncoding(HostedType type, boolean expected, boolean actual, String description) {
+        if (actual != expected) {
+            throw VMError.shouldNotReachHere(description + ": expected to be " + expected + ". " +
+                            "This error is caused by an incorrect compact encoding of a type " +
+                            "(a class, array or a primitive). The error occurred with the following type, but also could be caused " +
+                            "by characteristics of the overall type hierarchy: " + type + ". Please report this problem and the " +
+                            "conditions in which it occurs and include any noteworthy characteristics of the type hierarchy and " +
+                            "architecture of the application and the libraries and frameworks it uses.");
         }
     }
 
