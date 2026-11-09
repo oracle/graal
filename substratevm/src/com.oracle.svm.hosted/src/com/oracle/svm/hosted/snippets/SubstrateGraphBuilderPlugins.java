@@ -96,6 +96,7 @@ import com.oracle.svm.guest.staging.core.graal.MemoryBarriers.BarrierKind;
 import com.oracle.svm.guest.staging.core.graal.stackvalue.UnsafeLateStackValue;
 import com.oracle.svm.guest.staging.core.graal.stackvalue.UnsafeStackValue;
 import com.oracle.svm.guest.staging.core.jdk.UninterruptibleUtils;
+import com.oracle.svm.guest.staging.util.UnsignedMath;
 import com.oracle.svm.hosted.AbstractAnalysisMetadataTrackingNode;
 import com.oracle.svm.hosted.ImageClassLoader;
 import com.oracle.svm.hosted.ReachabilityCallbackNode;
@@ -125,6 +126,7 @@ import com.oracle.svm.util.dynamicaccess.JVMCIRuntimeReflection;
 
 import jdk.graal.compiler.core.common.CompressEncoding;
 import jdk.graal.compiler.core.common.NativeImageSupport;
+import jdk.graal.compiler.core.common.calc.Condition;
 import jdk.graal.compiler.core.common.type.AbstractObjectStamp;
 import jdk.graal.compiler.core.common.type.IntegerStamp;
 import jdk.graal.compiler.core.common.type.StampFactory;
@@ -235,6 +237,7 @@ public class SubstrateGraphBuilderPlugins {
         registerSizeOfPlugins(plugins);
         registerReferencePlugins(plugins, parsingReason);
         registerReferenceAccessPlugins(plugins);
+        registerGuestUnsignedMathPlugins(plugins);
         registerDualPivotQuicksortPlugins(plugins, parsingReason);
         if (supportsStubBasedPlugins) {
             registerAESPlugins(plugins);
@@ -286,6 +289,11 @@ public class SubstrateGraphBuilderPlugins {
                 return true;
             }
         });
+    }
+
+    private static void registerGuestUnsignedMathPlugins(InvocationPlugins plugins) {
+        Registration r = new Registration(plugins, UnsignedMath.class);
+        r.register(new StandardGraphBuilderPlugins.UnsignedMathPlugin(Condition.AE, "aboveOrEqual", int.class, int.class));
     }
 
     private static void registerArenaPlugins(InvocationPlugins plugins) {

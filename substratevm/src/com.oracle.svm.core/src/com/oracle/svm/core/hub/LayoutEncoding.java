@@ -40,7 +40,7 @@ import com.oracle.svm.guest.staging.hub.Hybrid;
 import com.oracle.svm.shared.util.DuplicatedInNativeCode;
 import com.oracle.svm.shared.Uninterruptible;
 
-import jdk.graal.compiler.core.common.calc.UnsignedMath;
+import com.oracle.svm.guest.staging.util.UnsignedMath;
 import jdk.graal.compiler.nodes.java.ArrayLengthNode;
 
 /**
