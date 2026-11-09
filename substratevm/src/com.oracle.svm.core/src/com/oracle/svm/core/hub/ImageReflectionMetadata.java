@@ -24,19 +24,25 @@
  */
 package com.oracle.svm.core.hub;
 
+import static com.oracle.svm.guest.staging.reflect.RuntimeMetadataDecoder.CLASS_ACCESS_FLAGS_MASK;
 import static com.oracle.svm.guest.staging.reflect.RuntimeMetadataDecoder.NO_DATA;
 
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.RecordComponent;
+import java.util.Arrays;
+import java.util.function.BiFunction;
+import java.util.function.IntFunction;
 
+import org.graalvm.collections.EconomicSet;
 import org.graalvm.nativeimage.ImageSingletons;
 
 import com.oracle.svm.shared.BuildPhaseProvider;
 import com.oracle.svm.guest.staging.configure.RuntimeDynamicAccessMetadata;
 import com.oracle.svm.guest.staging.core.heap.UnknownPrimitiveField;
 import com.oracle.svm.guest.staging.reflect.RuntimeMetadataDecoder;
+import com.oracle.svm.core.imagelayer.ImageLayerBuildingSupport;
 
 /**
  * Instances of this class are used to represent the reflection metadata for Dynamic hubs prepared
@@ -90,12 +96,68 @@ public final class ImageReflectionMetadata implements ReflectionMetadata {
         return ImageReflectionMetadataEncoding.getClassFlags(encodedReflectionMetadata, defaultClassFlags);
     }
 
+    static boolean isImageClassFlagSet(DynamicHub hub, int encoded, int mask) {
+        if (ImageLayerBuildingSupport.buildingImageLayer()) {
+            for (var reflectionMetadataSingleton : LayeredReflectionMetadataSingleton.singletons()) {
+                ReflectionMetadata metadata = reflectionMetadataSingleton.getReflectionMetadata(hub);
+                if (metadata != null && (metadata.getClassFlags() & mask) != 0) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        return hasMetadata(encoded) && (getClassFlags(encoded, 0) & mask) != 0;
+    }
+
+    static int getImageClassAccessFlags(DynamicHub hub, int encoded, int modifiers) {
+        if (ImageLayerBuildingSupport.buildingImageLayer()) {
+            int classAccessFlags = 0;
+            for (var reflectionMetadataSingleton : LayeredReflectionMetadataSingleton.singletons()) {
+                ImageReflectionMetadata metadata = reflectionMetadataSingleton.getReflectionMetadata(hub);
+                classAccessFlags |= metadata != null ? (metadata.classFlags & CLASS_ACCESS_FLAGS_MASK) : modifiers;
+            }
+            return classAccessFlags;
+        }
+        if (hasMetadata(encoded)) {
+            return getClassFlags(encoded, modifiers) & CLASS_ACCESS_FLAGS_MASK;
+        }
+        return modifiers;
+    }
+
     static RuntimeDynamicAccessMetadata getDynamicAccessMetadata(int encodedReflectionMetadata, int layerNum) {
         return ImageReflectionMetadataEncoding.getDynamicAccessMetadata(encodedReflectionMetadata, layerNum);
     }
 
     static RuntimeDynamicAccessMetadata getUnsafeAllocationMetadata(int encodedReflectionMetadata, int layerNum) {
         return ImageReflectionMetadataEncoding.getUnsafeAllocationMetadata(encodedReflectionMetadata, layerNum);
+    }
+
+    static RuntimeDynamicAccessMetadata getImageDynamicAccessMetadata(DynamicHub hub, int encoded) {
+        if (ImageLayerBuildingSupport.buildingImageLayer()) {
+            var singletons = LayeredReflectionMetadataSingleton.singletons();
+            for (int layerNum = 0; layerNum < singletons.length; ++layerNum) {
+                ImageReflectionMetadata metadata = singletons[layerNum].getReflectionMetadata(hub);
+                if (metadata != null && metadata.dynamicAccessIndex != NO_DATA) {
+                    return metadata.getDynamicAccessMetadata(hub, layerNum);
+                }
+            }
+            return null;
+        }
+        return getDynamicAccessMetadata(encoded, hub.getLayerId());
+    }
+
+    static RuntimeDynamicAccessMetadata getImageUnsafeAllocationMetadata(DynamicHub hub, int encoded) {
+        if (ImageLayerBuildingSupport.buildingImageLayer()) {
+            var singletons = LayeredReflectionMetadataSingleton.singletons();
+            for (int layerNum = 0; layerNum < singletons.length; ++layerNum) {
+                ImageReflectionMetadata metadata = singletons[layerNum].getReflectionMetadata(hub);
+                if (metadata != null && metadata.unsafeAllocatedIndex != NO_DATA) {
+                    return metadata.getUnsafeAllocationMetadata(hub, layerNum);
+                }
+            }
+            return null;
+        }
+        return getUnsafeAllocationMetadata(encoded, hub.getLayerId());
     }
 
     static Field[] getDeclaredFields(int encodedReflectionMetadata, DynamicHub declaringClass, boolean publicOnly, int layerNum) {
@@ -108,6 +170,59 @@ public final class ImageReflectionMetadata implements ReflectionMetadata {
 
     static Constructor<?>[] getDeclaredConstructors(int encodedReflectionMetadata, DynamicHub declaringClass, boolean publicOnly, int layerNum) {
         return ImageReflectionMetadataEncoding.getDeclaredConstructors(encodedReflectionMetadata, declaringClass, publicOnly, layerNum);
+    }
+
+    static Field[] getImageDeclaredFields(DynamicHub hub, int encoded, boolean publicOnly) {
+        if (ImageLayerBuildingSupport.buildingImageLayer()) {
+            return getLayeredElements(hub, (metadata, layerNum) -> metadata.getDeclaredFields(hub, publicOnly, layerNum), Field[]::new);
+        }
+        return getDeclaredFields(encoded, hub, publicOnly, 0);
+    }
+
+    static Method[] getImageDeclaredMethods(DynamicHub hub, int encoded, boolean publicOnly) {
+        if (ImageLayerBuildingSupport.buildingImageLayer()) {
+            return getLayeredElements(hub, (metadata, layerNum) -> metadata.getDeclaredMethods(hub, publicOnly, layerNum), Method[]::new);
+        }
+        return getDeclaredMethods(encoded, hub, publicOnly, 0);
+    }
+
+    static Constructor<?>[] getImageDeclaredConstructors(DynamicHub hub, int encoded, boolean publicOnly) {
+        if (ImageLayerBuildingSupport.buildingImageLayer()) {
+            return getLayeredElements(hub, (metadata, layerNum) -> metadata.getDeclaredConstructors(hub, publicOnly, layerNum), Constructor<?>[]::new);
+        }
+        return getDeclaredConstructors(encoded, hub, publicOnly, 0);
+    }
+
+    private static <T> T[] getLayeredElements(DynamicHub hub, BiFunction<ReflectionMetadata, Integer, T[]> elementsAccessor, IntFunction<T[]> generator) {
+        EconomicSet<T> elements = EconomicSet.create();
+        var layeredReflectionMetadata = LayeredReflectionMetadataSingleton.singletons();
+        for (int layerNum = layeredReflectionMetadata.length - 1; layerNum >= 0; layerNum--) {
+            ReflectionMetadata metadata = layeredReflectionMetadata[layerNum].getReflectionMetadata(hub);
+            if (metadata != null) {
+                T[] layerElements = elementsAccessor.apply(metadata, layerNum);
+                elements.addAll(Arrays.asList(layerElements));
+            }
+        }
+        return elements.toArray(generator.apply(elements.size()));
+    }
+
+    static RecordComponent[] getImageRecordComponents(DynamicHub hub, int encoded) {
+        if (ImageLayerBuildingSupport.buildingImageLayer()) {
+            LayeredReflectionMetadataSingleton[] singletons = LayeredReflectionMetadataSingleton.singletons();
+            for (int layerNum = singletons.length - 1; layerNum >= 0; --layerNum) {
+                ImageReflectionMetadata reflectionMetadata = singletons[layerNum].getReflectionMetadata(hub);
+                if (reflectionMetadata != null && reflectionMetadata.recordComponentsEncodingIndex != NO_DATA) {
+                    return ImageSingletons.lookup(RuntimeMetadataDecoder.class).parseRecordComponents(DynamicHub.toClass(hub), reflectionMetadata.recordComponentsEncodingIndex, layerNum);
+                }
+            }
+            /* See ReflectionDataBuilder.buildRecordComponents() for details. */
+            throw DynamicHub.recordsNotAvailable(hub);
+        }
+        if (!hasMetadata(encoded)) {
+            /* See ReflectionDataBuilder.buildRecordComponents() for details. */
+            throw DynamicHub.recordsNotAvailable(hub);
+        }
+        return getRecordComponents(encoded, hub, 0);
     }
 
     static RecordComponent[] getRecordComponents(int encodedReflectionMetadata, DynamicHub declaringClass, int layerNum) {
