@@ -889,14 +889,6 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
     }
 
     @Platforms(Platform.HOSTED_ONLY.class)
-    public void setHubMetadata(int enclosingMethodInfoIndex, int annotationsIndex, int typeAnnotationsIndex, int classesEncodingIndex, int permittedSubclassesEncodingIndex,
-                    int nestMembersEncodingIndex, int signersEncodingIndex) {
-        assert companion.hubMetadata == null;
-        companion.hubMetadata = new ImageDynamicHubMetadata(enclosingMethodInfoIndex, annotationsIndex, typeAnnotationsIndex, classesEncodingIndex, permittedSubclassesEncodingIndex,
-                        nestMembersEncodingIndex, signersEncodingIndex);
-    }
-
-    @Platforms(Platform.HOSTED_ONLY.class)
     public void setEmptyAnnotationData() {
         assert companion.annotationData == null;
         companion.annotationData = EMPTY_ANNOTATION_DATA;
@@ -904,20 +896,6 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
 
     private DynamicHubMetadata hubMetadata() {
         return companion.hubMetadata;
-    }
-
-    @Platforms(Platform.HOSTED_ONLY.class)
-    public void setReflectionMetadata(int fieldsEncodingIndex, int methodsEncodingIndex, int constructorsEncodingIndex, int recordComponentsEncodingIndex, int dynamicAccessIndex,
-                    int unsafeAllocationIndex, int classFlags) {
-        assert companion.reflectionMetadata == null;
-        ImageReflectionMetadata reflectionMetadata = new ImageReflectionMetadata(fieldsEncodingIndex, methodsEncodingIndex, constructorsEncodingIndex, recordComponentsEncodingIndex,
-                        dynamicAccessIndex, unsafeAllocationIndex, classFlags);
-        if (ImageLayerBuildingSupport.buildingImageLayer()) {
-            LayeredReflectionMetadataSingleton.currentLayer().setReflectionMetadata(this, reflectionMetadata);
-        } else {
-            companion.encodedReflectionMetadata = ImageReflectionMetadata.encode(fieldsEncodingIndex, methodsEncodingIndex, constructorsEncodingIndex, recordComponentsEncodingIndex,
-                            dynamicAccessIndex, unsafeAllocationIndex, classFlags, getModifiers());
-        }
     }
 
     private int encodedReflectionMetadata() {

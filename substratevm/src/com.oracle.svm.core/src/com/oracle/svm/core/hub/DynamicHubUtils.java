@@ -37,6 +37,7 @@ import com.oracle.svm.shared.AlwaysInline;
 import com.oracle.svm.core.SubstrateOptions;
 import com.oracle.svm.core.graal.meta.KnownOffsets;
 import com.oracle.svm.core.graal.snippets.OpenTypeWorldDispatchTableSnippets;
+import com.oracle.svm.core.imagelayer.ImageLayerBuildingSupport;
 import com.oracle.svm.guest.staging.hub.DynamicHubSupport;
 import com.oracle.svm.guest.staging.core.heap.InstanceReferenceMapDecoder.InstanceReferenceMap;
 import com.oracle.svm.jvmci.shared.meta.SharedType;
@@ -65,6 +66,29 @@ public final class DynamicHubUtils {
     public static void setMetaType(DynamicHub hub, SharedType metaType) {
         assert hub.getCompanion().metaType == null;
         hub.getCompanion().metaType = (DynamicHubProvider) metaType;
+    }
+
+    @Platforms(Platform.HOSTED_ONLY.class)
+    public static void setHubMetadata(DynamicHub hub, int enclosingMethodInfoIndex, int annotationsIndex, int typeAnnotationsIndex, int classesEncodingIndex, int permittedSubclassesEncodingIndex,
+                    int nestMembersEncodingIndex, int signersEncodingIndex) {
+        assert hub.getCompanion().hubMetadata == null;
+        hub.getCompanion().hubMetadata = new ImageDynamicHubMetadata(enclosingMethodInfoIndex, annotationsIndex, typeAnnotationsIndex, classesEncodingIndex, permittedSubclassesEncodingIndex,
+                        nestMembersEncodingIndex, signersEncodingIndex);
+    }
+
+    @Platforms(Platform.HOSTED_ONLY.class)
+    public static void setReflectionMetadata(DynamicHub hub, int fieldsEncodingIndex, int methodsEncodingIndex, int constructorsEncodingIndex, int recordComponentsEncodingIndex,
+                    int dynamicAccessIndex,
+                    int unsafeAllocationIndex, int classFlags) {
+        assert hub.getCompanion().reflectionMetadata == null;
+        ImageReflectionMetadata reflectionMetadata = new ImageReflectionMetadata(fieldsEncodingIndex, methodsEncodingIndex, constructorsEncodingIndex, recordComponentsEncodingIndex,
+                        dynamicAccessIndex, unsafeAllocationIndex, classFlags);
+        if (ImageLayerBuildingSupport.buildingImageLayer()) {
+            LayeredReflectionMetadataSingleton.currentLayer().setReflectionMetadata(hub, reflectionMetadata);
+        } else {
+            hub.getCompanion().encodedReflectionMetadata = ImageReflectionMetadata.encode(fieldsEncodingIndex, methodsEncodingIndex, constructorsEncodingIndex, recordComponentsEncodingIndex,
+                            dynamicAccessIndex, unsafeAllocationIndex, classFlags, hub.getModifiers());
+        }
     }
 
     public static SharedType getMetaType(DynamicHub hub) {
