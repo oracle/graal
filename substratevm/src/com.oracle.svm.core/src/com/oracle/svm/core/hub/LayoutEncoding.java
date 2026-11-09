@@ -35,13 +35,12 @@ import com.oracle.svm.shared.config.ObjectLayout;
 import com.oracle.svm.guest.staging.core.heap.Heap;
 import com.oracle.svm.guest.staging.core.heap.ObjectHeader;
 import com.oracle.svm.guest.staging.core.metaspace.Metaspace;
+import com.oracle.svm.guest.staging.core.graal.KnownIntrinsics;
 import com.oracle.svm.guest.staging.hub.HubType;
 import com.oracle.svm.guest.staging.hub.Hybrid;
+import com.oracle.svm.guest.staging.util.UnsignedMath;
 import com.oracle.svm.shared.util.DuplicatedInNativeCode;
 import com.oracle.svm.shared.Uninterruptible;
-
-import com.oracle.svm.guest.staging.util.UnsignedMath;
-import jdk.graal.compiler.nodes.java.ArrayLengthNode;
 
 /**
  * The layout encoding determines how the GC interprets an object. The following encodings are
@@ -272,7 +271,7 @@ public class LayoutEncoding {
         DynamicHub hub = DynamicHubIntrinsics.readHub(obj);
         int encoding = hub.getLayoutEncoding();
         if (ol.isIdentityHashFieldOptional() && isArrayLike(encoding)) {
-            long unalignedSize = getArrayElementOffset(encoding, ArrayLengthNode.arrayLength(obj)).rawValue();
+            long unalignedSize = getArrayElementOffset(encoding, KnownIntrinsics.readArrayLikeLength(obj)).rawValue();
             return (int) ol.getArrayIdentityHashOffset(unalignedSize);
         } else {
             return hub.getIdentityHashOffset();
@@ -323,7 +322,7 @@ public class LayoutEncoding {
         DynamicHub hub = DynamicHubIntrinsics.readHub(obj);
         int encoding = hub.getLayoutEncoding();
         if (isArrayLike(encoding)) {
-            return getArraySize(encoding, ArrayLengthNode.arrayLength(obj), withOptionalIdHashField);
+            return getArraySize(encoding, KnownIntrinsics.readArrayLikeLength(obj), withOptionalIdHashField);
         } else {
             return getPureInstanceSize(hub, withOptionalIdHashField);
         }

@@ -149,4 +149,10 @@ public class KnownIntrinsics {
      * array of the desired class is registered for reflection.
      */
     public static native Object unvalidatedNewArray(Class<?> componentType, int length) throws NegativeArraySizeException;
+
+    /**
+     * Reads the length of an array or hybrid object's array part. The caller must ensure that the
+     * object is non-null and has an array-like layout.
+     */
+    public static native int readArrayLikeLength(Object object);
 }
