@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2012, 2017, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2012, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -55,6 +55,13 @@ public class KnownIntrinsics {
      * @return a pointer with stamp non-null
      */
     public static native Pointer nonNullPointer(Pointer pointer);
+
+    /**
+     * Returns {@code value} with its existing type refined to non-null during image compilation,
+     * without a runtime check. The caller must guarantee that {@code value} cannot be null; violating
+     * this contract can result in incorrect generated code.
+     */
+    public static native <T> T piCastNonNull(T value);
 
     /**
      * Returns the value of the native stack pointer.

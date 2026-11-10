@@ -968,6 +968,7 @@ public class SubstrateGraphBuilderPlugins {
     }
 
     private static void registerKnownIntrinsicsPlugins(InvocationPlugins plugins) {
+        registerPiCastNonNullPlugin(plugins);
         Registration r = new Registration(plugins, KnownIntrinsics.class);
         r.register(new RequiredInvocationPlugin("heapBase") {
             @Override
@@ -1100,6 +1101,18 @@ public class SubstrateGraphBuilderPlugins {
         });
 
         registerCastExact(r);
+    }
+
+    /** Registers the invocation plugin for {@link KnownIntrinsics#piCastNonNull}. */
+    private static void registerPiCastNonNullPlugin(InvocationPlugins plugins) {
+        Registration r = new Registration(plugins, KnownIntrinsics.class);
+        r.register(new RequiredInvocationPlugin("piCastNonNull", Object.class) {
+            @Override
+            public boolean apply(GraphBuilderContext b, ResolvedJavaMethod targetMethod, Receiver receiver, ValueNode value) {
+                b.addPush(JavaKind.Object, PiNode.create(value, (ValueNode) null));
+                return true;
+            }
+        });
     }
 
     /** Registers the guest-facing memory-barrier intrinsics. */

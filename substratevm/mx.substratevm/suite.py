@@ -1208,6 +1208,7 @@ suite = {
                     "jdk.internal.module",
                 ],
                 "jdk.internal.vm.ci": [
+                    "jdk.vm.ci.code",
                     "jdk.vm.ci.meta",
                     "jdk.vm.ci.meta.annotation",
                 ]
@@ -1990,6 +1991,7 @@ suite = {
             ],
             "requiresConcealed" : {
                 "jdk.internal.vm.ci" : [
+                    "jdk.vm.ci.amd64",
                     "jdk.vm.ci.meta",
                     "jdk.vm.ci.meta.annotation",
                     "jdk.vm.ci.code",

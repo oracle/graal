@@ -26,6 +26,7 @@ package com.oracle.svm.interpreter.ristretto.profile;
 
 import com.oracle.svm.interpreter.metadata.profile.InterpreterProfilingOptions;
 import com.oracle.svm.interpreter.metadata.profile.MethodProfile;
+import com.oracle.svm.interpreter.ristretto.meta.RistrettoType;
 
 import jdk.graal.compiler.debug.Assertions;
 import jdk.vm.ci.meta.DeoptimizationReason;
@@ -54,12 +55,12 @@ public class RistrettoProfilingInfo implements ProfilingInfo {
         if (!isMature()) {
             return null;
         }
-        final var typeProfile = methodProfile.getTypeProfile(bci);
+        final var typeProfile = methodProfile.getTypeProfile(bci, RistrettoType.RISTRETTO_TYPE_FUNCTION);
         if (Assertions.assertionsEnabled() && typeProfile != null) {
             for (var entry : typeProfile.getTypes()) {
                 final double p = entry.getProbability();
                 assert !Double.isNaN(p) && !Double.isInfinite(p) : Assertions.errorMessage("Invalid recorded type probability", p, entry.getType(),
-                                methodProfile.getMethod(), MethodProfile.TestingBackdoor.profilesAtBCI(methodProfile, bci));
+                                methodProfile.getMethod(), "bci", bci);
             }
         }
         return typeProfile;
@@ -82,7 +83,7 @@ public class RistrettoProfilingInfo implements ProfilingInfo {
         }
 
         assert !Double.isNaN(recordedProbability) && !Double.isInfinite(recordedProbability) : Assertions.errorMessage("Invalid recorded branch probability", recordedProbability,
-                        methodProfile.getMethod(), MethodProfile.TestingBackdoor.profilesAtBCI(methodProfile, bci));
+                        methodProfile.getMethod(), "bci", bci);
 
         // at runtime if assertions are disabled fall back to unknown probability
         if (Double.isNaN(recordedProbability) || Double.isInfinite(recordedProbability)) {
@@ -98,7 +99,7 @@ public class RistrettoProfilingInfo implements ProfilingInfo {
 
         // Verify the invariant
         assert clamped >= 0.0 && clamped <= 1.0 : Assertions.errorMessage("Branch probability out of [0,1]", clamped, methodProfile.getMethod(),
-                        MethodProfile.TestingBackdoor.profilesAtBCI(methodProfile, bci));
+                        "bci", bci);
 
         return clamped;
     }

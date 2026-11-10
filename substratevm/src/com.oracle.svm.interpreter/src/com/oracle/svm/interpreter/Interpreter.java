@@ -3739,11 +3739,11 @@ public final class Interpreter {
         }
     }
 
-    @NeverInline("Keep receiver profiling machinery out of bytecode-handler stubs")
+    @AlwaysInline("Keep first-slot receiver hits in the profiling handler")
     private static void profileType(MethodProfile methodProfile, long bci, Object o) {
         assert SubstrateOptions.useRistretto();
         assert methodProfile != null;
-        methodProfile.profileReceiver((int) bci, o);
+        methodProfile.profileReceiverAtKnownBCI((int) bci, o);
     }
 
     @AlwaysInline("Keep switch profiling in the profiling handler variants.")
@@ -3757,7 +3757,7 @@ public final class Interpreter {
     private static void profileBranch(MethodProfile methodProfile, long curBCI, boolean branchTaken1) {
         assert SubstrateOptions.useRistretto();
         assert methodProfile != null;
-        methodProfile.profileBranch((int) curBCI, branchTaken1);
+        methodProfile.profileBranchAtKnownBCI((int) curBCI, branchTaken1);
     }
 
     @SuppressWarnings("unchecked")
