@@ -28,6 +28,8 @@ import static com.oracle.svm.shared.Uninterruptible.CALLED_FROM_UNINTERRUPTIBLE_
 
 import java.util.Arrays;
 import java.util.BitSet;
+import java.util.Collections;
+import java.util.Map;
 
 import org.graalvm.nativeimage.Platform;
 import org.graalvm.nativeimage.Platforms;
@@ -43,9 +45,12 @@ import com.oracle.svm.guest.staging.core.heap.InstanceReferenceMapDecoder.Instan
 import com.oracle.svm.jvmci.shared.meta.SharedType;
 import com.oracle.svm.shared.Uninterruptible;
 import com.oracle.svm.shared.util.DuplicatedInNativeCode;
+import com.oracle.svm.util.GuestAccess;
+import com.oracle.svm.util.JVMCIReflectionUtil;
 
 import jdk.graal.compiler.core.common.NumUtil;
 import jdk.graal.compiler.debug.GraalError;
+import jdk.vm.ci.meta.JavaConstant;
 import jdk.vm.ci.meta.ResolvedJavaType;
 
 /**
@@ -89,6 +94,29 @@ public final class DynamicHubUtils {
             hub.getCompanion().encodedReflectionMetadata = ImageReflectionMetadata.encode(fieldsEncodingIndex, methodsEncodingIndex, constructorsEncodingIndex, recordComponentsEncodingIndex,
                             dynamicAccessIndex, unsafeAllocationIndex, classFlags, hub.getModifiers());
         }
+    }
+
+    @Platforms(Platform.HOSTED_ONLY.class)
+    public static void setEmptyAnnotationData(DynamicHub hub) {
+        assert hub.getCompanion().annotationData == null;
+        hub.getCompanion().annotationData = EmptyAnnotationDataHolder.EMPTY_ANNOTATION_DATA;
+    }
+
+    @Platforms(Platform.HOSTED_ONLY.class)
+    private static Object createEmptyAnnotationData() {
+        GuestAccess access = GuestAccess.get();
+        var metaAccess = access.getProviders().getMetaAccess();
+        ResolvedJavaType annotationDataType = access.lookupType("java.lang.Class$AnnotationData");
+        var constructor = JVMCIReflectionUtil.getDeclaredConstructor(metaAccess, annotationDataType, Map.class, Map.class, int.class);
+        var emptyMapMethod = JVMCIReflectionUtil.getUniqueDeclaredMethod(metaAccess, access.lookupType(Collections.class), "emptyMap");
+        JavaConstant emptyMap = access.invokeStatic(emptyMapMethod);
+        return access.asHostObject(Object.class, access.invoke(constructor, null, emptyMap, emptyMap, JavaConstant.forInt(0)));
+    }
+
+    @Platforms(Platform.HOSTED_ONLY.class)
+    private static final class EmptyAnnotationDataHolder {
+        /** Shared cache for hubs whose runtime-visible annotation set is known to be empty. */
+        private static final Object EMPTY_ANNOTATION_DATA = createEmptyAnnotationData();
     }
 
     public static SharedType getMetaType(DynamicHub hub) {

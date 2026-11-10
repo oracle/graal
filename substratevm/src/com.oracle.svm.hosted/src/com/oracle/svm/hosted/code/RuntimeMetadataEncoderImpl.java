@@ -865,7 +865,7 @@ public class RuntimeMetadataEncoderImpl implements RuntimeMetadataEncoder {
                 if (assignEmptyAnnotationData && classMetadata.annotations.length == 0) {
                     HostedClass superclass = declaringType.getSuperclass();
                     if (superclass == null || hasNoInheritableAnnotations(superclass, inheritedAnnotationType, cachedNoInheritableAnnotations)) {
-                        hub.setEmptyAnnotationData();
+                        DynamicHubUtils.setEmptyAnnotationData(hub);
                     }
                 }
             }
