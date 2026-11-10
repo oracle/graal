@@ -909,7 +909,7 @@ public final class LoopVectorizationAnalysis {
             node.getDebug().log(DebugContext.DETAILED_LEVEL, "Loop %s not vectorizable because of value %s for %s", loop, writeValue, node);
             return false;
         }
-        if (!(optimisticWrites || canVectorizeIv(node.graph(), addressIv))) {
+        if (!(optimisticWrites || canVectorizeAddressIv(node.graph(), addressIv))) {
             node.getDebug().log(DebugContext.DETAILED_LEVEL, "Loop %s not vectorizable because of non-vectorizable address/index IV %s %s", loop, addressIv, node);
             return false;
         }
@@ -1179,7 +1179,7 @@ public final class LoopVectorizationAnalysis {
         OffsetAddressNode offsetAddress = (OffsetAddressNode) address;
         InductionVariable iv = getInductionVariable(loop, address);
         if (iv != null) {
-            return canVectorizeIv(address.graph(), iv);
+            return canVectorizeAddressIv(address.graph(), iv);
         } else if (preVectorizationCheck && loop.isOutsideLoop(offsetAddress)) {
             // A fixed read that we hope will float out of the loop.
             return true;
@@ -1346,6 +1346,14 @@ public final class LoopVectorizationAnalysis {
         } else {
             return ivs.get(index);
         }
+    }
+
+    /**
+     * Vector accesses represent their byte stride as an int and require its absolute value to fit
+     * in an int as well. Check before narrowing the address IV's stride.
+     */
+    public static boolean canVectorizeAddressIv(StructuredGraph graph, InductionVariable iv) {
+        return canVectorizeIv(graph, iv) && NumUtil.isInt(iv.constantStride()) && iv.constantStride() != Integer.MIN_VALUE;
     }
 
     public static boolean canVectorizeIv(StructuredGraph graph, InductionVariable iv) {
