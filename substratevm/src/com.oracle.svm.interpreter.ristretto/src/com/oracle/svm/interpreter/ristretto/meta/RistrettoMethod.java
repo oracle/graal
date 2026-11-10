@@ -55,6 +55,7 @@ import com.oracle.svm.interpreter.ristretto.profile.RistrettoCompilationRequest;
 import com.oracle.svm.interpreter.ristretto.profile.RistrettoDiagnostics;
 import com.oracle.svm.interpreter.ristretto.profile.RistrettoProfileSupport;
 import com.oracle.svm.interpreter.ristretto.profile.RistrettoProfilingInfo;
+import com.oracle.svm.shared.NeverInline;
 import com.oracle.svm.shared.Uninterruptible;
 import com.oracle.svm.shared.util.SubstrateUtil;
 import com.oracle.svm.shared.util.VMError;
@@ -915,6 +916,7 @@ public final class RistrettoMethod extends SubstrateMethod {
      * Allocate the profile once per method. Apart from test scenarios the profile is never set to
      * null again. Thus, the heavy locking code below is normally not run in a fast path.
      */
+    @NeverInline("Keep profile allocation and locking out of the method-entry fast path")
     private synchronized void initializeProfile() {
         if (profile == null) {
             MethodProfile newProfile = new MethodProfile(this);

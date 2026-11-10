@@ -106,9 +106,6 @@ public class RistrettoOptions {
     @Option(help = "Trace decisions about when to compile what.")//
     public static final RuntimeOptionKey<Boolean> JITTraceCompilationQueuing = new RuntimeOptionKey<>(false);
 
-    @Option(help = "Trace counter values during profiling.")//
-    public static final RuntimeOptionKey<Boolean> JITTraceProfilingIncrements = new RuntimeOptionKey<>(false);
-
     @Option(help = "Trace compilation events.")//
     public static final RuntimeOptionKey<Boolean> JITTraceCompilation = new RuntimeOptionKey<>(false);
 
