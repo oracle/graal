@@ -50,6 +50,11 @@ import jdk.vm.ci.meta.ResolvedJavaType;
 /**
  * Contains utilities for interacting with DynamicHubs, such as converting vtable indexes to
  * dispatch table offsets and calculating metadata needed for typecheck computations.
+ * <p>
+ * Provides the integration between the hub representation and builder and compiler metadata.
+ * JVMCI-specific metadata access and build-time metadata installation belong here rather than on
+ * {@link DynamicHub}. Hub state and operations that do not require builder or compiler metadata
+ * belong in the guest implementation.
  */
 public final class DynamicHubUtils {
 
