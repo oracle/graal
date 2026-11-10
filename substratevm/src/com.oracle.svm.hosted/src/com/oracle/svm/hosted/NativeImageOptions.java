@@ -81,7 +81,7 @@ public class NativeImageOptions {
                     "larger executables. To completely turn off runtime checked CPU features, set this " +
                     "option to the empty string. The specific options available are target platform " +
                     "dependent. See --list-cpu-features for feature list. The default values are: " +
-                    "AMD64: 'AVX,AVX2'; AArch64: ''", type = User)//
+                    "AMD64: 'AVX,AVX2,POPCNT'; AArch64: ''", type = User)//
     public static final HostedOptionKey<AccumulatingLocatableMultiOptionValue.Strings> RuntimeCheckedCPUFeatures = new HostedOptionKey<>(
                     AccumulatingLocatableMultiOptionValue.Strings.buildWithCommaDelimiter());
 

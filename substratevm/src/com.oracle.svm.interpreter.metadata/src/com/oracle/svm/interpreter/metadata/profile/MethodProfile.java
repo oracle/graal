@@ -109,6 +109,7 @@ import jdk.vm.ci.meta.TriState;
  */
 public final class MethodProfile {
 
+
     private static final Unsafe UNSAFE = Unsafe.getUnsafe();
 
     /** Array layout, shared empty storage and OSR scheduling constants. */
@@ -230,6 +231,16 @@ public final class MethodProfile {
      * allocation are protected by this profile's monitor; null means all counts are zero.
      */
     private int[] deoptimizationCounts;
+
+    /**
+     * Counts set bits for profile-rank lookup. Native images substitute this implementation with
+     * a CPU-feature-guarded AMD64 POPCNT intrinsic, retaining {@link Long#bitCount(long)} as the
+     * fallback on unsupported CPUs and other architectures.
+     */
+    @AlwaysInline("Keep profile population count in the rank lookup")
+    static int countProfileBits(long value) {
+        return Long.bitCount(value);
+    }
 
     public MethodProfile(ResolvedJavaMethod method) {
         this(method, InterpreterProfilingOptions.JITProfileTypeProfileWidth.getValue());
@@ -370,7 +381,7 @@ public final class MethodProfile {
             int rank = UNSAFE.getChar(piCastNonNull(rankBeforeWord), Unsafe.ARRAY_CHAR_BASE_OFFSET + (long) wordIndex * Unsafe.ARRAY_CHAR_INDEX_SCALE);
             // Both callers guarantee a set site bit. Count through it, then exclude that site.
             // Java masks the shift distance, so ~bci means 63 - (bci & Constants.BITMAP_BIT_MASK), including word boundaries.
-            return rank + Long.bitCount(word << ~bci) - 1;
+            return rank + countProfileBits(word << ~bci) - 1;
         }
 
         /** Builds prefix counts for a method's final bitmap. */

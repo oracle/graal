@@ -18,6 +18,8 @@ This changelog summarizes major changes to GraalVM Native Image.
 
 ## GraalVM 25.6
 
+* (GR-76026) Added `POPCNT` to the default runtime-checked CPU features on AMD64 for faster Crema profile lookups.
+  Executables built for older CPUs retain a fallback when `POPCNT` is unavailable; this does not raise the minimum CPU requirements.
 * (GR-80932) Fixed image build failures caused by unused service providers with missing optional dependencies.
   Requesting an unlinkable provider still fails at run time.
 * (GR-80734) Added initial runtime support for `PrintFlagsFinal`.
