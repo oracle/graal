@@ -100,9 +100,12 @@ public final class RistrettoOSRSupport {
      * without submitting compilation or entering OSR code.
      */
     @AlwaysInline("Keep the reduced OSR backedge fast path in bytecode-handler stubs")
-    public static void tryOSR(InterpreterResolvedJavaMethod method, MethodProfile methodProfile, InterpreterFrame frame, int targetBCI, int top) {
+    public static void tryOSR(InterpreterResolvedJavaMethod method, MethodProfile methodProfile, InterpreterFrame frame, int targetBCI, int top, boolean knownTarget) {
         int osrThreshold = RistrettoOptions.getJITCompilerOSRBackedgeThreshold();
-        if (!methodProfile.profileOSRBackedgeAndShouldProcess(targetBCI, osrThreshold)) {
+        boolean shouldProcess = knownTarget
+                        ? methodProfile.profileOSRBackedgeAtKnownBCI(targetBCI, osrThreshold)
+                        : methodProfile.profileOSRBackedgeAndShouldProcess(targetBCI, osrThreshold);
+        if (!shouldProcess) {
             return;
         }
         tryOSRSlowPath(method, frame, targetBCI, top);

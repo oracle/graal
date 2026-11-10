@@ -1193,7 +1193,7 @@ public final class Interpreter {
                         virtualStack.clearOperandStack(frame);
                         virtualStack.pushObject(frame, exception);
                         // The completed stack update marks the transition to the exception-handler entry BCI.
-                        curBCI = beforeJumpChecks(frame, curBCI, handler.getHandlerBCI(), virtualStack);
+                        curBCI = beforeJumpChecks(frame, curBCI, handler.getHandlerBCI(), virtualStack, false);
                         prepareOpcodeForDispatch(curBCI, frame, virtualStack);
                         continue;
                     } else {
@@ -3022,7 +3022,7 @@ public final class Interpreter {
             }
             if (branchTaken) {
                 long targetBCI = BytecodeStream.uncheckedReadBranchDest2(frame.code, curBCI);
-                return finishJump(curBCI, targetBCI, frame, virtualStack);
+                return finishJumpToKnownTarget(curBCI, targetBCI, frame, virtualStack);
             }
             return advanceToNextBytecode(curBCI, curOpcode, frame, virtualStack);
         }
@@ -3167,14 +3167,14 @@ public final class Interpreter {
         @BytecodeInterpreterHandler(value = GOTO, safepoint = false)
         private static long gotoHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             long targetBCI = BytecodeStream.uncheckedReadBranchDest2(frame.code, curBCI);
-            return finishJump(curBCI, targetBCI, frame, virtualStack);
+            return finishJumpToKnownTarget(curBCI, targetBCI, frame, virtualStack);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = GOTO_W, safepoint = false)
         private static long gotoWHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             long targetBCI = BytecodeStream.uncheckedReadBranchDest4(frame.code, curBCI);
-            return finishJump(curBCI, targetBCI, frame, virtualStack);
+            return finishJumpToKnownTarget(curBCI, targetBCI, frame, virtualStack);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
@@ -3222,7 +3222,7 @@ public final class Interpreter {
                 profileSwitch(frame.methodProfile, curBCI, caseIndex);
             }
             virtualStack.pop1(frame, false);
-            return finishJump(curBCI, targetBCI, frame, virtualStack);
+            return finishJumpToKnownTarget(curBCI, targetBCI, frame, virtualStack);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
@@ -3243,7 +3243,7 @@ public final class Interpreter {
                         profileSwitch(frame.methodProfile, curBCI, mid);
                     }
                     virtualStack.pop1(frame, false);
-                    return finishJump(curBCI, curBCI + LookupSwitch.uncheckedOffsetAt(frame.code, curBCI, mid), frame, virtualStack);
+                    return finishJumpToKnownTarget(curBCI, curBCI + LookupSwitch.uncheckedOffsetAt(frame.code, curBCI, mid), frame, virtualStack);
                 }
             }
 
@@ -3251,7 +3251,7 @@ public final class Interpreter {
             if (virtualStack.getState() == STATE_PROFILING) {
                 profileSwitch(frame.methodProfile, curBCI, LookupSwitch.uncheckedNumberOfCases(frame.code, curBCI));
             }
-            return finishJump(curBCI, LookupSwitch.uncheckedDefaultTarget(frame.code, curBCI), frame, virtualStack);
+            return finishJumpToKnownTarget(curBCI, LookupSwitch.uncheckedDefaultTarget(frame.code, curBCI), frame, virtualStack);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
@@ -3713,7 +3713,26 @@ public final class Interpreter {
          */
         @AlwaysInline("Keep branch completion on the fast path")
         private static long finishJump(long curBCI, long targetBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
-            long nextBCI = beforeJumpChecks(frame, curBCI, targetBCI, virtualStack);
+            return finishJump(curBCI, targetBCI, frame, virtualStack, false);
+        }
+
+        /**
+         * Completes a branch whose target is encoded in the method's bytecodes, including a switch
+         * case or default target. Profile construction records every backward target of these
+         * branches, so backedge profiling can look up the target's counters without checking whether
+         * a profile exists. JSR, RET and exception transfers use
+         * {@link #finishJump(long, long, InterpreterFrame, InterpreterOperandStack)} instead because
+         * their targets are not covered by this guarantee.
+         */
+        @AlwaysInline("Select unchecked OSR lookup only for statically known targets")
+        private static long finishJumpToKnownTarget(long curBCI, long targetBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+            return finishJump(curBCI, targetBCI, frame, virtualStack, true);
+        }
+
+        /** Ordinary static branches guarantee OSR target metadata; JSR and RET do not. */
+        @AlwaysInline("Fold the static-target guarantee into backedge profiling")
+        private static long finishJump(long curBCI, long targetBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack, boolean knownTarget) {
+            long nextBCI = beforeJumpChecks(frame, curBCI, targetBCI, virtualStack, knownTarget);
             prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
             return nextBCI;
         }
@@ -3781,12 +3800,12 @@ public final class Interpreter {
      */
     @SuppressWarnings("unused")
     @AlwaysInline("Keep the operand-stack overlay virtual across interpreter backedges")
-    private static long beforeJumpChecks(InterpreterFrame frame, long curBCI, long targetBCI, InterpreterOperandStack virtualStack) {
+    private static long beforeJumpChecks(InterpreterFrame frame, long curBCI, long targetBCI, InterpreterOperandStack virtualStack, boolean knownTarget) {
         if (targetBCI <= curBCI) {
             GraalDirectives.safepoint();
             if (virtualStack.getState() == STATE_PROFILING && SubstrateOptions.useRistretto() && frame.useOSR()) {
                 long stackTop = virtualStack.topForFrameStackOperation();
-                RistrettoInterpreterSupport.singleton().tryOSR(frame.method, frame.methodProfile, frame, (int) targetBCI, (int) stackTop);
+                RistrettoInterpreterSupport.singleton().tryOSR(frame.method, frame.methodProfile, frame, (int) targetBCI, (int) stackTop, knownTarget);
             }
         }
         return targetBCI;

@@ -608,6 +608,17 @@ public final class MethodProfile {
         if (profileIndex < 0) {
             return false;
         }
+        return profileOSRBackedgeAtIndex(profileIndex, osrThreshold);
+    }
+
+    /** Static non-subroutine backward branches guarantee a profile allocated at their target. */
+    @AlwaysInline("Skip checked lookup for statically identified interpreter backedges")
+    public boolean profileOSRBackedgeAtKnownBCI(int targetBCI, int osrThreshold) {
+        return profileOSRBackedgeAtIndex(ProfileSiteIndex.knownSiteIndexAt(piCastNonNull(backedgeProfileSites), piCastNonNull(backedgeProfileRanks), targetBCI), osrThreshold);
+    }
+
+    @AlwaysInline("Keep the same atomic count and scheduling logic on both backedge paths")
+    private boolean profileOSRBackedgeAtIndex(int profileIndex, int osrThreshold) {
         long backedgeCount = incrementHotness(backedgeCounterIndex(profileIndex));
         long nextProcessingBackedgeCount = nextOSRProcessingBackedgeCount(profileIndex);
         if (nextProcessingBackedgeCount == Constants.OSR_PROCESSING_BELOW_INITIAL_THRESHOLD) {

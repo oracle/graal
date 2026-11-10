@@ -85,8 +85,8 @@ final class RistrettoInterpreterSupportImpl implements RistrettoInterpreterSuppo
 
     @Override
     @AlwaysInline("Keep the reduced OSR backedge fast path in bytecode-handler stubs")
-    public void tryOSR(InterpreterResolvedJavaMethod method, MethodProfile methodProfile, InterpreterFrame frame, int targetBCI, int top) {
-        RistrettoOSRSupport.tryOSR(method, methodProfile, frame, targetBCI, top);
+    public void tryOSR(InterpreterResolvedJavaMethod method, MethodProfile methodProfile, InterpreterFrame frame, int targetBCI, int top, boolean knownTarget) {
+        RistrettoOSRSupport.tryOSR(method, methodProfile, frame, targetBCI, top, knownTarget);
     }
 
     @Override
