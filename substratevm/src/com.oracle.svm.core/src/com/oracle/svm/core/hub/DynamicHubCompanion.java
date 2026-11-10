@@ -37,7 +37,7 @@ import com.oracle.svm.guest.staging.configure.RuntimeDynamicAccessMetadata;
 import com.oracle.svm.guest.staging.core.heap.UnknownObjectField;
 import com.oracle.svm.guest.staging.core.heap.UnknownPrimitiveField;
 import com.oracle.svm.guest.staging.hub.ClassDefinitionInfo;
-import com.oracle.svm.core.imagelayer.ImageLayerBuildingSupport;
+import com.oracle.svm.guest.staging.BuilderImageLayerBuildingSupport;
 import com.oracle.svm.guest.staging.layered.LayeredFieldValue;
 import com.oracle.svm.guest.staging.layered.LayeredFieldValueTransformer;
 import com.oracle.svm.shared.BuildPhaseProvider;
@@ -219,7 +219,7 @@ public final class DynamicHubCompanion {
      */
     @Platforms(Platform.HOSTED_ONLY.class)
     static class ArrayHubTransformer extends LayeredFieldValueTransformer<DynamicHubCompanion> {
-        boolean appLayer = ImageLayerBuildingSupport.buildingApplicationLayer();
+        boolean appLayer = BuilderImageLayerBuildingSupport.buildingApplicationLayer();
 
         @Override
         public boolean isValueAvailable(DynamicHubCompanion receiver) {
@@ -260,7 +260,7 @@ public final class DynamicHubCompanion {
      */
     @Platforms(Platform.HOSTED_ONLY.class)
     static class JNIAccessibleFlagTransformer extends LayeredFieldValueTransformer<DynamicHubCompanion> {
-        boolean appLayer = ImageLayerBuildingSupport.buildingApplicationLayer();
+        boolean appLayer = BuilderImageLayerBuildingSupport.buildingApplicationLayer();
 
         @Override
         public boolean isValueAvailable(@SuppressWarnings("unused") DynamicHubCompanion receiver) {

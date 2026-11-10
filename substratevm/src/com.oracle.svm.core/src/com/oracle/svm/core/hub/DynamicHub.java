@@ -111,6 +111,7 @@ import com.oracle.svm.guest.staging.configure.RuntimeDynamicAccessMetadata;
 import com.oracle.svm.guest.staging.core.graal.KnownIntrinsics;
 import com.oracle.svm.guest.staging.core.graal.meta.DynamicHubOffsets;
 import com.oracle.svm.guest.staging.core.graal.MemoryBarriers;
+import com.oracle.svm.guest.staging.core.graal.MemoryBarriers.BarrierKind;
 import com.oracle.svm.guest.staging.core.heap.Heap;
 import com.oracle.svm.guest.staging.core.heap.InstanceReferenceMapDecoder.InstanceReferenceMap;
 import com.oracle.svm.guest.staging.core.heap.ReferenceMapIndex;
@@ -145,6 +146,8 @@ import com.oracle.svm.shared.AlwaysInline;
 import com.oracle.svm.shared.BuildPhaseProvider.AfterHeapLayout;
 import com.oracle.svm.shared.BuildPhaseProvider.AfterHostedUniverse;
 import com.oracle.svm.shared.NeverInline;
+import com.oracle.svm.shared.SharedIntrinsics;
+import com.oracle.svm.shared.SuppressFBWarnings;
 import com.oracle.svm.shared.Uninterruptible;
 import com.oracle.svm.shared.singletons.MultiLayeredImageSingleton;
 import com.oracle.svm.shared.util.BasedOnJDKFile;
@@ -153,14 +156,7 @@ import com.oracle.svm.shared.util.ReflectionUtil;
 import com.oracle.svm.shared.util.ReflectionUtil.ReflectionUtilError;
 import com.oracle.svm.shared.util.SubstrateUtil;
 import com.oracle.svm.shared.util.VMError;
-import com.oracle.svm.util.GuestAccess;
-import com.oracle.svm.util.GuestAnnotationAccess;
 
-import jdk.graal.compiler.api.directives.GraalDirectives;
-import jdk.graal.compiler.core.common.SuppressFBWarnings;
-import jdk.graal.compiler.nodes.extended.MembarNode;
-import jdk.graal.compiler.nodes.extended.MembarNode.FenceKind;
-import jdk.graal.compiler.replacements.ReplacementsUtil;
 import jdk.internal.access.SharedSecrets;
 import jdk.internal.misc.Unsafe;
 import jdk.internal.reflect.CallerSensitive;
@@ -677,14 +673,14 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
      * The {@link #companion} field must be assigned last during initialization, as it determines
      * when a class is regarded as loaded (see {@link #isLoaded()}). Once {@code isLoaded()} returns
      * {@code true}, it is essential that other threads observe consistent and fully initialized
-     * values for every field (ensured by the {@link FenceKind#STORE_STORE} barrier).
+     * values for every field (ensured by the {@link BarrierKind#STORE_STORE} barrier).
      *
      * This guarantee is particularly important for scenarios where code may access newly-allocated
      * {@code DynamicHub}s that might not be fully initialized yet (for example, during heap
      * dumping).
      */
     private static DynamicHub finishInitialization(DynamicHub hub, DynamicHubCompanion companion) {
-        MembarNode.memoryBarrier(FenceKind.STORE_STORE);
+        MemoryBarriers.memoryBarrier(BarrierKind.STORE_STORE);
         writeObject(hub, DynamicHubOffsets.singleton().getCompanionOffset(), companion);
 
         /* Emit a final field barrier as if we executed a normal constructor. */
@@ -1006,8 +1002,8 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
         }
 
         int result = identityHashOffset;
-        if (GraalDirectives.inIntrinsic()) {
-            ReplacementsUtil.dynamicAssert(result > 0, "must have an identity hash field");
+        if (SharedIntrinsics.inIntrinsic()) {
+            SharedIntrinsics.dynamicAssert(result > 0, "must have an identity hash field");
         } else {
             assert result > 0 : "must have an identity hash field";
         }
@@ -1996,7 +1992,7 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
 
     private boolean isHybrid() {
         if (SubstrateUtil.HOSTED) {
-            return GuestAnnotationAccess.isAnnotationPresent(GuestAccess.get().lookupType(hostedJavaClass), Hybrid.class);
+            return AnnotationAccess.isAnnotationPresent(hostedJavaClass, Hybrid.class);
         } else {
             return LayoutEncoding.isHybrid(getLayoutEncoding());
         }
