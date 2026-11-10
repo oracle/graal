@@ -100,7 +100,7 @@ public final class RistrettoOSRSupport {
      * without submitting compilation or entering OSR code.
      */
     @AlwaysInline("Keep the reduced OSR backedge fast path in bytecode-handler stubs")
-    public static void tryOSR(InterpreterResolvedJavaMethod method, MethodProfile methodProfile, InterpreterFrame frame, int targetBCI, int top, boolean knownTarget) {
+    public static void tryOSR(MethodProfile methodProfile, InterpreterFrame frame, int targetBCI, int top, boolean knownTarget) {
         int osrThreshold = RistrettoOptions.getJITCompilerOSRBackedgeThreshold();
         boolean shouldProcess = knownTarget
                         ? methodProfile.profileOSRBackedgeAtKnownBCI(targetBCI, osrThreshold)
@@ -108,11 +108,11 @@ public final class RistrettoOSRSupport {
         if (!shouldProcess) {
             return;
         }
-        tryOSRSlowPath(method, frame, targetBCI, top);
+        tryOSRSlowPath(frame, targetBCI, top);
     }
 
     @NeverInline("Keep Ristretto OSR machinery out of bytecode-handler stubs")
-    private static void tryOSRSlowPath(InterpreterResolvedJavaMethod method, InterpreterFrame frame, int targetBCI, int top) {
+    private static void tryOSRSlowPath(InterpreterFrame frame, int targetBCI, int top) {
         if (top != frame.getOperandStackStart()) {
             /*
              * Reject OSR when the backedge has live operand-stack values. Ristretto's OSR entry
@@ -122,6 +122,8 @@ public final class RistrettoOSRSupport {
              */
             return;
         }
+        // Recover the method here so backedge handlers need not keep it live across counting.
+        InterpreterResolvedJavaMethod method = frame.getMethod();
         RistrettoMethod rMethod = RistrettoMethod.getOrCreate(method);
         if (rMethod.getProfile().getOSRBackedgeCount(targetBCI) > RistrettoOptions.getJITCompilerOSRBackedgeThreshold() && RistrettoOptions.matchesJITCompileOnly(method)) {
             int requestId = rMethod.claimOSRCompilationRequest(targetBCI);

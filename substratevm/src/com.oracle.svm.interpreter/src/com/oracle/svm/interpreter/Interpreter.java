@@ -3805,7 +3805,7 @@ public final class Interpreter {
             GraalDirectives.safepoint();
             if (virtualStack.getState() == STATE_PROFILING && SubstrateOptions.useRistretto() && frame.useOSR()) {
                 long stackTop = virtualStack.topForFrameStackOperation();
-                RistrettoInterpreterSupport.singleton().tryOSR(frame.method, frame.methodProfile, frame, (int) targetBCI, (int) stackTop, knownTarget);
+                RistrettoInterpreterSupport.singleton().tryOSR(frame.methodProfile, frame, (int) targetBCI, (int) stackTop, knownTarget);
             }
         }
         return targetBCI;
