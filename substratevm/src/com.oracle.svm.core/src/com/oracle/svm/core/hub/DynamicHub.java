@@ -108,7 +108,6 @@ import com.oracle.svm.core.annotate.TargetElement;
 import com.oracle.svm.core.classinitialization.ClassInitializationInfo;
 import com.oracle.svm.core.classinitialization.EnsureClassInitializedNode;
 import com.oracle.svm.shared.config.ObjectLayout;
-import com.oracle.svm.core.config.ObjectLayoutCompilerSupport;
 import com.oracle.svm.guest.staging.configure.RuntimeDynamicAccessMetadata;
 import com.oracle.svm.guest.staging.core.graal.meta.DynamicHubOffsets;
 import com.oracle.svm.guest.staging.core.heap.Heap;
@@ -175,7 +174,6 @@ import jdk.internal.reflect.CallerSensitiveAdapter;
 import jdk.internal.reflect.ConstructorAccessor;
 import jdk.internal.reflect.FieldAccessor;
 import jdk.internal.reflect.ReflectionFactory;
-import jdk.vm.ci.meta.JavaKind;
 import sun.reflect.annotation.AnnotationType;
 import sun.reflect.generics.factory.GenericsFactory;
 import sun.reflect.generics.repository.ClassRepository;
@@ -559,9 +557,7 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
         ObjectLayout ol = ObjectLayout.singleton();
         if (componentHub != null) {
             // array
-            JavaKind componentKind = JavaKind.fromJavaClass(DynamicHub.toClass(componentHub));
-            boolean isObject = (componentKind == JavaKind.Object);
-            layoutEncoding = LayoutEncoding.forArray(isObject, ObjectLayoutCompilerSupport.getArrayBaseOffset(ol, componentKind), ObjectLayoutCompilerSupport.getArrayIndexShift(ol, componentKind));
+            layoutEncoding = DynamicHubUtils.runtimeArrayLayoutEncoding(componentHub, ol);
             if (ol.isIdentityHashFieldInObjectHeader() || ol.isIdentityHashFieldAtTypeSpecificOffset()) {
                 identityHashOffset = NumUtil.safeToInt(ol.getObjectHeaderIdentityHashOffset());
             }

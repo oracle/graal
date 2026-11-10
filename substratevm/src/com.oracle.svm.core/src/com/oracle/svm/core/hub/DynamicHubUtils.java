@@ -37,12 +37,14 @@ import org.graalvm.collections.EconomicSet;
 
 import com.oracle.svm.shared.AlwaysInline;
 import com.oracle.svm.core.SubstrateOptions;
+import com.oracle.svm.core.config.ObjectLayoutCompilerSupport;
 import com.oracle.svm.core.graal.meta.KnownOffsets;
 import com.oracle.svm.core.graal.snippets.OpenTypeWorldDispatchTableSnippets;
 import com.oracle.svm.core.imagelayer.ImageLayerBuildingSupport;
 import com.oracle.svm.guest.staging.hub.DynamicHubSupport;
 import com.oracle.svm.guest.staging.core.heap.InstanceReferenceMapDecoder.InstanceReferenceMap;
 import com.oracle.svm.jvmci.shared.meta.SharedType;
+import com.oracle.svm.shared.config.ObjectLayout;
 import com.oracle.svm.shared.Uninterruptible;
 import com.oracle.svm.shared.util.DuplicatedInNativeCode;
 import com.oracle.svm.util.GuestAccess;
@@ -51,6 +53,7 @@ import com.oracle.svm.util.JVMCIReflectionUtil;
 import jdk.graal.compiler.core.common.NumUtil;
 import jdk.graal.compiler.debug.GraalError;
 import jdk.vm.ci.meta.JavaConstant;
+import jdk.vm.ci.meta.JavaKind;
 import jdk.vm.ci.meta.ResolvedJavaType;
 
 /**
@@ -63,6 +66,20 @@ import jdk.vm.ci.meta.ResolvedJavaType;
  * belong in the guest implementation.
  */
 public final class DynamicHubUtils {
+
+    /**
+     * Calculates the layout encoding for a runtime-created array hub.
+     * <p>
+     * This calculation belongs with guest hub allocation. It remains here while component-kind
+     * sizing uses {@link JavaKind} and {@link ObjectLayoutCompilerSupport}. Once equivalent
+     * guest-accessible sizing is available, the calculation can return to {@link DynamicHub} and
+     * its bridge forwarding can be removed.
+     */
+    static int runtimeArrayLayoutEncoding(DynamicHub componentHub, ObjectLayout layout) {
+        JavaKind componentKind = JavaKind.fromJavaClass(DynamicHub.toClass(componentHub));
+        boolean isObject = (componentKind == JavaKind.Object);
+        return LayoutEncoding.forArray(isObject, ObjectLayoutCompilerSupport.getArrayBaseOffset(layout, componentKind), ObjectLayoutCompilerSupport.getArrayIndexShift(layout, componentKind));
+    }
 
     /** Offset stored for interface membership entries that have no dispatch table. */
     static final int INVALID_ITABLE_OFFSET = 0xBADD0D1D;
