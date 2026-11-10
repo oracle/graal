@@ -82,6 +82,19 @@ import jdk.vm.ci.meta.TriState;
  *
  * }</pre>
  *
+ * <pre>{@code
+ * Example: two type sites, configured width 4
+ *
+ * counters[typeBase..]: [unrecorded0, first0, unrecorded1, first1]
+ * flags:               [nullSeen0, unrecordedSeen0, nullSeen1, unrecordedSeen1]
+ * typeSlots:           [firstType0, firstType1 | additional0, additional1]
+ *                                                |
+ *                          allocated on the second distinct type at site 0:
+ *                          AdditionalTypeProfileData
+ *                            types:    [type1, type2, type3]
+ *                            counters: [count1, count2, count3]
+ * }</pre>
+ *
  * <p>
  * Profile lookup reads bitmap words and prefix counts with Unsafe. Known-site lookups require
  * a BCI identified during construction; arbitrary-BCI queries check bounds and membership.
@@ -89,7 +102,7 @@ import jdk.vm.ci.meta.TriState;
  * <p>
  * <b>Thread Safety and Mutability:</b> Entry and backedge counters use atomic updates. Branch and
  * type counters are approximate and may lose concurrent updates. Type slots are safely published
- * using CAS, and independent monotonic flags
+ * using CAS, additional type data is published with volatile accesses, and independent monotonic flags
  * use volatile bytes. Compiler-facing snapshots are best-effort samples, not atomic views of all
  * profiling data.
  * </p>
@@ -126,6 +139,12 @@ public final class MethodProfile {
         private static final int TYPE_UNRECORDED_COUNTER_COUNT = 1;
         /** First-type counter position after the site's unrecorded-type counter. */
         private static final int TYPE_INLINE_COUNTER_OFFSET = 1;
+        /** Counter entries per type site with positive width: unrecorded and first type. */
+        private static final int TYPE_PROFILE_STRIDE_WITH_INLINE_TYPE = 2;
+        /** Type-slot regions at width one: the first type at each site. */
+        private static final int TYPE_INLINE_SLOT_REGIONS = 1;
+        /** Type-slot regions at larger widths: first types, then additional-data references. */
+        private static final int TYPE_SLOT_REGIONS_WITH_ADDITIONAL_DATA = 2;
         /** Counter entries reserved for the method's invocation count. */
         private static final int INVOCATION_COUNTER_COUNT = 1;
         /** Shared storage for absent counters or bitmap words. */
@@ -136,8 +155,8 @@ public final class MethodProfile {
         private static final int[] EMPTY_INT_ARRAY = new int[0];
         /** Shared flag array for methods without type profiles. */
         private static final byte[] EMPTY_BYTE_ARRAY = new byte[0];
-        /** Shared storage for methods without recorded receiver types. */
-        private static final ResolvedJavaType[] EMPTY_TYPES = new ResolvedJavaType[0];
+        /** Shared type-slot array when no receiver slots are needed. */
+        private static final Object[] EMPTY_OBJECT_ARRAY = new Object[0];
         /** Shared compiler snapshot for a site without recorded types. */
         private static final JavaTypeProfile.ProfiledType[] EMPTY_PROFILED_TYPES = new JavaTypeProfile.ProfiledType[0];
         /** Null-observation byte within a site's flag pair. */
@@ -157,16 +176,26 @@ public final class MethodProfile {
     /**
      * Flat storage shared by the method's sites: entry count, backedge pairs of
      * {@code [count, next OSR processing count]}, branch pairs, then type records of
-     * {@code [unrecorded, bucket0, ..., bucketW-1]}. Totals are summed when
-     * profiles are read, so a recorded receiver updates only its bucket. Reference slots and flag pairs
-     * use the type-site index. Empty reference and flag arrays are shared across methods.
+     * {@code [unrecorded, bucket0]} (only unrecorded for width zero).
+     * With positive width, each type site has one inline reference slot. With width greater than one,
+     * observing a second distinct type allocates storage once for the remaining {@code width - 1}
+     * types. Existing type/counter pairs never move. Totals are summed when
+     * profiles are read, so a recorded receiver updates only its bucket. Inline types and flag pairs
+     * use the type-site index. Empty arrays are shared across methods.
      *
      * Entry/backedge updates are atomic because these counters can be reset in place. A plain
      * read/add/write could restore a pre-reset count after reset. Other counts remain approximate;
      * type-slot publication uses CAS and the two independent monotonic flags use volatile bytes.
      */
     private final long[] counters;
-    private final ResolvedJavaType[] types;
+    /**
+     * Inline type slots indexed by type site, followed by equally many references to
+     * {@link AdditionalTypeProfileData} when the width exceeds one. Width zero has no slots;
+     * width one has only inline slots. A null inline slot means no type has been recorded, and a
+     * null additional-data reference means that site's extra storage has not been allocated.
+     * Installed types and additional-data references are never removed or replaced.
+     */
+    private final Object[] typeSlots;
     /** Unsafe volatile byte pairs per type site: null seen, then unrecorded type seen. */
     private final byte[] flags;
     /** First branch counter in {@link #counters}, after all backedge records. */
@@ -244,17 +273,64 @@ public final class MethodProfile {
         this.width = typeSites.size == 0 ? 0 : typeProfileWidth;
         this.branchBase = Constants.INVOCATION_COUNTER_COUNT + Constants.BACKEDGE_PROFILE_STRIDE * backedgeSites.size;
         this.typeBase = branchBase + Constants.BRANCH_PROFILE_STRIDE * branchSites.size;
-        int slots = checkedTypeSlots(typeSites.size, width);
-        this.counters = new long[Math.addExact(typeBase, Math.addExact(typeSites.size, slots))];
-        this.types = slots == 0 ? Constants.EMPTY_TYPES : new ResolvedJavaType[slots];
-        this.flags = typeSites.size == 0 ? Constants.EMPTY_BYTE_ARRAY : new byte[Constants.TYPE_FLAG_COUNT * typeSites.size];
-    }
-
-    private static int checkedTypeSlots(int typeCount, int width) {
         if (width < 0) {
             throw new IllegalArgumentException("Negative type profile width: " + width);
         }
-        return Math.multiplyExact(typeCount, width);
+        int inlineSlots = width == 0 ? 0 : typeSites.size;
+        this.counters = new long[Math.addExact(typeBase, Math.addExact(typeSites.size, inlineSlots))];
+        this.typeSlots = inlineSlots == 0 ? Constants.EMPTY_OBJECT_ARRAY : new Object[Math.multiplyExact(inlineSlots, width > 1 ? Constants.TYPE_SLOT_REGIONS_WITH_ADDITIONAL_DATA : Constants.TYPE_INLINE_SLOT_REGIONS)];
+        this.flags = typeSites.size == 0 ? Constants.EMPTY_BYTE_ARRAY : new byte[Constants.TYPE_FLAG_COUNT * typeSites.size];
+    }
+
+    /**
+     * Slots and counters for types beyond a site's inline type. Allocated once when a second
+     * distinct type is observed, with capacity for the configured width minus one; it never grows.
+     * Existing counters are not copied. Type slots are claimed in order with CAS and never replaced;
+     * their counters remain approximate as in the inline slot.
+     */
+    private static final class AdditionalTypeProfileData {
+        /** Recorded types beyond the inline type; null entries have not yet been assigned. */
+        private final ResolvedJavaType[] types;
+        /** Approximate counts corresponding to the entries in {@link #types}. */
+        private final long[] counters;
+
+        AdditionalTypeProfileData(int size) {
+            types = new ResolvedJavaType[size];
+            counters = new long[size];
+        }
+
+        ResolvedJavaType typeAt(int index) {
+            ResolvedJavaType[] slots = piCastNonNull(types);
+            assert index >= 0 && index < slots.length : Assertions.errorMessage(index, slots.length);
+            return (ResolvedJavaType) UNSAFE.getReferenceVolatile(slots, Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) index * Unsafe.ARRAY_OBJECT_INDEX_SCALE);
+        }
+    }
+
+    /** Returns this site's additional type-profile storage, or null if none has been allocated. */
+    private AdditionalTypeProfileData additionalTypeDataAt(int siteIndex) {
+        if (width <= 1) {
+            return null;
+        }
+        Object[] slots = piCastNonNull(typeSlots);
+        return (AdditionalTypeProfileData) UNSAFE.getReferenceVolatile(slots, additionalTypeDataOffset(siteIndex));
+    }
+
+    private long additionalTypeDataOffset(int siteIndex) {
+        int index = piCastNonNull(typeSlots).length / Constants.TYPE_SLOT_REGIONS_WITH_ADDITIONAL_DATA + siteIndex;
+        return Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) index * Unsafe.ARRAY_OBJECT_INDEX_SCALE;
+    }
+
+    /**
+     * Returns this site's additional type-profile storage, allocating it if needed and safely
+     * publishing it to concurrent readers.
+     */
+    private synchronized AdditionalTypeProfileData getOrCreateAdditionalTypeData(int siteIndex) {
+        AdditionalTypeProfileData additionalData = additionalTypeDataAt(siteIndex);
+        if (additionalData == null) {
+            additionalData = new AdditionalTypeProfileData(width - 1);
+            UNSAFE.putReferenceVolatile(typeSlots, additionalTypeDataOffset(siteIndex), additionalData);
+        }
+        return additionalData;
     }
 
     /**
@@ -772,7 +848,7 @@ public final class MethodProfile {
     }
 
     private int typeCounterIndex(int siteIndex) {
-        return typeBase + siteIndex * (width + Constants.TYPE_UNRECORDED_COUNTER_COUNT);
+        return typeBase + siteIndex * (width == 0 ? Constants.TYPE_UNRECORDED_COUNTER_COUNT : Constants.TYPE_PROFILE_STRIDE_WITH_INLINE_TYPE);
     }
 
     private boolean flagSeen(int siteIndex, int flag) {
@@ -791,43 +867,53 @@ public final class MethodProfile {
         if (flagSeen(siteIndex, Constants.NULL_SEEN)) {
             return TriState.TRUE;
         }
-        return typeCount(typeCounterIndex(siteIndex)) == 0 ? TriState.UNKNOWN : TriState.FALSE;
+        // Installed types and the unrecorded-type flag retain non-null observations.
+        boolean nonNullSeen = flagSeen(siteIndex, Constants.UNRECORDED_TYPE_SEEN) || (width > 0 && rawTypeAt(siteIndex) != null);
+        return nonNullSeen ? TriState.FALSE : TriState.UNKNOWN;
     }
 
-    /** Best-effort total for diagnostics and null-state queries; updates remain approximate. */
-    private long typeCount(int counterIndex) {
-        long total = 0;
-        for (int i = 0; i <= width; i++) {
-            total += counters[counterIndex + i];
+    /** Best-effort total for diagnostics; updates remain approximate. */
+    private long typeCount(int siteIndex) {
+        int counterIndex = typeCounterIndex(siteIndex);
+        long total = counters[counterIndex];
+        if (width > 0) {
+            total += counters[counterIndex + Constants.TYPE_INLINE_COUNTER_OFFSET];
+        }
+        AdditionalTypeProfileData additionalData = additionalTypeDataAt(siteIndex);
+        if (additionalData != null) {
+            for (long count : additionalData.counters) {
+                total += count;
+            }
         }
         return total;
-    }
-
-    private ResolvedJavaType typeAt(int index) {
-        return (ResolvedJavaType) rawTypeAt(index);
     }
 
     /** Identity checks need no checked cast of the Unsafe result to ResolvedJavaType. */
     @AlwaysInline("Keep volatile receiver-slot loads in the profiling fast path")
     private Object rawTypeAt(int index) {
-        return UNSAFE.getReferenceVolatile(piCastNonNull(types), Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) index * Unsafe.ARRAY_OBJECT_INDEX_SCALE);
+        return UNSAFE.getReferenceVolatile(piCastNonNull(typeSlots), Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) index * Unsafe.ARRAY_OBJECT_INDEX_SCALE);
     }
 
-    private int getProfiledTypeCount(int siteIndex) {
-        int base = siteIndex * width;
-        for (int i = 0; i < width; i++) {
-            if (typeAt(base + i) == null) {
-                return i;
+    private static int getProfiledTypeCount(Object firstType, AdditionalTypeProfileData additionalData) {
+        if (firstType == null) {
+            return 0;
+        }
+        if (additionalData == null) {
+            return 1;
+        }
+        for (int i = 0; i < additionalData.types.length; i++) {
+            if (additionalData.typeAt(i) == null) {
+                return 1 + i;
             }
         }
-        return width;
+        return 1 + additionalData.types.length;
     }
 
     /** Receiver slots are claimed in order and never cleared while the method is profiled. */
     @AlwaysInline("Keep first-slot receiver hits in the profiling handler")
     private void incrementTypeProfile(int siteIndex, ResolvedJavaType type) {
         if (width > 0) {
-            Object firstType = rawTypeAt(siteIndex * width);
+            Object firstType = rawTypeAt(siteIndex);
             if (firstType != null && sameTypeIdentity(firstType, type)) {
                 incrementApproximateCounter(typeCounterIndex(siteIndex) + Constants.TYPE_INLINE_COUNTER_OFFSET);
                 return;
@@ -843,22 +929,42 @@ public final class MethodProfile {
         return first == second;
     }
 
+    @AlwaysInline("Share type-slot installation without adding slow-path calls")
+    private static Object getOrInstallType(Object[] slots, int index, ResolvedJavaType type) {
+        long offset = Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) index * Unsafe.ARRAY_OBJECT_INDEX_SCALE;
+        Object current = UNSAFE.getReferenceVolatile(slots, offset);
+        if (current == null) {
+            current = UNSAFE.compareAndExchangeReference(slots, offset, null, type);
+            if (current == null) {
+                current = type;
+            }
+        }
+        return current;
+    }
+
     @NeverInline("Keep type-slot installation and polymorphic matching out of profiling handlers")
     private void incrementTypeProfileSlowPath(int siteIndex, ResolvedJavaType type) {
-        int slotBase = siteIndex * width;
-        int counterIndex = typeCounterIndex(siteIndex);
-        for (int i = 0; i < width; i++) {
-            int index = slotBase + i;
-            ResolvedJavaType slotType = typeAt(index);
-            if (slotType == null) {
-                long offset = Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) index * Unsafe.ARRAY_OBJECT_INDEX_SCALE;
-                slotType = (ResolvedJavaType) UNSAFE.compareAndExchangeReference(piCastNonNull(types), offset, null, type);
-                if (slotType == null) {
-                    slotType = type;
-                }
+        if (width > 0) {
+            Object firstType = getOrInstallType(piCastNonNull(typeSlots), siteIndex, type);
+            if (firstType.equals(type)) {
+                incrementApproximateCounter(typeCounterIndex(siteIndex) + Constants.TYPE_INLINE_COUNTER_OFFSET);
+                return;
             }
+        }
+        if (width <= 1) {
+            incrementUnrecorded(siteIndex);
+            return;
+        }
+        AdditionalTypeProfileData additionalData = additionalTypeDataAt(siteIndex);
+        if (additionalData == null) {
+            additionalData = getOrCreateAdditionalTypeData(siteIndex);
+        }
+        ResolvedJavaType[] types = piCastNonNull(additionalData.types);
+        for (int i = 0; i < types.length; i++) {
+            Object slotType = getOrInstallType(types, i, type);
             if (slotType.equals(type)) {
-                incrementApproximateCounter(counterIndex + Constants.TYPE_INLINE_COUNTER_OFFSET + i);
+                // Both arrays are created with the same length and never resized.
+                incrementApproximateCounter(additionalData.counters, i);
                 return;
             }
         }
@@ -870,9 +976,12 @@ public final class MethodProfile {
         markFlag(siteIndex, Constants.UNRECORDED_TYPE_SEEN);
     }
 
-    /** Materializes the compiler-facing snapshot; the interpreter update path allocates none. */
+    /** Materializes the compiler-facing snapshot without changing the site's allocated capacity. */
     private JavaTypeProfile toTypeProfile(int siteIndex, Function<InterpreterResolvedJavaType, ResolvedJavaType> ristrettoTypeSupplier) {
-        int count = getProfiledTypeCount(siteIndex);
+        Object firstType = width == 0 ? null : rawTypeAt(siteIndex);
+        // Published slots and additional type data never move; reuse these references for this snapshot.
+        AdditionalTypeProfileData additionalData = firstType == null ? null : additionalTypeDataAt(siteIndex);
+        int count = getProfiledTypeCount(firstType, additionalData);
         int counterIndex = typeCounterIndex(siteIndex);
         long unrecorded = counters[counterIndex];
         boolean unrecordedSeen = flagSeen(siteIndex, Constants.UNRECORDED_TYPE_SEEN) || unrecorded != 0;
@@ -886,7 +995,7 @@ public final class MethodProfile {
         long[] localCounts = new long[count];
         long sum = 0;
         for (int i = 0; i < count; i++) {
-            localCounts[i] = counters[counterIndex + Constants.TYPE_INLINE_COUNTER_OFFSET + i];
+            localCounts[i] = i == 0 ? counters[counterIndex + Constants.TYPE_INLINE_COUNTER_OFFSET] : additionalData.counters[i - 1];
             sum += localCounts[i];
         }
         // Racy counts must reserve probability mass for an observed unrecorded type.
@@ -900,7 +1009,8 @@ public final class MethodProfile {
         for (int i = 0; i < count; i++) {
             double probability = (double) localCounts[i] / total;
             totalProbability += probability;
-            ResolvedJavaType type = ((InterpreterResolvedJavaType) typeAt(siteIndex * width + i)).getRistrettoType(ristrettoTypeSupplier);
+            InterpreterResolvedJavaType recordedType = (InterpreterResolvedJavaType) (i == 0 ? firstType : additionalData.typeAt(i - 1));
+            ResolvedJavaType type = recordedType.getRistrettoType(ristrettoTypeSupplier);
             profiledTypes[i] = new JavaTypeProfile.ProfiledType(type, probability);
         }
         Arrays.sort(profiledTypes);
@@ -921,7 +1031,7 @@ public final class MethodProfile {
 
         /** Returns the sampled sum of recorded and unrecorded observations at a type site. */
         public static long getTypeCount(MethodProfile profile, int bci) {
-            return profile.typeCount(profile.typeCounterIndex(requireTypeSiteIndex(profile, bci)));
+            return profile.typeCount(requireTypeSiteIndex(profile, bci));
         }
 
         private static int requireTypeSiteIndex(MethodProfile profile, int bci) {
