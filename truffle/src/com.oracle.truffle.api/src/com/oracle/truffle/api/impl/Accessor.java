@@ -1595,8 +1595,6 @@ public abstract class Accessor {
 
         public abstract Object getEmbedderExceptionStackTrace(Object engine, Throwable exception, boolean fromHost);
 
-        public abstract boolean isGuestExceptionReference(Throwable exception);
-
         // Accessor methods used by unittests
 
         public abstract Object getIsolate(Object engine);

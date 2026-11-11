@@ -198,11 +198,6 @@ final class PolyglotIsolateAccessor extends Accessor {
         }
 
         @Override
-        public boolean isGuestExceptionReference(Throwable exception) {
-            return isIsolateHost() && exception instanceof NativeTruffleException;
-        }
-
-        @Override
         public Object getIsolate(Object engine) {
             checkIsolateSupported();
             Object receiver = PolyglotIsolateHostSupport.getPolyglot().getAPIAccess().getEngineReceiver(engine);
