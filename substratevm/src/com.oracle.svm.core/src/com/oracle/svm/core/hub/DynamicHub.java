@@ -110,6 +110,7 @@ import com.oracle.svm.core.classinitialization.EnsureClassInitializedNode;
 import com.oracle.svm.shared.config.ObjectLayout;
 import com.oracle.svm.guest.staging.configure.RuntimeDynamicAccessMetadata;
 import com.oracle.svm.guest.staging.core.graal.meta.DynamicHubOffsets;
+import com.oracle.svm.guest.staging.core.graal.MemoryBarriers;
 import com.oracle.svm.guest.staging.core.heap.Heap;
 import com.oracle.svm.guest.staging.core.heap.InstanceReferenceMapDecoder.InstanceReferenceMap;
 import com.oracle.svm.core.heap.InstanceReferenceMapEncoder;
@@ -164,7 +165,6 @@ import jdk.graal.compiler.core.common.NumUtil;
 import jdk.graal.compiler.core.common.SuppressFBWarnings;
 import jdk.graal.compiler.nodes.extended.MembarNode;
 import jdk.graal.compiler.nodes.extended.MembarNode.FenceKind;
-import jdk.graal.compiler.nodes.java.FinalFieldBarrierNode;
 import jdk.graal.compiler.replacements.ReplacementsUtil;
 import jdk.internal.access.JavaLangReflectAccess;
 import jdk.internal.access.SharedSecrets;
@@ -696,7 +696,7 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
         writeObject(hub, DynamicHubOffsets.singleton().getCompanionOffset(), companion);
 
         /* Emit a final field barrier as if we executed a normal constructor. */
-        FinalFieldBarrierNode.finalFieldBarrier(hub);
+        MemoryBarriers.finalFieldBarrier(hub);
         return hub;
     }
 
