@@ -68,17 +68,15 @@ public final class WasmBuiltinRegistry {
      */
     public static UnmodifiableEconomicSet<WasmBuiltinSet> parseBuiltinSets(String value) {
         if (value.isEmpty()) {
-            return EconomicSet.emptySet();
+            return EconomicSet.create();
         }
-        EconomicSet<String> requestedNames = EconomicSet.create(List.of(value.split(",", -1)));
+        EconomicSet<String> requestedNames = EconomicSet.create();
+        requestedNames.addAll(List.of(value.split(",", -1)));
         EconomicSet<WasmBuiltinSet> result = EconomicSet.create();
         for (WasmBuiltinSet set : KNOWN_SETS) {
             if (requestedNames.contains(set.name())) {
                 result.add(set);
             }
-        }
-        if (result.isEmpty()) {
-            return EconomicSet.emptySet();
         }
         return result;
     }

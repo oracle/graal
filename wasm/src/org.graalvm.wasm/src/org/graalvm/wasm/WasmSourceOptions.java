@@ -54,7 +54,7 @@ import com.oracle.truffle.api.Option;
 @Option.Group(WasmLanguage.ID)
 final class WasmSourceOptions {
     @Option(help = "A comma-separated list of compile-time WebAssembly builtin sets.", category = OptionCategory.INTERNAL, stability = OptionStability.STABLE, usageSyntax = "<builtinSet>,<builtinSet>,...") //
-    static final OptionKey<UnmodifiableEconomicSet<WasmBuiltinSet>> BuiltinSets = new OptionKey<>(EconomicSet.emptySet(), WasmBuiltinRegistry.OPTION_TYPE);
+    static final OptionKey<UnmodifiableEconomicSet<WasmBuiltinSet>> BuiltinSets = new OptionKey<>(EconomicSet.create(), WasmBuiltinRegistry.OPTION_TYPE);
 
     @Option(help = "The namespace for imported string constants.", category = OptionCategory.INTERNAL, stability = OptionStability.STABLE) //
     static final OptionKey<String> ImportedStringConstants = new OptionKey<>("");
