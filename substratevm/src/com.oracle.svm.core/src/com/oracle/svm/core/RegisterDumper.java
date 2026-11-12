@@ -50,9 +50,6 @@ public interface RegisterDumper {
         log.newline();
     }
 
-    interface Context extends PointerBase {
-    }
-
     void dumpRegisters(Log log, Context context, boolean printLocationInfo, boolean allowJavaHeapAccess, boolean allowUnsafeOperations);
 
     PointerBase getHeapBase(Context context);
