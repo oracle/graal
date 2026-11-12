@@ -990,6 +990,12 @@ public class SubstrateGraphBuilderPlugins {
                 return ArrayLengthNode.intrinsify(b, object);
             }
         });
+        r.register(new RequiredInlineOnlyInvocationPlugin("ensureClassInitialized", Class.class) {
+            @Override
+            public boolean apply(GraphBuilderContext b, ResolvedJavaMethod targetMethod, Receiver receiver, ValueNode clazz) {
+                return EnsureClassInitializedNode.intrinsify(b, clazz);
+            }
+        });
         Registration hubRegistration = new Registration(plugins, DynamicHubIntrinsics.class);
         hubRegistration.register(new RequiredInvocationPlugin("readHub", Object.class) {
             @Override
