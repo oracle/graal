@@ -24,6 +24,7 @@
  */
 package com.oracle.svm.core;
 
+import com.oracle.svm.guest.staging.core.RegisterContext;
 import com.oracle.svm.shared.Uninterruptible;
 import org.graalvm.nativeimage.ImageSingletons;
 import org.graalvm.word.PointerBase;
@@ -50,13 +51,13 @@ public interface RegisterDumper {
         log.newline();
     }
 
-    void dumpRegisters(Log log, Context context, boolean printLocationInfo, boolean allowJavaHeapAccess, boolean allowUnsafeOperations);
+    void dumpRegisters(Log log, RegisterContext context, boolean printLocationInfo, boolean allowJavaHeapAccess, boolean allowUnsafeOperations);
 
-    PointerBase getHeapBase(Context context);
+    PointerBase getHeapBase(RegisterContext context);
 
-    PointerBase getThreadPointer(Context context);
+    PointerBase getThreadPointer(RegisterContext context);
 
-    PointerBase getSP(Context context);
+    PointerBase getSP(RegisterContext context);
 
-    PointerBase getIP(Context context);
+    PointerBase getIP(RegisterContext context);
 }

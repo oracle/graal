@@ -68,6 +68,7 @@ import com.oracle.svm.guest.staging.log.Log;
 import com.oracle.svm.guest.staging.option.RuntimeOptionKey;
 import com.oracle.svm.shared.BuildPhaseProvider.ReadyForCompilation;
 import com.oracle.svm.shared.NeverInline;
+import com.oracle.svm.guest.staging.core.RegisterContext;
 import com.oracle.svm.shared.Uninterruptible;
 import com.oracle.svm.shared.feature.AutomaticallyRegisteredFeature;
 import com.oracle.svm.shared.singletons.MultiLayeredImageSingleton;
@@ -200,7 +201,7 @@ public abstract class SubstrateSegfaultHandler {
      * only stopped once we trigger a native stack overflow.
      */
     @Uninterruptible(reason = "Thread state not set up yet.")
-    protected static boolean tryEnterIsolate(RegisterDumper.Context context, IsolateThread fallbackThreadMemory) {
+    protected static boolean tryEnterIsolate(RegisterContext context, IsolateThread fallbackThreadMemory) {
         /* If there is only a single isolate, we can just enter that isolate. */
         Isolate isolate = SingleIsolateSegfaultSetup.singleton().getIsolate();
         if (isolate.rawValue() != -1) {
@@ -218,7 +219,7 @@ public abstract class SubstrateSegfaultHandler {
 
     @Uninterruptible(reason = "Thread state not set up yet.")
     @NeverInline("Prevent register writes from floating")
-    private static boolean tryEnterIsolateViaThreadRegister(RegisterDumper.Context context) {
+    private static boolean tryEnterIsolateViaThreadRegister(RegisterContext context) {
         /*
          * Try to determine the isolate via the thread register. Set the thread register to null so
          * that we don't execute this code more than once if we trigger a recursive segfault.
@@ -239,7 +240,7 @@ public abstract class SubstrateSegfaultHandler {
 
     @Uninterruptible(reason = "Thread state not set up yet.")
     @NeverInline("Prevent register writes from floating")
-    private static boolean tryEnterIsolateViaHeapBaseRegister(RegisterDumper.Context context, IsolateThread fallbackThreadMemory) {
+    private static boolean tryEnterIsolateViaHeapBaseRegister(RegisterContext context, IsolateThread fallbackThreadMemory) {
         /*
          * Set the base registers to null so that we don't execute this code more than once if we
          * trigger a recursive segfault.
@@ -284,13 +285,13 @@ public abstract class SubstrateSegfaultHandler {
 
     /** Called in certain embedding use-cases. */
     @Uninterruptible(reason = "Must be uninterruptible until we get immune to safepoints.")
-    public static void dump(PointerBase signalInfo, RegisterDumper.Context context) {
+    public static void dump(PointerBase signalInfo, RegisterContext context) {
         dump(signalInfo, context, false);
     }
 
     @Uninterruptible(reason = "Must be uninterruptible until we get immune to safepoints.")
     @NeverInline("Base registers are set in caller, prevent reads from floating before that.")
-    public static void dump(PointerBase signalInfo, RegisterDumper.Context context, boolean inSVMSegfaultHandler) {
+    public static void dump(PointerBase signalInfo, RegisterContext context, boolean inSVMSegfaultHandler) {
         Pointer sp = (Pointer) RegisterDumper.singleton().getSP(context);
         CodePointer ip = (CodePointer) RegisterDumper.singleton().getIP(context);
         dump(sp, ip, signalInfo, context, inSVMSegfaultHandler);
@@ -298,13 +299,13 @@ public abstract class SubstrateSegfaultHandler {
 
     @Uninterruptible(reason = "Must be uninterruptible until we get immune to safepoints.", calleeMustBe = false)
     @RestrictHeapAccess(access = NO_ALLOCATION, reason = "Must not allocate in segfault handler.")
-    private static void dump(Pointer sp, CodePointer ip, PointerBase signalInfo, RegisterDumper.Context context, boolean inSVMSegfaultHandler) {
+    private static void dump(Pointer sp, CodePointer ip, PointerBase signalInfo, RegisterContext context, boolean inSVMSegfaultHandler) {
         SafepointBehavior.preventSafepoints();
         StackOverflowCheck.singleton().disableStackOverflowChecksForFatalError();
         dumpInterruptibly(sp, ip, signalInfo, context, inSVMSegfaultHandler);
     }
 
-    private static void dumpInterruptibly(Pointer sp, CodePointer ip, PointerBase signalInfo, RegisterDumper.Context context, boolean inSVMSegfaultHandler) {
+    private static void dumpInterruptibly(Pointer sp, CodePointer ip, PointerBase signalInfo, RegisterContext context, boolean inSVMSegfaultHandler) {
         LogHandler logHandler = ImageSingletons.lookup(LogHandler.class);
         Log log = CoreLogSupport.enterFatalContext(logHandler, ip, "[ [ SegfaultHandler caught a segfault. ] ]", null);
         if (log != null) {
