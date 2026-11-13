@@ -126,7 +126,16 @@ public final class DynamicHubUtils {
 
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
     public static ResolvedJavaType getInterpreterType(DynamicHub hub) {
-        return (ResolvedJavaType) hub.getCompanion().getInterpreterType();
+        return asInterpreterType(hub.getCompanion().getInterpreterType());
+    }
+
+    /**
+     * Intrinsified to omit the type check: {@link #setInterpreterType} only stores
+     * {@link ResolvedJavaType} values or null. The Java body also supports hosted callers.
+     */
+    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
+    private static ResolvedJavaType asInterpreterType(DynamicHubProvider type) {
+        return (ResolvedJavaType) type;
     }
 
     public static void setInterpreterType(DynamicHub hub, ResolvedJavaType interpreterType) {

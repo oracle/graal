@@ -795,7 +795,7 @@ public final class MethodProfile {
             markFlag(siteIndex, Constants.NULL_SEEN);
             return;
         }
-        ResolvedJavaType type = DynamicHubUtils.getInterpreterType(DynamicHub.fromClass(receiver.getClass()));
+        Object type = DynamicHubUtils.getInterpreterType(DynamicHub.fromClass(receiver.getClass()));
         incrementTypeProfile(siteIndex, type);
     }
 
@@ -935,7 +935,7 @@ public final class MethodProfile {
 
     /** Receiver slots are claimed in order and never cleared while the method is profiled. */
     @AlwaysInline("Keep first-slot receiver hits in the profiling handler")
-    private void incrementTypeProfile(int siteIndex, ResolvedJavaType type) {
+    private void incrementTypeProfile(int siteIndex, Object type) {
         if (width > 0) {
             Object firstType = rawTypeAt(siteIndex);
             if (firstType != null && sameTypeIdentity(firstType, type)) {
@@ -943,8 +943,9 @@ public final class MethodProfile {
                 return;
             }
         }
-        // Keep semantic equality and concurrent slot installation on the existing slow path.
-        incrementTypeProfileSlowPath(siteIndex, type);
+        // Installed slots contain ResolvedJavaType values, so an identity hit needs no cast.
+        // Misses retain the checked conversion, semantic equality and concurrent installation.
+        incrementTypeProfileSlowPath(siteIndex, (ResolvedJavaType) type);
     }
 
     /** Identity is only a fast-path hint; misses retain semantic equality on the slow path. */
@@ -1045,7 +1046,7 @@ public final class MethodProfile {
 
     public static class TestingBackdoor {
         /** Injects a resolved type through the production update path for profile tests. */
-        public static void profileType(MethodProfile profile, int bci, ResolvedJavaType type) {
+        public static void profileType(MethodProfile profile, int bci, Object type) {
             profile.incrementTypeProfile(requireTypeSiteIndex(profile, bci), type);
         }
 
