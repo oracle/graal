@@ -48,6 +48,20 @@ import com.oracle.svm.core.imagelayer.ImageLayerBuildingSupport;
  * Instances of this class are used to represent the reflection metadata for Dynamic hubs prepared
  * at build time and included in the image. For dynamic hubs loaded dynamically at runtime
  * {@link RuntimeReflectionMetadata} is used.
+ * <p>
+ * The image lookup operations were extracted from {@link DynamicHub}. They select and combine image
+ * metadata and decode its compact representation. The hub retains its caches, registration checks,
+ * and dispatch between image metadata and metadata for runtime-loaded classes. These operations
+ * query metadata for the runtime world; they are not builder reflection over guest-owned class
+ * mirrors.
+ * <p>
+ * The builder-side bridge currently routes these runtime-world lookup operations to this
+ * implementation. This transitional access reflects the implementation's dependencies on image
+ * encoding and image-layer storage. Once the complete lookup implementation and its storage
+ * dependencies are guest-accessible, the hub can call these operations directly and the
+ * corresponding bridge methods can be removed. This does not require moving the lookup bodies back
+ * into {@link DynamicHub}; image metadata selection, merging, and decoding remain separate from hub
+ * state and runtime-loaded metadata dispatch.
  */
 public final class ImageReflectionMetadata implements ReflectionMetadata {
     @UnknownPrimitiveField(availability = BuildPhaseProvider.CompileQueueFinished.class)//
@@ -96,7 +110,7 @@ public final class ImageReflectionMetadata implements ReflectionMetadata {
         return ImageReflectionMetadataEncoding.getClassFlags(encodedReflectionMetadata, defaultClassFlags);
     }
 
-    static boolean isImageClassFlagSet(DynamicHub hub, int encoded, int mask) {
+    public static boolean isImageClassFlagSet(DynamicHub hub, int encoded, int mask) {
         if (ImageLayerBuildingSupport.buildingImageLayer()) {
             for (var reflectionMetadataSingleton : LayeredReflectionMetadataSingleton.singletons()) {
                 ReflectionMetadata metadata = reflectionMetadataSingleton.getReflectionMetadata(hub);
@@ -109,7 +123,7 @@ public final class ImageReflectionMetadata implements ReflectionMetadata {
         return hasMetadata(encoded) && (getClassFlags(encoded, 0) & mask) != 0;
     }
 
-    static int getImageClassAccessFlags(DynamicHub hub, int encoded, int modifiers) {
+    public static int getImageClassAccessFlags(DynamicHub hub, int encoded, int modifiers) {
         if (ImageLayerBuildingSupport.buildingImageLayer()) {
             int classAccessFlags = 0;
             for (var reflectionMetadataSingleton : LayeredReflectionMetadataSingleton.singletons()) {
@@ -132,7 +146,7 @@ public final class ImageReflectionMetadata implements ReflectionMetadata {
         return ImageReflectionMetadataEncoding.getUnsafeAllocationMetadata(encodedReflectionMetadata, layerNum);
     }
 
-    static RuntimeDynamicAccessMetadata getImageDynamicAccessMetadata(DynamicHub hub, int encoded) {
+    public static RuntimeDynamicAccessMetadata getImageDynamicAccessMetadata(DynamicHub hub, int encoded) {
         if (ImageLayerBuildingSupport.buildingImageLayer()) {
             var singletons = LayeredReflectionMetadataSingleton.singletons();
             for (int layerNum = 0; layerNum < singletons.length; ++layerNum) {
@@ -146,7 +160,7 @@ public final class ImageReflectionMetadata implements ReflectionMetadata {
         return getDynamicAccessMetadata(encoded, hub.getLayerId());
     }
 
-    static RuntimeDynamicAccessMetadata getImageUnsafeAllocationMetadata(DynamicHub hub, int encoded) {
+    public static RuntimeDynamicAccessMetadata getImageUnsafeAllocationMetadata(DynamicHub hub, int encoded) {
         if (ImageLayerBuildingSupport.buildingImageLayer()) {
             var singletons = LayeredReflectionMetadataSingleton.singletons();
             for (int layerNum = 0; layerNum < singletons.length; ++layerNum) {
@@ -172,21 +186,21 @@ public final class ImageReflectionMetadata implements ReflectionMetadata {
         return ImageReflectionMetadataEncoding.getDeclaredConstructors(encodedReflectionMetadata, declaringClass, publicOnly, layerNum);
     }
 
-    static Field[] getImageDeclaredFields(DynamicHub hub, int encoded, boolean publicOnly) {
+    public static Field[] getImageDeclaredFields(DynamicHub hub, int encoded, boolean publicOnly) {
         if (ImageLayerBuildingSupport.buildingImageLayer()) {
             return getLayeredElements(hub, (metadata, layerNum) -> metadata.getDeclaredFields(hub, publicOnly, layerNum), Field[]::new);
         }
         return getDeclaredFields(encoded, hub, publicOnly, 0);
     }
 
-    static Method[] getImageDeclaredMethods(DynamicHub hub, int encoded, boolean publicOnly) {
+    public static Method[] getImageDeclaredMethods(DynamicHub hub, int encoded, boolean publicOnly) {
         if (ImageLayerBuildingSupport.buildingImageLayer()) {
             return getLayeredElements(hub, (metadata, layerNum) -> metadata.getDeclaredMethods(hub, publicOnly, layerNum), Method[]::new);
         }
         return getDeclaredMethods(encoded, hub, publicOnly, 0);
     }
 
-    static Constructor<?>[] getImageDeclaredConstructors(DynamicHub hub, int encoded, boolean publicOnly) {
+    public static Constructor<?>[] getImageDeclaredConstructors(DynamicHub hub, int encoded, boolean publicOnly) {
         if (ImageLayerBuildingSupport.buildingImageLayer()) {
             return getLayeredElements(hub, (metadata, layerNum) -> metadata.getDeclaredConstructors(hub, publicOnly, layerNum), Constructor<?>[]::new);
         }
@@ -206,7 +220,7 @@ public final class ImageReflectionMetadata implements ReflectionMetadata {
         return elements.toArray(generator.apply(elements.size()));
     }
 
-    static RecordComponent[] getImageRecordComponents(DynamicHub hub, int encoded) {
+    public static RecordComponent[] getImageRecordComponents(DynamicHub hub, int encoded) {
         if (ImageLayerBuildingSupport.buildingImageLayer()) {
             LayeredReflectionMetadataSingleton[] singletons = LayeredReflectionMetadataSingleton.singletons();
             for (int layerNum = singletons.length - 1; layerNum >= 0; --layerNum) {

@@ -27,8 +27,12 @@ package com.oracle.svm.guest.staging;
 import static com.oracle.svm.shared.Uninterruptible.CALLED_FROM_UNINTERRUPTIBLE_CODE;
 
 import java.io.PrintStream;
+import java.lang.reflect.Constructor;
 import java.lang.reflect.Executable;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.lang.reflect.Parameter;
+import java.lang.reflect.RecordComponent;
 import java.security.ProtectionDomain;
 
 import org.graalvm.nativeimage.ImageSingletons;
@@ -43,6 +47,7 @@ import org.graalvm.word.Pointer;
 import org.graalvm.word.UnsignedWord;
 
 import com.oracle.svm.guest.staging.core.c.NonmovableArray;
+import com.oracle.svm.guest.staging.configure.RuntimeDynamicAccessMetadata;
 import com.oracle.svm.guest.staging.log.Log;
 import com.oracle.svm.guest.staging.reflect.RuntimeConstantPool;
 import com.oracle.svm.shared.Uninterruptible;
@@ -431,5 +436,31 @@ public interface GuestStagingDependencyBridge {
     /** Remove when layered-image reflection support moves to guest/staging. */
     @Platforms(Platform.HOSTED_ONLY.class)
     int currentImageLayerNumber();
+
+    /*
+     * Image-reflection lookup operations extracted from DynamicHub and provided by
+     * ImageReflectionMetadata. The declaringClass argument is the represented Java class, not the
+     * class of the hub implementation. These operations query runtime-world metadata rather than
+     * performing builder reflection over guest-owned class mirrors.
+     * <p>
+     * Remove this group when the corresponding complete image lookup implementation and its storage
+     * dependencies are directly accessible to guest/staging. Moving DynamicHub alone does not
+     * satisfy this condition.
+     */
+    boolean isImageClassFlagSet(Class<?> declaringClass, int encoded, int mask);
+
+    int getImageClassAccessFlags(Class<?> declaringClass, int encoded, int modifiers);
+
+    RuntimeDynamicAccessMetadata getImageDynamicAccessMetadata(Class<?> declaringClass, int encoded);
+
+    RuntimeDynamicAccessMetadata getImageUnsafeAllocationMetadata(Class<?> declaringClass, int encoded);
+
+    Field[] getImageDeclaredFields(Class<?> declaringClass, int encoded, boolean publicOnly);
+
+    Method[] getImageDeclaredMethods(Class<?> declaringClass, int encoded, boolean publicOnly);
+
+    Constructor<?>[] getImageDeclaredConstructors(Class<?> declaringClass, int encoded, boolean publicOnly);
+
+    RecordComponent[] getImageRecordComponents(Class<?> declaringClass, int encoded);
 
 }

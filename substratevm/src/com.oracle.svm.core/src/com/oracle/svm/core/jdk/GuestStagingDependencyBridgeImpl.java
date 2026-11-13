@@ -29,7 +29,10 @@ import static com.oracle.svm.shared.Uninterruptible.CALLED_FROM_UNINTERRUPTIBLE_
 import java.io.PrintStream;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Executable;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.lang.reflect.Parameter;
+import java.lang.reflect.RecordComponent;
 import java.security.ProtectionDomain;
 
 import org.graalvm.nativeimage.MissingReflectionRegistrationError;
@@ -61,6 +64,7 @@ import com.oracle.svm.core.heap.ReferenceAccess;
 import com.oracle.svm.core.headers.LibC;
 import com.oracle.svm.core.hub.DynamicHub;
 import com.oracle.svm.core.hub.DynamicHubIntrinsics;
+import com.oracle.svm.core.hub.ImageReflectionMetadata;
 import com.oracle.svm.core.hub.PredefinedClassesSupport;
 import com.oracle.svm.core.hub.RuntimeClassLoading;
 import com.oracle.svm.core.hub.crema.CremaSupport;
@@ -75,6 +79,7 @@ import com.oracle.svm.core.reflect.RuntimeReflectionSupport;
 import com.oracle.svm.core.thread.JavaThreads;
 import com.oracle.svm.core.thread.RecurringCallbackSupport;
 import com.oracle.svm.guest.staging.GuestStagingDependencyBridge;
+import com.oracle.svm.guest.staging.configure.RuntimeDynamicAccessMetadata;
 import com.oracle.svm.guest.staging.jdk.InternalVMMethod;
 import com.oracle.svm.guest.staging.jdk.RuntimeSupport;
 import com.oracle.svm.guest.staging.log.Log;
@@ -368,6 +373,46 @@ final class GuestStagingDependencyBridgeImpl implements GuestStagingDependencyBr
     @Override
     public boolean isRuntimeLoadedClass(Class<?> clazz) {
         return DynamicHub.fromClass(clazz).isRuntimeLoaded();
+    }
+
+    @Override
+    public boolean isImageClassFlagSet(Class<?> declaringClass, int encoded, int mask) {
+        return ImageReflectionMetadata.isImageClassFlagSet(DynamicHub.fromClass(declaringClass), encoded, mask);
+    }
+
+    @Override
+    public int getImageClassAccessFlags(Class<?> declaringClass, int encoded, int modifiers) {
+        return ImageReflectionMetadata.getImageClassAccessFlags(DynamicHub.fromClass(declaringClass), encoded, modifiers);
+    }
+
+    @Override
+    public RuntimeDynamicAccessMetadata getImageDynamicAccessMetadata(Class<?> declaringClass, int encoded) {
+        return ImageReflectionMetadata.getImageDynamicAccessMetadata(DynamicHub.fromClass(declaringClass), encoded);
+    }
+
+    @Override
+    public RuntimeDynamicAccessMetadata getImageUnsafeAllocationMetadata(Class<?> declaringClass, int encoded) {
+        return ImageReflectionMetadata.getImageUnsafeAllocationMetadata(DynamicHub.fromClass(declaringClass), encoded);
+    }
+
+    @Override
+    public Field[] getImageDeclaredFields(Class<?> declaringClass, int encoded, boolean publicOnly) {
+        return ImageReflectionMetadata.getImageDeclaredFields(DynamicHub.fromClass(declaringClass), encoded, publicOnly);
+    }
+
+    @Override
+    public Method[] getImageDeclaredMethods(Class<?> declaringClass, int encoded, boolean publicOnly) {
+        return ImageReflectionMetadata.getImageDeclaredMethods(DynamicHub.fromClass(declaringClass), encoded, publicOnly);
+    }
+
+    @Override
+    public Constructor<?>[] getImageDeclaredConstructors(Class<?> declaringClass, int encoded, boolean publicOnly) {
+        return ImageReflectionMetadata.getImageDeclaredConstructors(DynamicHub.fromClass(declaringClass), encoded, publicOnly);
+    }
+
+    @Override
+    public RecordComponent[] getImageRecordComponents(Class<?> declaringClass, int encoded) {
+        return ImageReflectionMetadata.getImageRecordComponents(DynamicHub.fromClass(declaringClass), encoded);
     }
 
     @Override
