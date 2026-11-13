@@ -559,6 +559,16 @@ public abstract class BytecodeParser extends CoreProvidersDelegate implements Gr
         @Override
         public void close() {
             processPlaceholderFrameStates();
+            if (stateBefore.isAlive() && stateBefore.hasNoUsages()) {
+                BytecodeParser root = parser;
+                while (root.parent != null) {
+                    root = root.parent;
+                }
+                if (root.unusedInliningStates == null) {
+                    root.unusedInliningStates = new ArrayList<>();
+                }
+                root.unusedInliningStates.add(stateBefore);
+            }
         }
 
         /**
@@ -880,6 +890,9 @@ public abstract class BytecodeParser extends CoreProvidersDelegate implements Gr
         return this.beforeUnwindNode;
     }
 
+    // States that may become unused during inlining, including their outer state chains.
+    private ArrayList<FrameState> unusedInliningStates;
+
     protected void buildRootMethod() {
         FrameStateBuilder startFrameState = new FrameStateBuilder(this, code, graph, graphBuilderConfig.retainLocalVariables());
         startFrameState.initializeForMethodStart(graph.getAssumptions(), graphBuilderConfig.eagerResolving() || intrinsicContext != null, graphBuilderConfig.getPlugins(), null);
@@ -1028,6 +1041,19 @@ public abstract class BytecodeParser extends CoreProvidersDelegate implements Gr
     }
 
     protected void cleanupFinalGraph() {
+        // FrameStateBuilder caches outer states and values outside graph usage lists. Wait until
+        // parsing finishes, and delete only frame states so parser-held values remain alive.
+        if (unusedInliningStates != null) {
+            for (FrameState candidate : unusedInliningStates) {
+                FrameState state = candidate;
+                while (state != null && state.isAlive() && state.hasNoUsages()) {
+                    FrameState outer = state.outerFrameState();
+                    state.safeDelete();
+                    state = outer;
+                }
+            }
+            unusedInliningStates = null;
+        }
         GraphUtil.normalizeLoops(graph);
 
         // Remove dead parameters.
