@@ -197,8 +197,8 @@ public final class DynamicHubUtils {
      * <p>
      * With {@link SubstrateOptions#useInterfaceHashing()} disabled,
      * {@link DynamicHub#getOpenTypeWorldTypeCheckSlots() openTypeWorldTypeCheckSlots} contain two
-     * entries per interface after the class-display prefix, one for the interface ID and one for
-     * the itable byte offset:
+     * entries per ordinary interface after the class-display prefix, one for the interface ID and
+     * one for the itable byte offset:
      *
      * <pre>
      * checkSlots = [...typeIDs...; interfaceID_0 ; itableOffset_0 ; ... ]
@@ -207,8 +207,8 @@ public final class DynamicHubUtils {
      * Interface type checks and resolving interface method calls require iterating over these pairs.
      * <p>
      * With {@link SubstrateOptions#useInterfaceHashing()} enabled,
-     * interfaces whose IDs are at most {@link SubstrateOptions#interfaceHashingMaxId()} are
-     * represented in a hash table. Remaining interfaces retain their pairs in the checkSlots
+     * non-array interfaces whose IDs are at most {@link SubstrateOptions#interfaceHashingMaxId()} are
+     * represented in a hash table. Remaining ordinary interfaces retain their pairs in the checkSlots
      * array. If all interfaces are hashed, only the class-display prefix remains:
      *
      * <pre>
@@ -232,12 +232,17 @@ public final class DynamicHubUtils {
      * <p>
      * When {@code implementsMethods} is false, entries still describe interface membership, but
      * their offsets are sentinels and must not be used for dispatch.
+     * Interface-array types (for example {@code Runnable[]}) use structural component checks and
+     * are omitted from both representations. Array hubs still encode their ordinary marker
+     * interfaces, {@link Cloneable} and {@link java.io.Serializable}.
      * <p>
      * {@link #hash(int, int)} uses the image-wide choice between shift-and-mask and PEXT hashing.
      * With PEXT, the hash parameter is a bit selection mask and the table has
      * {@code 1 << Integer.bitCount(mask)} entries. For example, selecting bits with
      * {@code 0b10101} needs eight buckets instead of the shift-and-mask table's 22. Empty buckets
      * remain present so that queries for absent interfaces are always in bounds.
+     *
+     * @param interfaceIDs ordinary-interface IDs, in the same order as {@code iTableStartingOffsets}
      */
     public static TypeCheckData computeOpenTypeWorldTypeCheckData(boolean implementsMethods, int[] typeHierarchy, int[] interfaceIDs, int[] iTableStartingOffsets, long vTableBaseOffset,
                     long vTableEntrySize) {
@@ -285,7 +290,9 @@ public final class DynamicHubUtils {
         }
 
         // Remaining interfaces that are not covered by the hash table and need to be iterated.
-        short numIterableInterfaces = (short) (interfaceIDs.length - numHashedInterfaces);
+        int numIterableInterfaces = interfaceIDs.length - numHashedInterfaces;
+        // DynamicHub stores this count in a signed short.
+        GraalError.guarantee(NumUtil.isShort(numIterableInterfaces), "Number of iterative interface entries exceeds the supported maximum: %s", numIterableInterfaces);
 
         int numClassTypes = typeHierarchy.length;
         int[] openTypeWorldTypeCheckSlots = new int[numClassTypes + numIterableInterfaces * 2];
@@ -305,7 +312,7 @@ public final class DynamicHubUtils {
         }
 
         GraalError.guarantee(iterableInterfaceIdx == numIterableInterfaces, "Computation of interface type check data failed.");
-        return new TypeCheckData(openTypeWorldTypeCheckSlots, hashTable, hashParam, numIterableInterfaces);
+        return new TypeCheckData(openTypeWorldTypeCheckSlots, hashTable, hashParam, (short) numIterableInterfaces);
     }
 
     /**
@@ -317,11 +324,13 @@ public final class DynamicHubUtils {
      * @param hashParam the parameter to be used for hashing
      */
     @AlwaysInline("Fold the image-wide interface hash format into each lookup")
+    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
     public static int hash(int val, int hashParam) {
         return hash(val, hashParam, SubstrateOptions.usePextInterfaceHashing());
     }
 
     @AlwaysInline("Fold the interface hash format into each lookup")
+    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
     static int hash(int val, int hashParam, boolean usePext) {
         if (usePext) {
             return Integer.compress(val, hashParam);

@@ -125,8 +125,8 @@ import jdk.vm.ci.meta.JavaType;
  * <h4>Without Interface Hashing</h4>
  * <p>
  * {@link DynamicHub#getOpenTypeWorldTypeCheckSlots() openTypeWorldTypeCheckSlots} contain two
- * entries per interface after the class-display prefix, one for the interface ID and one for the
- * itable byte offset:
+ * entries per interface after the class-display prefix, one for the interface ID and one
+ * for the itable byte offset:
  *
  * <pre>
  * checkSlots = [...typeIDs... ; interfaceID_0 ; itableOffset_0 ; ...]
@@ -134,7 +134,7 @@ import jdk.vm.ci.meta.JavaType;
  *
  * <h4>With Interface Hashing</h4>
  * <p>
- * Interfaces with IDs at most {@link SubstrateOptions#interfaceHashingMaxId()} are represented in
+ * Non-array interfaces with IDs at most {@link SubstrateOptions#interfaceHashingMaxId()} are represented in
  * a hash table. Remaining interfaces retain their pairs in
  * {@link DynamicHub#getOpenTypeWorldTypeCheckSlots() openTypeWorldTypeCheckSlots}. If all interfaces
  * are hashed, only the class-display prefix remains:
@@ -154,6 +154,18 @@ import jdk.vm.ci.meta.JavaType;
  * interface ID in its low 32 bits and the full byte offset in its upper 32 bits. Hashing remains
  * limited to unsigned 16-bit IDs, so bits 16 through 31 are zero. This encoding is shared by
  * image-built and runtime-loaded hubs.
+ *
+ * <h4>Interface Arrays</h4>
+ * <p>
+ * Interface-array targets are checked structurally: matching reference-array dimensions are
+ * removed through component hubs, then the remaining source type is checked against the target's
+ * elemental interface. Their memberships are omitted from both hash tables and iterative entries.
+ * For example, {@code C[][]} is assignable to {@code I[][]} if {@code C} implements {@code I}.
+ * A remaining source array can implement an elemental marker-interface target, such as
+ * {@code int[][]} being assignable to {@code Cloneable[]}. Concrete-array targets continue to use
+ * the class display.
+ *
+ * <h4>Hash Function</h4>
  * <p>
  * The hashing function is chosen once during image building, including for runtime-loaded hubs.
  * With {@link SubstrateOptions#usePextInterfaceHashing()}, selected bits of the interface ID are
@@ -1966,8 +1978,8 @@ public final class TypeCheckBuilder {
     private static final class OpenTypeWorldTypeInfo {
 
         /**
-         * Within {@link com.oracle.svm.guest.staging.core.hub.DynamicHub} typecheck metadata the ids of the
-         * interfaces will be appended to the end of the {@link #classDisplay}.
+         * Ordinary-interface memberships, whose IDs follow the {@link #classDisplay} in hosted
+         * type-check metadata. Interface-array assignability is checked through component types.
          */
         Set<HostedType> implementedInterfaces = new HashSet<>(); // noEconomicSet(streaming)
 
@@ -2039,7 +2051,7 @@ public final class TypeCheckBuilder {
                 info.copyClassDisplay(getTypeInfo.apply(displayType, false).classDisplay);
             }
 
-            if (isInterface(type)) {
+            if (type.isInterface()) {
                 info.implementedInterfaces.add(type);
             }
 
@@ -2063,7 +2075,12 @@ public final class TypeCheckBuilder {
         for (var entry : typeInfoMap.entrySet()) {
             HostedType type = entry.getKey();
             OpenTypeWorldTypeInfo info = entry.getValue();
-            int idDepth = isInterface(type) ? -1 : info.classDisplay.length - 1;
+            int idDepth;
+            if (isInterface(type)) {
+                idDepth = type.isArray() ? DynamicHub.INTERFACE_ARRAY_TYPE_ID_DEPTH : DynamicHub.INTERFACE_TYPE_ID_DEPTH;
+            } else {
+                idDepth = info.classDisplay.length - 1;
+            }
             if (idDepth >= 0) {
                 assert info.classDisplay[idDepth] == type.typeID : String.format("Mismatch between class display and type. idDepth: %s typeID: %s info: %s ", idDepth, type.typeID, info);
             }
@@ -2120,6 +2137,19 @@ public final class TypeCheckBuilder {
         }
 
         static boolean runtimeIsAssignableFrom(HostedType superType, HostedType checkedType) {
+            if (superType.getTypeIDDepth() == DynamicHub.INTERFACE_ARRAY_TYPE_ID_DEPTH) {
+                // Mirror structural checks before consulting class or interface metadata.
+                HostedType target = superType;
+                HostedType source = checkedType;
+                do {
+                    if (!source.isArray() || source.getComponentType().isPrimitive()) {
+                        return false;
+                    }
+                    target = target.getComponentType();
+                    source = source.getComponentType();
+                } while (target.isArray());
+                return runtimeIsAssignableFrom(target, source);
+            }
             int typeID = superType.getTypeID();
             int typeIDDepth = superType.getTypeIDDepth();
             int[] typeIDSlots = checkedType.getOpenTypeWorldTypeCheckSlots();
@@ -2131,11 +2161,12 @@ public final class TypeCheckBuilder {
                     return classID == typeID;
                 }
             } else {
-                // this is an interface
+                assert superType.isInterface() : superType;
+                int targetInterfaceID = superType.getInterfaceID();
                 int numInterfaceTypes = checkedType.getNumInterfaceTypes();
                 for (int i = 0; i < numInterfaceTypes; i++) {
                     int interfaceID = typeIDSlots[numClassTypes + i];
-                    if (interfaceID == typeID) {
+                    if (interfaceID == targetInterfaceID) {
                         return true;
                     }
                 }

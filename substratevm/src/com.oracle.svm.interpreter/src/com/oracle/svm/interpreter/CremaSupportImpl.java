@@ -362,7 +362,7 @@ public class CremaSupportImpl implements CremaSupport {
         short typeIDDepth;
         if (isInterface) {
             assert typeCheckSuperHub.getNumClassTypes() == 1;
-            typeIDDepth = -1;
+            typeIDDepth = DynamicHub.INTERFACE_TYPE_ID_DEPTH;
             numClassTypes = 1;
         } else {
             int intDepth = typeCheckSuperHub.getTypeIDDepth() + 1;
@@ -664,20 +664,16 @@ public class CremaSupportImpl implements CremaSupport {
         int typeID = TypeIDs.singleton().nextTypeId();
 
         DynamicHub typeCheckSuperHub = getArrayTypeCheckSuperHub(elementalHub, dimensions);
-        Class<?>[] transitiveSuperInterfaces = getSortedTransitiveArrayInterfaces(elementalHub, dimensions);
 
         int interfaceID;
         short typeIDDepth;
         short numClassTypes;
         boolean isInterfaceLikeArray = elementalHub.isInterface();
         if (isInterfaceLikeArray) {
-            /*
-             * Arrays whose elemental type is an interface are treated like interfaces for
-             * open-world type checks, so they need their own interface ID.
-             */
+            // Keep interface-array ID assignment consistent with image-built hubs.
             interfaceID = TypeIDs.singleton().nextInterfaceId();
             numClassTypes = (short) typeCheckSuperHub.getNumClassTypes();
-            typeIDDepth = -1;
+            typeIDDepth = DynamicHub.INTERFACE_ARRAY_TYPE_ID_DEPTH;
         } else {
             interfaceID = DynamicHub.NO_INTERFACE_ID;
             int intDepth = typeCheckSuperHub.getTypeIDDepth() + 1;
@@ -693,16 +689,32 @@ public class CremaSupportImpl implements CremaSupport {
         InterpreterResolvedObjectType objectArrayType = (InterpreterResolvedObjectType) DynamicHubUtils.getInterpreterType(objectArrayHub);
         DynamicHub[] interfaceEncodings = (DynamicHub[]) objectArrayHub.getInterfacesEncoding();
 
-        int[] typeCheckInterfaceIDs = getTypeCheckInterfaceIDs(transitiveSuperInterfaces, interfaceID);
-        TypeCheckData typeCheckData = computeTypeCheckData(typeID, isInterfaceLikeArray, numClassTypes, typeCheckSuperHub, typeCheckInterfaceIDs, null);
-        int[] openTypeWorldTypeCheckSlots = typeCheckData.openTypeWorldTypeCheckSlots();
-        long[] openTypeWorldInterfaceHashTable = typeCheckData.openTypeWorldInterfaceHashTable();
-        int openTypeWorldInterfaceHashParam = typeCheckData.openTypeWorldInterfaceHashParam();
-        // number of interfaces which are not covered by hashing and need to be iterated
-        short numIterableInterfaces = typeCheckData.numIterableInterfaces();
-
-        int[] metaspaceTypeCheckSlots = Metaspace.singleton().copyToMetaspace(openTypeWorldTypeCheckSlots);
-        long[] metaspaceInterfaceHashTable = canonicalMetaspaceInterfaceHashTableCache.getOrCreate(openTypeWorldInterfaceHashTable);
+        int[] metaspaceTypeCheckSlots;
+        long[] metaspaceInterfaceHashTable;
+        int openTypeWorldInterfaceHashParam;
+        short numIterableInterfaces;
+        if (isInterfaceLikeArray && typeCheckSuperHub.isRuntimeLoaded()) {
+            /*
+             * Structural interface-array checks use component hubs. The class display and ordinary
+             * marker-interface memberships match the Object array of the same dimension, so their
+             * immutable storage can be shared, including any iterative marker-interface entries.
+             * The Object-array hub must be runtime-created so that the shared metadata resides in
+             * metaspace, as required by runtime hubs.
+             */
+            metaspaceTypeCheckSlots = typeCheckSuperHub.getOpenTypeWorldTypeCheckSlots();
+            metaspaceInterfaceHashTable = typeCheckSuperHub.getOpenTypeWorldInterfaceHashTable();
+            openTypeWorldInterfaceHashParam = typeCheckSuperHub.getOpenTypeWorldInterfaceHashParam();
+            numIterableInterfaces = (short) typeCheckSuperHub.getNumIterableInterfaceTypes();
+        } else {
+            // Only the two ordinary marker interfaces need membership entries at each dimension.
+            int[] typeCheckInterfaceIDs = {DynamicHub.fromClass(Cloneable.class).getInterfaceID(), DynamicHub.fromClass(Serializable.class).getInterfaceID()};
+            Arrays.sort(typeCheckInterfaceIDs);
+            TypeCheckData typeCheckData = computeTypeCheckData(typeID, isInterfaceLikeArray, numClassTypes, typeCheckSuperHub, typeCheckInterfaceIDs, null);
+            metaspaceTypeCheckSlots = Metaspace.singleton().copyToMetaspace(typeCheckData.openTypeWorldTypeCheckSlots());
+            metaspaceInterfaceHashTable = canonicalMetaspaceInterfaceHashTableCache.getOrCreate(typeCheckData.openTypeWorldInterfaceHashTable());
+            openTypeWorldInterfaceHashParam = typeCheckData.openTypeWorldInterfaceHashParam();
+            numIterableInterfaces = typeCheckData.numIterableInterfaces();
+        }
 
         InterpreterResolvedJavaMethod[] cremaVTable = objectArrayType.getVtable();
         int vTableEntries = cremaVTable.length;
@@ -772,47 +784,6 @@ public class CremaSupportImpl implements CremaSupport {
             typeCheckSuperHub = typeCheckSuperHub.getOrCreateArrayHub();
         }
         return typeCheckSuperHub;
-    }
-
-    private static Class<?>[] getSortedTransitiveArrayInterfaces(DynamicHub elementalHub, int dimensions) {
-        // All arrays implicitly implement Cloneable and Serializable
-        // Foo[] also "implements" I[] if Foo implements I
-        // As a result Foo[][] also "implements" Cloneable[] and Serializable[]
-        HashSet<Class<?>> map = new HashSet<>();
-        DynamicHub cloneableHub = DynamicHub.fromClass(Cloneable.class);
-        DynamicHub serializableHub = DynamicHub.fromClass(Serializable.class);
-        map.add(DynamicHub.toClass(cloneableHub));
-        map.add(DynamicHub.toClass(serializableHub));
-        for (int i = 0; i < dimensions - 1; i++) {
-            cloneableHub = cloneableHub.getOrCreateArrayHub();
-            serializableHub = serializableHub.getOrCreateArrayHub();
-            map.add(DynamicHub.toClass(cloneableHub));
-            map.add(DynamicHub.toClass(serializableHub));
-        }
-
-        Class<?> current = DynamicHub.toClass(elementalHub);
-        while (current != null) {
-            for (Class<?> interfaceClass : current.getInterfaces()) {
-                collectArrayInterfaces(interfaceClass, map, dimensions);
-            }
-            current = current.getSuperclass();
-        }
-
-        Class<?>[] result = map.toArray(new Class<?>[0]);
-        Arrays.sort(result, Comparator.comparing(c -> DynamicHub.fromClass(c).getInterfaceID()));
-        return result;
-    }
-
-    private static void collectArrayInterfaces(Class<?> interfaceClass, HashSet<Class<?>> result, int dimensions) {
-        DynamicHub arrayOfInterfaceClass = DynamicHub.fromClass(interfaceClass);
-        for (int i = 0; i < dimensions; i++) {
-            arrayOfInterfaceClass = arrayOfInterfaceClass.getOrCreateArrayHub();
-        }
-        if (result.add(DynamicHub.toClass(arrayOfInterfaceClass))) {
-            for (Class<?> superInterface : interfaceClass.getInterfaces()) {
-                collectArrayInterfaces(superInterface, result, dimensions);
-            }
-        }
     }
 
     private static void initStaticFields(CremaResolvedObjectType type) {

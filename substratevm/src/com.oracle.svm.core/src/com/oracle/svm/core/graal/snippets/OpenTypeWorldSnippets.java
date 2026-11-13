@@ -26,6 +26,7 @@ package com.oracle.svm.core.graal.snippets;
 
 import static com.oracle.svm.core.graal.snippets.SubstrateIntrinsics.loadHub;
 import static com.oracle.svm.core.graal.snippets.SubstrateIntrinsics.loadHubOrNull;
+import static com.oracle.svm.shared.Uninterruptible.CALLED_FROM_UNINTERRUPTIBLE_CODE;
 import static jdk.graal.compiler.core.common.GraalOptions.TypeCheckMaxHints;
 import static jdk.graal.compiler.core.common.GraalOptions.TypeCheckMinProfileHitProbability;
 import static jdk.graal.compiler.core.common.spi.ForeignCallDescriptor.CallSideEffect.NO_SIDE_EFFECT;
@@ -51,6 +52,8 @@ import com.oracle.svm.core.hub.DynamicHubUtils;
 import com.oracle.svm.jvmci.shared.meta.SharedType;
 import com.oracle.svm.core.snippets.SnippetRuntime;
 import com.oracle.svm.core.snippets.SnippetRuntime.SubstrateForeignCallDescriptor;
+import com.oracle.svm.guest.staging.core.graal.meta.DynamicHubOffsets;
+import com.oracle.svm.guest.staging.hub.HubType;
 import com.oracle.svm.guest.staging.snippets.SubstrateForeignCallTarget;
 import com.oracle.svm.shared.Uninterruptible;
 import com.oracle.svm.shared.util.DuplicatedInNativeCode;
@@ -93,13 +96,19 @@ import jdk.vm.ci.meta.JavaTypeProfile;
 public class OpenTypeWorldSnippets extends SubstrateTemplates implements Snippets {
     private static final SubstrateForeignCallDescriptor OUTLINED_ITERATIVE_INTERFACE_TYPE_CHECK = SnippetRuntime.findForeignCall(
                     OpenTypeWorldSnippets.class, "outlinedIterativeInterfaceTypeCheck", NO_SIDE_EFFECT);
+    private static final SubstrateForeignCallDescriptor OUTLINED_INTERFACE_ARRAY_TYPE_CHECK = SnippetRuntime.findForeignCall(
+                    OpenTypeWorldSnippets.class, "outlinedInterfaceArrayTypeCheck", NO_SIDE_EFFECT);
 
     public static void registerForeignCalls(SubstrateForeignCallsProvider foreignCalls) {
         foreignCalls.register(OUTLINED_ITERATIVE_INTERFACE_TYPE_CHECK);
+        foreignCalls.register(OUTLINED_INTERFACE_ARRAY_TYPE_CHECK);
     }
 
     @NodeIntrinsic(ForeignCallNode.class)
     private static native boolean callOutlinedIterativeInterfaceTypeCheck(@ConstantNodeParameter ForeignCallDescriptor descriptor, int interfaceID, Object checkedHub);
+
+    @NodeIntrinsic(ForeignCallNode.class)
+    private static native boolean callOutlinedInterfaceArrayTypeCheck(@ConstantNodeParameter ForeignCallDescriptor descriptor, Object type, Object checkedHub);
 
     @Snippet
     protected static SubstrateIntrinsics.Any typeEqualitySnippet(
@@ -143,7 +152,10 @@ public class OpenTypeWorldSnippets extends SubstrateTemplates implements Snippet
                     @Snippet.ConstantParameter int typeID,
                     @Snippet.ConstantParameter int typeIDDepth,
                     @Snippet.ConstantParameter boolean useInterfaceHashing,
-                    @Snippet.ConstantParameter int interfaceID) {
+                    @Snippet.ConstantParameter int interfaceID,
+                    @Snippet.ConstantParameter DynamicHub interfaceArrayType,
+                    @Snippet.ConstantParameter int interfaceArrayDimensions,
+                    @Snippet.ConstantParameter int componentHubOffset) {
         if (probability(NOT_FREQUENT_PROBABILITY, object == null)) {
             if (allowsNull) {
                 return trueValue;
@@ -162,9 +174,22 @@ public class OpenTypeWorldSnippets extends SubstrateTemplates implements Snippet
         }
         if (typeIDDepth >= 0) {
             return classTypeCheck(typeID, typeIDDepth, nonNullHub, trueValue, falseValue);
-        } else {
-            return interfaceTypeCheckHelper(interfaceID, nonNullHub, trueValue, falseValue, useInterfaceHashing);
         }
+        DynamicHub sourceHub = nonNullHub;
+        if (interfaceArrayDimensions > 0) {
+            // Limit unrolling so a high-dimensional target does not produce a large snippet.
+            if (interfaceArrayDimensions > 2) {
+                return callOutlinedInterfaceArrayTypeCheck(OUTLINED_INTERFACE_ARRAY_TYPE_CHECK, interfaceArrayType, nonNullHub) ? trueValue : falseValue;
+            }
+            ExplodeLoopNode.explodeLoop();
+            for (int i = 0; i < interfaceArrayDimensions; i++) {
+                if (sourceHub.getHubType() != HubType.OBJECT_ARRAY) {
+                    return falseValue;
+                }
+                sourceHub = loadComponentHub(sourceHub, componentHubOffset);
+            }
+        }
+        return interfaceTypeCheckHelper(interfaceID, sourceHub, trueValue, falseValue, useInterfaceHashing);
     }
 
     @Snippet
@@ -174,7 +199,8 @@ public class OpenTypeWorldSnippets extends SubstrateTemplates implements Snippet
                     SubstrateIntrinsics.Any trueValue,
                     SubstrateIntrinsics.Any falseValue,
                     @Snippet.ConstantParameter boolean allowsNull,
-                    @Snippet.ConstantParameter boolean useInterfaceHashing) {
+                    @Snippet.ConstantParameter boolean useInterfaceHashing,
+                    @Snippet.ConstantParameter int componentHubOffset) {
         if (probability(NOT_FREQUENT_PROBABILITY, object == null)) {
             if (allowsNull) {
                 return trueValue;
@@ -189,8 +215,7 @@ public class OpenTypeWorldSnippets extends SubstrateTemplates implements Snippet
             int typeIDToMatch = type.getTypeID();
             return classTypeCheck(typeIDToMatch, typeIDDepth, nonNullHub, trueValue, falseValue);
         } else {
-            int interfaceIDToMatch = type.getInterfaceID();
-            return interfaceTypeCheckHelper(interfaceIDToMatch, nonNullHub, trueValue, falseValue, useInterfaceHashing);
+            return dynamicInterfaceTypeCheck(type, typeIDDepth, nonNullHub, trueValue, falseValue, useInterfaceHashing, false, componentHubOffset);
         }
     }
 
@@ -201,15 +226,72 @@ public class OpenTypeWorldSnippets extends SubstrateTemplates implements Snippet
                     SubstrateIntrinsics.Any trueValue,
                     SubstrateIntrinsics.Any falseValue,
                     @Snippet.ConstantParameter boolean useInterfaceHashing,
-                    @Snippet.ConstantParameter boolean outlineSecondary) {
+                    @Snippet.ConstantParameter boolean outlineSecondary,
+                    @Snippet.ConstantParameter int componentHubOffset) {
         int typeIDDepth = type.getTypeIDDepth();
         if (unknownProbability(typeIDDepth >= 0)) {
             int typeID = type.getTypeID();
             return classTypeCheck(typeID, typeIDDepth, checkedHub, trueValue, falseValue);
         } else {
-            int interfaceID = type.getInterfaceID();
-            return interfaceTypeCheckHelper(interfaceID, checkedHub, trueValue, falseValue, useInterfaceHashing, outlineSecondary);
+            return dynamicInterfaceTypeCheck(type, typeIDDepth, checkedHub, trueValue, falseValue, useInterfaceHashing, outlineSecondary, componentHubOffset);
         }
+    }
+
+    /**
+     * Shares the final interface lookup between ordinary interfaces and one-dimensional interface
+     * arrays. Deeper component traversal is outlined to limit snippet size.
+     */
+    private static SubstrateIntrinsics.Any dynamicInterfaceTypeCheck(DynamicHub type, int typeIDDepth, DynamicHub checkedHub,
+                    SubstrateIntrinsics.Any trueValue, SubstrateIntrinsics.Any falseValue, boolean useInterfaceHashing, boolean outlineSecondary, int componentHubOffset) {
+        DynamicHub interfaceType = type;
+        DynamicHub source = checkedHub;
+        if (unknownProbability(typeIDDepth == DynamicHub.INTERFACE_ARRAY_TYPE_ID_DEPTH)) {
+            if (checkedHub.getHubType() != HubType.OBJECT_ARRAY) {
+                return falseValue;
+            }
+            interfaceType = loadComponentHub(type, componentHubOffset);
+            source = loadComponentHub(checkedHub, componentHubOffset);
+            if (interfaceType.isArray()) {
+                return callOutlinedInterfaceArrayTypeCheck(OUTLINED_INTERFACE_ARRAY_TYPE_CHECK, interfaceType, source) ? trueValue : falseValue;
+            }
+        }
+        return interfaceTypeCheckHelper(interfaceType.getInterfaceID(), source, trueValue, falseValue, useInterfaceHashing, outlineSecondary);
+    }
+
+    /**
+     * Component hubs are immutable after publication. Match the final-location read used by
+     * array-component-hub lowering so snippet expansion preserves the type check's memory dependencies.
+     * Lowering supplies the offset as a constant snippet parameter because reads from
+     * {@link DynamicHubOffsets} can remain unfolded when building an image layer.
+     */
+    private static DynamicHub loadComponentHub(DynamicHub hub, int componentHubOffset) {
+        Object componentHub = ObjectAccess.readObject(hub, componentHubOffset, NamedLocationIdentity.FINAL_LOCATION);
+        return GraalDirectives.uncheckedCast(componentHub, DynamicHub.class);
+    }
+
+    /**
+     * Removes matching array dimensions, then checks the remaining source type against the
+     * target's elemental interface. A remaining source array can implement Cloneable or
+     * Serializable; a primitive component cannot implement an interface.
+     */
+    @DuplicatedInNativeCode
+    @Uninterruptible(reason = "Only reads immutable type-check metadata.", calleeMustBe = false)
+    @SubstrateForeignCallTarget(stubCallingConvention = false, fullyUninterruptible = true)
+    private static boolean outlinedInterfaceArrayTypeCheck(Object type, Object checkedHub) {
+        DynamicHub target = GraalDirectives.uncheckedCast(type, DynamicHub.class);
+        DynamicHub source = GraalDirectives.uncheckedCast(checkedHub, DynamicHub.class);
+        do {
+            if (source.getHubType() != HubType.OBJECT_ARRAY) {
+                return false;
+            }
+            target = target.getComponentHub();
+            source = source.getComponentHub();
+        } while (target.isArray());
+        int interfaceID = target.getInterfaceID();
+        if (SubstrateOptions.useInterfaceHashing() && interfaceID <= SubstrateOptions.interfaceHashingMaxId()) {
+            return hashedInterfaceTypeCheck(interfaceID, source);
+        }
+        return iterativeInterfaceTypeCheck(interfaceID, source);
     }
 
     @DuplicatedInNativeCode
@@ -237,11 +319,11 @@ public class OpenTypeWorldSnippets extends SubstrateTemplates implements Snippet
 
     /**
      * Dispatches to either the iterative interface type check or the hashing based interface type
-     * check. This depends on whether {@link SubstrateOptions#useInterfaceHashing()} is enabled and
-     * whether the checked interfaceID is <= {@link SubstrateOptions#InterfaceHashingMaxId}.
+     * check for an ordinary interface target. The configured interface ID limit selects the
+     * representation. Constant targets fold this choice during snippet specialization.
      */
     @DuplicatedInNativeCode
-    protected static SubstrateIntrinsics.Any interfaceTypeCheckHelper(
+    private static SubstrateIntrinsics.Any interfaceTypeCheckHelper(
                     int interfaceID,
                     DynamicHub checkedHub,
                     SubstrateIntrinsics.Any trueValue,
@@ -250,7 +332,7 @@ public class OpenTypeWorldSnippets extends SubstrateTemplates implements Snippet
         return interfaceTypeCheckHelper(interfaceID, checkedHub, trueValue, falseValue, useInterfaceHashing, false);
     }
 
-    protected static SubstrateIntrinsics.Any interfaceTypeCheckHelper(
+    private static SubstrateIntrinsics.Any interfaceTypeCheckHelper(
                     int interfaceID,
                     DynamicHub checkedHub,
                     SubstrateIntrinsics.Any trueValue,
@@ -258,7 +340,8 @@ public class OpenTypeWorldSnippets extends SubstrateTemplates implements Snippet
                     boolean useInterfaceHashing,
                     boolean outlineIterativeTypeCheck) {
         if (useInterfaceHashing && probability(BranchProbabilityNode.FAST_PATH_PROBABILITY, interfaceID <= SubstrateOptions.interfaceHashingMaxId())) {
-            return hashedInterfaceTypeCheck(interfaceID, checkedHub, trueValue, falseValue);
+            ReplacementsUtil.dynamicAssert(interfaceID > 0 && interfaceID <= DynamicHubUtils.MAX_HASHED_INTERFACE_ID, "Interface ID must be in the supported hashing range.");
+            return hashedInterfaceTypeCheck(interfaceID, checkedHub) ? trueValue : falseValue;
         }
         if (outlineIterativeTypeCheck) {
             return callOutlinedIterativeInterfaceTypeCheck(OUTLINED_ITERATIVE_INTERFACE_TYPE_CHECK, interfaceID, checkedHub) ? trueValue : falseValue;
@@ -268,7 +351,7 @@ public class OpenTypeWorldSnippets extends SubstrateTemplates implements Snippet
     }
 
     @DuplicatedInNativeCode
-    protected static boolean iterativeInterfaceTypeCheck(int interfaceID, DynamicHub checkedHub) {
+    private static boolean iterativeInterfaceTypeCheck(int interfaceID, DynamicHub checkedHub) {
         int numClassTypes = checkedHub.getNumClassTypes();
         int numInterfaceTypes = checkedHub.getNumIterableInterfaceTypes();
         int[] checkedTypeIds = checkedHub.getOpenTypeWorldTypeCheckSlots();
@@ -299,32 +382,26 @@ public class OpenTypeWorldSnippets extends SubstrateTemplates implements Snippet
      * PEXT hashing.
      */
     @DuplicatedInNativeCode
-    protected static SubstrateIntrinsics.Any hashedInterfaceTypeCheck(
+    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
+    private static boolean hashedInterfaceTypeCheck(
                     int interfaceID,
-                    DynamicHub checkedHub,
-                    SubstrateIntrinsics.Any trueValue,
-                    SubstrateIntrinsics.Any falseValue) {
-        ReplacementsUtil.dynamicAssert(interfaceID > 0 && interfaceID <= DynamicHubUtils.MAX_HASHED_INTERFACE_ID, "Interface ID must be in the supported hashing range.");
-
+                    DynamicHub checkedHub) {
         int hashParam = checkedHub.getOpenTypeWorldInterfaceHashParam();
         long[] hashTable = checkedHub.getOpenTypeWorldInterfaceHashTable();
 
         int hash = DynamicHubUtils.hash(interfaceID, hashParam);
-        long offset = ObjectLayoutCompilerSupport.getArrayElementOffset(ImageSingletons.lookup(ObjectLayout.class), JavaKind.Long, hash) + interfaceIdWordOffset();
+        long offset = interfaceIdArrayBaseOffset() + (long) hash * Long.BYTES;
         // Keep the long-entry stride, but read only the low 32-bit ID used by this check.
         int storedInterfaceID = ObjectAccess.readInt(hashTable, Word.signed(offset), NamedLocationIdentity.FINAL_LOCATION);
 
-        if (storedInterfaceID == interfaceID) {
-            return trueValue;
-        } else {
-            return falseValue;
-        }
+        return storedInterfaceID == interfaceID;
     }
 
-    /** Byte offset of the low 32-bit interface ID within a long hash-table entry. */
+    /** Byte offset of the first low 32-bit interface ID in a long hash-table array. */
     @Fold
-    static int interfaceIdWordOffset() {
-        return SubstrateTarget.getArchitecture().getByteOrder() == ByteOrder.LITTLE_ENDIAN ? 0 : Integer.BYTES;
+    static int interfaceIdArrayBaseOffset() {
+        int wordOffset = SubstrateTarget.getArchitecture().getByteOrder() == ByteOrder.LITTLE_ENDIAN ? 0 : Integer.BYTES;
+        return ObjectLayoutCompilerSupport.getArrayBaseOffset(ImageSingletons.lookup(ObjectLayout.class), JavaKind.Long) + wordOffset;
     }
 
     public void registerLowerings(Map<Class<? extends Node>, NodeLoweringProvider<?>> lowerings, Providers providers) {
@@ -397,7 +474,18 @@ public class OpenTypeWorldSnippets extends SubstrateTemplates implements Snippet
             args.add("typeID", hub.getTypeID());
             args.add("typeIDDepth", hub.getTypeIDDepth());
             args.add("useInterfaceHashing", SubstrateOptions.useInterfaceHashing());
-            args.add("interfaceID", hub.getInterfaceID());
+            DynamicHub interfaceType = hub;
+            int arrayDimensions = 0;
+            if (hub.getTypeIDDepth() < 0) {
+                while (interfaceType.hubIsArray()) {
+                    arrayDimensions++;
+                    interfaceType = interfaceType.getComponentHub();
+                }
+            }
+            args.add("interfaceID", interfaceType.getInterfaceID());
+            args.add("interfaceArrayType", hub);
+            args.add("interfaceArrayDimensions", arrayDimensions);
+            args.add("componentHubOffset", DynamicHubOffsets.singleton().getComponentTypeOffset());
             return args;
         }
 
@@ -470,6 +558,7 @@ public class OpenTypeWorldSnippets extends SubstrateTemplates implements Snippet
                 args.add("falseValue", replacer.falseValue);
                 args.add("allowsNull", node.allowsNull());
                 args.add("useInterfaceHashing", SubstrateOptions.useInterfaceHashing());
+                args.add("componentHubOffset", DynamicHubOffsets.singleton().getComponentTypeOffset());
                 return args;
             }
         }
@@ -500,6 +589,7 @@ public class OpenTypeWorldSnippets extends SubstrateTemplates implements Snippet
             args.add("falseValue", replacer.falseValue);
             args.add("useInterfaceHashing", SubstrateOptions.useInterfaceHashing());
             args.add("outlineSecondary", node.shouldOutlineSecondaryTypeCheck());
+            args.add("componentHubOffset", DynamicHubOffsets.singleton().getComponentTypeOffset());
             return args;
         }
     }
