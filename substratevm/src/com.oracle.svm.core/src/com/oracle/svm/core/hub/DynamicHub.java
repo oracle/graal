@@ -113,7 +113,6 @@ import com.oracle.svm.guest.staging.core.graal.meta.DynamicHubOffsets;
 import com.oracle.svm.guest.staging.core.graal.MemoryBarriers;
 import com.oracle.svm.guest.staging.core.heap.Heap;
 import com.oracle.svm.guest.staging.core.heap.InstanceReferenceMapDecoder.InstanceReferenceMap;
-import com.oracle.svm.core.heap.InstanceReferenceMapEncoder;
 import com.oracle.svm.guest.staging.core.heap.ReferenceMapIndex;
 import com.oracle.svm.guest.staging.hub.ClassDefinitionInfo;
 import com.oracle.svm.core.hub.crema.CremaSupport;
@@ -1065,7 +1064,7 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
         assert ReferenceMapIndex.denotesValidReferenceMap(referenceMapIndex);
 
         if (Platform.includedIn(NATIVE_ONLY.class)) {
-            this.referenceMapCompressedOffset = InstanceReferenceMapEncoder.computeReferenceMapCompressedOffset(currentLayerRefMapDataStart, referenceMapIndex);
+            this.referenceMapCompressedOffset = GuestStagingDependencyBridge.singleton().computeReferenceMapCompressedOffset(currentLayerRefMapDataStart, referenceMapIndex);
         } else {
             /* Remove once a heap base is supported, see GR-68847. */
             this.referenceMapCompressedOffset = referenceMapIndex;

@@ -463,4 +463,11 @@ public interface GuestStagingDependencyBridge {
 
     RecordComponent[] getImageRecordComponents(Class<?> declaringClass, int encoded);
 
+
+    /**
+     * Computes the compressed offset for a reference map during hosted initialization.
+     * Remove when the reference-map encoder is directly accessible to guest code.
+     */
+    @Platforms(Platform.HOSTED_ONLY.class)
+    int computeReferenceMapCompressedOffset(long currentLayerRefMapDataStart, int referenceMapIndex);
 }

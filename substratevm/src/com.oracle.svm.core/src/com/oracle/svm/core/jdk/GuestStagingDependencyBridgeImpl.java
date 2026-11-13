@@ -61,6 +61,7 @@ import com.oracle.svm.core.graal.RuntimeCompilation;
 import com.oracle.svm.guest.staging.core.c.NonmovableArray;
 import com.oracle.svm.guest.staging.core.heap.Heap;
 import com.oracle.svm.core.heap.ReferenceAccess;
+import com.oracle.svm.core.heap.InstanceReferenceMapEncoder;
 import com.oracle.svm.core.headers.LibC;
 import com.oracle.svm.core.hub.DynamicHub;
 import com.oracle.svm.core.hub.DynamicHubIntrinsics;
@@ -447,4 +448,10 @@ final class GuestStagingDependencyBridgeImpl implements GuestStagingDependencyBr
         return DynamicImageLayerInfo.getCurrentLayerNumber();
     }
 
+
+    @Override
+    @Platforms(Platform.HOSTED_ONLY.class)
+    public int computeReferenceMapCompressedOffset(long currentLayerRefMapDataStart, int referenceMapIndex) {
+        return InstanceReferenceMapEncoder.computeReferenceMapCompressedOffset(currentLayerRefMapDataStart, referenceMapIndex);
+    }
 }
