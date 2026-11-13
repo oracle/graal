@@ -128,8 +128,6 @@ public final class MethodProfile {
         private static final int INITIAL_BACKEDGE_TARGET_CAPACITY = 4;
         /** Counter entries per backedge: hotness count followed by OSR scheduling state. */
         private static final int BACKEDGE_PROFILE_STRIDE = 2;
-        /** OSR scheduling position within a backedge's counter pair. */
-        private static final int BACKEDGE_PROCESSING_OFFSET = 1;
         /** Counter entries per conditional branch: taken followed by not taken. */
         private static final int BRANCH_PROFILE_STRIDE = 2;
         /** Taken-counter position within a branch's counter pair. */
@@ -619,8 +617,12 @@ public final class MethodProfile {
 
     @AlwaysInline("Keep the same atomic count and scheduling logic on both backedge paths")
     private boolean profileOSRBackedgeAtIndex(int profileIndex, int osrThreshold) {
-        long backedgeCount = incrementHotness(backedgeCounterIndex(profileIndex));
-        long nextProcessingBackedgeCount = nextOSRProcessingBackedgeCount(profileIndex);
+        assert profileIndex >= 0 && profileIndex < (branchBase - 1) / 2 : Assertions.errorMessage(profileIndex, branchBase);
+        long[] values = piCastNonNull(counters);
+        // Widen before scaling the pair index, and keep the final array across the atomic update.
+        long offset = backedgeCounterOffset(profileIndex);
+        long backedgeCount = UNSAFE.getAndAddLong(values, offset, 1L) + 1;
+        long nextProcessingBackedgeCount = UNSAFE.getLong(values, offset + Unsafe.ARRAY_LONG_INDEX_SCALE);
         if (nextProcessingBackedgeCount == Constants.OSR_PROCESSING_BELOW_INITIAL_THRESHOLD) {
             if (backedgeCount <= osrThreshold) {
                 return false;
@@ -628,14 +630,14 @@ public final class MethodProfile {
         } else if (nextProcessingBackedgeCount != Constants.OSR_PROCESSING_FORCED && backedgeCount < nextProcessingBackedgeCount) {
             return false;
         }
-        setNextOSRProcessingBackedgeCount(profileIndex, backedgeCount + Constants.OSR_PROCESSING_INTERVAL);
+        UNSAFE.putLong(values, offset + Unsafe.ARRAY_LONG_INDEX_SCALE, backedgeCount + Constants.OSR_PROCESSING_INTERVAL);
         return true;
     }
 
-    /** Maps a backedge-site index to its count, immediately followed by its scheduling state. */
-    @AlwaysInline("Fold backedge-pair indexing into counter accesses")
-    private static int backedgeCounterIndex(int profileIndex) {
-        return Constants.INVOCATION_COUNTER_COUNT + Constants.BACKEDGE_PROFILE_STRIDE * profileIndex;
+    /** Byte offset of a backedge count, immediately followed by its scheduling state. */
+    @AlwaysInline("Fold widened backedge-pair offsets into counter accesses")
+    private static long backedgeCounterOffset(int profileIndex) {
+        return Unsafe.ARRAY_LONG_BASE_OFFSET + Unsafe.ARRAY_LONG_INDEX_SCALE + profileIndex * (2L * Unsafe.ARRAY_LONG_INDEX_SCALE);
     }
 
     /**
@@ -647,19 +649,19 @@ public final class MethodProfile {
      */
     @AlwaysInline("Read OSR scheduling state at a validated backedge-site index")
     private long nextOSRProcessingBackedgeCount(int profileIndex) {
-        assert profileIndex >= 0 && profileIndex < (branchBase - 1) / 2 : Assertions.errorMessage(profileIndex, branchBase);
-        return UNSAFE.getLong(piCastNonNull(counters), counterOffset(backedgeCounterIndex(profileIndex) + Constants.BACKEDGE_PROCESSING_OFFSET));
+        assert profileIndex >= 0 && profileIndex < branchBase / 2 : Assertions.errorMessage(profileIndex, branchBase);
+        return UNSAFE.getLong(piCastNonNull(counters), backedgeCounterOffset(profileIndex) + Unsafe.ARRAY_LONG_INDEX_SCALE);
     }
 
     @AlwaysInline("Write OSR scheduling state at a validated backedge-site index")
     private void setNextOSRProcessingBackedgeCount(int profileIndex, long value) {
-        assert profileIndex >= 0 && profileIndex < (branchBase - 1) / 2 : Assertions.errorMessage(profileIndex, branchBase);
-        UNSAFE.putLong(piCastNonNull(counters), counterOffset(backedgeCounterIndex(profileIndex) + Constants.BACKEDGE_PROCESSING_OFFSET), value);
+        assert profileIndex >= 0 && profileIndex < branchBase / 2 : Assertions.errorMessage(profileIndex, branchBase);
+        UNSAFE.putLong(piCastNonNull(counters), backedgeCounterOffset(profileIndex) + Unsafe.ARRAY_LONG_INDEX_SCALE, value);
     }
 
     /** Returns the current hotness count without incrementing it or changing OSR scheduling. */
     public long getOSRBackedgeCount(int targetBCI) {
-        return getHotness(backedgeCounterIndex(getOSRBackedgeProfileIndex(targetBCI)));
+        return UNSAFE.getLongVolatile(piCastNonNull(counters), backedgeCounterOffset(getOSRBackedgeProfileIndex(targetBCI)));
     }
 
     /**
@@ -690,7 +692,7 @@ public final class MethodProfile {
     }
 
     private void resetOSRBackedgeAtIndex(int profileIndex) {
-        resetHotness(backedgeCounterIndex(profileIndex));
+        UNSAFE.putLongVolatile(piCastNonNull(counters), backedgeCounterOffset(profileIndex), 0L);
         setNextOSRProcessingBackedgeCount(profileIndex, Constants.OSR_PROCESSING_BELOW_INITIAL_THRESHOLD);
     }
 
