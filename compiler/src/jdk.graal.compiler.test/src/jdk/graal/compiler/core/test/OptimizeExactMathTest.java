@@ -218,7 +218,7 @@ public class OptimizeExactMathTest extends GraalCompilerTest {
         StructuredGraph graph = getAfterMidTier("unsignedExactDown");
         Assert.assertFalse(graph.getNodes().filter(IntegerAddExactSplitNode.class).isEmpty());
         InstalledCode code = getCode(getResolvedJavaMethod("unsignedExactDown"), null, true, false, getInitialOptions());
-        Assert.assertEquals(0, code.executeVarargs(500009, 1));
+        Assert.assertEquals(0, code.executeVarargs(500009, 500008));
         Assert.assertThrows(ArithmeticException.class, () -> code.executeVarargs(Integer.MIN_VALUE + 3, Integer.MIN_VALUE));
     }
 
