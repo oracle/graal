@@ -1589,6 +1589,74 @@ public class CountedLoopTest extends GraalCompilerTest {
         this.loopCanBeRemoved = false;
     }
 
+    public static void constantLongTripUp(long start, long limit, long stride) {
+        for (long i = start; i < limit; i += stride) {
+            GraalDirectives.blackhole(i);
+        }
+    }
+
+    public static void constantLongTripDown(long start, long limit, long stride) {
+        for (long i = start; i > limit; i += stride) {
+            GraalDirectives.blackhole(i);
+        }
+    }
+
+    public static void constantLongTripUpInclusive(long start, long limit, long stride) {
+        for (long i = start; i <= limit; i += stride) {
+            GraalDirectives.blackhole(i);
+        }
+    }
+
+    public static void constantLongTripDownInclusive(long start, long limit, long stride) {
+        for (long i = start; i >= limit; i += stride) {
+            GraalDirectives.blackhole(i);
+        }
+    }
+
+    @Test
+    public void testConstantLongTripCountCeiling() {
+        for (boolean down : new boolean[]{false, true}) {
+            String snippet = down ? "constantLongTripDown" : "constantLongTripUp";
+            checkConstantLongTripCount(snippet, down, Long.MIN_VALUE, Long.MAX_VALUE, 3, 6148914691236517205L);
+            checkConstantLongTripCount(snippet, down, Long.MIN_VALUE, Long.MAX_VALUE - 1, 3, 6148914691236517205L);
+            checkConstantLongTripCount(snippet, down, Long.MIN_VALUE, Long.MAX_VALUE, 1, -1L);
+            checkConstantLongTripCount(snippet, down, 0, 9, 3, 3);
+            checkConstantLongTripCount(snippet, down, 0, 10, 3, 4);
+            checkConstantLongTripCount(snippet, down, 0, 0, 3, 0);
+            checkConstantLongTripCount(snippet, down, 1, 0, 3, 0);
+        }
+    }
+
+    @Test
+    public void testConstantLongTripCountInclusive() {
+        for (boolean down : new boolean[]{false, true}) {
+            String snippet = down ? "constantLongTripDownInclusive" : "constantLongTripUpInclusive";
+            checkConstantLongTripCount(snippet, down, Long.MIN_VALUE, Long.MAX_VALUE, 3, 6148914691236517206L);
+            checkConstantLongTripCount(snippet, down, Long.MIN_VALUE, Long.MAX_VALUE - 1, 3, 6148914691236517205L);
+            checkConstantLongTripCount(snippet, down, 0, 9, 3, 4);
+            checkConstantLongTripCount(snippet, down, 0, 10, 3, 4);
+            checkConstantLongTripCount(snippet, down, 0, 0, 3, 1);
+            checkConstantLongTripCount(snippet, down, 1, 0, 3, 0);
+        }
+    }
+
+    /**
+     * Queries unguarded constant metadata without executing the loop. Some inputs would overflow
+     * their counter at runtime; they still require correct unsigned ceiling arithmetic in this API.
+     */
+    private void checkConstantLongTripCount(String snippet, boolean down, long low, long high, long stride, long expected) {
+        StructuredGraph graph = parseEager(snippet, AllowAssumptions.NO);
+        graph.getParameter(0).replaceAndDelete(ConstantNode.forLong(down ? high : low, graph));
+        graph.getParameter(1).replaceAndDelete(ConstantNode.forLong(down ? low : high, graph));
+        graph.getParameter(2).replaceAndDelete(ConstantNode.forLong(down ? -stride : stride, graph));
+        LoopsData loops = getDefaultHighTierContext().getLoopsDataProvider().getLoopsData(graph);
+        loops.detectCountedLoops();
+        Assert.assertEquals(1, loops.countedLoops().size());
+        CountedLoopInfo counted = loops.countedLoops().get(0).counted();
+        Assert.assertTrue(counted.isConstantMaxTripCount());
+        Assert.assertEquals(expected, counted.constantMaxTripCount().asLong());
+    }
+
     private void testNotCountedWithDirection(String snippetName, InductionVariable.Direction expectedDirection) {
         StructuredGraph graph = parseEager(snippetName, StructuredGraph.AllowAssumptions.YES);
         createCanonicalizerPhase().apply(graph, getDefaultHighTierContext());
