@@ -242,6 +242,79 @@ public class DynamicObjectPartialEvaluationTest extends PartialEvaluationTest {
         }
     }
 
+    @Test
+    public void testCompiledConstantPutTypeChecks() {
+        for (boolean fields : new boolean[]{false, true}) {
+            for (boolean shared : new boolean[]{false, true}) {
+                for (int flags : new int[]{3, 7}) {
+                    for (boolean primeWithConstantPut : new boolean[]{false, true}) {
+                        for (TypeChange change : new TypeChange[]{new TypeChange("initial", new Object(), false), new TypeChange("initial", null, false), new TypeChange(new Object(), null, true)}) {
+                            Shape root = Shape.newBuilder().layout(fields ? TestDynamicObjectWithFields.class : TestDynamicObject.class, MethodHandles.lookup()).shared(shared).build();
+                            TestDynamicObject object = typeReaderObject(root, fields, change.initial(), 3);
+                            var reader = compileTypeReader(object, change.nonNullCheck());
+                            var put = DynamicObject.PutConstantNode.create();
+                            if (primeWithConstantPut) {
+                                TestDynamicObject constant = fields ? new TestDynamicObjectWithFields(root) : new TestDynamicObject(root);
+                                put.execute(constant, "tail0", "constant");
+                            }
+                            Assert.assertTrue(reader.isValid());
+                            put.executeWithFlags(object, "tail0", change.replacement(), flags);
+                            Assert.assertFalse(reader.isValid());
+                            Assert.assertEquals(43, reader.call(object));
+                            Assert.assertEquals(flags, object.getShape().getProperty("tail0").getFlags());
+                            Assert.assertFalse(object.getShape().getProperty("tail0").getLocation().isConstant());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private record TypeChange(Object initial, Object replacement, boolean nonNullCheck) {
+    }
+
+    private static TestDynamicObject typeReaderObject(Shape root, boolean fields, Object value, int flags) {
+        TestDynamicObject object = fields ? new TestDynamicObjectWithFields(root) : new TestDynamicObject(root);
+        var put = DynamicObject.PutNode.getUncached();
+        put.executeWithFlags(object, "tail0", value instanceof String ? "before" : new Object(), flags);
+        // Disable final-value speculation so the compiled predicate tests type state only.
+        put.execute(object, "tail0", value);
+        Assert.assertFalse(object.getShape().getProperty("tail0").getLocation().getFinalAssumption().isValid());
+        return object;
+    }
+
+    private OptimizedCallTarget compileTypeReader(DynamicObject object, boolean nonNullCheck) {
+        var reader = makeCallTarget(new TestTypeReaderNode(nonNullCheck), "publicTypeReader");
+        reader.call(); // Keep the receiver argument non-constant during partial evaluation.
+        Assert.assertEquals(42, reader.call(object));
+        var graph = partialEval(reader, new Object[]{object});
+        for (RawLoadNode load : graph.getNodes().filter(RawLoadNode.class)) {
+            Assert.assertTrue("The folded type/nullability predicate must not depend on the loaded value", load.hasNoUsages());
+        }
+        compile(reader, graph);
+        Assert.assertTrue(reader.isValid());
+        Assert.assertEquals(42, reader.call(object));
+        return reader;
+    }
+
+    static class TestTypeReaderNode extends AbstractTestNode {
+        @Child DynamicObject.GetNode get = DynamicObject.GetNode.create();
+        private final boolean nonNullCheck;
+
+        TestTypeReaderNode(boolean nonNullCheck) {
+            this.nonNullCheck = nonNullCheck;
+        }
+
+        @Override
+        public int execute(VirtualFrame frame) {
+            if (frame.getArguments().length == 0) {
+                return -1;
+            }
+            Object value = get.execute((DynamicObject) frame.getArguments()[0], "tail0", null);
+            return (nonNullCheck ? value != null : value instanceof String) ? 42 : 43;
+        }
+    }
+
     private static OptimizedCallTarget makeCallTarget(AbstractTestNode testNode, String testName) {
         RootNode rootNode = new RootTestNode(new FrameDescriptor(), testName, testNode);
         return (OptimizedCallTarget) rootNode.getCallTarget();

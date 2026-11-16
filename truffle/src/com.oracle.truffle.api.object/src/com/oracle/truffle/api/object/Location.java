@@ -538,7 +538,8 @@ public abstract sealed class Location permits ExtLocations.InstanceLocation, Ext
 
     @HostCompilerDirectives.InliningCutoff
     final boolean canStoreConstant(Object value) {
-        return ((ConstantLocation) this).canStore(value);
+        // Constant puts do not narrow instance locations; those still require an actual store.
+        return this instanceof ConstantLocation constantLocation && constantLocation.canStore(value);
     }
 
     /**

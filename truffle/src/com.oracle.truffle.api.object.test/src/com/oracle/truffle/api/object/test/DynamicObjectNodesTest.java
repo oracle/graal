@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2020, 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2020, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -951,6 +951,93 @@ public class DynamicObjectNodesTest extends AbstractPolyglotTest {
         assertFalse(o1.getShape().getProperty(k1).getLocation().isConstant());
         assertEquals(flags, o1.getShape().getProperty(k1).getFlags());
         assertEquals(v2, uncachedGet(o1, k1));
+
+        // Constant puts do not narrow an already-generalized instance location.
+        putConstantNode.executeWithFlags(o1, k1, v1, 0);
+        assertFalse(o1.getShape().getProperty(k1).getLocation().isConstant());
+        assertEquals(0, o1.getShape().getProperty(k1).getFlags());
+        assertEquals(v1, uncachedGet(o1, k1));
+    }
+
+    @Test
+    public void testPutConstantOverInstance() {
+        Object[][] values = {{"old", "new"}, {"old", new Object()}, {"old", null}, {null, "new"}, {1, 2}, {1L, 2L}, {1.5, 2.5}, {1, "new"}, {1, 2.5}, {1, 2L}, {2L, 3}, {1.5, 3}};
+        for (boolean shared : new boolean[]{false, true}) {
+            for (Object[] pair : values) {
+                for (PutMode mode : PutMode.values()) {
+                    for (int flags : new int[]{3, 7}) {
+                        for (boolean primeWithConstantPut : new boolean[]{false, true}) {
+                            Shape.Builder builder = Shape.newBuilder().layout(createEmpty().getClass(), MethodHandles.lookup()).shared(shared).propertyAssumptions(!shared);
+                            Shape root = builder.allowImplicitCastIntToDouble(true).allowImplicitCastIntToLong(true).build();
+                            DynamicObject receiver = createEmpty(root);
+                            uncachedPut(receiver, "key", pair[0], 3);
+                            uncachedPut(receiver, "tail", "survivor");
+                            Shape before = receiver.getShape();
+                            var oldLocation = before.getProperty("key").getLocation();
+                            var oldFinal = oldLocation.getFinalAssumption();
+                            assertTrue(oldFinal.isValid());
+                            var node = createPutConstantNode();
+                            DynamicObject constant = createEmpty(root);
+                            if (primeWithConstantPut) {
+                                node.executeWithFlags(constant, "key", "initial constant", 3);
+                                assertTrue(constant.getShape().getProperty("key").getLocation().isConstant());
+                            }
+
+                            boolean written = executePutConstant(node, receiver, pair[1], flags, mode);
+                            assertEquals(!mode.isIfAbsent(), written);
+                            assertEquals(written && mode.updatesFlags() ? flags : 3, receiver.getShape().getProperty("key").getFlags());
+                            assertFalse(receiver.getShape().getProperty("key").getLocation().isConstant());
+                            Object expected = written ? pair[1] : pair[0];
+                            Object actual = uncachedGet(receiver, "key");
+                            if (expected instanceof Number number && actual instanceof Number actualNumber) {
+                                // Primitive locations may apply an allowed implicit cast.
+                                assertEquals(number.doubleValue(), actualNumber.doubleValue(), 0.0);
+                            } else {
+                                assertEquals(expected, actual);
+                            }
+                            assertEquals("survivor", uncachedGet(receiver, "tail"));
+                            if (!written) {
+                                assertSame(before, receiver.getShape());
+                                assertTrue(oldFinal.isValid());
+                            } else if (before == receiver.getShape()) {
+                                // An in-place overwrite is not initialization of a new location.
+                                assertFalse(oldFinal.isValid());
+                            }
+                            // Falling back for an instance must still honor CONST on later calls.
+                            node.executeWithFlags(constant, "key", "constant", 9);
+                            assertTrue(constant.getShape().getProperty("key").getLocation().isConstant());
+                            assertEquals("constant", uncachedGet(constant, "key"));
+                            assertEquals(9, constant.getShape().getProperty("key").getFlags());
+                            node.executeWithFlags(receiver, "key", "after", 9);
+                            assertFalse(receiver.getShape().getProperty("key").getLocation().isConstant());
+                            assertEquals("after", uncachedGet(receiver, "key"));
+                            assertEquals(9, receiver.getShape().getProperty("key").getFlags());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private static DynamicObject createEmpty(Shape root) {
+        return root.getLayoutClass() == TestDynamicObjectDefault.class ? new TestDynamicObjectDefault(root) : new TestDynamicObjectMinimal(root);
+    }
+
+    private static boolean executePutConstant(DynamicObject.PutConstantNode node, DynamicObject receiver, Object value, int flags, PutMode mode) {
+        return switch (mode) {
+            case PUT -> {
+                node.execute(receiver, "key", value);
+                yield true;
+            }
+            case PUT_WITH_FLAGS -> {
+                node.executeWithFlags(receiver, "key", value, flags);
+                yield true;
+            }
+            case PUT_IF_PRESENT -> node.executeIfPresent(receiver, "key", value);
+            case PUT_WITH_FLAGS_IF_PRESENT -> node.executeWithFlagsIfPresent(receiver, "key", value, flags);
+            case PUT_IF_ABSENT -> node.executeIfAbsent(receiver, "key", value);
+            case PUT_WITH_FLAGS_IF_ABSENT -> node.executeWithFlagsIfAbsent(receiver, "key", value, flags);
+        };
     }
 
     @Test
