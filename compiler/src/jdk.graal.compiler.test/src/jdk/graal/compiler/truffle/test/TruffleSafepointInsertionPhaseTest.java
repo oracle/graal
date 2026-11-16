@@ -24,6 +24,8 @@
  */
 package jdk.graal.compiler.truffle.test;
 
+import static com.oracle.truffle.api.test.polyglot.AbstractPolyglotTest.assertFails;
+
 import java.util.List;
 
 import jdk.graal.compiler.core.common.cfg.CFGLoop;
@@ -32,6 +34,7 @@ import jdk.graal.compiler.nodes.Invoke;
 import jdk.graal.compiler.nodes.LoopBeginNode;
 import jdk.graal.compiler.nodes.ReturnNode;
 import jdk.graal.compiler.nodes.StructuredGraph;
+import jdk.graal.compiler.nodes.UnwindNode;
 import jdk.graal.compiler.nodes.cfg.ControlFlowGraph;
 import jdk.graal.compiler.nodes.cfg.HIRBlock;
 import jdk.graal.compiler.nodes.java.MethodCallTargetNode;
@@ -44,6 +47,7 @@ import org.junit.Assert;
 import org.junit.Test;
 
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
+import com.oracle.truffle.api.exception.AbstractTruffleException;
 import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.nodes.ControlFlowException;
 import com.oracle.truffle.api.nodes.RootNode;
@@ -140,6 +144,38 @@ public class TruffleSafepointInsertionPhaseTest extends PartialEvaluationTest {
 
     @SuppressWarnings("serial")
     private static final class BoundaryException extends ControlFlowException {
+    }
+
+    @Test
+    public void testExceptionalExitHasSafepoint() {
+        preventProfileCalls = true;
+        AbstractTruffleException exception = new AbstractTruffleException() {
+            private static final long serialVersionUID = 1L;
+        };
+        RootNode root = new RootNode(null) {
+            @Override
+            public Object execute(VirtualFrame frame) {
+                throw exception;
+            }
+        };
+        OptimizedCallTarget target = (OptimizedCallTarget) root.getCallTarget();
+        assertFails(() -> {
+            target.call();
+        }, AbstractTruffleException.class, thrown -> Assert.assertSame(exception, thrown));
+
+        StructuredGraph graph = partialEval(target, new Object[0]);
+        Assert.assertEquals(1, graph.getNodes(UnwindNode.TYPE).count());
+        new TruffleSafepointInsertionPhase(getTypes(), getProviders()).apply(graph);
+        for (UnwindNode unwind : graph.getNodes(UnwindNode.TYPE)) {
+            Assert.assertTrue("Exceptional exits must poll", unwind.predecessor() instanceof TruffleSafepointNode);
+        }
+        Assert.assertTrue(graph.verify());
+
+        compile(target, partialEval(target, new Object[0]));
+        Assert.assertTrue(target.isValid());
+        assertFails(() -> {
+            target.call();
+        }, AbstractTruffleException.class, thrown -> Assert.assertSame(exception, thrown));
     }
 
     private static long countSafepointsInLoop(StructuredGraph graph) {
