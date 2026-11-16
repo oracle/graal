@@ -464,6 +464,9 @@ public final class FloatStamp extends PrimitiveStamp {
     }
 
     public static boolean floatingToIntegerCanOverflow(FloatStamp floatStamp, int integerBits, boolean unsigned) {
+        if (floatStamp.isEmpty()) {
+            return false;
+        }
         final boolean canBeInfinity = Double.isInfinite(floatStamp.lowerBound()) || Double.isInfinite(floatStamp.upperBound());
         if (canBeInfinity) {
             return true;
