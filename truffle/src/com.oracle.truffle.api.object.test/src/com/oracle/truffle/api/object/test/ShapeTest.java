@@ -46,6 +46,7 @@ import java.util.List;
 
 import com.oracle.truffle.api.object.DynamicObject;
 import com.oracle.truffle.api.object.Shape;
+import org.junit.Assert;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.junit.runners.Parameterized;
@@ -68,6 +69,34 @@ public class ShapeTest {
             return Shape.newBuilder().layout(TestDynamicObjectDefault.class, MethodHandles.lookup()).allowImplicitCastIntToLong(true).build();
         } else {
             return Shape.newBuilder().layout(TestDynamicObjectDefault.class).allowImplicitCastIntToLong(true).build();
+        }
+    }
+
+    @Test
+    public void testBuilderPreservesSharedAndPropertyAssumptionFlags() {
+        Object dynamicType = new Object();
+        for (boolean shared : new boolean[]{false, true}) {
+            for (boolean assumptions : new boolean[]{false, true}) {
+                for (int flags : new int[]{0, 7, 0xffff}) {
+                    var builder = Shape.newBuilder().shared(shared).propertyAssumptions(assumptions).shapeFlags(flags).dynamicType(dynamicType);
+                    if (useLookup) {
+                        builder.layout(TestDynamicObjectDefault.class, MethodHandles.lookup());
+                    } else {
+                        builder.layout(TestDynamicObjectDefault.class);
+                    }
+                    Shape shape = builder.build();
+                    Assert.assertEquals(shared, shape.isShared());
+                    Assert.assertEquals(flags, shape.getFlags());
+                    Assert.assertSame(dynamicType, shape.getDynamicType());
+                    Assert.assertEquals(assumptions, shape.getPropertyAssumption("missing").isValid());
+                    DynamicObject object = new TestDynamicObjectDefault(shape);
+                    DynamicObject.PutNode.getUncached().execute(object, "key", 1);
+                    Assert.assertEquals(shared, object.getShape().isShared());
+                    Assert.assertEquals(flags, object.getShape().getFlags());
+                    Assert.assertSame(dynamicType, object.getShape().getDynamicType());
+                    Assert.assertEquals(assumptions, object.getShape().getPropertyAssumption("key").isValid());
+                }
+            }
         }
     }
 
