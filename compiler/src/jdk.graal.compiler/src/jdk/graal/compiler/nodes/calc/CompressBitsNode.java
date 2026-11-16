@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023, 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2023, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -31,6 +31,8 @@ import static jdk.graal.compiler.nodeinfo.NodeSize.SIZE_2;
 import jdk.graal.compiler.core.common.type.ArithmeticOpTable;
 import jdk.graal.compiler.core.common.type.ArithmeticOpTable.BinaryOp;
 import jdk.graal.compiler.core.common.type.ArithmeticOpTable.BinaryOp.Compress;
+import jdk.graal.compiler.core.common.type.IntegerStamp;
+import jdk.graal.compiler.debug.Assertions;
 import jdk.graal.compiler.debug.GraalError;
 import jdk.graal.compiler.graph.NodeClass;
 import jdk.graal.compiler.lir.gen.ArithmeticLIRGeneratorTool;
@@ -48,6 +50,10 @@ import jdk.vm.ci.meta.JavaKind;
 
 /**
  * Intrinsification for {@code Integer.compress}, {@code Long.compress}.
+ *
+ * Scalar inputs must have matching 32- or 64-bit integer stamps. Narrower scalar values must be
+ * explicitly sign- or zero-extended by the caller; narrowing alone does not define the upper bits
+ * consumed by this operation.
  */
 @NodeInfo(cycles = CYCLES_2, size = SIZE_2)
 public final class CompressBitsNode extends BinaryArithmeticNode<Compress> {
@@ -56,10 +62,16 @@ public final class CompressBitsNode extends BinaryArithmeticNode<Compress> {
 
     public CompressBitsNode(ValueNode value, ValueNode mask) {
         super(TYPE, getArithmeticOpTable(value).getCompress(), value, mask);
+        assert !(value.stamp(NodeView.DEFAULT) instanceof IntegerStamp integerStamp) ||
+                        (integerStamp.getBits() == 32 || integerStamp.getBits() == 64) && integerStamp.isCompatible(mask.stamp(NodeView.DEFAULT)) : Assertions.errorMessageContext("value", value,
+                                        "mask", mask);
     }
 
     @Override
     protected BinaryOp<Compress> getOp(ArithmeticOpTable table) {
+        assert !(getX().stamp(NodeView.DEFAULT) instanceof IntegerStamp integerStamp) ||
+                        (integerStamp.getBits() == 32 || integerStamp.getBits() == 64) && integerStamp.isCompatible(getY().stamp(NodeView.DEFAULT)) : Assertions.errorMessageContext("x", getX(), "y",
+                                        getY());
         return table.getCompress();
     }
 
