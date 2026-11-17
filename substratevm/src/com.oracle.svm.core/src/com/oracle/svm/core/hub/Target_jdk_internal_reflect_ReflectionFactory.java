@@ -35,6 +35,7 @@ import com.oracle.svm.core.annotate.Substitute;
 import com.oracle.svm.core.annotate.TargetClass;
 import com.oracle.svm.core.reflect.CremaSerializationConstructorAccessor;
 import com.oracle.svm.core.reflect.serialize.SerializationSupport;
+import com.oracle.svm.guest.staging.core.hub.DynamicHub;
 import com.oracle.svm.guest.staging.reflect.fieldaccessor.UnsafeFieldAccessorFactory;
 import com.oracle.svm.guest.staging.reflect.target.Target_java_lang_reflect_Constructor;
 import com.oracle.svm.guest.staging.reflect.target.Target_jdk_internal_reflect_ConstructorAccessor;

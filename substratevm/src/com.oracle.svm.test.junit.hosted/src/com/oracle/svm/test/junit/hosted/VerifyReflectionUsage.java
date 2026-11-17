@@ -60,7 +60,7 @@ import jdk.vm.ci.meta.ResolvedJavaType;
  * because the corresponding {@link Class} might not be present in the host. (With Terminus, the
  * "host" might not be a HotSpot VM, but a native image itself that follows a closed-world
  * approach.) For code that is executed only at run time, reflection usage is ok. (Note that
- * run-time only code could, e.g., use {@link com.oracle.svm.core.hub.DynamicHub} instead of
+ * run-time only code could, e.g., use {@link com.oracle.svm.guest.staging.core.hub.DynamicHub} instead of
  * {@link java.lang.Class}. Although this is not required nor recommended in general, it can help
  * understanding which code is run-time only.)
  * <p>

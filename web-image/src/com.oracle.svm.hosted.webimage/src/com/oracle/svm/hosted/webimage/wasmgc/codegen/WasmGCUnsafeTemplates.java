@@ -30,8 +30,8 @@ import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
 import com.oracle.svm.core.graal.meta.KnownOffsets;
-import com.oracle.svm.core.hub.DynamicHub;
 import com.oracle.svm.core.snippets.SnippetRuntime;
+import com.oracle.svm.guest.staging.core.hub.DynamicHub;
 import com.oracle.svm.hosted.meta.HostedField;
 import com.oracle.svm.hosted.webimage.name.WebImageNamingConvention;
 import com.oracle.svm.hosted.webimage.wasm.ast.Function;

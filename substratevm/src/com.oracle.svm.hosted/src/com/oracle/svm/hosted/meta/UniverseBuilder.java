@@ -25,6 +25,8 @@
 package com.oracle.svm.hosted.meta;
 
 import com.oracle.svm.core.config.ObjectLayoutCompilerSupport;
+import com.oracle.svm.guest.staging.core.hub.DynamicHub;
+import com.oracle.svm.guest.staging.core.hub.LayoutEncoding;
 import com.oracle.svm.hosted.ExcludeFromReferenceMapGuestValue;
 import com.oracle.svm.hosted.ContendedGuestValue;
 import java.io.Serializable;
@@ -73,7 +75,7 @@ import com.oracle.svm.core.StaticFieldsSupport;
 import com.oracle.svm.core.SubstrateOptions;
 import com.oracle.svm.core.c.BoxedRelocatedPointer;
 import com.oracle.svm.guest.staging.c.function.CFunctionOptions;
-import com.oracle.svm.core.classinitialization.ClassInitializationInfo;
+import com.oracle.svm.guest.staging.core.classinitialization.ClassInitializationInfo;
 import com.oracle.svm.shared.config.ObjectLayout;
 import com.oracle.svm.core.heap.FillerArray;
 import com.oracle.svm.core.heap.FillerObject;
@@ -83,10 +85,8 @@ import com.oracle.svm.core.heap.ReferenceMapEncoder;
 import com.oracle.svm.core.heap.SmallestPossibleObject;
 import com.oracle.svm.core.heap.StoredContinuation;
 import com.oracle.svm.core.heap.SubstrateReferenceMap;
-import com.oracle.svm.core.hub.DynamicHub;
 import com.oracle.svm.guest.staging.hub.DynamicHubSupport;
 import com.oracle.svm.core.hub.DynamicHubUtils;
-import com.oracle.svm.core.hub.LayoutEncoding;
 import com.oracle.svm.core.imagelayer.DynamicImageLayerInfo;
 import com.oracle.svm.core.imagelayer.ImageLayerBuildingSupport;
 import com.oracle.svm.core.meta.MethodRefSupport;

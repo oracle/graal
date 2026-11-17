@@ -40,7 +40,7 @@ import java.util.List;
  * <ul>
  * <li>Large objects (see {@link #isLarge}) may be placed only at the beginning or the end of the
  * list.</li>
- * <li>{@link com.oracle.svm.core.hub.DynamicHub} objects (objects whose
+ * <li>{@link com.oracle.svm.guest.staging.core.hub.DynamicHub} objects (objects whose
  * {@code getObjectClass() == Class.class}) must be located at the beginning of the list, possibly
  * interleaved with large objects.</li>
  * </ul>

@@ -33,7 +33,7 @@ import java.util.Set;
 
 import org.graalvm.webimage.api.JSValue;
 
-import com.oracle.svm.core.hub.DynamicHub;
+import com.oracle.svm.guest.staging.core.hub.DynamicHub;
 import com.oracle.svm.hosted.meta.HostedClass;
 import com.oracle.svm.hosted.meta.HostedType;
 import com.oracle.svm.hosted.webimage.wasm.ast.TypeUse;

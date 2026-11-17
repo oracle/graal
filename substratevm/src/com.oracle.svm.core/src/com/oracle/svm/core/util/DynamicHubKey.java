@@ -24,10 +24,9 @@
  */
 package com.oracle.svm.core.util;
 
+import com.oracle.svm.guest.staging.core.hub.DynamicHub;
 import org.graalvm.nativeimage.Platform;
 import org.graalvm.nativeimage.Platforms;
-
-import com.oracle.svm.core.hub.DynamicHub;
 
 /**
  * Maps that are conceptually indexed by {@link Class} need different keys before and after type IDs

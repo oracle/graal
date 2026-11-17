@@ -50,7 +50,7 @@ import com.oracle.graal.pointsto.meta.BaseLayerType;
 import com.oracle.svm.core.SubstrateOptions;
 import com.oracle.svm.core.graal.snippets.OpenTypeWorldDispatchTableSnippets;
 import com.oracle.svm.core.graal.snippets.OpenTypeWorldSnippets;
-import com.oracle.svm.core.hub.DynamicHub;
+import com.oracle.svm.guest.staging.core.hub.DynamicHub;
 import com.oracle.svm.guest.staging.hub.DynamicHubSupport;
 import com.oracle.svm.core.hub.DynamicHubUtils;
 import com.oracle.svm.core.imagelayer.ImageLayerBuildingSupport;
@@ -1959,7 +1959,7 @@ public final class TypeCheckBuilder {
     private static final class OpenTypeWorldTypeInfo {
 
         /**
-         * Within {@link com.oracle.svm.core.hub.DynamicHub} typecheck metadata the ids of the
+         * Within {@link com.oracle.svm.guest.staging.core.hub.DynamicHub} typecheck metadata the ids of the
          * interfaces will be appended to the end of the {@link #classDisplay}.
          */
         Set<HostedType> implementedInterfaces = new HashSet<>(); // noEconomicSet(streaming)

@@ -209,7 +209,7 @@ public abstract class SubstrateBackend extends Backend {
     }
 
     /**
-     * Identity for {@link com.oracle.svm.core.hub.DynamicHub} vtable accesses.
+     * Identity for {@link com.oracle.svm.guest.staging.core.hub.DynamicHub} vtable accesses.
      *
      * Runtime-compiled code uses a mutable identity because it can be persisted and loaded in a
      * process where image code is located elsewhere and so the addresses in vtables are different.

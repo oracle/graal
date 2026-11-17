@@ -30,8 +30,8 @@ import java.util.Optional;
 
 import org.graalvm.word.WordBase;
 
-import com.oracle.svm.core.hub.DynamicHub;
 import com.oracle.svm.core.meta.SubstrateMethodRefStamp;
+import com.oracle.svm.guest.staging.core.hub.DynamicHub;
 import com.oracle.svm.shared.util.VMError;
 
 import jdk.graal.compiler.core.common.type.AbstractObjectStamp;

@@ -24,7 +24,7 @@
  */
 package com.oracle.svm.jdwp.resident;
 
-import com.oracle.svm.core.hub.DynamicHub;
+import com.oracle.svm.guest.staging.core.hub.DynamicHub;
 import com.oracle.svm.interpreter.DebuggerSupport;
 import com.oracle.svm.jdwp.bridge.ClassStatusConstants;
 

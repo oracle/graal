@@ -26,8 +26,7 @@ package com.oracle.svm.core.graal.snippets;
 
 import org.graalvm.word.Pointer;
 
-import com.oracle.svm.core.hub.DynamicHub;
-
+import com.oracle.svm.guest.staging.core.hub.DynamicHub;
 import jdk.graal.compiler.core.common.spi.ForeignCallDescriptor;
 import jdk.graal.compiler.graph.Node.ConstantNodeParameter;
 import jdk.graal.compiler.graph.Node.NodeIntrinsic;

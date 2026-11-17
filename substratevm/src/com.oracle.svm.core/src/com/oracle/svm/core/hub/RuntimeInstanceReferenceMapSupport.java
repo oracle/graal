@@ -40,6 +40,7 @@ import com.oracle.svm.guest.staging.core.heap.InstanceReferenceMapDecoder.Instan
 import com.oracle.svm.core.heap.InstanceReferenceMapEncoder;
 import com.oracle.svm.guest.staging.core.heap.ObjectReferenceVisitor;
 import com.oracle.svm.core.heap.SubstrateReferenceMap;
+import com.oracle.svm.guest.staging.core.hub.DynamicHub;
 import com.oracle.svm.guest.staging.core.metaspace.Metaspace;
 import com.oracle.svm.core.util.ByteArrayReader;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.AllAccess;

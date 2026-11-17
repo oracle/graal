@@ -42,9 +42,9 @@ import org.graalvm.nativeimage.Platforms;
 import org.graalvm.nativeimage.impl.InternalPlatform;
 
 import com.oracle.svm.core.c.NonmovableArrays;
-import com.oracle.svm.core.hub.DynamicHub;
 import com.oracle.svm.core.metadata.MetadataTracer;
 import com.oracle.svm.core.reflect.RuntimeMetadataDecoderSupport;
+import com.oracle.svm.guest.staging.core.hub.DynamicHub;
 import com.oracle.svm.guest.staging.reflect.target.ReflectionObjectFactory;
 import com.oracle.svm.guest.staging.reflect.target.Target_java_lang_reflect_Executable;
 import com.oracle.svm.core.util.ByteArrayReader;

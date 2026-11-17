@@ -27,11 +27,11 @@ package com.oracle.svm.core.reflect;
 import java.lang.reflect.Executable;
 import java.lang.reflect.Parameter;
 
-import com.oracle.svm.core.hub.DynamicHub;
 import com.oracle.svm.core.hub.crema.CremaSupport;
 import com.oracle.svm.espresso.classfile.ConstantPool;
 import com.oracle.svm.espresso.classfile.ConstantPool.Tag;
 import com.oracle.svm.espresso.classfile.attributes.MethodParametersAttribute;
+import com.oracle.svm.guest.staging.core.hub.DynamicHub;
 import com.oracle.svm.guest.staging.reflect.target.ReflectionObjectFactory;
 
 /**

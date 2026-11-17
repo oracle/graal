@@ -30,7 +30,7 @@ import java.math.BigInteger;
 import java.util.HashSet;
 import java.util.Set;
 
-import com.oracle.svm.core.hub.DynamicHub;
+import com.oracle.svm.guest.staging.core.hub.DynamicHub;
 import com.oracle.svm.hosted.meta.HostedMetaAccess;
 import com.oracle.svm.hosted.meta.HostedType;
 import com.oracle.svm.util.GuestAccess;

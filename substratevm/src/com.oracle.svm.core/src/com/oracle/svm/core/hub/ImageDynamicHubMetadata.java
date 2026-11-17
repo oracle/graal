@@ -31,6 +31,8 @@ import org.graalvm.nativeimage.ImageSingletons;
 import com.oracle.svm.shared.BuildPhaseProvider;
 import com.oracle.svm.shared.util.VMError;
 import com.oracle.svm.guest.staging.core.heap.UnknownPrimitiveField;
+import com.oracle.svm.guest.staging.core.hub.DynamicHub;
+import com.oracle.svm.guest.staging.core.hub.DynamicHubMetadata;
 import com.oracle.svm.guest.staging.reflect.RuntimeMetadataDecoder;
 
 final class ImageDynamicHubMetadata implements DynamicHubMetadata {

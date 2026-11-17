@@ -24,8 +24,8 @@
  */
 package com.oracle.svm.truffle.api;
 
-import com.oracle.svm.core.hub.DynamicHub;
 import com.oracle.svm.graal.meta.SubstrateType;
+import com.oracle.svm.guest.staging.core.hub.DynamicHub;
 import jdk.vm.ci.meta.JavaKind;
 import org.graalvm.nativeimage.Platform;
 import org.graalvm.nativeimage.Platforms;

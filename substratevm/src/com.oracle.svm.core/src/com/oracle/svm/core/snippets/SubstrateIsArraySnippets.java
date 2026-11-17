@@ -24,9 +24,8 @@
  */
 package com.oracle.svm.core.snippets;
 
+import com.oracle.svm.guest.staging.core.hub.DynamicHub;
 import jdk.graal.compiler.replacements.IsArraySnippets;
-
-import com.oracle.svm.core.hub.DynamicHub;
 
 public final class SubstrateIsArraySnippets extends IsArraySnippets {
 

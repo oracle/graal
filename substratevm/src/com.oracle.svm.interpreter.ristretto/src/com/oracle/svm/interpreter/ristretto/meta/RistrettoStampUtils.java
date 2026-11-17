@@ -63,7 +63,7 @@ public final class RistrettoStampUtils {
      * runtime-loaded Java payload types, so the Ristretto verifier allows them unchanged.
      */
     private static boolean isHubStampType(ResolvedJavaType type) {
-        return isTypeName(type, "com.oracle.svm.core.hub.DynamicHub") || isTypeName(type, Class.class.getName());
+        return isTypeName(type, "com.oracle.svm.guest.staging.core.hub.DynamicHub") || isTypeName(type, Class.class.getName());
     }
 
     private static boolean isTypeName(ResolvedJavaType type, String className) {

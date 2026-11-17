@@ -26,6 +26,9 @@ package com.oracle.svm.hosted.imagelayer;
 
 import static com.oracle.svm.sdk.staging.layeredimage.LayeredCompilationBehavior.Behavior.PINNED_TO_INITIAL_LAYER;
 
+import java.lang.reflect.Executable;
+import java.lang.reflect.Method;
+import java.util.Objects;
 import java.util.function.Consumer;
 
 import org.graalvm.nativeimage.Platform;
@@ -44,7 +47,7 @@ import com.oracle.svm.core.bootstrap.BootstrapMethodInfo;
 import com.oracle.svm.core.c.enums.CEnumArrayLookup;
 import com.oracle.svm.core.c.enums.CEnumMapLookup;
 import com.oracle.svm.core.c.enums.CEnumNoLookup;
-import com.oracle.svm.core.classinitialization.ClassInitializationInfo;
+import com.oracle.svm.guest.staging.core.classinitialization.ClassInitializationInfo;
 import com.oracle.svm.core.code.FrameSourceInfo;
 import com.oracle.svm.core.code.RuntimeCodeInfoMemory;
 import com.oracle.svm.core.feature.InternalFeature;
@@ -75,6 +78,7 @@ import com.oracle.svm.guest.staging.c.function.CEntryPointOptions;
 import com.oracle.svm.guest.staging.c.function.CEntryPointSetup;
 import com.oracle.svm.guest.staging.core.UnmanagedMemoryUtil;
 import com.oracle.svm.guest.staging.core.graal.KnownIntrinsics;
+import com.oracle.svm.guest.staging.core.hub.DynamicHub;
 import com.oracle.svm.guest.staging.core.thread.OSThreadHandle;
 import com.oracle.svm.guest.staging.option.RuntimeOptionValues;
 import com.oracle.svm.hosted.FeatureImpl.DuringSetupAccessImpl;
@@ -84,6 +88,7 @@ import com.oracle.svm.shared.feature.AutomaticallyRegisteredFeature;
 import com.oracle.svm.shared.util.ReflectionUtil;
 import com.oracle.svm.util.GuestAccess;
 import com.oracle.svm.util.JVMCIReflectionUtil;
+import com.oracle.svm.util.OriginalMethodProvider;
 
 import jdk.graal.compiler.options.OptionKey;
 import jdk.graal.compiler.options.OptionValues;
@@ -137,8 +142,8 @@ public class InitialLayerFeature implements InternalFeature {
         metaAccess.lookupJavaType(UnmanagedMemoryUtil.class).registerAsReachable("Core type");
         metaAccess.lookupJavaType(OSThreadHandle.class).registerAsReachable("Core type");
         metaAccess.lookupJavaType(ReflectionUtil.lookupClass("com.oracle.svm.core.jdk.Util_java_lang_reflect_Array")).registerAsReachable("Core type");
-        metaAccess.lookupJavaType(ReflectionUtil.lookupClass("com.oracle.svm.core.hub.DynamicHub$ClassRedefinedCountAccessors")).registerAsReachable("Core type");
-        metaAccess.lookupJavaType(ReflectionUtil.lookupClass("com.oracle.svm.core.hub.DynamicHub$EnumConstantsSupplier")).registerAsReachable("Core type");
+        metaAccess.lookupJavaType(ReflectionUtil.lookupClass("com.oracle.svm.guest.staging.core.hub.DynamicHub$ClassRedefinedCountAccessors")).registerAsReachable("Core type");
+        metaAccess.lookupJavaType(ReflectionUtil.lookupClass("com.oracle.svm.guest.staging.core.hub.DynamicHub$EnumConstantsSupplier")).registerAsReachable("Core type");
         if (Platform.includedIn(Platform.LINUX.class) || Platform.includedIn(Platform.DARWIN.class)) {
             metaAccess.lookupJavaType(ReflectionUtil.lookupClass("com.oracle.svm.core.posix.headers.Pthread$pthread_t")).registerAsReachable("Core type");
         }

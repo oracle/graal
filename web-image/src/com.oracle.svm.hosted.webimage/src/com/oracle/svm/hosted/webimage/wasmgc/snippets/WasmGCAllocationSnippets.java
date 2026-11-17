@@ -26,7 +26,7 @@
 package com.oracle.svm.hosted.webimage.wasmgc.snippets;
 
 import com.oracle.svm.core.graal.snippets.SubstrateTemplates;
-import com.oracle.svm.core.hub.DynamicHub;
+import com.oracle.svm.guest.staging.core.hub.DynamicHub;
 import com.oracle.svm.hosted.webimage.wasmgc.WasmGCAllocationSupport;
 
 import jdk.graal.compiler.api.replacements.Snippet;

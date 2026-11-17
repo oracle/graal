@@ -29,8 +29,8 @@
  * Uses the component type to determine the correct constructor to call.
  */
 function _aH(length, componentHub) {
-    const companion = componentHub.$t["com.oracle.svm.core.hub.DynamicHub"].$f["companion"];
-    const hub = companion.$t["com.oracle.svm.core.hub.DynamicHubCompanion"].$f["arrayHub"];
+    const companion = componentHub.$t["com.oracle.svm.guest.staging.core.hub.DynamicHub"].$f["companion"];
+    const hub = companion.$t["com.oracle.svm.guest.staging.core.hub.DynamicHubCompanion"].$f["arrayHub"];
 
     let fun;
 
@@ -448,7 +448,7 @@ function _a$hipb64_(array, len, bits, base64str, hub, hashCode) {
  * The following n are the sizes of the array dimensions
  */
 function _nma(hub, ...sizes) {
-    const componentHub = hub.$t["com.oracle.svm.core.hub.DynamicHub"].$f["componentType"];
+    const componentHub = hub.$t["com.oracle.svm.guest.staging.core.hub.DynamicHub"].$f["componentType"];
     if (sizes.length === 1) {
         return _aH(sizes[0], componentHub);
     } else {

@@ -25,6 +25,7 @@
 package com.oracle.svm.core.graal.meta;
 
 import com.oracle.svm.guest.staging.core.hub.DynamicHubProvider;
+import com.oracle.svm.guest.staging.core.hub.DynamicHubProvider.TypeCheckInfo;
 import com.oracle.svm.jvmci.shared.meta.SharedType;
 
 /**
