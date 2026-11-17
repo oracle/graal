@@ -24,10 +24,6 @@
  */
 package com.oracle.svm.core.hub;
 
-import com.oracle.svm.guest.staging.hub.DynamicHubSupport;
-
-import com.oracle.svm.guest.staging.core.heap.InstanceReferenceMapDecoder.InstanceReferenceMap;
-
 import static com.oracle.svm.shared.Uninterruptible.CALLED_FROM_UNINTERRUPTIBLE_CODE;
 
 import java.util.Arrays;
@@ -44,10 +40,7 @@ import com.oracle.svm.core.SubstrateOptions;
 import com.oracle.svm.core.graal.meta.KnownOffsets;
 import com.oracle.svm.core.graal.snippets.OpenTypeWorldDispatchTableSnippets;
 import com.oracle.svm.core.imagelayer.ImageLayerBuildingSupport;
-import com.oracle.svm.guest.staging.hub.DynamicHubSupport;
-import com.oracle.svm.guest.staging.core.heap.InstanceReferenceMapDecoder.InstanceReferenceMap;
 import com.oracle.svm.guest.staging.core.hub.DynamicHub;
-import com.oracle.svm.guest.staging.core.hub.LayoutEncoding;
 import com.oracle.svm.guest.staging.core.hub.DynamicHubProvider;
 import com.oracle.svm.jvmci.shared.meta.SharedType;
 import com.oracle.svm.shared.Uninterruptible;
@@ -155,30 +148,6 @@ public final class DynamicHubUtils {
     public static DynamicHub getHub(SharedType type) {
         return ((DynamicHubProvider) type).getHub();
     }
-
-    /**
-     * Temporary forwarding method while {@code DynamicHub} remains core-owned for GR-78110.
-     * Remove this wrapper and use {@link DynamicHubSupport#getInstanceReferenceMap(int)} from the
-     * migrated hub-taking API when {@code DynamicHub} moves to guest staging.
-     */
-    @AlwaysInline("GC performance")
-    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
-    public static InstanceReferenceMap getInstanceReferenceMap(DynamicHub hub) {
-        return DynamicHubSupport.getInstanceReferenceMap(hub.getReferenceMapCompressedOffset());
-    }
-
-
-
-    /**
-     * Temporary forwarding method while {@code DynamicHub} remains core-owned for GR-78110.
-     * Remove this wrapper and use {@link DynamicHubSupport#hasEmptyReferenceMap(int)} from the
-     * migrated hub-taking API when {@code DynamicHub} moves to guest staging.
-     */
-    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
-    public static boolean hasEmptyReferenceMap(DynamicHub hub) {
-        return DynamicHubSupport.hasEmptyReferenceMap(hub.getReferenceMapCompressedOffset());
-    }
-
 
     // Constants for interface hashing
 

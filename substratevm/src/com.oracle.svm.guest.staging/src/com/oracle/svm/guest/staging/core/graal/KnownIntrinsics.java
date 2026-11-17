@@ -28,6 +28,7 @@ import org.graalvm.nativeimage.IsolateThread;
 import org.graalvm.nativeimage.c.function.CodePointer;
 import org.graalvm.word.Pointer;
 
+import com.oracle.svm.guest.staging.core.hub.DynamicHub;
 import com.oracle.svm.shared.NeverInline;
 
 /**
@@ -163,4 +164,9 @@ public class KnownIntrinsics {
      * object is non-null and has an array-like layout.
      */
     public static native int readArrayLikeLength(Object object);
+
+    /**
+     * Returns the hub of the given object.
+     */
+    public static native DynamicHub readHub(Object obj);
 }

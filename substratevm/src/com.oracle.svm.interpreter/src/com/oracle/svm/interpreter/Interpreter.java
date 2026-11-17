@@ -268,9 +268,8 @@ import com.oracle.svm.core.ForeignSupport;
 import com.oracle.svm.core.NeverInlineTrivial;
 import com.oracle.svm.core.StaticFieldsSupport;
 import com.oracle.svm.core.SubstrateOptions;
-import com.oracle.svm.guest.staging.core.hub.DynamicHub;
 import com.oracle.svm.core.hub.DynamicHubUtils;
-import com.oracle.svm.core.hub.DynamicHubIntrinsics;
+import com.oracle.svm.guest.staging.core.graal.KnownIntrinsics;
 import com.oracle.svm.core.invoke.Target_java_lang_invoke_MemberName;
 import com.oracle.svm.core.methodhandles.MethodHandleInterpreterUtils;
 import com.oracle.svm.espresso.classfile.ConstantPool;
@@ -278,6 +277,7 @@ import com.oracle.svm.espresso.shared.meta.SignaturePolymorphicIntrinsic;
 import com.oracle.svm.espresso.shared.resolver.CallKind;
 import com.oracle.svm.espresso.shared.resolver.CallSiteType;
 import com.oracle.svm.espresso.shared.resolver.ResolvedCall;
+import com.oracle.svm.guest.staging.core.hub.DynamicHub;
 import com.oracle.svm.guest.staging.jdk.InternalVMMethod;
 import com.oracle.svm.interpreter.debug.DebuggerEvents;
 import com.oracle.svm.interpreter.debug.EventKind;
@@ -3348,7 +3348,7 @@ public final class Interpreter {
             if (linkedInvoke.hasReceiver(opcode)) {
                 Object receiver = profileAndCheckReceiver(callerFrame, curBCI, calleeArgs, virtualStack.getState());
                 if (receiverCheckKind == LinkedInvoke.SYMBOLIC_TYPE_CHECK) {
-                    DynamicHub instanceHub = DynamicHubIntrinsics.readHub(receiver);
+                    DynamicHub instanceHub = KnownIntrinsics.readHub(receiver);
                     if (linkedInvoke.symbolicHolder != null) {
                         // JVMS 4.9.2, Structural Constraints (the non-constructor invokespecial
                         // target-reference paragraph), requires compatibility with the calling type.

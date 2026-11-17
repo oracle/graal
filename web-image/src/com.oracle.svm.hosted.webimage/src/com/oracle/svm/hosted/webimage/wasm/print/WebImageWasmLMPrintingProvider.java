@@ -30,10 +30,10 @@ import org.graalvm.nativeimage.c.type.CShortPointer;
 import org.graalvm.word.UnsignedWord;
 import org.graalvm.word.impl.Word;
 
-import com.oracle.svm.shared.singletons.AutomaticallyRegisteredImageSingleton;
 import com.oracle.svm.guest.staging.core.hub.DynamicHub;
 import com.oracle.svm.guest.staging.core.hub.LayoutEncoding;
-import com.oracle.svm.core.hub.DynamicHubIntrinsics;
+import com.oracle.svm.shared.singletons.AutomaticallyRegisteredImageSingleton;
+import com.oracle.svm.guest.staging.core.graal.KnownIntrinsics;
 import com.oracle.svm.shared.Uninterruptible;
 import com.oracle.svm.hosted.webimage.wasm.nodes.WasmPrintNode;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.BuildtimeAccessOnly;
@@ -58,7 +58,7 @@ public class WebImageWasmLMPrintingProvider extends WebImagePrintingProvider {
     @Override
     @Uninterruptible(reason = "Handles untracked pointers.")
     public void print(Descriptor fd, char[] chars) {
-        DynamicHub hub = DynamicHubIntrinsics.readHub(chars);
+        DynamicHub hub = KnownIntrinsics.readHub(chars);
         UnsignedWord baseOffset = LayoutEncoding.getArrayBaseOffset(hub.getLayoutEncoding());
         CShortPointer dataPtr = (CShortPointer) Word.objectToUntrackedPointer(chars).add(baseOffset);
         WasmPrintNode.print(fd.num, 2, dataPtr, Word.unsigned(chars.length));

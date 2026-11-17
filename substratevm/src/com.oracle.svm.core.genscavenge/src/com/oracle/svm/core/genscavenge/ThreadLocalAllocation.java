@@ -218,7 +218,7 @@ public final class ThreadLocalAllocation {
     }
 
     public static Object slowPathNewInstance(Word objectHeader) {
-        DynamicHub hub = (DynamicHub) ObjectHeaderImpl.getObjectHeaderImpl().dynamicHubFromObjectHeader(objectHeader);
+        DynamicHub hub = ObjectHeaderImpl.getObjectHeaderImpl().dynamicHubFromObjectHeader(objectHeader);
 
         UnsignedWord size = LayoutEncoding.getPureInstanceAllocationSize(hub.getLayoutEncoding());
         Object result = allocateInstanceInCurrentTlab(hub, size);
@@ -264,7 +264,7 @@ public final class ThreadLocalAllocation {
             throw reportNegativeArraySize();
         }
 
-        DynamicHub hub = (DynamicHub) ObjectHeaderImpl.getObjectHeaderImpl().dynamicHubFromObjectHeader(objectHeader);
+        DynamicHub hub = ObjectHeaderImpl.getObjectHeaderImpl().dynamicHubFromObjectHeader(objectHeader);
         UnsignedWord size = LayoutEncoding.getArrayAllocationSize(hub.getLayoutEncoding(), length);
         checkArrayLikeObjectSizeBeforeAllocation(size);
 

@@ -55,11 +55,11 @@ import com.oracle.svm.core.heap.StoredContinuation;
 import com.oracle.svm.core.heap.UninterruptibleObjectReferenceVisitor;
 import com.oracle.svm.core.heap.UninterruptibleObjectVisitor;
 import com.oracle.svm.guest.staging.core.hub.DynamicHub;
-import com.oracle.svm.core.hub.DynamicHubUtils;
 import com.oracle.svm.guest.staging.hub.HubType;
+import com.oracle.svm.guest.staging.hub.DynamicHubSupport;
 import com.oracle.svm.core.image.ImageHeapObject;
 import com.oracle.svm.guest.staging.core.metaspace.Metaspace;
-import com.oracle.svm.core.hub.DynamicHubIntrinsics;
+import com.oracle.svm.guest.staging.core.graal.KnownIntrinsics;
 import com.oracle.svm.shared.Uninterruptible;
 import com.oracle.svm.shared.singletons.traits.SingletonTraits;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.AllAccess;
@@ -304,11 +304,11 @@ public class CardTableBasedRememberedSet implements RememberedSet {
 
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
     private static boolean mayContainReferences(Object obj) {
-        DynamicHub hub = DynamicHubIntrinsics.readHub(obj);
+        DynamicHub hub = KnownIntrinsics.readHub(obj);
         int hubType = hub.getHubType();
         return switch (hubType) {
-            case HubType.INSTANCE -> !DynamicHubUtils.hasEmptyReferenceMap(hub);
-            case HubType.POD_INSTANCE -> !DynamicHubUtils.hasEmptyReferenceMap(hub) || !PodReferenceMapDecoder.hasEmptyReferenceMap(obj);
+            case HubType.INSTANCE -> !DynamicHubSupport.hasEmptyReferenceMap(hub);
+            case HubType.POD_INSTANCE -> !DynamicHubSupport.hasEmptyReferenceMap(hub) || !PodReferenceMapDecoder.hasEmptyReferenceMap(obj);
             case HubType.REFERENCE_INSTANCE, HubType.STORED_CONTINUATION_INSTANCE -> true;
             case HubType.PRIMITIVE_ARRAY -> false;
             case HubType.OBJECT_ARRAY -> ((Object[]) obj).length > 0;

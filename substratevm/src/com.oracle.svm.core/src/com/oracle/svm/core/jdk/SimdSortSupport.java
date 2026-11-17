@@ -34,8 +34,8 @@ import com.oracle.svm.core.amd64.AMD64LibCHelper;
 import com.oracle.svm.core.annotate.Alias;
 import com.oracle.svm.core.annotate.TargetClass;
 import com.oracle.svm.guest.staging.core.hub.DynamicHub;
+import com.oracle.svm.guest.staging.core.graal.KnownIntrinsics;
 import com.oracle.svm.guest.staging.core.hub.LayoutEncoding;
-import com.oracle.svm.core.hub.DynamicHubIntrinsics;
 import com.oracle.svm.shared.AlwaysInline;
 import com.oracle.svm.shared.Uninterruptible;
 import com.oracle.svm.shared.util.SubstrateUtil;
@@ -242,7 +242,7 @@ public final class SimdSortSupport {
 
     @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
     private static Pointer addressOfArray(Object array) {
-        DynamicHub hub = DynamicHubIntrinsics.readHub(array);
+        DynamicHub hub = KnownIntrinsics.readHub(array);
         return Word.objectToUntrackedPointer(array).add(LayoutEncoding.getArrayBaseOffset(hub.getLayoutEncoding()));
     }
 }

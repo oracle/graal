@@ -29,10 +29,10 @@ import static com.oracle.svm.shared.Uninterruptible.CALLED_FROM_UNINTERRUPTIBLE_
 import org.graalvm.nativeimage.ImageSingletons;
 import org.graalvm.word.Pointer;
 
-import com.oracle.svm.shared.ShouldBe;
 import com.oracle.svm.shared.Uninterruptible;
 import com.oracle.svm.shared.meta.GuestFold;
 import com.oracle.svm.guest.staging.core.heap.ObjectVisitor;
+import com.oracle.svm.guest.staging.core.hub.DynamicHub;
 
 /**
  * The metaspace is used for VM-internal objects (such as runtime-allocated {@code DynamicHub}s)
@@ -82,11 +82,8 @@ public interface Metaspace {
     /**
      * Allocates a {@code DynamicHub} and zeroes all its fields. Typically, there should be no need
      * to call this method directly and {@code DynamicHub#allocate} should be used instead.
-     * <p>
-     * Restore the annotated return type when DynamicHub moves to guest staging (GR-78110).
      */
-    @ShouldBe(typeName = "com.oracle.svm.core.hub.DynamicHub")
-    Object allocateDynamicHub(int numVTableEntries);
+    DynamicHub allocateDynamicHub(int numVTableEntries);
 
     /** Allocates a byte array. */
     byte[] allocateByteArray(int length);

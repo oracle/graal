@@ -29,8 +29,8 @@ import org.graalvm.word.Pointer;
 import com.oracle.svm.guest.staging.core.heap.ObjectReferenceVisitor;
 import com.oracle.svm.core.heap.ReferenceInternals;
 import com.oracle.svm.guest.staging.core.heap.RestrictHeapAccess;
+import com.oracle.svm.guest.staging.core.graal.KnownIntrinsics;
 import com.oracle.svm.guest.staging.core.hub.DynamicHub;
-import com.oracle.svm.core.hub.DynamicHubIntrinsics;
 import com.oracle.svm.shared.util.UnsignedUtils;
 
 import jdk.graal.compiler.core.common.NumUtil;
@@ -41,7 +41,7 @@ abstract class ObjectReferencesWalkerVisitor implements ObjectReferenceVisitor {
     @Override
     @RestrictHeapAccess(access = RestrictHeapAccess.Access.NO_ALLOCATION, reason = "Must not allocate while inspecting an object.")
     public final void visitObjectReferences(Pointer firstObjRef, boolean compressed, int referenceSize, Object holderObject, int count) {
-        DynamicHub holderHub = DynamicHubIntrinsics.readHub(holderObject);
+        DynamicHub holderHub = KnownIntrinsics.readHub(holderObject);
         Pointer objAddr = Word.objectToUntrackedPointer(holderObject);
         int firstOffset = UnsignedUtils.safeToInt(firstObjRef.subtract(objAddr));
         int monitorOffset = holderHub.getMonitorOffset();

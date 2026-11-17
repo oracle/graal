@@ -47,8 +47,8 @@ import com.oracle.svm.core.hub.DynamicHubUtils;
 import com.oracle.svm.guest.staging.hub.HubType;
 import com.oracle.svm.guest.staging.core.hub.LayoutEncoding;
 import com.oracle.svm.jvmci.shared.meta.SharedType;
-import com.oracle.svm.core.hub.DynamicHubIntrinsics;
 import com.oracle.svm.guest.staging.core.graal.KnownIntrinsics;
+import com.oracle.svm.guest.staging.hub.DynamicHubSupport;
 import com.oracle.svm.core.snippets.SnippetRuntime;
 import com.oracle.svm.core.snippets.SnippetRuntime.SubstrateForeignCallDescriptor;
 import com.oracle.svm.guest.staging.snippets.SubstrateForeignCallTarget;
@@ -101,7 +101,7 @@ public final class SubstrateObjectCloneSnippets extends SubstrateTemplates imple
             throw new CloneNotSupportedException("Object is no instance of Cloneable: " + original.getClass().getName());
         }
 
-        DynamicHub hub = DynamicHubIntrinsics.readHub(original);
+        DynamicHub hub = KnownIntrinsics.readHub(original);
         if (hub.getHubType() == HubType.REFERENCE_INSTANCE) {
             throw new CloneNotSupportedException("Subclasses of java.lang.ref.Reference are not cloneable: " + hub.getName());
         }
@@ -134,7 +134,7 @@ public final class SubstrateObjectCloneSnippets extends SubstrateTemplates imple
          * actively groups object references together. So, the loop below will typically be only
          * executed for a very small number of iterations.
          */
-        Pointer refMapPos = (Pointer) DynamicHubUtils.getInstanceReferenceMap(hub);
+        Pointer refMapPos = (Pointer) DynamicHubSupport.getInstanceReferenceMap(hub);
         int entryCount = refMapPos.readInt(0);
         refMapPos = refMapPos.add(4);
 

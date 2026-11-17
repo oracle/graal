@@ -31,8 +31,8 @@ import org.graalvm.nativeimage.Platforms;
 
 import com.oracle.svm.core.heap.StoredContinuation;
 import com.oracle.svm.guest.staging.core.hub.DynamicHub;
-import com.oracle.svm.core.hub.DynamicHubUtils;
-import com.oracle.svm.core.hub.DynamicHubIntrinsics;
+import com.oracle.svm.guest.staging.hub.DynamicHubSupport;
+import com.oracle.svm.guest.staging.core.graal.KnownIntrinsics;
 import com.oracle.svm.guest.staging.core.hub.LayoutEncoding;
 import com.oracle.svm.core.image.ImageHeap;
 import com.oracle.svm.core.image.ImageHeapLayouter;
@@ -74,12 +74,12 @@ final class AuxiliaryImageHeapModel implements ImageHeap {
     void addObjectToLayout(ImageHeapLayouter layouter, Object obj) {
         AuxiliaryImageHeapObject info = objects.get(obj);
         assert info != null : "Object not added to the auxiliary image heap";
-        DynamicHub hub = DynamicHubIntrinsics.readHub(obj);
+        DynamicHub hub = KnownIntrinsics.readHub(obj);
         boolean immutable = isImmutable(obj);
         boolean relocatable = false; // never: all references are relative to a known base
         boolean containsRefs;
         if (hub.isInstanceClass()) {
-            containsRefs = hub.getMonitorOffset() != 0 || !DynamicHubUtils.hasEmptyReferenceMap(hub);
+            containsRefs = hub.getMonitorOffset() != 0 || !DynamicHubSupport.hasEmptyReferenceMap(hub);
         } else {
             int enc = hub.getLayoutEncoding();
             containsRefs = LayoutEncoding.isObjectArray(enc) || LayoutEncoding.isHybrid(enc);

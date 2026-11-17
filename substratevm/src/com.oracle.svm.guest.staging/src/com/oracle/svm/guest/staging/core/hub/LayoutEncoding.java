@@ -268,7 +268,7 @@ public class LayoutEncoding {
             return ol.getObjectHeaderIdentityHashOffset();
         }
 
-        DynamicHub hub = (DynamicHub) ObjectHeader.readDynamicHubFromObject(obj);
+        DynamicHub hub = KnownIntrinsics.readHub(obj);
         int encoding = hub.getLayoutEncoding();
         if (ol.isIdentityHashFieldOptional() && isArrayLike(encoding)) {
             long unalignedSize = getArrayElementOffset(encoding, KnownIntrinsics.readArrayLikeLength(obj)).rawValue();
@@ -319,7 +319,7 @@ public class LayoutEncoding {
     @AlwaysInline("Actual inlining decided by callers.")
     @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
     private static UnsignedWord getSizeFromObjectInline(Object obj, boolean withOptionalIdHashField) {
-        DynamicHub hub = (DynamicHub) ObjectHeader.readDynamicHubFromObject(obj);
+        DynamicHub hub = KnownIntrinsics.readHub(obj);
         int encoding = hub.getLayoutEncoding();
         if (isArrayLike(encoding)) {
             return getArraySize(encoding, KnownIntrinsics.readArrayLikeLength(obj), withOptionalIdHashField);
@@ -365,12 +365,12 @@ public class LayoutEncoding {
     }
 
     public static boolean isArray(Object obj) {
-        final int encoding = ((DynamicHub) ObjectHeader.readDynamicHubFromObject(obj)).getLayoutEncoding();
+        final int encoding = KnownIntrinsics.readHub(obj).getLayoutEncoding();
         return isArray(encoding);
     }
 
     public static boolean isArrayLike(Object obj) {
-        final int encoding = ((DynamicHub) ObjectHeader.readDynamicHubFromObject(obj)).getLayoutEncoding();
+        final int encoding = KnownIntrinsics.readHub(obj).getLayoutEncoding();
         return isArrayLike(encoding);
     }
 }

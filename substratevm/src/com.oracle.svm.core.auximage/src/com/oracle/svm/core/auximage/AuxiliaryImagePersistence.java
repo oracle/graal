@@ -46,6 +46,8 @@ import com.oracle.svm.core.JavaMemoryUtil;
 import com.oracle.svm.core.SubstrateOptions;
 import com.oracle.svm.core.SubstrateTarget;
 import com.oracle.svm.guest.staging.core.classinitialization.ClassInitializationInfo;
+import com.oracle.svm.guest.staging.core.hub.DynamicHub;
+import com.oracle.svm.guest.staging.core.hub.LayoutEncoding;
 import com.oracle.svm.shared.config.ObjectLayout;
 import com.oracle.svm.core.genscavenge.ChunkedImageHeapLayouter;
 import com.oracle.svm.core.genscavenge.ImageHeapInfo;
@@ -57,9 +59,7 @@ import com.oracle.svm.core.heap.ReferenceAccess;
 import com.oracle.svm.core.heap.ReferenceInternals;
 import com.oracle.svm.core.heap.StoredContinuation;
 import com.oracle.svm.core.heap.VMOperationInfos;
-import com.oracle.svm.guest.staging.core.hub.DynamicHub;
-import com.oracle.svm.core.hub.DynamicHubIntrinsics;
-import com.oracle.svm.guest.staging.core.hub.LayoutEncoding;
+import com.oracle.svm.guest.staging.core.graal.KnownIntrinsics;
 import com.oracle.svm.core.identityhashcode.IdentityHashCodeSupport;
 import com.oracle.svm.core.image.BasicImageHeapObjectSorter;
 import com.oracle.svm.core.image.DisallowedImageHeapObjects;
@@ -72,7 +72,6 @@ import com.oracle.svm.core.monitor.MonitorSupport;
 import com.oracle.svm.core.os.ImageHeapProvider;
 import com.oracle.svm.core.thread.JavaVMOperation;
 import com.oracle.svm.core.util.Timer;
-import com.oracle.svm.guest.staging.core.graal.KnownIntrinsics;
 import com.oracle.svm.guest.staging.core.heap.RestrictHeapAccess;
 import com.oracle.svm.shared.util.UnsignedUtils;
 import com.oracle.svm.shared.util.VMError;
@@ -247,7 +246,7 @@ final class AuxiliaryImagePersistence {
                         control.maybePoll();
                         assert obj != NULL_SENTINEL && obj != CLEAR_REFERENCE_SENTINEL : "should not be discovered as objects";
                         assert !replacedObjects.containsKey(obj) : "must not contain replaced objects";
-                        ClassInitializationInfo init = DynamicHubIntrinsics.readHub(obj).getClassInitializationInfo();
+                        ClassInitializationInfo init = KnownIntrinsics.readHub(obj).getClassInitializationInfo();
                         if (!init.isBuildTimeInitialized()) {
                             assert !init.isInErrorState() : "should not be possible to allocate instances";
                             /*
@@ -504,7 +503,7 @@ final class AuxiliaryImagePersistence {
             copyObjectData(obj, imageDataObjectPtr, identityHashOffset);
 
             ObjectLayout ol = ObjectLayout.singleton();
-            writeHub(info, offsetInAuxHeap.add(ol.getHubOffset()), DynamicHubIntrinsics.readHub(obj));
+            writeHub(info, offsetInAuxHeap.add(ol.getHubOffset()), KnownIntrinsics.readHub(obj));
 
             Pointer identityHashPtr = imageDataObjectPtr.add(identityHashOffset);
             IdentityHashCodeSupport.writeIdentityHashCodeToImageHeap(identityHashPtr, identityHashCode);

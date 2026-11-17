@@ -30,6 +30,7 @@ import org.graalvm.word.Pointer;
 
 import com.oracle.svm.shared.Uninterruptible;
 import com.oracle.svm.guest.staging.core.heap.ObjectVisitor;
+import com.oracle.svm.guest.staging.core.hub.DynamicHub;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.AllAccess;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.NoLayeredCallbacks;
 import com.oracle.svm.shared.singletons.traits.SingletonLayeredInstallationKind.Duplicable;
@@ -63,7 +64,7 @@ public final class NoMetaspace implements Metaspace {
     }
 
     @Override
-    public Object allocateDynamicHub(int numVTableEntries) {
+    public DynamicHub allocateDynamicHub(int numVTableEntries) {
         throw VMError.shouldNotReachHere("Must not be called if metaspace support is not available.");
     }
 

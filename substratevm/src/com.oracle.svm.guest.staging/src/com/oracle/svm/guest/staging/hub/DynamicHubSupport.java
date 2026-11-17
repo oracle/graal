@@ -32,6 +32,7 @@ import org.graalvm.nativeimage.impl.InternalPlatform.NATIVE_ONLY;
 
 import com.oracle.svm.guest.staging.GuestStagingDependencyBridge;
 import com.oracle.svm.guest.staging.core.c.NonmovableArray;
+import com.oracle.svm.guest.staging.core.hub.DynamicHub;
 import com.oracle.svm.guest.staging.core.heap.InstanceReferenceMapDecoder;
 import com.oracle.svm.guest.staging.core.heap.InstanceReferenceMapDecoder.InstanceReferenceMap;
 import com.oracle.svm.guest.staging.core.heap.UnknownObjectField;
@@ -59,17 +60,12 @@ public final class DynamicHubSupport {
     }
 
     /**
-     * Returns the instance reference map for a hub's compressed reference-map offset.
-     * <p>
-     * This temporary offset-based API is used while {@code DynamicHub} remains core-owned for
-     * GR-78110. When {@code DynamicHub} moves to guest staging, restore its parameter here and
-     * remove the forwarding method from {@code DynamicHubUtils}.
-     *
-     * @param referenceMapCompressedOffset the compressed offset stored in the hub
+     * Returns the instance reference map for a hub.
      */
     @AlwaysInline("GC performance")
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
-    public static InstanceReferenceMap getInstanceReferenceMap(int referenceMapCompressedOffset) {
+    public static InstanceReferenceMap getInstanceReferenceMap(DynamicHub hub) {
+        int referenceMapCompressedOffset = hub.getReferenceMapCompressedOffset();
         if (Platform.includedIn(NATIVE_ONLY.class)) {
             return InstanceReferenceMapDecoder.getReferenceMap(referenceMapCompressedOffset);
         } else {
@@ -82,16 +78,10 @@ public final class DynamicHubSupport {
 
     /**
      * Returns whether the instance reference map for a hub is empty.
-     * <p>
-     * This temporary offset-based API is used while {@code DynamicHub} remains core-owned for
-     * GR-78110. When {@code DynamicHub} moves to guest staging, restore its parameter here and
-     * remove the forwarding method from {@code DynamicHubUtils}.
-     *
-     * @param referenceMapCompressedOffset the compressed offset stored in the hub
      */
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
-    public static boolean hasEmptyReferenceMap(int referenceMapCompressedOffset) {
-        InstanceReferenceMap referenceMap = DynamicHubSupport.getInstanceReferenceMap(referenceMapCompressedOffset);
+    public static boolean hasEmptyReferenceMap(DynamicHub hub) {
+        InstanceReferenceMap referenceMap = DynamicHubSupport.getInstanceReferenceMap(hub);
         return InstanceReferenceMapDecoder.isEmpty(referenceMap);
     }
 

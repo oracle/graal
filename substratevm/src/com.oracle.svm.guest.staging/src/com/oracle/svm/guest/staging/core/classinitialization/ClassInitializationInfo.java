@@ -122,7 +122,7 @@ public final class ClassInitializationInfo {
 
     /**
      * Indicates whether the {@link #slowPath} must be called. This field is declared volatile so
-     * that {@link EnsureClassInitializedSnippets} emits a LOAD_LOAD barrier when this field is
+     * that {@code EnsureClassInitializedSnippets} emits a LOAD_LOAD barrier when this field is
      * accessed. Without this barrier, subsequent reads could be reordered before the read of
      * {@link #slowPathRequired}, allowing threads to observe uninitialized values for fields that
      * are written in the static initializer. We could directly emit a LOAD_LOAD barrier instead,

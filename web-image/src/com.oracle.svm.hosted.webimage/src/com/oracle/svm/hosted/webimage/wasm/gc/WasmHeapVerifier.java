@@ -27,6 +27,7 @@ package com.oracle.svm.hosted.webimage.wasm.gc;
 
 import java.lang.ref.Reference;
 
+import com.oracle.svm.guest.staging.core.hub.DynamicHub;
 import com.oracle.svm.shared.config.ObjectLayout;
 import org.graalvm.nativeimage.Platform;
 import org.graalvm.nativeimage.Platforms;
@@ -42,10 +43,9 @@ import com.oracle.svm.guest.staging.core.heap.ObjectReferenceVisitor;
 import com.oracle.svm.guest.staging.core.heap.ObjectVisitor;
 import com.oracle.svm.core.heap.ReferenceAccess;
 import com.oracle.svm.core.heap.ReferenceInternals;
-import com.oracle.svm.guest.staging.core.hub.DynamicHub;
 import com.oracle.svm.core.hub.InteriorObjRefWalker;
 import com.oracle.svm.guest.staging.log.Log;
-import com.oracle.svm.core.hub.DynamicHubIntrinsics;
+import com.oracle.svm.guest.staging.core.graal.KnownIntrinsics;
 
 /**
  * Verifies correctness of objects in the heap (see {@link #verifyObject}).
@@ -120,7 +120,7 @@ public class WasmHeapVerifier {
             return false;
         }
 
-        DynamicHub hub = DynamicHubIntrinsics.readHub(obj);
+        DynamicHub hub = KnownIntrinsics.readHub(obj);
         if (!Heap.getHeap().isInImageHeap(hub)) {
             Log.log().string("Object ").zhex(ptr).string(" references a hub that is not in the image heap: ").zhex(Word.objectToUntrackedPointer(hub)).newline();
             return false;
@@ -143,7 +143,7 @@ public class WasmHeapVerifier {
         InteriorObjRefWalker.walkObject(obj, REFERENCE_VERIFIER);
 
         boolean success = REFERENCE_VERIFIER.result;
-        DynamicHub hub = DynamicHubIntrinsics.readHub(obj);
+        DynamicHub hub = KnownIntrinsics.readHub(obj);
         if (hub.isReferenceInstanceClass()) {
             // The referent field of java.lang.Reference is excluded from the reference map, so we
             // need to verify it separately.

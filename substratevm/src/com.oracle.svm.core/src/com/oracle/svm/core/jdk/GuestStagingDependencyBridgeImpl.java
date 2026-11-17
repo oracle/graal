@@ -24,8 +24,6 @@
  */
 package com.oracle.svm.core.jdk;
 
-import com.oracle.svm.core.hub.DynamicHubIntrinsics;
-
 import static com.oracle.svm.shared.Uninterruptible.CALLED_FROM_UNINTERRUPTIBLE_CODE;
 
 import java.io.InputStream;
@@ -101,9 +99,7 @@ import com.oracle.svm.shared.singletons.traits.BuiltinTraits.NoLayeredCallbacks;
 import com.oracle.svm.shared.singletons.traits.SingletonLayeredInstallationKind.Duplicable;
 import com.oracle.svm.shared.singletons.traits.SingletonTraits;
 import com.oracle.svm.shared.util.VMError;
-import com.oracle.svm.shared.config.ObjectLayout;
 
-import jdk.internal.access.SharedSecrets;
 import jdk.internal.reflect.ReflectionFactory;
 import jdk.graal.compiler.nodes.NamedLocationIdentity;
 
@@ -193,17 +189,6 @@ final class GuestStagingDependencyBridgeImpl implements GuestStagingDependencyBr
     @Override
     public LocationIdentity offHeapLocationIdentity() {
         return NamedLocationIdentity.OFF_HEAP_LOCATION;
-    }
-
-    @Override
-    public Class<?> dynamicHubClass() {
-        return DynamicHub.class;
-    }
-
-    @Override
-    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
-    public Object readHub(Object object) {
-        return DynamicHubIntrinsics.readHub(object);
     }
 
     @Override
@@ -451,8 +436,8 @@ final class GuestStagingDependencyBridgeImpl implements GuestStagingDependencyBr
 
     @Override
     @Platforms(Platform.HOSTED_ONLY.class)
-    public Object getHostedClassData(Class<?> hostedJavaClass) {
-        return SharedSecrets.getJavaLangAccess().classData(hostedJavaClass);
+    public int computeReferenceMapCompressedOffset(long currentLayerRefMapDataStart, int referenceMapIndex) {
+        return InstanceReferenceMapEncoder.computeReferenceMapCompressedOffset(currentLayerRefMapDataStart, referenceMapIndex);
     }
 
     @Override
@@ -471,16 +456,6 @@ final class GuestStagingDependencyBridgeImpl implements GuestStagingDependencyBr
             return null;
         }
         return new RuntimeConstantPoolImpl(CremaSupport.singleton().getConstantPool(hub));
-    }
-
-    @Override
-    public boolean isClassLoaded(Class<?> clazz) {
-        return DynamicHub.fromClass(clazz).isLoaded();
-    }
-
-    @Override
-    public boolean isTypeReached(Class<?> clazz) {
-        return DynamicHub.fromClass(clazz).isReached();
     }
 
     @Override
@@ -536,48 +511,43 @@ final class GuestStagingDependencyBridgeImpl implements GuestStagingDependencyBr
     }
 
     @Override
-    public boolean isImageClassFlagSet(Class<?> declaringClass, int encoded, int mask) {
-        return ImageReflectionMetadata.isImageClassFlagSet(DynamicHub.fromClass(declaringClass), encoded, mask);
+    public boolean isImageClassFlagSet(DynamicHub hub, int encoded, int mask) {
+        return ImageReflectionMetadata.isImageClassFlagSet(hub, encoded, mask);
     }
 
     @Override
-    public int getImageClassAccessFlags(Class<?> declaringClass, int encoded, int modifiers) {
-        return ImageReflectionMetadata.getImageClassAccessFlags(DynamicHub.fromClass(declaringClass), encoded, modifiers);
+    public int getImageClassAccessFlags(DynamicHub hub, int encoded, int modifiers) {
+        return ImageReflectionMetadata.getImageClassAccessFlags(hub, encoded, modifiers);
     }
 
     @Override
-    public RuntimeDynamicAccessMetadata getImageDynamicAccessMetadata(Class<?> declaringClass, int encoded) {
-        return ImageReflectionMetadata.getImageDynamicAccessMetadata(DynamicHub.fromClass(declaringClass), encoded);
+    public RuntimeDynamicAccessMetadata getImageDynamicAccessMetadata(DynamicHub hub, int encoded) {
+        return ImageReflectionMetadata.getImageDynamicAccessMetadata(hub, encoded);
     }
 
     @Override
-    public RuntimeDynamicAccessMetadata getImageUnsafeAllocationMetadata(Class<?> declaringClass, int encoded) {
-        return ImageReflectionMetadata.getImageUnsafeAllocationMetadata(DynamicHub.fromClass(declaringClass), encoded);
+    public RuntimeDynamicAccessMetadata getImageUnsafeAllocationMetadata(DynamicHub hub, int encoded) {
+        return ImageReflectionMetadata.getImageUnsafeAllocationMetadata(hub, encoded);
     }
 
     @Override
-    public Field[] getImageDeclaredFields(Class<?> declaringClass, int encoded, boolean publicOnly) {
-        return ImageReflectionMetadata.getImageDeclaredFields(DynamicHub.fromClass(declaringClass), encoded, publicOnly);
+    public Field[] getImageDeclaredFields(DynamicHub hub, int encoded, boolean publicOnly) {
+        return ImageReflectionMetadata.getImageDeclaredFields(hub, encoded, publicOnly);
     }
 
     @Override
-    public Method[] getImageDeclaredMethods(Class<?> declaringClass, int encoded, boolean publicOnly) {
-        return ImageReflectionMetadata.getImageDeclaredMethods(DynamicHub.fromClass(declaringClass), encoded, publicOnly);
+    public Method[] getImageDeclaredMethods(DynamicHub hub, int encoded, boolean publicOnly) {
+        return ImageReflectionMetadata.getImageDeclaredMethods(hub, encoded, publicOnly);
     }
 
     @Override
-    public Constructor<?>[] getImageDeclaredConstructors(Class<?> declaringClass, int encoded, boolean publicOnly) {
-        return ImageReflectionMetadata.getImageDeclaredConstructors(DynamicHub.fromClass(declaringClass), encoded, publicOnly);
+    public Constructor<?>[] getImageDeclaredConstructors(DynamicHub hub, int encoded, boolean publicOnly) {
+        return ImageReflectionMetadata.getImageDeclaredConstructors(hub, encoded, publicOnly);
     }
 
     @Override
-    public RecordComponent[] getImageRecordComponents(Class<?> declaringClass, int encoded) {
-        return ImageReflectionMetadata.getImageRecordComponents(DynamicHub.fromClass(declaringClass), encoded);
-    }
-
-    @Override
-    public boolean isRuntimeLoadedClass(Class<?> clazz) {
-        return DynamicHub.fromClass(clazz).isRuntimeLoaded();
+    public RecordComponent[] getImageRecordComponents(DynamicHub hub, int encoded) {
+        return ImageReflectionMetadata.getImageRecordComponents(hub, encoded);
     }
 
     @Override
@@ -612,10 +582,4 @@ final class GuestStagingDependencyBridgeImpl implements GuestStagingDependencyBr
         return DynamicImageLayerInfo.getCurrentLayerNumber();
     }
 
-
-    @Override
-    @Platforms(Platform.HOSTED_ONLY.class)
-    public int computeReferenceMapCompressedOffset(long currentLayerRefMapDataStart, int referenceMapIndex) {
-        return InstanceReferenceMapEncoder.computeReferenceMapCompressedOffset(currentLayerRefMapDataStart, referenceMapIndex);
-    }
 }

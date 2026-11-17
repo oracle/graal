@@ -47,6 +47,7 @@ import com.oracle.svm.jvmci.shared.meta.SharedMethod;
 import com.oracle.svm.jvmci.shared.meta.SharedType;
 import com.oracle.svm.core.snippets.SnippetRuntime;
 import com.oracle.svm.core.snippets.SnippetRuntime.SubstrateForeignCallDescriptor;
+import com.oracle.svm.shared.util.SubstrateUtil;
 import com.oracle.svm.shared.util.VMError;
 import com.oracle.svm.util.JVMCIReflectionUtil;
 
@@ -161,6 +162,7 @@ public class MonitorSnippets extends SubstrateTemplates implements Snippets {
      */
     private static final class MonitorOffsetFieldAccess {
         private final ResolvedJavaField monitorOffsetField;
+        private volatile ResolvedJavaField runtimeMonitorOffsetField;
 
         private MonitorOffsetFieldAccess(ResolvedJavaField monitorOffsetField) {
             this.monitorOffsetField = monitorOffsetField;
@@ -176,7 +178,23 @@ public class MonitorSnippets extends SubstrateTemplates implements Snippets {
 
         ResolvedJavaField resolve(MetaAccessProvider metaAccess) {
             if (SubstrateOptions.useRistretto()) {
-                return JVMCIReflectionUtil.getUniqueDeclaredField(metaAccess, DynamicHub.class, "monitorOffset");
+                ResolvedJavaType hubType = metaAccess.lookupJavaType(DynamicHub.class);
+                // Do not retain hosted field metadata in the runtime cache.
+                if (!SubstrateUtil.HOSTED) {
+                    ResolvedJavaField cached = runtimeMonitorOffsetField;
+                    if (cached != null && cached.getDeclaringClass().equals(hubType)) {
+                        return cached;
+                    }
+                }
+                for (ResolvedJavaField field : hubType.getInstanceFields(false)) {
+                    if (field.getName().equals("monitorOffset")) {
+                        if (!SubstrateUtil.HOSTED) {
+                            runtimeMonitorOffsetField = field;
+                        }
+                        return field;
+                    }
+                }
+                throw VMError.shouldNotReachHere("Missing DynamicHub.monitorOffset field");
             }
             return monitorOffsetField;
         }

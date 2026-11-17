@@ -52,7 +52,7 @@ import com.oracle.svm.guest.staging.core.hub.DynamicHub;
 import com.oracle.svm.guest.staging.hub.HubType;
 import com.oracle.svm.core.hub.InteriorObjRefWalker;
 import com.oracle.svm.guest.staging.core.hub.LayoutEncoding;
-import com.oracle.svm.core.hub.DynamicHubIntrinsics;
+import com.oracle.svm.guest.staging.core.graal.KnownIntrinsics;
 import com.oracle.svm.core.thread.ContinuationSupport;
 import com.oracle.svm.shared.util.UnsignedUtils;
 import com.oracle.svm.guest.staging.util.HostedByteBufferPointer;
@@ -187,7 +187,7 @@ public final class UnalignedChunkRememberedSet {
 
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
     public static void dirtyAllReferencesOf(Object obj) {
-        DynamicHub hub = DynamicHubIntrinsics.readHub(obj);
+        DynamicHub hub = KnownIntrinsics.readHub(obj);
         int hubType = hub.getHubType();
 
         Pointer objPtr = Word.objectToUntrackedPointer(obj);
@@ -219,7 +219,7 @@ public final class UnalignedChunkRememberedSet {
         UnsignedWord objStartOffset = getObjectStartOffset(chunk);
         Object obj = HeapChunk.asPointer(chunk).add(objStartOffset).toObjectNonNull();
 
-        DynamicHub objHub = (DynamicHub) ObjectHeader.readDynamicHubFromObject(obj);
+        DynamicHub objHub = ObjectHeader.readDynamicHubFromObject(obj);
 
         // Return as early as possible for primitive arrays.
         if (objHub.getHubType() == HubType.PRIMITIVE_ARRAY) {
@@ -269,7 +269,7 @@ public final class UnalignedChunkRememberedSet {
                     boolean skipOldOnlyCards) {
         int referenceSize = ObjectLayout.singleton().getReferenceSize();
 
-        DynamicHub objHub = (DynamicHub) ObjectHeader.readDynamicHubFromObject(obj);
+        DynamicHub objHub = ObjectHeader.readDynamicHubFromObject(obj);
         int length = ArrayLengthNode.arrayLength(obj);
         int layoutEncoding = objHub.getLayoutEncoding();
 

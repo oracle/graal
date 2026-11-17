@@ -53,7 +53,6 @@ import com.oracle.svm.guest.staging.configure.RuntimeDynamicAccessMetadata;
 import com.oracle.svm.guest.staging.log.Log;
 import com.oracle.svm.guest.staging.reflect.RuntimeConstantPool;
 import com.oracle.svm.shared.Uninterruptible;
-import com.oracle.svm.shared.config.ObjectLayout;
 
 import jdk.internal.reflect.ReflectionFactory;
 
@@ -143,22 +142,6 @@ public interface GuestStagingDependencyBridge {
      * identity without a compiler implementation dependency.
      */
     LocationIdentity offHeapLocationIdentity();
-
-    /**
-     * Returns the canonical class object for {@code com.oracle.svm.core.hub.DynamicHub}.
-     * <p>
-     * Remove this method when DynamicHub moves to guest staging (GR-78110).
-     */
-    Class<?> dynamicHubClass();
-
-    /**
-     * Delegates to {@code com.oracle.svm.core.hub.DynamicHubIntrinsics.readHub(object)}.
-     * <p>
-     * Remove this method when DynamicHub and its hub-read intrinsic move to guest staging
-     * (GR-78110).
-     */
-    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
-    Object readHub(Object object);
 
     /**
      * Delegates to {@code com.oracle.svm.core.Isolates.isCurrentFirst()}.
@@ -392,12 +375,11 @@ public interface GuestStagingDependencyBridge {
     boolean isPredefinedClass(Class<?> hostedJavaClass);
 
     /**
-     * Obtains the opaque JDK class-data payload during builder-context hub construction.
-     * Remove when class-data access is directly available to the moved constructor without
-     * expanding module access.
+     * Computes the compressed offset for a reference map during hosted initialization.
+     * Remove when the reference-map encoder is directly accessible to guest code.
      */
     @Platforms(Platform.HOSTED_ONLY.class)
-    Object getHostedClassData(Class<?> hostedJavaClass);
+    int computeReferenceMapCompressedOffset(long currentLayerRefMapDataStart, int referenceMapIndex);
 
     /**
      * Returns the existing build-time class-loader resource policy.
@@ -458,21 +440,6 @@ public interface GuestStagingDependencyBridge {
     RuntimeConstantPool getRuntimeConstantPool(Class<?> clazz);
 
     /**
-     * Delegates to {@code com.oracle.svm.core.hub.DynamicHub.fromClass(clazz).isLoaded()}.
-     * <p>
-     * Remove this method when DynamicHub and its loaded-state query move to guest staging
-     * (GR-78110).
-     */
-    boolean isClassLoaded(Class<?> clazz);
-
-    /**
-     * Delegates to {@code com.oracle.svm.core.hub.DynamicHub.fromClass(clazz).isReached()}.
-     * <p>
-     * Remove this method when the type-reached query is available directly to guest/staging.
-     */
-    boolean isTypeReached(Class<?> clazz);
-
-    /**
      * Delegates to
      * {@code com.oracle.svm.core.configure.ConfigurationFiles.Options.TrackUnsatisfiedTypeReachedConditions.getValue()}.
      * <p>
@@ -528,9 +495,6 @@ public interface GuestStagingDependencyBridge {
      */
     void trimRuntimeState(RuntimeStateTrimConfig config);
 
-    /** Remove when {@code DynamicHub} moves to guest/staging. */
-    boolean isRuntimeLoadedClass(Class<?> clazz);
-
     /** Remove when parameter metadata conversion moves to guest/staging. */
     Parameter[] getRuntimeReflectParameters(Executable executable, Object parameterMetadata);
 
@@ -549,35 +513,26 @@ public interface GuestStagingDependencyBridge {
 
     /*
      * Image-reflection lookup operations extracted from DynamicHub and provided by
-     * ImageReflectionMetadata. The declaringClass argument is the represented Java class, not the
-     * class of the hub implementation. These operations query runtime-world metadata rather than
-     * performing builder reflection over guest-owned class mirrors.
+     * ImageReflectionMetadata. These operations take the hub directly and query runtime-world
+     * metadata rather than performing builder reflection over guest-owned class mirrors.
      * <p>
      * Remove this group when the corresponding complete image lookup implementation and its storage
-     * dependencies are directly accessible to guest/staging. Moving DynamicHub alone does not
-     * satisfy this condition.
+     * dependencies are directly accessible to guest/staging.
      */
-    boolean isImageClassFlagSet(Class<?> declaringClass, int encoded, int mask);
+    boolean isImageClassFlagSet(DynamicHub hub, int encoded, int mask);
 
-    int getImageClassAccessFlags(Class<?> declaringClass, int encoded, int modifiers);
+    int getImageClassAccessFlags(DynamicHub hub, int encoded, int modifiers);
 
-    RuntimeDynamicAccessMetadata getImageDynamicAccessMetadata(Class<?> declaringClass, int encoded);
+    RuntimeDynamicAccessMetadata getImageDynamicAccessMetadata(DynamicHub hub, int encoded);
 
-    RuntimeDynamicAccessMetadata getImageUnsafeAllocationMetadata(Class<?> declaringClass, int encoded);
+    RuntimeDynamicAccessMetadata getImageUnsafeAllocationMetadata(DynamicHub hub, int encoded);
 
-    Field[] getImageDeclaredFields(Class<?> declaringClass, int encoded, boolean publicOnly);
+    Field[] getImageDeclaredFields(DynamicHub hub, int encoded, boolean publicOnly);
 
-    Method[] getImageDeclaredMethods(Class<?> declaringClass, int encoded, boolean publicOnly);
+    Method[] getImageDeclaredMethods(DynamicHub hub, int encoded, boolean publicOnly);
 
-    Constructor<?>[] getImageDeclaredConstructors(Class<?> declaringClass, int encoded, boolean publicOnly);
+    Constructor<?>[] getImageDeclaredConstructors(DynamicHub hub, int encoded, boolean publicOnly);
 
-    RecordComponent[] getImageRecordComponents(Class<?> declaringClass, int encoded);
+    RecordComponent[] getImageRecordComponents(DynamicHub hub, int encoded);
 
-
-    /**
-     * Computes the compressed offset for a reference map during hosted initialization.
-     * Remove when the reference-map encoder is directly accessible to guest code.
-     */
-    @Platforms(Platform.HOSTED_ONLY.class)
-    int computeReferenceMapCompressedOffset(long currentLayerRefMapDataStart, int referenceMapIndex);
 }

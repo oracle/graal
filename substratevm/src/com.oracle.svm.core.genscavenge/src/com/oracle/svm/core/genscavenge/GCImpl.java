@@ -79,12 +79,12 @@ import com.oracle.svm.core.heap.SuspendSerialGCMaxHeapSize;
 import com.oracle.svm.core.heap.UninterruptibleObjectReferenceVisitor;
 import com.oracle.svm.core.heap.UninterruptibleObjectVisitor;
 import com.oracle.svm.core.heap.VMOperationInfos;
-import com.oracle.svm.guest.staging.core.hub.DynamicHub;
-import com.oracle.svm.core.hub.DynamicHubIntrinsics;
+import com.oracle.svm.guest.staging.core.graal.KnownIntrinsics;
 import com.oracle.svm.core.imagelayer.ImageLayerBuildingSupport;
 import com.oracle.svm.core.jfr.JfrGCWhen;
 import com.oracle.svm.core.jfr.JfrTicks;
 import com.oracle.svm.core.jfr.events.AllocationRequiringGCEvent;
+import com.oracle.svm.guest.staging.core.hub.DynamicHub;
 import com.oracle.svm.guest.staging.core.metaspace.Metaspace;
 import com.oracle.svm.core.snippets.ImplicitExceptions;
 import com.oracle.svm.core.stack.JavaFrame;
@@ -101,7 +101,6 @@ import com.oracle.svm.core.threadlocal.VMThreadLocalSupport;
 import com.oracle.svm.core.util.Timer;
 import com.oracle.svm.guest.staging.SubstrateGCOptions;
 import com.oracle.svm.guest.staging.core.UnmanagedMemoryUtil;
-import com.oracle.svm.guest.staging.core.graal.KnownIntrinsics;
 import com.oracle.svm.guest.staging.core.heap.RestrictHeapAccess;
 import com.oracle.svm.guest.staging.hub.HubType;
 import com.oracle.svm.guest.staging.jdk.RuntimeSupport;
@@ -1147,7 +1146,7 @@ public final class GCImpl implements GC {
     @AlwaysInline("GC performance")
     @Uninterruptible(reason = Uninterruptible.CORE_GC_CODE, mayBeInlined = true)
     private void pushOntoMarkStack(Object obj) {
-        DynamicHub objHub = DynamicHubIntrinsics.readHub(obj);
+        DynamicHub objHub = KnownIntrinsics.readHub(obj);
         if (objHub.getHubType() == HubType.OBJECT_ARRAY) {
             if (ArrayLengthNode.arrayLength(obj) != 0) {
                 arrayMarkStack.pushObject(obj);

@@ -46,7 +46,6 @@ import com.oracle.svm.core.SubstrateTarget;
 import com.oracle.svm.core.classinitialization.EnsureClassInitializedNode;
 import com.oracle.svm.core.graal.snippets.OpenTypeWorldDispatchTableSnippets;
 import com.oracle.svm.guest.staging.core.hub.DynamicHub;
-import com.oracle.svm.core.hub.DynamicHubIntrinsics;
 import com.oracle.svm.core.hub.DynamicHubUtils;
 import com.oracle.svm.guest.staging.core.hub.LayoutEncoding;
 import com.oracle.svm.core.hub.RuntimeClassLoading;
@@ -291,8 +290,8 @@ public final class InterpreterToVM {
             return;
         }
 
-        DynamicHub componentHub = DynamicHubIntrinsics.readHub(array).getComponentHub();
-        DynamicHub valueHub = DynamicHubIntrinsics.readHub(value);
+        DynamicHub componentHub = KnownIntrinsics.readHub(array).getComponentHub();
+        DynamicHub valueHub = KnownIntrinsics.readHub(value);
         if (!ClassIsAssignableFromNode.isAssignableFrom(componentHub, valueHub, true)) {
             throw SemanticJavaException.raiseArrayStoreException(valueHub);
         }
@@ -785,7 +784,7 @@ public final class InterpreterToVM {
     }
 
     public static DynamicHub getObjectHub(Object object) {
-        return DynamicHubIntrinsics.readHub(object);
+        return KnownIntrinsics.readHub(object);
     }
 
     public static boolean isAssignableFrom(DynamicHub typeHub, DynamicHub instanceHub) {

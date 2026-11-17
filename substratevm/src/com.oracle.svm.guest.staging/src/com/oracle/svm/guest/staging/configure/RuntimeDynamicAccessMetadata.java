@@ -36,6 +36,7 @@ import org.graalvm.nativeimage.dynamicaccess.AccessCondition;
 import org.graalvm.nativeimage.impl.TypeReachabilityCondition;
 
 import com.oracle.svm.guest.staging.GuestStagingDependencyBridge;
+import com.oracle.svm.guest.staging.core.hub.DynamicHub;
 import com.oracle.svm.shared.util.LogUtils;
 import com.oracle.svm.shared.util.VMError;
 
@@ -299,7 +300,7 @@ public class RuntimeDynamicAccessMetadata {
 
     private static boolean isSatisfied(Object condition) {
         if (condition instanceof Class<?> typeReachedCondition) {
-            return GuestStagingDependencyBridge.singleton().isTypeReached(typeReachedCondition);
+            return DynamicHub.fromClass(typeReachedCondition).isReached();
         } else {
             throw VMError.shouldNotReachHere("Only typeReached condition is supported.");
         }
