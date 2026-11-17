@@ -298,6 +298,160 @@ final class GuestStagingDependencyBridgeImpl implements GuestStagingDependencyBr
     }
 
     @Override
+    public boolean useInterfaceHashing() {
+        return SubstrateOptions.useInterfaceHashing();
+    }
+
+    @Override
+    public int getOrCreateRuntimeReferenceMap(DynamicHub superHub, int monitorOffset, int[] declaredInstanceReferenceFieldOffsets) {
+        return RuntimeInstanceReferenceMapSupport.singleton().getOrCreateReferenceMap(superHub, monitorOffset, declaredInstanceReferenceFieldOffsets);
+    }
+
+    @Override
+    public DynamicHub getOrCreateArrayHub(DynamicHub componentHub) {
+        return CremaSupport.singleton().getOrCreateArrayHub(componentHub);
+    }
+
+    @Override
+    public Class<?> computeDeclaringClass(DynamicHub hub) {
+        return CremaSupport.singleton().computeDeclaringClass(hub);
+    }
+
+    @Override
+    public void prepareAndVerifyClass(DynamicHub hub) {
+        CremaSupport.singleton().prepareAndVerify(hub);
+    }
+
+    @Override
+    public void executeClassInitializer(DynamicHub hub) {
+        CremaSupport.singleton().executeClassInitializer(hub);
+    }
+
+    @Override
+    public Class<?> classForName(String name, ClassLoader loader) throws ClassNotFoundException {
+        return ClassRegistries.forName(name, loader);
+    }
+
+    @Override
+    public void throwIfUnresolvable(Class<?> clazz, ClassLoader loader) {
+        PredefinedClassesSupport.throwIfUnresolvable(clazz, loader);
+    }
+
+    @Override
+    public void tracePredefinedClassLoad(String className, ClassLoader loader) {
+        if (RuntimeClassLoading.Options.TraceClassLoading.getValue()) {
+            Log.log().string(AbstractRuntimeClassRegistry.traceMessage(className, loader, null, "load", "predefine")).newline();
+        }
+    }
+
+    @Override
+    public InputStream createResourceInputStream(Module module, String resolvedName) {
+        return Resources.createInputStream(module, resolvedName);
+    }
+
+    @Override
+    public boolean isRegisteredForSerialization(DynamicHub hub) {
+        return SerializationSupport.isRegisteredForSerialization(hub);
+    }
+
+    @Override
+    public boolean desiredAssertionStatus(DynamicHub hub) {
+        return AssertionsSupport.singleton().desiredAssertionStatus(hub);
+    }
+
+    @Override
+    public ReflectionFactory getReflectionFactory() {
+        return DynamicHubUtils.getReflectionFactory();
+    }
+
+    @Override
+    public boolean shouldTraceMetadata(RuntimeDynamicAccessMetadata metadata) {
+        return MetadataTracer.shouldTraceMetadata(metadata);
+    }
+
+    @Override
+    public boolean shouldTraceMetadata(boolean metadataMissing, boolean metadataPreserved) {
+        return MetadataTracer.shouldTraceMetadata(metadataMissing, metadataPreserved);
+    }
+
+    @Override
+    public boolean throwMissingRegistrationErrors() {
+        return MissingRegistrationUtils.throwMissingRegistrationErrors();
+    }
+
+    @Override
+    public void reportClassAccess(String className) {
+        MissingReflectionRegistrationUtils.reportClassAccess(className);
+    }
+
+    @Override
+    public void reportClassQuery(Class<?> declaringClass, String methodName) {
+        MissingReflectionRegistrationUtils.reportClassQuery(declaringClass, methodName);
+    }
+
+    @Override
+    public void reportFieldQuery(Class<?> declaringClass, String fieldName) {
+        MissingReflectionRegistrationUtils.reportFieldQuery(declaringClass, fieldName);
+    }
+
+    @Override
+    public void reportMethodQuery(Class<?> declaringClass, String methodName, Class<?>[] parameterTypes) {
+        MissingReflectionRegistrationUtils.reportMethodQuery(declaringClass, methodName, parameterTypes);
+    }
+
+    @Override
+    public void traceReflectionType(Class<?> clazz) {
+        MetadataTracer.singleton().traceReflectionType(clazz);
+    }
+
+    @Override
+    public void traceReflectionArrayType(Class<?> componentClass) {
+        MetadataTracer.singleton().traceReflectionArrayType(componentClass);
+    }
+
+    @Override
+    public void traceReflectionFieldLookup(Class<?> receiverClass, String fieldName, Field field, boolean publicOnly, boolean negative) {
+        ConfigurationMemberDeclaration declaration = publicOnly ? ConfigurationMemberDeclaration.PRESENT : ConfigurationMemberDeclaration.DECLARED;
+        if (field != null && !negative) {
+            // Register declaring type before receiver type, as the declaring type supplies lookup metadata.
+            MetadataTracer.singleton().traceReflectionType(field.getDeclaringClass());
+            MetadataTracer.singleton().traceReflectionType(receiverClass);
+        } else {
+            MetadataTracer.singleton().traceFieldAccess(receiverClass, fieldName, declaration);
+        }
+    }
+
+    @Override
+    public void traceReflectionMethodLookup(Class<?> receiverClass, String methodName, Class<?>[] parameterTypes, Executable executable, boolean publicOnly, boolean negative) {
+        ConfigurationMemberDeclaration declaration = publicOnly ? ConfigurationMemberDeclaration.PRESENT : ConfigurationMemberDeclaration.DECLARED;
+        if (executable != null && !negative) {
+            // Register declaring type before receiver type, as the declaring type supplies lookup metadata.
+            MetadataTracer.singleton().traceReflectionType(executable.getDeclaringClass());
+            MetadataTracer.singleton().traceReflectionType(receiverClass);
+        } else {
+            MetadataTracer.singleton().traceMethodAccess(receiverClass, methodName, SignatureUtil.toInternalSignature(parameterTypes), declaration);
+        }
+    }
+
+    @Override
+    @Platforms(Platform.HOSTED_ONLY.class)
+    public boolean isPredefinedClass(Class<?> hostedJavaClass) {
+        return PredefinedClassesSupport.isPredefined(hostedJavaClass);
+    }
+
+    @Override
+    @Platforms(Platform.HOSTED_ONLY.class)
+    public Object getHostedClassData(Class<?> hostedJavaClass) {
+        return SharedSecrets.getJavaLangAccess().classData(hostedJavaClass);
+    }
+
+    @Override
+    @Platforms(Platform.HOSTED_ONLY.class)
+    public boolean respectClassLoader() {
+        return ClassRegistries.respectClassLoader();
+    }
+
+    @Override
     public RuntimeConstantPool getRuntimeConstantPool(Class<?> clazz) {
         if (!RuntimeClassLoading.isSupported()) {
             return null;
@@ -372,11 +526,6 @@ final class GuestStagingDependencyBridgeImpl implements GuestStagingDependencyBr
     }
 
     @Override
-    public boolean isRuntimeLoadedClass(Class<?> clazz) {
-        return DynamicHub.fromClass(clazz).isRuntimeLoaded();
-    }
-
-    @Override
     public boolean isImageClassFlagSet(Class<?> declaringClass, int encoded, int mask) {
         return ImageReflectionMetadata.isImageClassFlagSet(DynamicHub.fromClass(declaringClass), encoded, mask);
     }
@@ -414,6 +563,11 @@ final class GuestStagingDependencyBridgeImpl implements GuestStagingDependencyBr
     @Override
     public RecordComponent[] getImageRecordComponents(Class<?> declaringClass, int encoded) {
         return ImageReflectionMetadata.getImageRecordComponents(DynamicHub.fromClass(declaringClass), encoded);
+    }
+
+    @Override
+    public boolean isRuntimeLoadedClass(Class<?> clazz) {
+        return DynamicHub.fromClass(clazz).isRuntimeLoaded();
     }
 
     @Override

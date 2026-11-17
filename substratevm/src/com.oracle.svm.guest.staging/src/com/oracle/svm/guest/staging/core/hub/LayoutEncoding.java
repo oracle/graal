@@ -22,7 +22,7 @@
  * or visit www.oracle.com if you need additional information or have any
  * questions.
  */
-package com.oracle.svm.core.hub;
+package com.oracle.svm.guest.staging.core.hub;
 
 import static com.oracle.svm.shared.Uninterruptible.CALLED_FROM_UNINTERRUPTIBLE_CODE;
 
@@ -268,7 +268,7 @@ public class LayoutEncoding {
             return ol.getObjectHeaderIdentityHashOffset();
         }
 
-        DynamicHub hub = DynamicHubIntrinsics.readHub(obj);
+        DynamicHub hub = (DynamicHub) ObjectHeader.readDynamicHubFromObject(obj);
         int encoding = hub.getLayoutEncoding();
         if (ol.isIdentityHashFieldOptional() && isArrayLike(encoding)) {
             long unalignedSize = getArrayElementOffset(encoding, KnownIntrinsics.readArrayLikeLength(obj)).rawValue();
@@ -319,7 +319,7 @@ public class LayoutEncoding {
     @AlwaysInline("Actual inlining decided by callers.")
     @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
     private static UnsignedWord getSizeFromObjectInline(Object obj, boolean withOptionalIdHashField) {
-        DynamicHub hub = DynamicHubIntrinsics.readHub(obj);
+        DynamicHub hub = (DynamicHub) ObjectHeader.readDynamicHubFromObject(obj);
         int encoding = hub.getLayoutEncoding();
         if (isArrayLike(encoding)) {
             return getArraySize(encoding, KnownIntrinsics.readArrayLikeLength(obj), withOptionalIdHashField);
@@ -365,12 +365,12 @@ public class LayoutEncoding {
     }
 
     public static boolean isArray(Object obj) {
-        final int encoding = DynamicHubIntrinsics.readHub(obj).getLayoutEncoding();
+        final int encoding = ((DynamicHub) ObjectHeader.readDynamicHubFromObject(obj)).getLayoutEncoding();
         return isArray(encoding);
     }
 
     public static boolean isArrayLike(Object obj) {
-        final int encoding = DynamicHubIntrinsics.readHub(obj).getLayoutEncoding();
+        final int encoding = ((DynamicHub) ObjectHeader.readDynamicHubFromObject(obj)).getLayoutEncoding();
         return isArrayLike(encoding);
     }
 }

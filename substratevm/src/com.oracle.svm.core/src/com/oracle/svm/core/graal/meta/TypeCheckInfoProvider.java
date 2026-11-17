@@ -24,7 +24,7 @@
  */
 package com.oracle.svm.core.graal.meta;
 
-import com.oracle.svm.core.hub.DynamicHubProvider;
+import com.oracle.svm.guest.staging.core.hub.DynamicHubProvider;
 import com.oracle.svm.jvmci.shared.meta.SharedType;
 
 /**
@@ -46,10 +46,6 @@ import com.oracle.svm.jvmci.shared.meta.SharedType;
 public interface TypeCheckInfoProvider {
     /** Uses the subtype-check metadata recorded for the type. */
     TypeCheckInfoProvider DEFAULT = type -> ((DynamicHubProvider) type).getTypeCheckInfo();
-
-    /** Unsigned 16-bit values encoded as shorts, matching the closed-world hub layout. */
-    record TypeCheckInfo(short start, short range, short slot) {
-    }
 
     TypeCheckInfo getTypeCheckInfo(SharedType type);
 

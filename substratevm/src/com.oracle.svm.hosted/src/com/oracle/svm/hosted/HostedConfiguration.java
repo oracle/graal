@@ -233,14 +233,15 @@ public class HostedConfiguration {
     }
 
     private static DynamicHubLayout createDynamicHubLayout(HostedMetaAccess hMetaAccess) {
-        var dynamicHubType = hMetaAccess.lookupJavaType(Class.class);
+        HostedType hDynamicHubType = hMetaAccess.lookupJavaType(Class.class);
+        AnalysisType aDynamicHubType = hDynamicHubType.getWrapped();
 
         ObjectLayout layout = ObjectLayout.singleton();
-        var vtableField = hMetaAccess.lookupJavaField(ReflectionUtil.lookupField(DynamicHub.class, "vtable"));
+        HostedField vtableField = lookupHubField(hMetaAccess, aDynamicHubType, "vtable");
         JavaKind vTableSlotStorageKind = vtableField.getType().getComponentType().getStorageKind();
         int vTableSlotSize = ObjectLayoutCompilerSupport.sizeInBytes(layout, vTableSlotStorageKind);
 
-        var closedTypeWorldTypeCheckSlotsField = hMetaAccess.lookupJavaField(ReflectionUtil.lookupField(DynamicHub.class, "closedTypeWorldTypeCheckSlots"));
+        HostedField closedTypeWorldTypeCheckSlotsField = lookupHubField(hMetaAccess, aDynamicHubType, "closedTypeWorldTypeCheckSlots");
         int closedTypeWorldTypeCheckSlotsOffset;
         int closedTypeWorldTypeCheckSlotSize;
 
@@ -252,12 +253,12 @@ public class HostedConfiguration {
             ignoredFields = Set.of(
                             closedTypeWorldTypeCheckSlotsField,
                             vtableField,
-                            hMetaAccess.lookupJavaField(ReflectionUtil.lookupField(DynamicHub.class, "typeIDDepth")),
-                            hMetaAccess.lookupJavaField(ReflectionUtil.lookupField(DynamicHub.class, "numClassTypes")),
-                            hMetaAccess.lookupJavaField(ReflectionUtil.lookupField(DynamicHub.class, "numIterableInterfaceTypes")),
-                            hMetaAccess.lookupJavaField(ReflectionUtil.lookupField(DynamicHub.class, "openTypeWorldTypeCheckSlots")),
-                            hMetaAccess.lookupJavaField(ReflectionUtil.lookupField(DynamicHub.class, "openTypeWorldInterfaceHashParam")),
-                            hMetaAccess.lookupJavaField(ReflectionUtil.lookupField(DynamicHub.class, "openTypeWorldInterfaceHashTable")));
+                            lookupHubField(hMetaAccess, aDynamicHubType, "typeIDDepth"),
+                            lookupHubField(hMetaAccess, aDynamicHubType, "numClassTypes"),
+                            lookupHubField(hMetaAccess, aDynamicHubType, "numIterableInterfaceTypes"),
+                            lookupHubField(hMetaAccess, aDynamicHubType, "openTypeWorldTypeCheckSlots"),
+                            lookupHubField(hMetaAccess, aDynamicHubType, "openTypeWorldInterfaceHashParam"),
+                            lookupHubField(hMetaAccess, aDynamicHubType, "openTypeWorldInterfaceHashTable"));
         } else {
             closedTypeWorldTypeCheckSlotsOffset = -1;
             closedTypeWorldTypeCheckSlotSize = -1;
@@ -265,14 +266,22 @@ public class HostedConfiguration {
             ignoredFields = Set.of(
                             closedTypeWorldTypeCheckSlotsField,
                             vtableField,
-                            hMetaAccess.lookupJavaField(ReflectionUtil.lookupField(DynamicHub.class, "typeCheckStart")),
-                            hMetaAccess.lookupJavaField(ReflectionUtil.lookupField(DynamicHub.class, "typeCheckRange")),
-                            hMetaAccess.lookupJavaField(ReflectionUtil.lookupField(DynamicHub.class, "typeCheckSlot")));
+                            lookupHubField(hMetaAccess, aDynamicHubType, "typeCheckStart"),
+                            lookupHubField(hMetaAccess, aDynamicHubType, "typeCheckRange"),
+                            lookupHubField(hMetaAccess, aDynamicHubType, "typeCheckSlot"));
 
         }
-        return new DynamicHubLayout(layout, dynamicHubType, closedTypeWorldTypeCheckSlotsField, closedTypeWorldTypeCheckSlotsOffset, closedTypeWorldTypeCheckSlotSize, vtableField,
+        return new DynamicHubLayout(layout, hDynamicHubType, closedTypeWorldTypeCheckSlotsField, closedTypeWorldTypeCheckSlotsOffset, closedTypeWorldTypeCheckSlotSize, vtableField,
                         vTableSlotStorageKind,
                         vTableSlotSize, ignoredFields);
+    }
+
+    private static HostedField lookupHubField(HostedMetaAccess hMetaAccess, AnalysisType aDynamicHubType, String name) {
+        /*
+         * Hub layout is initialized before the hosted type's field arrays are populated. Find the
+         * field on the analysis type, then retrieve its already-created hosted counterpart.
+         */
+        return hMetaAccess.getUniverse().lookup(JVMCIReflectionUtil.getUniqueDeclaredField(aDynamicHubType, name));
     }
 
     public static boolean isArrayLikeLayout(HostedType clazz) {

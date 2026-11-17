@@ -22,14 +22,16 @@
  * or visit www.oracle.com if you need additional information or have any
  * questions.
  */
-package com.oracle.svm.core.hub;
-
-import com.oracle.svm.core.graal.meta.TypeCheckInfoProvider.TypeCheckInfo;
+package com.oracle.svm.guest.staging.core.hub;
 
 /**
  * Provides access to the {@link DynamicHub} associated with type metadata.
  */
 public interface DynamicHubProvider {
+
+    /** Unsigned 16-bit values encoded as shorts, matching the closed-world hub layout. */
+    record TypeCheckInfo(short start, short range, short slot) {
+    }
 
     DynamicHub getHub();
 

@@ -1581,10 +1581,13 @@ suite = {
             ],
             "requiresConcealed" : {
                 "java.base" : [
+                    "jdk.internal.access",
                     "jdk.internal.misc",
                     "jdk.internal.reflect",
                     "sun.reflect.annotation",
+                    "sun.reflect.generics.factory",
                     "sun.reflect.generics.repository",
+                    "jdk.internal.vm.annotation",
                     "sun.security.util",
                 ],
             },

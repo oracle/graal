@@ -1080,7 +1080,7 @@ public class SVMHost extends HostVM {
      * universe.
      */
     private ResolvedJavaField lookupOriginalDeclaredField(Class<?> declaringClass, String fieldName) {
-        return originalMetaAccess.lookupJavaField(ReflectionUtil.lookupField(declaringClass, fieldName));
+        return JVMCIReflectionUtil.getUniqueDeclaredField(originalMetaAccess, declaringClass, fieldName);
     }
 
     /**

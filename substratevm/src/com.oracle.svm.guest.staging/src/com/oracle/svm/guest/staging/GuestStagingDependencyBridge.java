@@ -296,6 +296,111 @@ public interface GuestStagingDependencyBridge {
      */
     boolean isRuntimeClassLoadingSupported();
 
+    /** Delegates {@code SubstrateOptions.useInterfaceHashing}; remove when the option becomes guest-owned. */
+    boolean useInterfaceHashing();
+
+    /**
+     * Delegates to {@code RuntimeInstanceReferenceMapSupport} to create or reuse the runtime
+     * reference map for {@code superHub}, preserving core storage, deduplication and encoding.
+     * Remove when runtime reference-map creation is guest-accessible.
+     */
+    int getOrCreateRuntimeReferenceMap(DynamicHub superHub, int monitorOffset, int[] declaredInstanceReferenceFieldOffsets);
+
+    /** Delegates {@code CremaSupport.getOrCreateArrayHub}; remove when that operation and its dependencies are guest-accessible. */
+    DynamicHub getOrCreateArrayHub(DynamicHub componentHub);
+
+    /** Delegates {@code CremaSupport.computeDeclaringClass}; remove when that operation and its dependencies are guest-accessible. */
+    Class<?> computeDeclaringClass(DynamicHub hub);
+
+    /** Delegates {@code CremaSupport.prepareAndVerify}; remove when that operation and its dependencies are guest-accessible. */
+    void prepareAndVerifyClass(DynamicHub hub);
+
+    /** Delegates {@code CremaSupport.executeClassInitializer}; remove when that operation and its dependencies are guest-accessible. */
+    void executeClassInitializer(DynamicHub hub);
+
+    /** Delegates {@code ClassRegistries.forName}; remove when the registry implementation is directly guest-accessible. */
+    Class<?> classForName(String name, ClassLoader loader) throws ClassNotFoundException;
+
+    /** Delegates {@code PredefinedClassesSupport.throwIfUnresolvable}; remove when the check and its dependencies are guest-accessible. */
+    void throwIfUnresolvable(Class<?> clazz, ClassLoader loader);
+
+    /** Performs the existing optional {@code AbstractRuntimeClassRegistry.traceMessage} load trace; remove when its tracing services are guest-accessible. */
+    void tracePredefinedClassLoad(String className, ClassLoader loader);
+
+    /** Delegates {@code Resources.createInputStream} with the already-resolved module and name; remove when core resource lookup is guest-accessible. */
+    InputStream createResourceInputStream(Module module, String resolvedName);
+
+    /** Delegates {@code SerializationSupport.isRegisteredForSerialization}; remove when that service is guest-accessible. */
+    boolean isRegisteredForSerialization(DynamicHub hub);
+
+    /** Delegates {@code AssertionsSupport.desiredAssertionStatus}; remove when assertion policy is guest-accessible. */
+    boolean desiredAssertionStatus(DynamicHub hub);
+
+    /** Uses {@code DynamicHubUtils.getReflectionFactory} and its existing substitution; remove when they are guest-accessible. */
+    ReflectionFactory getReflectionFactory();
+
+    /** Delegates {@code MetadataTracer.shouldTraceMetadata(metadata)}; remove when MetadataTracer is guest-accessible. */
+    boolean shouldTraceMetadata(RuntimeDynamicAccessMetadata metadata);
+
+    /** Delegates {@code MetadataTracer.shouldTraceMetadata(missing, preserved)}; remove when MetadataTracer is guest-accessible. */
+    boolean shouldTraceMetadata(boolean metadataMissing, boolean metadataPreserved);
+
+    /** Delegates {@code MissingRegistrationUtils.throwMissingRegistrationErrors}; remove when that policy becomes guest-accessible. */
+    boolean throwMissingRegistrationErrors();
+
+    /** Delegates {@code MissingReflectionRegistrationUtils.reportClassAccess}; remove when reporting is guest-accessible. */
+    void reportClassAccess(String className);
+
+    /** Delegates {@code MissingReflectionRegistrationUtils.reportClassQuery}; remove when reporting is guest-accessible. */
+    void reportClassQuery(Class<?> declaringClass, String methodName);
+
+    /** Delegates {@code MissingReflectionRegistrationUtils.reportFieldQuery}; remove when reporting is guest-accessible. */
+    void reportFieldQuery(Class<?> declaringClass, String fieldName);
+
+    /** Delegates {@code MissingReflectionRegistrationUtils.reportMethodQuery}; remove when reporting is guest-accessible. */
+    void reportMethodQuery(Class<?> declaringClass, String methodName, Class<?>[] parameterTypes);
+
+    /** Delegates {@code MetadataTracer.traceReflectionType}; remove when MetadataTracer is guest-accessible. */
+    void traceReflectionType(Class<?> clazz);
+
+    /** Delegates {@code MetadataTracer.traceReflectionArrayType}; remove when MetadataTracer is guest-accessible. */
+    void traceReflectionArrayType(Class<?> componentClass);
+
+    /**
+     * Traces field lookup, including negative status. Positive lookup traces the declaring type
+     * before the receiver type. Remove when this tracing path and its dependencies are guest-accessible.
+     */
+    void traceReflectionFieldLookup(Class<?> receiverClass, String fieldName, Field field, boolean publicOnly, boolean negative);
+
+    /**
+     * Traces method lookup, including negative status. Positive lookup traces the declaring type
+     * before the receiver type. Remove when this tracing path and its dependencies are guest-accessible.
+     */
+    void traceReflectionMethodLookup(Class<?> receiverClass, String methodName, Class<?>[] parameterTypes, Executable executable, boolean publicOnly, boolean negative);
+
+    /**
+     * Checks predefined-class membership during builder-context hub construction.
+     * This same-context build-time operation is removed when membership is directly accessible
+     * from the moved hub at that execution layer.
+     */
+    @Platforms(Platform.HOSTED_ONLY.class)
+    boolean isPredefinedClass(Class<?> hostedJavaClass);
+
+    /**
+     * Obtains the opaque JDK class-data payload during builder-context hub construction.
+     * Remove when class-data access is directly available to the moved constructor without
+     * expanding module access.
+     */
+    @Platforms(Platform.HOSTED_ONLY.class)
+    Object getHostedClassData(Class<?> hostedJavaClass);
+
+    /**
+     * Returns the existing build-time class-loader resource policy.
+     * Remove when the option authority is directly accessible to the moved predicates.
+     */
+    @Platforms(Platform.HOSTED_ONLY.class)
+    boolean respectClassLoader();
+
     /**
      * Delegates to {@code com.oracle.svm.core.jdk.StackTraceUtils.getCallerClass(startSP, false)}.
      * <p>

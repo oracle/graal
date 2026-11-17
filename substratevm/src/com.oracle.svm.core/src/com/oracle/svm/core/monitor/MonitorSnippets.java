@@ -161,25 +161,25 @@ public class MonitorSnippets extends SubstrateTemplates implements Snippets {
      * never object replacing it any more.
      */
     private static final class MonitorOffsetFieldAccess {
-        private final Object monitorOffsetField;
+        private final ResolvedJavaField monitorOffsetField;
 
-        private MonitorOffsetFieldAccess(Object monitorOffsetField) {
+        private MonitorOffsetFieldAccess(ResolvedJavaField monitorOffsetField) {
             this.monitorOffsetField = monitorOffsetField;
         }
 
         static MonitorOffsetFieldAccess create(Providers providers) {
-            Field javaField = ReflectionUtil.lookupField(DynamicHub.class, "monitorOffset");
             if (SubstrateOptions.useRistretto()) {
-                return new MonitorOffsetFieldAccess(javaField);
+                return new MonitorOffsetFieldAccess(null);
             }
-            return new MonitorOffsetFieldAccess(providers.getMetaAccess().lookupJavaField(javaField));
+            ResolvedJavaField resolvedField = JVMCIReflectionUtil.getUniqueDeclaredField(providers.getMetaAccess(), DynamicHub.class, "monitorOffset");
+            return new MonitorOffsetFieldAccess(resolvedField);
         }
 
         ResolvedJavaField resolve(MetaAccessProvider metaAccess) {
-            if (monitorOffsetField instanceof ResolvedJavaField resolvedJavaField) {
-                return resolvedJavaField;
+            if (SubstrateOptions.useRistretto()) {
+                return JVMCIReflectionUtil.getUniqueDeclaredField(metaAccess, DynamicHub.class, "monitorOffset");
             }
-            return metaAccess.lookupJavaField((Field) monitorOffsetField);
+            return monitorOffsetField;
         }
     }
 

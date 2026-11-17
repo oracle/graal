@@ -22,7 +22,7 @@
  * or visit www.oracle.com if you need additional information or have any
  * questions.
  */
-package com.oracle.svm.core.hub;
+package com.oracle.svm.guest.staging.core.hub;
 
 import static com.oracle.svm.shared.Uninterruptible.CALLED_FROM_UNINTERRUPTIBLE_CODE;
 
@@ -34,12 +34,13 @@ import java.security.ProtectionDomain;
 import org.graalvm.nativeimage.Platform;
 import org.graalvm.nativeimage.Platforms;
 
-import com.oracle.svm.core.classinitialization.ClassInitializationInfo;
+import com.oracle.svm.guest.staging.BuilderImageLayerBuildingSupport;
+import com.oracle.svm.guest.staging.GuestStagingDependencyBridge;
 import com.oracle.svm.guest.staging.configure.RuntimeDynamicAccessMetadata;
+import com.oracle.svm.guest.staging.core.classinitialization.ClassInitializationInfo;
 import com.oracle.svm.guest.staging.core.heap.UnknownObjectField;
 import com.oracle.svm.guest.staging.core.heap.UnknownPrimitiveField;
 import com.oracle.svm.guest.staging.hub.ClassDefinitionInfo;
-import com.oracle.svm.guest.staging.BuilderImageLayerBuildingSupport;
 import com.oracle.svm.guest.staging.layered.LayeredFieldValue;
 import com.oracle.svm.guest.staging.layered.LayeredFieldValueTransformer;
 import com.oracle.svm.shared.BuildPhaseProvider;
@@ -130,7 +131,7 @@ public final class DynamicHubCompanion {
 
     /**
      * Metadata for querying the reflection data. When using layered images this field is always
-     * null and should not be queried. Instead, use {@link LayeredReflectionMetadataSingleton}.
+     * null and should not be queried. Instead, use {@code LayeredReflectionMetadataSingleton}.
      */
     @UnknownObjectField(canBeNull = true, fullyQualifiedTypes = "com.oracle.svm.core.hub.ImageReflectionMetadata", availability = BuildPhaseProvider.AfterCompilation.class) //
     @Stable ReflectionMetadata reflectionMetadata;
@@ -147,7 +148,7 @@ public final class DynamicHubCompanion {
 
     /**
      * Classloader used for loading this class. Most classes have the correct class loader set
-     * already at image build time. {@link PredefinedClassesSupport Predefined classes} get their
+     * already at image build time. {@code PredefinedClassesSupport} predefined classes get their
      * classloader only at run time, before "loading" the field value is
      * {@link DynamicHub#NO_CLASS_LOADER}.
      */
@@ -182,7 +183,7 @@ public final class DynamicHubCompanion {
 
     static DynamicHubCompanion createAtRuntime(Module module, DynamicHub superHub, String sourceFileName, int modifiers,
                     ClassLoader classLoader, String simpleBinaryName, Object declaringClass, String signature, ClassDefinitionInfo info) {
-        assert RuntimeClassLoading.isSupported();
+        assert GuestStagingDependencyBridge.singleton().isRuntimeClassLoadingSupported();
         return new DynamicHubCompanion(module, superHub, sourceFileName, modifiers, classLoader, info.dynamicNest, simpleBinaryName, declaringClass, signature, info.classData, info.protectionDomain);
     }
 

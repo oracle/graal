@@ -70,13 +70,9 @@ public final class RistrettoInliningProvider extends DefaultInliningProvider {
     /** Minimum polymorphic dispatch width retained for Ristretto call sites. */
     public static final int RISTRETTO_MAX_POLYMORPHIC_DISPATCHES = 4;
 
-    private static final Field DYNAMIC_HUB_COMPANION_FIELD = ReflectionUtil.lookupField(DynamicHub.class, "companion");
-    private static final Field DYNAMIC_HUB_COMPANION_INTERPRETER_TYPE_FIELD = ReflectionUtil.lookupField(DynamicHubCompanion.class, "interpreterType");
-    private static final Field INTERPRETER_RESOLVED_OBJECT_TYPE_VTABLE_HOLDER_FIELD = ReflectionUtil.lookupField(InterpreterResolvedObjectType.class, "vtableHolder");
-    private static final Field VTABLE_HOLDER_VTABLE_FIELD = ReflectionUtil.lookupField(InterpreterResolvedObjectType.VTableHolder.class, "vtable");
-
     private final List<Invoke> rootInvokes;
     private StructuredGraph rootGraph;
+    private RistrettoFields ristrettoFields;
 
     public RistrettoInliningProvider(List<Invoke> rootInvokes) {
         this.rootInvokes = rootInvokes == null ? null : new LinkedList<>(rootInvokes);
@@ -209,15 +205,16 @@ public final class RistrettoInliningProvider extends DefaultInliningProvider {
         return method instanceof RistrettoMethod rMethod ? rMethod : null;
     }
 
-    private static ValueNode loadInterpreterVTableEntry(CoreProviders coreProviders, StructuredGraph graph, Invoke virtualInvoke, ValueNode nonNullReceiver, int vTableIndex) {
+    private ValueNode loadInterpreterVTableEntry(CoreProviders coreProviders, StructuredGraph graph, Invoke virtualInvoke, ValueNode nonNullReceiver, int vTableIndex) {
         MetaAccessProvider metaAccess = coreProviders.getMetaAccess();
+        RistrettoFields fields = getRistrettoFields(metaAccess);
         ValueNode hub = graph.unique(new LoadHubNode(coreProviders.getStampProvider(), nonNullReceiver));
-        ValueNode companion = addFixedLoad(graph, virtualInvoke, LoadFieldNode.create(graph.getAssumptions(), hub, lookupField(metaAccess, DYNAMIC_HUB_COMPANION_FIELD)));
+        ValueNode companion = addFixedLoad(graph, virtualInvoke, LoadFieldNode.create(graph.getAssumptions(), hub, fields.dynamicHubCompanionField));
         ValueNode interpreterType = addFixedLoad(graph, virtualInvoke,
-                        LoadFieldNode.create(graph.getAssumptions(), companion, lookupField(metaAccess, DYNAMIC_HUB_COMPANION_INTERPRETER_TYPE_FIELD)));
+                        LoadFieldNode.create(graph.getAssumptions(), companion, fields.dynamicHubCompanionInterpreterTypeField));
         ValueNode vtableHolder = addFixedLoad(graph, virtualInvoke,
-                        LoadFieldNode.create(graph.getAssumptions(), interpreterType, lookupField(metaAccess, INTERPRETER_RESOLVED_OBJECT_TYPE_VTABLE_HOLDER_FIELD)));
-        ValueNode vtable = addFixedLoad(graph, virtualInvoke, LoadFieldNode.create(graph.getAssumptions(), vtableHolder, lookupField(metaAccess, VTABLE_HOLDER_VTABLE_FIELD)));
+                        LoadFieldNode.create(graph.getAssumptions(), interpreterType, fields.interpreterResolvedObjectTypeVTableHolderField));
+        ValueNode vtable = addFixedLoad(graph, virtualInvoke, LoadFieldNode.create(graph.getAssumptions(), vtableHolder, fields.vTableHolderVTableField));
         ValueNode vtableIndexNode = ConstantNode.forInt(vTableIndex, graph);
         ValueNode loadedMethod = LoadIndexedNode.create(graph.getAssumptions(), vtable, vtableIndexNode, null, JavaKind.Object, metaAccess, coreProviders.getConstantReflection());
         if (loadedMethod instanceof FixedWithNextNode fixedLoadedMethod) {
@@ -229,8 +226,27 @@ public final class RistrettoInliningProvider extends DefaultInliningProvider {
         return loadedMethod;
     }
 
-    private static ResolvedJavaField lookupField(MetaAccessProvider metaAccess, Field field) {
-        return metaAccess.lookupJavaField(field);
+    private RistrettoFields getRistrettoFields(MetaAccessProvider metaAccess) {
+        RistrettoFields fields = ristrettoFields;
+        if (fields == null) {
+            fields = new RistrettoFields(metaAccess);
+            ristrettoFields = fields;
+        }
+        return fields;
+    }
+
+    private static final class RistrettoFields {
+        private final ResolvedJavaField dynamicHubCompanionField;
+        private final ResolvedJavaField dynamicHubCompanionInterpreterTypeField;
+        private final ResolvedJavaField interpreterResolvedObjectTypeVTableHolderField;
+        private final ResolvedJavaField vTableHolderVTableField;
+
+        private RistrettoFields(MetaAccessProvider metaAccess) {
+            dynamicHubCompanionField = JVMCIReflectionUtil.getUniqueDeclaredField(metaAccess, DynamicHub.class, "companion");
+            dynamicHubCompanionInterpreterTypeField = JVMCIReflectionUtil.getUniqueDeclaredField(metaAccess, DynamicHubCompanion.class, "interpreterType");
+            interpreterResolvedObjectTypeVTableHolderField = JVMCIReflectionUtil.getUniqueDeclaredField(metaAccess, InterpreterResolvedObjectType.class, "vtableHolder");
+            vTableHolderVTableField = JVMCIReflectionUtil.getUniqueDeclaredField(metaAccess, InterpreterResolvedObjectType.VTableHolder.class, "vtable");
+        }
     }
 
     private static ValueNode addFixedLoad(StructuredGraph graph, Invoke virtualInvoke, LoadFieldNode loadFieldNode) {

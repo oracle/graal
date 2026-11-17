@@ -23,7 +23,7 @@
  * questions.
  */
 
-package com.oracle.svm.core.hub;
+package com.oracle.svm.guest.staging.core.hub;
 
 /** Typed metadata operations associated with a {@link DynamicHub}. */
 public interface DynamicHubMetadata {

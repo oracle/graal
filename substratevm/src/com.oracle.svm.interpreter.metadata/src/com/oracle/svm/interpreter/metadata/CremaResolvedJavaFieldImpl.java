@@ -63,7 +63,7 @@ public class CremaResolvedJavaFieldImpl extends InterpreterResolvedJavaField imp
                         offset,
                         /*- constantValue */ null,
                         /*- isWordStorage */ false);
-        this.layerNum = NumUtil.safeToByte(DynamicImageLayerInfo.CREMA_LAYER_ID);
+        this.layerNum = NumUtil.safeToByte(DynamicHub.CREMA_LAYER_ID);
         this.attributes = filterAttributes(f.getAttributes());
     }
 

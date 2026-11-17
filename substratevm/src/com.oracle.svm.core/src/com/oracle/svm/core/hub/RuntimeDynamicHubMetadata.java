@@ -37,6 +37,8 @@ import jdk.vm.ci.meta.UnresolvedJavaType;
 
 public final class RuntimeDynamicHubMetadata implements DynamicHubMetadata {
 
+    private static final Class<?>[] EMPTY_CLASS_ARRAY = new Class<?>[0];
+
     private final CremaResolvedJavaType type;
 
     private Object[] signers;
@@ -87,7 +89,7 @@ public final class RuntimeDynamicHubMetadata implements DynamicHubMetadata {
                 declaredClasses.add(declaredClass);
             }
         }
-        return declaredClasses.toArray(DynamicHub.EMPTY_CLASS_ARRAY);
+        return declaredClasses.toArray(EMPTY_CLASS_ARRAY);
     }
 
     @Override
@@ -99,7 +101,7 @@ public final class RuntimeDynamicHubMetadata implements DynamicHubMetadata {
                 nestMembers.add(nestMemberClass);
             }
         }
-        return nestMembers.toArray(DynamicHub.EMPTY_CLASS_ARRAY);
+        return nestMembers.toArray(EMPTY_CLASS_ARRAY);
     }
 
     @Override
@@ -112,7 +114,7 @@ public final class RuntimeDynamicHubMetadata implements DynamicHubMetadata {
                 permittedSubClasses.add(permittedSubClass);
             }
         }
-        return permittedSubClasses.toArray(DynamicHub.EMPTY_CLASS_ARRAY);
+        return permittedSubClasses.toArray(EMPTY_CLASS_ARRAY);
     }
 
     private static Class<?> toClassOrNull(JavaType javaType, ResolvedJavaType accessingType) {

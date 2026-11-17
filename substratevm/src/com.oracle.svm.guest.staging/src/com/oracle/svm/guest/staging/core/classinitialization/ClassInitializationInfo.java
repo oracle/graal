@@ -22,7 +22,7 @@
  * or visit www.oracle.com if you need additional information or have any
  * questions.
  */
-package com.oracle.svm.core.classinitialization;
+package com.oracle.svm.guest.staging.core.classinitialization;
 
 import static com.oracle.svm.shared.NeverInline.CALLER_CATCHES_IMPLICIT_EXCEPTIONS;
 import static com.oracle.svm.guest.staging.core.graal.KnownIntrinsics.readCallerStackPointer;
@@ -41,9 +41,8 @@ import org.graalvm.word.impl.Word;
 import com.oracle.svm.guest.staging.c.function.FunctionPointerHolder;
 import com.oracle.svm.shared.NeverInline;
 import com.oracle.svm.guest.staging.c.function.InvokeJavaFunctionPointer;
-import com.oracle.svm.core.hub.DynamicHub;
-import com.oracle.svm.core.hub.crema.CremaSupport;
-import com.oracle.svm.core.image.DefaultImageHeapObjectSorter;
+import com.oracle.svm.guest.staging.SubstrateGuestOptions;
+import com.oracle.svm.guest.staging.core.hub.DynamicHub;
 import com.oracle.svm.guest.staging.GuestStagingDependencyBridge;
 import com.oracle.svm.guest.staging.snippets.SubstrateForeignCallTarget;
 import com.oracle.svm.guest.staging.core.stack.StackOverflowCheck;
@@ -60,7 +59,7 @@ import com.oracle.svm.shared.util.VMError;
  * state is mutable while {@link DynamicHub} must be immutable, and 2) few classes require
  * initialization at runtime so factoring out the information reduces image size. To also reduce
  * dirtied (copied on write) image heap pages, objects and their {@link #initLock} are specifically
- * considered by {@link DefaultImageHeapObjectSorter}.
+ * considered by {@code DefaultImageHeapObjectSorter}.
  * <p>
  * Note that methods of this class never show up in exception stack traces (i.e., all related frames
  * will be filtered from the stack trace, see {@link InternalVMMethod} annotation below). This can
@@ -111,7 +110,7 @@ public final class ClassInitializationInfo {
      * The lock held during initialization of the class. Allocated during image building, otherwise
      * we would need synchronization or atomic operations to install the lock at runtime.
      *
-     * These locks are considered by {@link DefaultImageHeapObjectSorter}.
+     * These locks are considered by {@code DefaultImageHeapObjectSorter}.
      */
     private final ReentrantLock initLock;
 
@@ -195,7 +194,7 @@ public final class ClassInitializationInfo {
 
     /** For classes that are loaded at run-time. */
     private ClassInitializationInfo(boolean isArray, boolean hasClassInitializer) {
-        assert GuestStagingDependencyBridge.singleton().isRuntimeClassLoadingSupported();
+        assert SubstrateGuestOptions.isRuntimeClassLoadingSupported();
 
         this.buildTimeInitialized = false;
         this.hasInitializer = hasClassInitializer;
@@ -439,7 +438,7 @@ public final class ClassInitializationInfo {
     }
 
     public void ensureLinked(DynamicHub hub) {
-        if (!GuestStagingDependencyBridge.singleton().isRuntimeClassLoadingSupported()) {
+        if (!SubstrateGuestOptions.isRuntimeClassLoadingSupported()) {
             return;
         }
 
@@ -466,7 +465,7 @@ public final class ClassInitializationInfo {
     }
 
     private void ensureLinked0(DynamicHub hub) {
-        if (!GuestStagingDependencyBridge.singleton().isRuntimeClassLoadingSupported()) {
+        if (!SubstrateGuestOptions.isRuntimeClassLoadingSupported()) {
             return;
         }
 
@@ -536,7 +535,7 @@ public final class ClassInitializationInfo {
             StackOverflowCheck.singleton().protectYellowZone();
         }
         try {
-            CremaSupport.singleton().prepareAndVerify(hub);
+            GuestStagingDependencyBridge.singleton().prepareAndVerifyClass(hub);
         } finally {
             if (Platform.includedIn(NATIVE_ONLY.class)) {
                 StackOverflowCheck.singleton().makeYellowZoneAvailable();
@@ -841,8 +840,8 @@ public final class ClassInitializationInfo {
     }
 
     private void invokeClassInitializer0(DynamicHub hub) {
-        if (GuestStagingDependencyBridge.singleton().isRuntimeClassLoadingSupported() && runtimeClassInitializer == INTERPRETER_INITIALIZATION_MARKER) {
-            CremaSupport.singleton().executeClassInitializer(hub);
+        if (SubstrateGuestOptions.isRuntimeClassLoadingSupported() && runtimeClassInitializer == INTERPRETER_INITIALIZATION_MARKER) {
+            GuestStagingDependencyBridge.singleton().executeClassInitializer(hub);
         } else {
             ClassInitializerFunctionPointer functionPointer = (ClassInitializerFunctionPointer) runtimeClassInitializer.functionPointer;
             VMError.guarantee(functionPointer.isNonNull());
