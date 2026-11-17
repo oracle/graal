@@ -42,17 +42,20 @@ package org.graalvm.wasm.predefined.jsstring;
 
 import org.graalvm.wasm.WasmArguments;
 import org.graalvm.wasm.WasmConstant;
+import org.graalvm.wasm.WasmContext;
 import org.graalvm.wasm.WasmInstance;
 import org.graalvm.wasm.WasmLanguage;
 import org.graalvm.wasm.WasmModule;
 import org.graalvm.wasm.array.WasmInt16Array;
 import org.graalvm.wasm.exception.Failure;
 import org.graalvm.wasm.exception.WasmException;
+import org.graalvm.wasm.exception.WasmJsApiException;
 import org.graalvm.wasm.predefined.WasmBuiltinRootNode;
 import com.oracle.truffle.api.CompilerAsserts;
 import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.frame.VirtualFrame;
+import com.oracle.truffle.api.interop.InteropException;
 import com.oracle.truffle.api.interop.InteropLibrary;
 import com.oracle.truffle.api.interop.UnsupportedMessageException;
 import com.oracle.truffle.api.profiles.BranchProfile;
@@ -106,6 +109,17 @@ abstract class JSStringBuiltinRootNode extends WasmBuiltinRootNode {
 
     protected static int stringLength(TruffleString string) {
         return string.byteLength(TruffleString.Encoding.UTF_16) >> 1;
+    }
+
+    protected final void checkStringLength(long length, InteropLibrary lengthCheckInterop) {
+        Object callback = WasmContext.get(this).getJSStringLengthCheckCallback();
+        if (callback != null) {
+            try {
+                lengthCheckInterop.execute(callback, length);
+            } catch (InteropException e) {
+                throw new WasmJsApiException(WasmJsApiException.Kind.TypeError, "Unable to call JS string length check callback", e);
+            }
+        }
     }
 
     protected final WasmException trap(Failure failure) {
@@ -176,6 +190,7 @@ abstract class JSStringBuiltinRootNode extends WasmBuiltinRootNode {
 
     private static final class FromCharCodeArrayNode extends JSStringBuiltinRootNode {
         @Child private TruffleString.FromCharArrayUTF16Node fromCharArrayNode = TruffleString.FromCharArrayUTF16Node.create();
+        @Child private InteropLibrary lengthCheckInterop = InteropLibrary.getFactory().createDispatched(1);
 
         private FromCharCodeArrayNode(WasmLanguage language, WasmModule module) {
             super(language, module, JSStringBuiltin.fromCharCodeArray);
@@ -190,7 +205,9 @@ abstract class JSStringBuiltinRootNode extends WasmBuiltinRootNode {
             if (start > end || end > array.length()) {
                 throw trap(Failure.OUT_OF_BOUNDS_ARRAY_ACCESS);
             }
-            char[] chars = new char[(int) (end - start)];
+            long length = end - start;
+            checkStringLength(length, lengthCheckInterop);
+            char[] chars = new char[(int) length];
             for (int i = 0; i < chars.length; i++) {
                 chars[i] = (char) array.get((int) start + i);
                 TruffleSafepoint.poll(this);
@@ -307,6 +324,7 @@ abstract class JSStringBuiltinRootNode extends WasmBuiltinRootNode {
 
     private static final class ConcatNode extends InteropNode {
         @Child private TruffleString.ConcatNode concatNode = TruffleString.ConcatNode.create();
+        @Child private InteropLibrary lengthCheckInterop = InteropLibrary.getFactory().createDispatched(1);
 
         private ConcatNode(WasmLanguage language, WasmModule module) {
             super(language, module, JSStringBuiltin.concat);
@@ -315,7 +333,10 @@ abstract class JSStringBuiltinRootNode extends WasmBuiltinRootNode {
         @Override
         public Object executeWithInstance(VirtualFrame frame, @SuppressWarnings("unused") WasmInstance instance) {
             Object[] arguments = frame.getArguments();
-            return concatNode.execute(requireString(argument(arguments, 0)), requireString(argument(arguments, 1)), TruffleString.Encoding.UTF_16, true);
+            TruffleString left = requireString(argument(arguments, 0));
+            TruffleString right = requireString(argument(arguments, 1));
+            checkStringLength((long) stringLength(left) + stringLength(right), lengthCheckInterop);
+            return concatNode.execute(left, right, TruffleString.Encoding.UTF_16, true);
         }
     }
 

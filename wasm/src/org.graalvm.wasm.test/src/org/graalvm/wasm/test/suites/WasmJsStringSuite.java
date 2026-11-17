@@ -49,8 +49,11 @@ import org.graalvm.polyglot.Source;
 import org.graalvm.polyglot.Value;
 import org.graalvm.polyglot.io.ByteSequence;
 import org.graalvm.wasm.WasmConstant;
+import org.graalvm.wasm.WasmContext;
 import org.graalvm.wasm.WasmLanguage;
+import org.graalvm.wasm.api.Executable;
 import org.graalvm.wasm.exception.Failure;
+import org.graalvm.wasm.exception.WasmJsApiException;
 import org.graalvm.wasm.utils.WasmResource;
 import org.junit.After;
 import org.junit.Assert;
@@ -298,6 +301,49 @@ public class WasmJsStringSuite {
         assertString("fromCharCodeArray", "", array, 6, 6);
         assertString("fromCharCodeArray", "", arrayOf(), 0, 0);
         assertArray(array, 'a', 0, 0xd83d, 0xde00, 0xd800, 0xffff);
+    }
+
+    private void setEmbedderStringLengthLimit(long limit) {
+        context.enter();
+        try {
+            WasmContext.get(null).setJSStringLengthCheckCallback(new Executable(arguments -> {
+                Assert.assertEquals(1, arguments.length);
+                if ((long) arguments[0] > limit) {
+                    throw new WasmJsApiException(WasmJsApiException.Kind.RangeError, "test string length limit");
+                }
+                return WasmConstant.VOID;
+            }));
+        } finally {
+            context.leave();
+        }
+    }
+
+    @Test
+    public void testConcatUsesEmbedderStringLimit() {
+        setEmbedderStringLengthLimit(2);
+        assertString("concat", "ab", "a", "b");
+        assertString("concat", "ab", "", "ab");
+        assertString("concat", "ab", "ab", "");
+        for (String[] pair : new String[][]{{"ab", "c"}, {"", "abc"}, {"abc", ""}}) {
+            PolyglotException exception = Assert.assertThrows(PolyglotException.class, () -> call("concat", pair[0], pair[1]));
+            Assert.assertTrue(exception.isGuestException());
+            Assert.assertEquals("test string length limit", exception.getMessage());
+        }
+        assertTrap(Failure.CAST_FAILURE, "concat", "abc", 42);
+    }
+
+    @Test
+    public void testFromCharCodeArrayUsesEmbedderStringLimit() {
+        setEmbedderStringLengthLimit(2);
+        Value array = arrayOf('a', 'b', 'c');
+        assertString("fromCharCodeArray", "ab", array, 0, 2);
+        assertString("fromCharCodeArray", "bc", array, 1, 3);
+        assertString("fromCharCodeArray", "", array, 0, 0);
+        assertTrap(Failure.OUT_OF_BOUNDS_ARRAY_ACCESS, "fromCharCodeArray", array, 0, 4);
+        PolyglotException exception = Assert.assertThrows(PolyglotException.class, () -> call("fromCharCodeArray", array, 0, 3));
+        Assert.assertTrue(exception.isGuestException());
+        Assert.assertEquals("test string length limit", exception.getMessage());
+        assertArray(array, 'a', 'b', 'c');
     }
 
     @Test
