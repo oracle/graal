@@ -86,37 +86,37 @@ public final class DynamicHubUtils {
 
     @Platforms(Platform.HOSTED_ONLY.class)
     public static void setMetaType(DynamicHub hub, SharedType metaType) {
-        assert hub.getCompanion().metaType == null;
-        hub.getCompanion().metaType = (DynamicHubProvider) metaType;
+        assert hub.getCompanion().getMetaType() == null;
+        hub.getCompanion().setMetaType((DynamicHubProvider) metaType);
     }
 
     @Platforms(Platform.HOSTED_ONLY.class)
     public static void setHubMetadata(DynamicHub hub, int enclosingMethodInfoIndex, int annotationsIndex, int typeAnnotationsIndex, int classesEncodingIndex, int permittedSubclassesEncodingIndex,
                     int nestMembersEncodingIndex, int signersEncodingIndex) {
-        assert hub.getCompanion().hubMetadata == null;
-        hub.getCompanion().hubMetadata = new ImageDynamicHubMetadata(enclosingMethodInfoIndex, annotationsIndex, typeAnnotationsIndex, classesEncodingIndex, permittedSubclassesEncodingIndex,
-                        nestMembersEncodingIndex, signersEncodingIndex);
+        assert hub.getCompanion().getHubMetadata() == null;
+        hub.getCompanion().setHubMetadata(new ImageDynamicHubMetadata(enclosingMethodInfoIndex, annotationsIndex, typeAnnotationsIndex, classesEncodingIndex, permittedSubclassesEncodingIndex,
+                        nestMembersEncodingIndex, signersEncodingIndex));
     }
 
     @Platforms(Platform.HOSTED_ONLY.class)
     public static void setReflectionMetadata(DynamicHub hub, int fieldsEncodingIndex, int methodsEncodingIndex, int constructorsEncodingIndex, int recordComponentsEncodingIndex,
                     int dynamicAccessIndex,
                     int unsafeAllocationIndex, int classFlags) {
-        assert hub.getCompanion().reflectionMetadata == null;
+        assert hub.getCompanion().getReflectionMetadata() == null;
         ImageReflectionMetadata reflectionMetadata = new ImageReflectionMetadata(fieldsEncodingIndex, methodsEncodingIndex, constructorsEncodingIndex, recordComponentsEncodingIndex,
                         dynamicAccessIndex, unsafeAllocationIndex, classFlags);
         if (ImageLayerBuildingSupport.buildingImageLayer()) {
             LayeredReflectionMetadataSingleton.currentLayer().setReflectionMetadata(hub, reflectionMetadata);
         } else {
-            hub.getCompanion().encodedReflectionMetadata = ImageReflectionMetadata.encode(fieldsEncodingIndex, methodsEncodingIndex, constructorsEncodingIndex, recordComponentsEncodingIndex,
-                            dynamicAccessIndex, unsafeAllocationIndex, classFlags, hub.getModifiers());
+            hub.getCompanion().setEncodedReflectionMetadata(ImageReflectionMetadata.encode(fieldsEncodingIndex, methodsEncodingIndex, constructorsEncodingIndex, recordComponentsEncodingIndex,
+                            dynamicAccessIndex, unsafeAllocationIndex, classFlags, hub.getModifiers()));
         }
     }
 
     @Platforms(Platform.HOSTED_ONLY.class)
     public static void setEmptyAnnotationData(DynamicHub hub) {
-        assert hub.getCompanion().annotationData == null;
-        hub.getCompanion().annotationData = EmptyAnnotationDataHolder.EMPTY_ANNOTATION_DATA;
+        assert hub.getCompanion().getAnnotationDataHosted() == null;
+        hub.getCompanion().setAnnotationDataHosted(EmptyAnnotationDataHolder.EMPTY_ANNOTATION_DATA);
     }
 
     @Platforms(Platform.HOSTED_ONLY.class)
@@ -137,16 +137,16 @@ public final class DynamicHubUtils {
     }
 
     public static SharedType getMetaType(DynamicHub hub) {
-        return (SharedType) hub.getCompanion().metaType;
+        return (SharedType) hub.getCompanion().getMetaType();
     }
 
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
     public static ResolvedJavaType getInterpreterType(DynamicHub hub) {
-        return (ResolvedJavaType) hub.getCompanion().interpreterType;
+        return (ResolvedJavaType) hub.getCompanion().getInterpreterType();
     }
 
     public static void setInterpreterType(DynamicHub hub, ResolvedJavaType interpreterType) {
-        hub.getCompanion().interpreterType = (DynamicHubProvider) interpreterType;
+        hub.getCompanion().setInterpreterType((DynamicHubProvider) interpreterType);
     }
 
     public static DynamicHub getHub(SharedType type) {

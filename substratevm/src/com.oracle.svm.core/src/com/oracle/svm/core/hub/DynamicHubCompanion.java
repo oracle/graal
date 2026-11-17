@@ -24,6 +24,8 @@
  */
 package com.oracle.svm.core.hub;
 
+import static com.oracle.svm.shared.Uninterruptible.CALLED_FROM_UNINTERRUPTIBLE_CODE;
+
 import java.lang.ref.SoftReference;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Modifier;
@@ -41,6 +43,7 @@ import com.oracle.svm.guest.staging.BuilderImageLayerBuildingSupport;
 import com.oracle.svm.guest.staging.layered.LayeredFieldValue;
 import com.oracle.svm.guest.staging.layered.LayeredFieldValueTransformer;
 import com.oracle.svm.shared.BuildPhaseProvider;
+import com.oracle.svm.shared.Uninterruptible;
 
 import jdk.internal.vm.annotation.Stable;
 import sun.reflect.annotation.AnnotationType;
@@ -197,6 +200,47 @@ public final class DynamicHubCompanion {
         this.classLoader = classLoader;
         this.classData = classData;
         this.protectionDomain = protectionDomain;
+    }
+
+    public DynamicHubProvider getMetaType() {
+        return metaType;
+    }
+
+    @Platforms(Platform.HOSTED_ONLY.class)
+    public void setMetaType(DynamicHubProvider value) {
+        this.metaType = value;
+    }
+
+    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
+    public DynamicHubProvider getInterpreterType() {
+        return interpreterType;
+    }
+
+    public void setInterpreterType(DynamicHubProvider value) {
+        this.interpreterType = value;
+    }
+
+    public DynamicHubMetadata getHubMetadata() {
+        return hubMetadata;
+    }
+
+    public ReflectionMetadata getReflectionMetadata() {
+        return reflectionMetadata;
+    }
+
+    @Platforms(Platform.HOSTED_ONLY.class)
+    public void setEncodedReflectionMetadata(int value) {
+        encodedReflectionMetadata = value;
+    }
+
+    @Platforms(Platform.HOSTED_ONLY.class)
+    public Object getAnnotationDataHosted() {
+        return annotationData;
+    }
+
+    @Platforms(Platform.HOSTED_ONLY.class)
+    public void setAnnotationDataHosted(Object value) {
+        annotationData = value;
     }
 
     public void setHubMetadata(DynamicHubMetadata hubMetadata) {
