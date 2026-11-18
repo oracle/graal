@@ -38,21 +38,21 @@ final class ImageHeapCollectionFeature implements InternalFeature {
 
     @Override
     public void duringSetup(DuringSetupAccess a) {
-        BuilderImageHeapCollectionSupport.initialize();
+        GuestImageHeapCollectionSupport.initialize();
         DuringSetupAccessImpl access = (DuringSetupAccessImpl) a;
-        access.registerJVMCIObjectReplacer(BuilderImageHeapCollectionSupport.createObjectReplacer());
+        access.registerJVMCIObjectReplacer(GuestImageHeapCollectionSupport.createObjectReplacer());
     }
 
     @Override
     public void duringAnalysis(DuringAnalysisAccess a) {
         DuringAnalysisAccessImpl access = (DuringAnalysisAccessImpl) a;
-        BuilderImageHeapCollectionSupport.updateAndRescanCollections(
+        GuestImageHeapCollectionSupport.updateAndRescanCollections(
                         object -> access.rescanConstant(object, scanReason),
                         access::requireAnalysisIteration);
     }
 
     @Override
     public void afterImageWrite(AfterImageWriteAccess access) {
-        BuilderImageHeapCollectionSupport.verifyCollectionsAreStableAfterAnalysis();
+        GuestImageHeapCollectionSupport.verifyCollectionsAreStableAfterAnalysis();
     }
 }

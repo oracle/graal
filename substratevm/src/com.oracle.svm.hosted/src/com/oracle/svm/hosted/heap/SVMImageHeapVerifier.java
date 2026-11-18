@@ -66,7 +66,7 @@ public class SVMImageHeapVerifier extends HeapSnapshotVerifier {
      * 
      */
     private static boolean imageStateModified() {
-        return BuilderImageHeapCollectionSupport.needsUpdate();
+        return GuestImageHeapCollectionSupport.needsUpdate();
     }
 
     @Override
