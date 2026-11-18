@@ -125,7 +125,7 @@ public final class RistrettoOSRSupport {
         // Recover the method here so backedge handlers need not keep it live across counting.
         InterpreterResolvedJavaMethod method = frame.getMethod();
         RistrettoMethod rMethod = RistrettoMethod.getOrCreate(method);
-        if (rMethod.getProfile().getOSRBackedgeCount(targetBCI) > RistrettoOptions.getJITCompilerOSRBackedgeThreshold() && RistrettoOptions.matchesJITCompileOnly(method)) {
+        if (rMethod.getOrCreateProfile().getOSRBackedgeCount(targetBCI) > RistrettoOptions.getJITCompilerOSRBackedgeThreshold() && RistrettoOptions.matchesJITCompileOnly(method)) {
             int requestId = rMethod.claimOSRCompilationRequest(targetBCI);
             if (requestId != RistrettoMethod.NO_OSR_COMPILATION_REQUEST) {
                 RistrettoCompilationManager manager = RistrettoCompilationManager.get();

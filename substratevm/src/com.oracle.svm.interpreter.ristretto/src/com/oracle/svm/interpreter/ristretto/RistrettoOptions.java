@@ -106,6 +106,9 @@ public class RistrettoOptions {
     @Option(help = "Trace decisions about when to compile what.")//
     public static final RuntimeOptionKey<Boolean> JITTraceCompilationQueuing = new RuntimeOptionKey<>(false);
 
+    @Option(help = "Trace profiling invocation counters. Enable at image build time.")//
+    public static final HostedOptionKey<Boolean> JITTraceProfilingIncrements = new HostedOptionKey<>(false);
+
     @Option(help = "Trace compilation events.")//
     public static final RuntimeOptionKey<Boolean> JITTraceCompilation = new RuntimeOptionKey<>(false);
 

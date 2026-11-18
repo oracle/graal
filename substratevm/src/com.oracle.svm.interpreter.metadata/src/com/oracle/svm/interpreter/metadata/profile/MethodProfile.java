@@ -26,7 +26,6 @@ package com.oracle.svm.interpreter.metadata.profile;
 
 import static com.oracle.svm.guest.staging.core.graal.KnownIntrinsics.piCastNonNull;
 
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.function.Function;
 
@@ -50,23 +49,39 @@ import jdk.vm.ci.meta.ResolvedJavaType;
 import jdk.vm.ci.meta.TriState;
 
 /**
- * 
- * Stores interpreter profiling data collected during the execution of a single
- * {@link ResolvedJavaMethod}.
+ * Collects branch outcomes, receiver types and backedge counts for one {@link ResolvedJavaMethod}.
+ * Crema interpreter threads update the profile during execution; the compiler reads it through
+ * {@link ProfilingInfo} to make optimization decisions.
  * <p>
- * The data is written concurrently by multiple Crema interpreter threads during method execution.
- * It is subsequently read by compilation consumers, typically wrapped in a {@link ProfilingInfo}
- * object.
- * </p>
- * <p>
- * All storage arrays are non-null. Absent profile kinds use shared empty arrays.
- * </p>
- * <p>
- * Backedges, branches and types each have a separate bitmap index. A set bit marks a profiled BCI;
- * its zero-based site index is the number of earlier set bits of that kind. Each bitmap word covers
- * 64 BCIs. The prefix array stores the number of sites in earlier words:
+ * Most bytecodes need no profile. The counters for those that do are packed into a shared
+ * {@code long[]} to avoid allocating a counter object for each site. Backedges, conditional branches
+ * and receiver types each have a bitmap that maps bytecode indices (BCIs) to their positions in
+ * this storage. This lets an interpreter handler find its counters directly from the current BCI,
+ * without searching the other sites or reserving a counter slot for every bytecode.
  * </p>
  *
+ * <p>For example, consider this method and its bytecodes:</p>
+ * <pre>{@code
+ * static int choose(int x) {      // 0: iload_0
+ *     if (x == 0) {               // 1: ifne 6
+ *         return 1;               // 4: iconst_1; 5: ireturn
+ *     }
+ *     return 2;                   // 6: iconst_2; 7: ireturn
+ * }
+ * }</pre>
+ *
+ * <p>
+ * The branch bitmap has only bit 1 set, so the branch at BCI 1 has site index 0. Its taken and
+ * not-taken counters occupy {@code counters[branchBase]} and {@code counters[branchBase + 1]}.
+ * The handler calls {@link #profileBranchAtKnownBCI(int, boolean)} with BCI 1 and the bytecode's
+ * branch outcome. In this example, {@code x != 0} takes the branch to BCI 6 and increments the
+ * taken counter. No profile update is needed for the loads, constants or returns.
+ * </p>
+ * <p>
+ * For a larger method, a site's index is the number of earlier set bits in its kind's bitmap.
+ * Each word covers 64 BCIs. A matching {@code char[]} stores the number of sites in earlier words,
+ * so lookup needs only that prefix count and a population count within the current word:
+ * </p>
  * <pre>{@code
  * Example: branch sites at BCIs 3, 9, 64 and 67
  *
@@ -80,7 +95,37 @@ import jdk.vm.ci.meta.TriState;
  *   siteIndex = prefix + popcount(bits through bit 3) - 1
  *             =   2    +              2              - 1 = 3
  *
+ * counters: long[]
+ * +----------------+----------------+------------------+---------------+
+ * | backedge pairs |  branch pairs  | type-site counts | switch counts |
+ * +----------------+----------------+------------------+---------------+
+ * 0                branchBase       typeBase
+ *
+ * Backedge site i -> counters[2*i]          count
+ *                    counters[2*i + 1]      next OSR processing count
+ * Branch site i   -> counters[branchBase + 2*i]      taken
+ *                    counters[branchBase + 2*i + 1] not taken
+ * Example above   -> counters[branchBase + 6]        taken at BCI 67
+ *                    counters[branchBase + 7]        not taken at BCI 67
  * }</pre>
+ *
+ * <p>
+ * Each kind occupies a contiguous region of the counter array. A branch update selects its pair
+ * using {@code branchBase + 2 * siteIndex}, then increments the chosen counter with Unsafe. A
+ * backedge pair holds the hotness count and the count at which OSR should next be attempted.
+ * Switches use {@code switchProfiles} pairs of {@code [BCI, counter base]} to locate their case and
+ * default counts. Invocation counts are stored in the method, not in this profile.
+ * </p>
+ * <p>
+ * Receiver profiles keep the first observed type directly in {@code typeSlots}, so a method that
+ * sees only one type at each site needs no additional type storage. Each type site has an
+ * unrecorded-type count and, with positive profile width, a first-type count.
+ * Its site index selects two bytes in {@code flags} (null seen and unrecorded type seen). With
+ * positive width, it also selects the first type in {@code typeSlots}. Widths greater than one
+ * reserve a second region of {@code typeSlots} for references to lazily allocated additional types
+ * and their counters. Observing a second distinct type allocates room for all remaining types up to
+ * the configured width. Once assigned, a type stays in its slot.
+ * </p>
  *
  * <pre>{@code
  * Example: two type sites, configured width 4
@@ -96,26 +141,37 @@ import jdk.vm.ci.meta.TriState;
  * }</pre>
  *
  * <p>
- * Profile lookup reads bitmap words and prefix counts with Unsafe. Known-site lookups require
- * a BCI identified during construction; arbitrary-BCI queries check bounds and membership.
+ * Interpreter updates use Unsafe for bitmap words, prefix counts, flat and additional-type counters,
+ * type slots and flags. Switch-metadata searches also use Unsafe. The known-site entry points require
+ * a BCI identified during construction; arbitrary-BCI queries check bitmap bounds and membership
+ * first. The arrays used for this layout are always non-null; absent profile kinds use shared empty
+ * arrays. Construction, compiler snapshots and deoptimization counts use ordinary Java array accesses.
  * </p>
  * <p>
- * <b>Thread Safety and Mutability:</b> Entry and backedge counters use atomic updates. Branch and
- * type counters are approximate and may lose concurrent updates. Type slots are safely published
+ * <b>Thread Safety and Mutability:</b> Backedge counters use atomic updates. Branch, type and
+ * switch counters are approximate and may lose concurrent updates. Type slots are safely published
  * using CAS, additional type data is published with volatile accesses, and independent monotonic flags
  * use volatile bytes. Compiler-facing snapshots are best-effort samples, not atomic views of all
  * profiling data.
  * </p>
  */
 public final class MethodProfile {
-
-
     private static final Unsafe UNSAFE = Unsafe.getUnsafe();
 
     /** Array layout, shared empty storage and OSR scheduling constants. */
     private static final class Constants {
+        /** Shared storage for absent counters or bitmap words. */
+        private static final long[] EMPTY_LONG_ARRAY = new long[0];
+        /** Shared storage for absent switch metadata or backedge targets. */
+        private static final int[] EMPTY_INT_ARRAY = new int[0];
         /** Shared prefix array for an empty bitmap. */
         private static final char[] EMPTY_CHAR_ARRAY = new char[0];
+        /** Shared flag array for methods without type profiles. */
+        private static final byte[] EMPTY_BYTE_ARRAY = new byte[0];
+        /** Shared type-slot array when no receiver slots are needed. */
+        private static final Object[] EMPTY_OBJECT_ARRAY = new Object[0];
+        /** Shared compiler snapshot for a site without recorded types. */
+        private static final JavaTypeProfile.ProfiledType[] EMPTY_PROFILED_TYPES = new JavaTypeProfile.ProfiledType[0];
         /** Every one-word index has zero preceding sites; this immutable prefix is shared. */
         private static final char[] SINGLE_WORD_RANK = {0};
         /** Shift from a BCI to its containing 64-bit bitmap word. */
@@ -124,10 +180,18 @@ public final class MethodProfile {
         private static final int BITMAP_BIT_MASK = Long.SIZE - 1;
         /** Capacity multiplier for temporary arrays used during profile construction. */
         private static final int ARRAY_GROWTH_FACTOR = 2;
+        /** Number of switch records reserved on the first switch allocation. */
+        private static final int INITIAL_SWITCH_PROFILE_CAPACITY = 2;
         /** Number of target BCIs reserved on the first backedge-target allocation. */
         private static final int INITIAL_BACKEDGE_TARGET_CAPACITY = 4;
+        /** Metadata entries per switch: BCI followed by counter base. */
+        private static final int SWITCH_PROFILE_STRIDE = 2;
+        /** Counter-base position within a switch's metadata pair. */
+        private static final int SWITCH_COUNTER_BASE_OFFSET = 1;
         /** Counter entries per backedge: hotness count followed by OSR scheduling state. */
         private static final int BACKEDGE_PROFILE_STRIDE = 2;
+        /** OSR scheduling position within a backedge's counter pair. */
+        private static final int BACKEDGE_PROCESSING_OFFSET = 1;
         /** Counter entries per conditional branch: taken followed by not taken. */
         private static final int BRANCH_PROFILE_STRIDE = 2;
         /** Taken-counter position within a branch's counter pair. */
@@ -144,20 +208,6 @@ public final class MethodProfile {
         private static final int TYPE_INLINE_SLOT_REGIONS = 1;
         /** Type-slot regions at larger widths: first types, then additional-data references. */
         private static final int TYPE_SLOT_REGIONS_WITH_ADDITIONAL_DATA = 2;
-        /** Counter entries reserved for the method's invocation count. */
-        private static final int INVOCATION_COUNTER_COUNT = 1;
-        /** Shared storage for absent counters or bitmap words. */
-        private static final long[] EMPTY_LONG_ARRAY = new long[0];
-        /** Shared storage for methods without switch profiles. */
-        private static final SwitchProfile[] EMPTY_SWITCH_PROFILES = new SwitchProfile[0];
-        /** Shared storage for absent switch metadata or backedge targets. */
-        private static final int[] EMPTY_INT_ARRAY = new int[0];
-        /** Shared flag array for methods without type profiles. */
-        private static final byte[] EMPTY_BYTE_ARRAY = new byte[0];
-        /** Shared type-slot array when no receiver slots are needed. */
-        private static final Object[] EMPTY_OBJECT_ARRAY = new Object[0];
-        /** Shared compiler snapshot for a site without recorded types. */
-        private static final JavaTypeProfile.ProfiledType[] EMPTY_PROFILED_TYPES = new JavaTypeProfile.ProfiledType[0];
         /** Null-observation byte within a site's flag pair. */
         private static final int NULL_SEEN = 0;
         /** Unrecorded-type-observation byte within a site's flag pair. */
@@ -173,16 +223,16 @@ public final class MethodProfile {
     }
 
     /**
-     * Flat storage shared by the method's sites: entry count, backedge pairs of
+     * Flat storage shared by the method's sites: backedge pairs of
      * {@code [count, next OSR processing count]}, branch pairs, then type records of
-     * {@code [unrecorded, bucket0]} (only unrecorded for width zero).
+     * {@code [unrecorded, bucket0]} (only unrecorded for width zero), then switch case counters.
      * With positive width, each type site has one inline reference slot. With width greater than one,
      * observing a second distinct type allocates storage once for the remaining {@code width - 1}
      * types. Existing type/counter pairs never move. Totals are summed when
      * profiles are read, so a recorded receiver updates only its bucket. Inline types and flag pairs
      * use the type-site index. Empty arrays are shared across methods.
      *
-     * Entry/backedge updates are atomic because these counters can be reset in place. A plain
+     * Backedge updates are atomic because these counters can be reset in place. A plain
      * read/add/write could restore a pre-reset count after reset. Other counts remain approximate;
      * type-slot publication uses CAS and the two independent monotonic flags use volatile bytes.
      */
@@ -215,8 +265,12 @@ public final class MethodProfile {
     private final long[] typeProfileSites;
     /** Number of earlier type sites for each bitmap word, read with Unsafe during lookup. */
     private final char[] typeProfileRanks;
-    /** Switches retain per-key records, including separate keys that share a target. */
-    private final SwitchProfile[] switchProfiles;
+    /**
+     * BCI-ordered pairs of [BCI, counter base]. Switch counters, including each default counter,
+     * occupy the final contiguous region of counters; the next base or array end bounds each switch.
+     * Searches and interpreter updates use Unsafe reads within this immutable layout.
+     */
+    private final int[] switchProfiles;
 
     /** Method whose bytecodes define this profile's layout. */
     private final ResolvedJavaMethod method;
@@ -244,17 +298,34 @@ public final class MethodProfile {
         this(method, InterpreterProfilingOptions.JITProfileTypeProfileWidth.getValue());
     }
 
+    /**
+     * Uses the sorted unique backedge targets already collected from this method's bytecodes.
+     * The target array is read during construction, but is neither modified nor retained.
+     */
+    public MethodProfile(ResolvedJavaMethod method, int[] backedgeTargets) {
+        this(method, method.getCode(), backedgeTargets, InterpreterProfilingOptions.JITProfileTypeProfileWidth.getValue());
+    }
+
     /** Captures the configured width once for both layout construction and subsequent updates. */
     private MethodProfile(ResolvedJavaMethod method, int typeProfileWidth) {
+        this(method, method.getCode(), typeProfileWidth);
+    }
+
+    private MethodProfile(ResolvedJavaMethod method, byte[] code, int typeProfileWidth) {
+        this(method, code, inspectBytecodes(code).backedgeTargets(), typeProfileWidth);
+    }
+
+    private MethodProfile(ResolvedJavaMethod method, byte[] code, int[] backedgeTargets, int typeProfileWidth) {
         this.method = method;
-        byte[] code = method.getCode();
         int codeSize = BytecodeStream.endBCI(code);
         ProfileSiteIndexBuilder backedgeSites = new ProfileSiteIndexBuilder(codeSize);
         ProfileSiteIndexBuilder branchSites = new ProfileSiteIndexBuilder(codeSize);
         ProfileSiteIndexBuilder typeSites = new ProfileSiteIndexBuilder(codeSize);
-        ArrayList<SwitchProfile> switches = new ArrayList<>();
+        int[] switches = Constants.EMPTY_INT_ARRAY;
+        int switchMetadataSize = 0;
+        int switchCounterCount = 0;
 
-        for (int targetBCI : collectBackedgeTargets(code)) {
+        for (int targetBCI : backedgeTargets) {
             backedgeSites.add(targetBCI);
         }
         int bci = 0;
@@ -264,9 +335,15 @@ public final class MethodProfile {
                 branchSites.add(bci);
             }
             if (opcode == Bytecodes.TABLESWITCH || opcode == Bytecodes.LOOKUPSWITCH) {
-                switches.add(new SwitchProfile(bci, switchNumberOfCases(code, bci, opcode)));
+                if (switchMetadataSize == switches.length) {
+                    switches = Arrays.copyOf(switches, Math.max(Constants.INITIAL_SWITCH_PROFILE_CAPACITY * Constants.SWITCH_PROFILE_STRIDE, Constants.ARRAY_GROWTH_FACTOR * switchMetadataSize));
+                }
+                int count = Math.addExact(switchNumberOfCases(code, bci, opcode), 1);
+                switches[switchMetadataSize++] = bci;
+                switches[switchMetadataSize++] = switchCounterCount;
+                switchCounterCount = Math.addExact(switchCounterCount, count);
             }
-            if (needsTypeProfile(opcode)) {
+            if (Bytecodes.isTypeProfiled(opcode)) {
                 typeSites.add(bci);
             }
             bci = BytecodeStream.nextBCI(code, bci);
@@ -278,16 +355,22 @@ public final class MethodProfile {
         this.branchProfileRanks = ProfileSiteIndex.ranksFor(branchProfileSites);
         this.typeProfileSites = typeSites.build();
         this.typeProfileRanks = ProfileSiteIndex.ranksFor(typeProfileSites);
-        this.switchProfiles = switches.toArray(Constants.EMPTY_SWITCH_PROFILES);
         this.width = typeSites.size == 0 ? 0 : typeProfileWidth;
-        this.branchBase = Constants.INVOCATION_COUNTER_COUNT + Constants.BACKEDGE_PROFILE_STRIDE * backedgeSites.size;
+        this.branchBase = Constants.BACKEDGE_PROFILE_STRIDE * backedgeSites.size;
         this.typeBase = branchBase + Constants.BRANCH_PROFILE_STRIDE * branchSites.size;
         if (width < 0) {
             throw new IllegalArgumentException("Negative type profile width: " + width);
         }
         int inlineSlots = width == 0 ? 0 : typeSites.size;
-        this.counters = new long[Math.addExact(typeBase, Math.addExact(typeSites.size, inlineSlots))];
-        this.typeSlots = inlineSlots == 0 ? Constants.EMPTY_OBJECT_ARRAY : new Object[Math.multiplyExact(inlineSlots, width > 1 ? Constants.TYPE_SLOT_REGIONS_WITH_ADDITIONAL_DATA : Constants.TYPE_INLINE_SLOT_REGIONS)];
+        int counterCount = Math.addExact(typeBase, Math.addExact(typeSites.size, inlineSlots));
+        for (int i = 0; i < switchMetadataSize; i += Constants.SWITCH_PROFILE_STRIDE) {
+            switches[i + Constants.SWITCH_COUNTER_BASE_OFFSET] = Math.addExact(counterCount, switches[i + Constants.SWITCH_COUNTER_BASE_OFFSET]);
+        }
+        this.switchProfiles = switchMetadataSize == switches.length ? switches : Arrays.copyOf(switches, switchMetadataSize);
+        counterCount = Math.addExact(counterCount, switchCounterCount);
+        this.counters = counterCount == 0 ? Constants.EMPTY_LONG_ARRAY : new long[counterCount];
+        this.typeSlots = inlineSlots == 0 ? Constants.EMPTY_OBJECT_ARRAY
+                        : new Object[Math.multiplyExact(inlineSlots, width > 1 ? Constants.TYPE_SLOT_REGIONS_WITH_ADDITIONAL_DATA : Constants.TYPE_INLINE_SLOT_REGIONS)];
         this.flags = typeSites.size == 0 ? Constants.EMPTY_BYTE_ARRAY : new byte[Constants.TYPE_FLAG_COUNT * typeSites.size];
     }
 
@@ -378,7 +461,7 @@ public final class MethodProfile {
             assert (word & (1L << bci)) != 0 : Assertions.errorMessage(bci, word);
             int rank = UNSAFE.getChar(piCastNonNull(rankBeforeWord), Unsafe.ARRAY_CHAR_BASE_OFFSET + (long) wordIndex * Unsafe.ARRAY_CHAR_INDEX_SCALE);
             // Both callers guarantee a set site bit. Count through it, then exclude that site.
-            // Java masks the shift distance, so ~bci means 63 - (bci & Constants.BITMAP_BIT_MASK), including word boundaries.
+            // Java masks the shift distance, so ~bci means 63 - (bci & 63), including word boundaries.
             return rank + countProfileBits(word << ~bci) - 1;
         }
 
@@ -442,40 +525,60 @@ public final class MethodProfile {
     }
 
     /**
-     * Returns the sorted unique bytecode indices reached by backward branches in {@code code}.
-     *
-     * These BCIs are the only loop-entry candidates for Ristretto OSR backedge profiling. The helper
-     * is shared with the Ristretto OSR lifecycle table so both structures agree on the set of
-     * backedge targets.
+     * Bytecode profiling classification, sorted unique OSR target BCIs and an optional invoke count.
+     * The target array may be shared and must not be modified. The invoke count is zero when counting
+     * was not requested.
      */
-    public static int[] collectBackedgeTargets(byte[] code) {
+    public record BytecodeProfileInfo(boolean hasBytecodeProfiles, int[] backedgeTargets, int invokeCount) {
+        /** Shared result for methods without profiled bytecodes or counted invokes. */
+        private static final BytecodeProfileInfo NO_PROFILES = new BytecodeProfileInfo(false, Constants.EMPTY_INT_ARRAY, 0);
+        /** Shared result for methods with profiles but without backedges or counted invokes. */
+        private static final BytecodeProfileInfo PROFILES_WITHOUT_BACKEDGES = new BytecodeProfileInfo(true, Constants.EMPTY_INT_ARRAY, 0);
+    }
+
+    /** Classifies profiling sites and collects OSR targets in one bytecode pass. */
+    public static BytecodeProfileInfo inspectBytecodes(byte[] code) {
+        return inspectBytecodes(code, false);
+    }
+
+    /** Also counts invoke instructions when requested for deoptimization layout construction. */
+    public static BytecodeProfileInfo inspectBytecodes(byte[] code, boolean countInvokes) {
         if (code == null || code.length == 0) {
-            return Constants.EMPTY_INT_ARRAY;
+            return BytecodeProfileInfo.NO_PROFILES;
         }
         BackedgeTargetBuilder targets = new BackedgeTargetBuilder();
+        boolean hasBytecodeProfiles = false;
+        int invokeCount = 0;
         for (int bci = 0; bci < BytecodeStream.endBCI(code); bci = BytecodeStream.nextBCI(code, bci)) {
-            int opcode = BytecodeStream.currentBC(code, bci);
+            int opcode = BytecodeStream.opcode(code, bci);
+            if (countInvokes && Bytecodes.isInvoke(opcode)) {
+                invokeCount++;
+            }
             switch (opcode) {
                 case Bytecodes.TABLESWITCH:
                 case Bytecodes.LOOKUPSWITCH:
+                    hasBytecodeProfiles = true;
                     addSwitchBackedgeTargets(targets, code, bci, opcode);
                     break;
                 default:
+                    if (!hasBytecodeProfiles) {
+                        hasBytecodeProfiles = Bytecodes.isProfiledIfBranch(opcode) || Bytecodes.isTypeProfiled(opcode);
+                    }
                     if (isOSRBackedgeBranch(opcode)) {
                         targets.add(bci, BytecodeStream.readBranchDest(code, bci));
                     }
                     break;
             }
         }
-        return targets.sortedUnique();
+        int[] backedgeTargets = targets.sortedUnique();
+        if (backedgeTargets.length == 0 && invokeCount == 0) {
+            return hasBytecodeProfiles ? BytecodeProfileInfo.PROFILES_WITHOUT_BACKEDGES : BytecodeProfileInfo.NO_PROFILES;
+        }
+        return new BytecodeProfileInfo(hasBytecodeProfiles || backedgeTargets.length != 0, backedgeTargets, invokeCount);
     }
 
     private static boolean isOSRBackedgeBranch(int opcode) {
         return Bytecodes.isBranch(opcode) && opcode != Bytecodes.JSR && opcode != Bytecodes.JSR_W;
-    }
-
-    private static boolean needsTypeProfile(int opcode) {
-        return opcode != Bytecodes.INVOKESTATIC && Bytecodes.isTypeProfiled(opcode);
     }
 
     /**
@@ -557,10 +660,6 @@ public final class MethodProfile {
         }
     }
 
-    public ResolvedJavaMethod getMethod() {
-        return method;
-    }
-
     /**
      * Similar semantics as {@link ProfilingInfo#isMature()} except this method does not perform an
      * ergonomic decision. A profile is only mature if it was explicitly set with
@@ -576,14 +675,6 @@ public final class MethodProfile {
 
     public void setMature(boolean mature) {
         isMature = mature;
-    }
-
-    public long profileMethodEntry() {
-        return incrementHotness(0);
-    }
-
-    public long getProfileEntryCount() {
-        return getHotness(0);
     }
 
     /**
@@ -617,12 +708,13 @@ public final class MethodProfile {
 
     @AlwaysInline("Keep the same atomic count and scheduling logic on both backedge paths")
     private boolean profileOSRBackedgeAtIndex(int profileIndex, int osrThreshold) {
-        assert profileIndex >= 0 && profileIndex < (branchBase - 1) / 2 : Assertions.errorMessage(profileIndex, branchBase);
+        assert profileIndex >= 0 && profileIndex < branchBase / Constants.BACKEDGE_PROFILE_STRIDE : Assertions.errorMessage(profileIndex, branchBase);
         long[] values = piCastNonNull(counters);
         // Widen before scaling the pair index, and keep the final array across the atomic update.
         long offset = backedgeCounterOffset(profileIndex);
         long backedgeCount = UNSAFE.getAndAddLong(values, offset, 1L) + 1;
-        long nextProcessingBackedgeCount = UNSAFE.getLong(values, offset + Unsafe.ARRAY_LONG_INDEX_SCALE);
+        long processingOffset = osrProcessingOffset(offset);
+        long nextProcessingBackedgeCount = UNSAFE.getLong(values, processingOffset);
         if (nextProcessingBackedgeCount == Constants.OSR_PROCESSING_BELOW_INITIAL_THRESHOLD) {
             if (backedgeCount <= osrThreshold) {
                 return false;
@@ -630,14 +722,20 @@ public final class MethodProfile {
         } else if (nextProcessingBackedgeCount != Constants.OSR_PROCESSING_FORCED && backedgeCount < nextProcessingBackedgeCount) {
             return false;
         }
-        UNSAFE.putLong(values, offset + Unsafe.ARRAY_LONG_INDEX_SCALE, backedgeCount + Constants.OSR_PROCESSING_INTERVAL);
+        UNSAFE.putLong(values, processingOffset, backedgeCount + Constants.OSR_PROCESSING_INTERVAL);
         return true;
     }
 
     /** Byte offset of a backedge count, immediately followed by its scheduling state. */
     @AlwaysInline("Fold widened backedge-pair offsets into counter accesses")
     private static long backedgeCounterOffset(int profileIndex) {
-        return Unsafe.ARRAY_LONG_BASE_OFFSET + Unsafe.ARRAY_LONG_INDEX_SCALE + profileIndex * (2L * Unsafe.ARRAY_LONG_INDEX_SCALE);
+        return Unsafe.ARRAY_LONG_BASE_OFFSET + profileIndex * ((long) Constants.BACKEDGE_PROFILE_STRIDE * Unsafe.ARRAY_LONG_INDEX_SCALE);
+    }
+
+    /** Byte offset of the scheduling slot immediately after a backedge counter. */
+    @AlwaysInline("Fold the scheduling offset into backedge accesses")
+    private static long osrProcessingOffset(long countOffset) {
+        return countOffset + (long) Constants.BACKEDGE_PROCESSING_OFFSET * Unsafe.ARRAY_LONG_INDEX_SCALE;
     }
 
     /**
@@ -649,14 +747,14 @@ public final class MethodProfile {
      */
     @AlwaysInline("Read OSR scheduling state at a validated backedge-site index")
     private long nextOSRProcessingBackedgeCount(int profileIndex) {
-        assert profileIndex >= 0 && profileIndex < branchBase / 2 : Assertions.errorMessage(profileIndex, branchBase);
-        return UNSAFE.getLong(piCastNonNull(counters), backedgeCounterOffset(profileIndex) + Unsafe.ARRAY_LONG_INDEX_SCALE);
+        assert profileIndex >= 0 && profileIndex < branchBase / Constants.BACKEDGE_PROFILE_STRIDE : Assertions.errorMessage(profileIndex, branchBase);
+        return UNSAFE.getLong(piCastNonNull(counters), osrProcessingOffset(backedgeCounterOffset(profileIndex)));
     }
 
     @AlwaysInline("Write OSR scheduling state at a validated backedge-site index")
     private void setNextOSRProcessingBackedgeCount(int profileIndex, long value) {
-        assert profileIndex >= 0 && profileIndex < branchBase / 2 : Assertions.errorMessage(profileIndex, branchBase);
-        UNSAFE.putLong(piCastNonNull(counters), backedgeCounterOffset(profileIndex) + Unsafe.ARRAY_LONG_INDEX_SCALE, value);
+        assert profileIndex >= 0 && profileIndex < branchBase / Constants.BACKEDGE_PROFILE_STRIDE : Assertions.errorMessage(profileIndex, branchBase);
+        UNSAFE.putLong(piCastNonNull(counters), osrProcessingOffset(backedgeCounterOffset(profileIndex)), value);
     }
 
     /** Returns the current hotness count without incrementing it or changing OSR scheduling. */
@@ -686,7 +784,7 @@ public final class MethodProfile {
      * Resets all OSR backedge counters and processing cadence state for this method.
      */
     public synchronized void resetOSRBackedgeProfiles() {
-        for (int i = 0; i < (branchBase - 1) / 2; i++) {
+        for (int i = 0; i < branchBase / Constants.BACKEDGE_PROFILE_STRIDE; i++) {
             resetOSRBackedgeAtIndex(i);
         }
     }
@@ -737,51 +835,52 @@ public final class MethodProfile {
         return total == 0 ? -1D : (double) takenCount / total;
     }
 
+    /** The switch handler guarantees a switch BCI and a valid case index, including the final default slot. */
     @NeverInline("Keep switch profiling machinery out of bytecode-handler stubs")
     public void profileSwitch(int bci, int caseIndex) {
-        findSwitchProfile(bci).counts[caseIndex]++;
-    }
-
-    public double[] getSwitchProbabilities(int bci) {
-        SwitchProfile profile = findSwitchProfile(bci);
-        return profile == null ? null : profile.probabilities();
-    }
-
-    private SwitchProfile findSwitchProfile(int bci) {
-        for (SwitchProfile profile : switchProfiles) {
-            if (profile.bci == bci) {
-                return profile;
-            }
-        }
-        return null;
+        int index = findSwitchProfile(bci);
+        assert index >= 0 : Assertions.errorMessage(bci, index);
+        int base = UNSAFE.getInt(piCastNonNull(switchProfiles), Unsafe.ARRAY_INT_BASE_OFFSET + (long) (index + Constants.SWITCH_COUNTER_BASE_OFFSET) * Unsafe.ARRAY_INT_INDEX_SCALE);
+        assert caseIndex >= 0 && caseIndex < switchCounterEnd(index) - base : Assertions.errorMessage(bci, caseIndex, base, switchCounterEnd(index));
+        incrementApproximateCounter(base + caseIndex);
     }
 
     /** Counts switch keys separately even when they share a successor. The final slot is default. */
-    private static final class SwitchProfile {
-        private final int bci;
-        private final long[] counts;
-
-        SwitchProfile(int bci, int caseCount) {
-            this.bci = bci;
-            counts = new long[caseCount + 1];
+    public double[] getSwitchProbabilities(int bci) {
+        int index = findSwitchProfile(bci);
+        if (index < 0) {
+            return null;
         }
-
-        double[] probabilities() {
-            double[] snapshot = new double[counts.length];
-            double total = 0;
-            for (int i = 0; i < counts.length; i++) {
-                snapshot[i] = counts[i];
-                total += snapshot[i];
-            }
-            if (total == 0) {
-                return null;
-            }
-            // Normalize the same snapshot, since interpreter threads may still update the counters.
-            for (int i = 0; i < snapshot.length; i++) {
-                snapshot[i] /= total;
-            }
-            return snapshot;
+        int base = switchProfiles[index + Constants.SWITCH_COUNTER_BASE_OFFSET];
+        double[] snapshot = new double[switchCounterEnd(index) - base];
+        double total = 0;
+        for (int i = 0; i < snapshot.length; i++) {
+            snapshot[i] = counters[base + i];
+            total += snapshot[i];
         }
+        if (total == 0) {
+            return null;
+        }
+        // Normalize the same snapshot, since interpreter threads may still update the counters.
+        for (int i = 0; i < snapshot.length; i++) {
+            snapshot[i] /= total;
+        }
+        return snapshot;
+    }
+
+    private int findSwitchProfile(int bci) {
+        int[] profiles = piCastNonNull(switchProfiles);
+        for (int i = 0; i < profiles.length; i += Constants.SWITCH_PROFILE_STRIDE) {
+            if (UNSAFE.getInt(profiles, Unsafe.ARRAY_INT_BASE_OFFSET + (long) i * Unsafe.ARRAY_INT_INDEX_SCALE) == bci) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private int switchCounterEnd(int index) {
+        int nextIndex = index + Constants.SWITCH_PROFILE_STRIDE;
+        return nextIndex < switchProfiles.length ? switchProfiles[nextIndex + Constants.SWITCH_COUNTER_BASE_OFFSET] : counters.length;
     }
 
     /**
@@ -801,22 +900,11 @@ public final class MethodProfile {
 
     public synchronized void reprofile() {
         /*
-         * A reprofile request comes from invalidating an installed compilation and should make the
-         * method entry behave like a fresh profiling epoch again: invocation counters have to mature
-         * naturally before Ristretto queues another compile. It must not mean "forget all bytecode
-         * feedback". The per-BCI branch and receiver-type profiles are the evidence that explains why
-         * the previous speculative compile failed, and they are also the data the next compile needs to
-         * avoid repeating the same too-narrow speculation. HotSpot's method-data/profile storage has
-         * the same broad shape: deoptimization can request more profiling at the method entry without
-         * discarding the existing method-data cells that describe bytecode-level behavior. Ristretto
-         * therefore resets only the synthetic JVMCI method-entry profile here and deliberately keeps
-         * the bytecode-indexed profiles and deoptimization counters durable across reprofiling. OSR
-         * targets that already crossed their initial threshold are forced to process their next
-         * backedge so that installed code remains promptly observable. Targets that have not crossed
-         * the threshold remain in their initial state.
+         * The owner resets the invocation count. Keep profiling data and deoptimization counts so the next
+         * compile does not repeat the failed speculation. Force OSR targets that already crossed the
+         * initial threshold to process their next backedge; other targets keep their initial state.
          */
-        resetHotness(0);
-        for (int i = 0; i < (branchBase - 1) / 2; i++) {
+        for (int i = 0; i < branchBase / Constants.BACKEDGE_PROFILE_STRIDE; i++) {
             if (nextOSRProcessingBackedgeCount(i) != Constants.OSR_PROCESSING_BELOW_INITIAL_THRESHOLD) {
                 setNextOSRProcessingBackedgeCount(i, Constants.OSR_PROCESSING_FORCED);
             }
@@ -857,18 +945,6 @@ public final class MethodProfile {
         assert index >= 0 && index < values.length : Assertions.errorMessage(index, values.length);
         long offset = counterOffset(index);
         UNSAFE.putLong(values, offset, UNSAFE.getLong(values, offset) + 1L);
-    }
-
-    private long incrementHotness(int index) {
-        return UNSAFE.getAndAddLong(piCastNonNull(counters), counterOffset(index), 1L) + 1;
-    }
-
-    private long getHotness(int index) {
-        return UNSAFE.getLongVolatile(piCastNonNull(counters), counterOffset(index));
-    }
-
-    private void resetHotness(int index) {
-        UNSAFE.putLongVolatile(piCastNonNull(counters), counterOffset(index), 0L);
     }
 
     private int typeCounterIndex(int siteIndex) {

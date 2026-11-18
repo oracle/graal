@@ -26,6 +26,8 @@ package com.oracle.svm.interpreter.ristretto.meta;
 
 import static com.oracle.svm.shared.Uninterruptible.CALLED_FROM_UNINTERRUPTIBLE_CODE;
 
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
 import java.util.concurrent.atomic.AtomicIntegerFieldUpdater;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
@@ -55,14 +57,15 @@ import com.oracle.svm.interpreter.ristretto.profile.RistrettoCompilationRequest;
 import com.oracle.svm.interpreter.ristretto.profile.RistrettoDiagnostics;
 import com.oracle.svm.interpreter.ristretto.profile.RistrettoProfileSupport;
 import com.oracle.svm.interpreter.ristretto.profile.RistrettoProfilingInfo;
+import com.oracle.svm.shared.AlwaysInline;
 import com.oracle.svm.shared.NeverInline;
 import com.oracle.svm.shared.Uninterruptible;
+import com.oracle.svm.shared.util.ReflectionUtil;
 import com.oracle.svm.shared.util.SubstrateUtil;
 import com.oracle.svm.shared.util.VMError;
 
 import jdk.graal.compiler.debug.GraalError;
 import jdk.graal.compiler.nodes.PauseNode;
-import jdk.graal.compiler.nodes.extended.MembarNode;
 import jdk.vm.ci.meta.ConstantPool;
 import jdk.vm.ci.meta.DeoptimizationReason;
 import jdk.vm.ci.meta.ExceptionHandler;
@@ -109,12 +112,11 @@ public final class RistrettoMethod extends SubstrateMethod {
     private volatile SubstrateMethod originalRuntimeMethod;
 
     // JIT COMPILER SUPPORT START
-    /**
-     * Field exposed for profiling support for this method. Initialized once upon first profiling
-     * under heavy synchronization. Never written again. If a ristretto method is GCed profile is
-     * lost.
-     */
-    private MethodProfile profile;
+    /** Lazily allocated profiling data for this method. */
+    private volatile MethodProfile profile;
+    private final boolean hasProfiledBytecodes;
+    /** Number of profiled method invocations since the last reset. */
+    private volatile long invocationCount;
     /**
      * State-machine for compilation handling of this crema method. Every methods starts in a
      * NEVER_COMPILED state and than can cycle through different states.
@@ -195,6 +197,8 @@ public final class RistrettoMethod extends SubstrateMethod {
 
     private static final AtomicIntegerFieldUpdater<RistrettoMethod> COMPILATION_ATTEMPTS_UPDATER = AtomicIntegerFieldUpdater.newUpdater(RistrettoMethod.class, "compilationAttempts");
 
+    private static final VarHandle INVOCATION_COUNT_HANDLE = ReflectionUtil.unreflectField(RistrettoMethod.class, "invocationCount", MethodHandles.lookup());
+
     private static final AtomicReferenceFieldUpdater<RistrettoMethod, SubstrateInstalledCodeImpl> INSTALLED_CODE_UPDATER = AtomicReferenceFieldUpdater.newUpdater(RistrettoMethod.class,
                     SubstrateInstalledCodeImpl.class, "installedCode");
 
@@ -233,7 +237,10 @@ public final class RistrettoMethod extends SubstrateMethod {
         super(0, null, 0, null, 0, null);
         this.interpreterMethod = interpreterMethod;
         byte[] code = interpreterMethod.getCode();
-        this.deoptInvokeLayouts = RistrettoOptions.useDeoptimization() ? createDeoptInvokeLayouts(interpreterMethod, code) : NO_INVOKE_LAYOUTS;
+        boolean useDeoptimization = RistrettoOptions.useDeoptimization();
+        MethodProfile.BytecodeProfileInfo profileInfo = MethodProfile.inspectBytecodes(code, useDeoptimization);
+        this.hasProfiledBytecodes = profileInfo.hasBytecodeProfiles();
+        this.deoptInvokeLayouts = useDeoptimization ? createDeoptInvokeLayouts(interpreterMethod, code, profileInfo.invokeCount()) : NO_INVOKE_LAYOUTS;
         this.declaringClass = RistrettoType.getOrCreate(interpreterMethod.getDeclaringClass());
         this.signature = new RistrettoUnresolvedSignature(interpreterMethod.getSignature());
         /*
@@ -241,7 +248,7 @@ public final class RistrettoMethod extends SubstrateMethod {
          */
         this.indirectCallTarget = this;
         this.vTableIndex = interpreterMethod.getVTableIndex();
-        this.osrBackedges = RistrettoOSRBackedgeTable.create(code);
+        this.osrBackedges = RistrettoOSRBackedgeTable.create(profileInfo.backedgeTargets());
     }
 
     @Override
@@ -406,8 +413,8 @@ public final class RistrettoMethod extends SubstrateMethod {
      * constant-pool wrapper exposes a linked target, while an unresolved call can leave a valid
      * deoptimization state without ever linking. Scanning bytecodes during construction makes the
      * table complete for all of those paths and also keeps repeated compilation attempts from
-     * mutating metadata. The first pass counts invokes so the retained arrays can be allocated at
-     * their exact compact size; the second pass fills their symbolic layouts.
+     * mutating metadata. The initial bytecode inspection supplies the invoke count so the retained
+     * arrays can be allocated at their exact compact size before filling their symbolic layouts.
      * The method object itself is created once before its first runtime compilation, and this
      * helper is folded out entirely when deoptimization support is disabled.
      *
@@ -419,17 +426,7 @@ public final class RistrettoMethod extends SubstrateMethod {
      * adapter: virtual, special, and interface calls consume a receiver, whereas static and dynamic
      * calls do not.
      */
-    private static InvokeLayoutTable createDeoptInvokeLayouts(InterpreterResolvedJavaMethod method, byte[] code) {
-        if (code == null || code.length == 0) {
-            return NO_INVOKE_LAYOUTS;
-        }
-
-        int invokeCount = 0;
-        for (int bci = 0; bci < BytecodeStream.endBCI(code); bci = BytecodeStream.nextBCI(code, bci)) {
-            if (Bytecodes.isInvoke(BytecodeStream.opcode(code, bci))) {
-                invokeCount++;
-            }
-        }
+    private static InvokeLayoutTable createDeoptInvokeLayouts(InterpreterResolvedJavaMethod method, byte[] code, int invokeCount) {
         if (invokeCount == 0) {
             return NO_INVOKE_LAYOUTS;
         }
@@ -732,14 +729,14 @@ public final class RistrettoMethod extends SubstrateMethod {
     public boolean tryPublishOSRCompilation(int targetBCI, int requestId, SubstrateInstalledCodeImpl code, boolean installCode) {
         boolean published = requireOSRBackedgeState(targetBCI).onCompilationSuccess(this, requestId, code, installCode);
         if (published && installCode) {
-            getProfile().resetOSRBackedgeProcessing(targetBCI);
+            getOrCreateProfile().resetOSRBackedgeProcessing(targetBCI);
         }
         return published;
     }
 
     public void onOSRCompilationFailure(int targetBCI, int requestId) {
         if (requireOSRBackedgeState(targetBCI).onCompilationFailure(requestId)) {
-            getProfile().resetOSRBackedgeProcessing(targetBCI);
+            getOrCreateProfile().resetOSRBackedgeProcessing(targetBCI);
         }
     }
 
@@ -781,7 +778,10 @@ public final class RistrettoMethod extends SubstrateMethod {
      */
     public void invalidateOSRInstalledCode() {
         osrBackedges.invalidateAll();
-        getProfile().resetOSRBackedgeProfiles();
+        MethodProfile currentProfile = profile;
+        if (currentProfile != null) {
+            currentProfile.resetOSRBackedgeProfiles();
+        }
     }
 
     /**
@@ -816,7 +816,7 @@ public final class RistrettoMethod extends SubstrateMethod {
                 RistrettoDiagnostics.InvalidatedCode.getAndIncrement();
                 if (reprofile && usesInterpreterProfile()) {
                     RistrettoDiagnostics.ReprofileRequested.getAndIncrement();
-                    getProfile().reprofile();
+                    reprofileInterpreterProfile();
                 }
                 transitionToInterpreted();
             }
@@ -846,9 +846,9 @@ public final class RistrettoMethod extends SubstrateMethod {
             RistrettoDiagnostics.InvalidatedCode.getAndIncrement();
             if (reprofile) {
                 RistrettoDiagnostics.ReprofileRequested.getAndIncrement();
-                getProfile().reprofile();
+                reprofileInterpreterProfile();
             }
-            getProfile().resetOSRBackedgeProfile(invalidatedTargetBCI);
+            getOrCreateProfile().resetOSRBackedgeProfile(invalidatedTargetBCI);
             return true;
         }
         return false;
@@ -869,16 +869,47 @@ public final class RistrettoMethod extends SubstrateMethod {
             transitionToInterpreted();
             return;
         }
-        // first overwrite profile and then transition back to interpreted
-        getProfile().reprofile();
+        // Reset profiling hotness before allowing new invocation-entry compilation claims.
+        reprofileInterpreterProfile();
         transitionToInterpreted();
     }
 
-    public MethodProfile getProfile() {
-        if (profile == null) {
-            initializeProfile();
+    /** Resets the invocation count and profile maturity without clearing the collected profiling data. */
+    private void reprofileInterpreterProfile() {
+        invocationCount = 0;
+        MethodProfile currentProfile = profile;
+        if (currentProfile != null) {
+            currentProfile.reprofile();
         }
+    }
+
+    /** Atomically increments the invocation count and returns the new value. */
+    @AlwaysInline("Keep invocation counting on the method-entry fast path")
+    public long incrementInvocationCount() {
+        return (long) INVOCATION_COUNT_HANDLE.getAndAdd(this, 1L) + 1;
+    }
+
+    public long getInvocationCount() {
+        return invocationCount;
+    }
+
+    /** Returns null if the method has no bytecodes to profile. */
+    public MethodProfile getOrCreateProfileIfNeeded() {
+        return hasProfiledBytecodes ? getOrCreateProfile() : null;
+    }
+
+    /** Returns the existing profile, or null if it has not been initialized. */
+    public MethodProfile getProfile() {
         return profile;
+    }
+
+    /** Returns this method's profile, creating it if necessary. */
+    public MethodProfile getOrCreateProfile() {
+        MethodProfile currentProfile = profile;
+        if (currentProfile == null) {
+            return initializeProfile();
+        }
+        return currentProfile;
     }
 
     @Override
@@ -890,7 +921,7 @@ public final class RistrettoMethod extends SubstrateMethod {
              */
             return DefaultProfilingInfo.get(TriState.UNKNOWN);
         }
-        return new RistrettoProfilingInfo(getProfile());
+        return new RistrettoProfilingInfo(this);
     }
 
     @Override
@@ -909,7 +940,7 @@ public final class RistrettoMethod extends SubstrateMethod {
     }
 
     public void recordDeoptimization(DeoptimizationReason reason) {
-        getProfile().recordDeoptimization(reason);
+        getOrCreateProfile().recordDeoptimization(reason);
     }
 
     /**
@@ -917,17 +948,16 @@ public final class RistrettoMethod extends SubstrateMethod {
      * null again. Thus, the heavy locking code below is normally not run in a fast path.
      */
     @NeverInline("Keep profile allocation and locking out of the method-entry fast path")
-    private synchronized void initializeProfile() {
+    private synchronized MethodProfile initializeProfile() {
         if (profile == null) {
-            MethodProfile newProfile = new MethodProfile(this);
-            // ensure everything is allocated and initialized before we signal the barrier
-            // for the publishing write
-            MembarNode.memoryBarrier(MembarNode.FenceKind.STORE_STORE);
-            profile = newProfile;
+            profile = new MethodProfile(this, osrBackedges.targetBCIs());
         }
+        return profile;
     }
 
-    public synchronized void resetProfile() {
+    /** Resets all profiling state for tests; guest execution must be quiescent. */
+    public synchronized void resetProfileForTesting() {
+        invocationCount = 0;
         profile = null;
     }
 
