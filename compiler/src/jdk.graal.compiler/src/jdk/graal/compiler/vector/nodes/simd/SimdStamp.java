@@ -451,6 +451,9 @@ public class SimdStamp extends ArithmeticStamp {
             Constant[] constants = new Constant[getVectorLength()];
             for (int i = 0; i < getVectorLength(); i++) {
                 PrimitiveConstant readConstant = (PrimitiveConstant) components[i].readConstant(provider, base, displacement + i * byteStride);
+                if (readConstant == null) {
+                    return null;
+                }
                 if (byteStride < Integer.BYTES && readConstant.getJavaKind() == JavaKind.Int) {
                     /*
                      * PrimitiveStamp.readConstant extended the subword value to int. We need the

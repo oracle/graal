@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2017, 2022, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2017, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -26,10 +26,13 @@ package jdk.graal.compiler.core.test;
 
 import java.lang.reflect.Field;
 
-import jdk.graal.compiler.core.common.type.Stamp;
-import jdk.graal.compiler.core.common.type.StampFactory;
 import org.junit.Assert;
 import org.junit.Test;
+
+import jdk.graal.compiler.core.common.type.IntegerStamp;
+import jdk.graal.compiler.core.common.type.Stamp;
+import jdk.graal.compiler.core.common.type.StampFactory;
+import jdk.graal.compiler.vector.nodes.simd.SimdStamp;
 
 import jdk.vm.ci.meta.JavaConstant;
 import jdk.vm.ci.meta.JavaKind;
@@ -83,5 +86,15 @@ public class StampMemoryAccessTest extends GraalCompilerTest {
                 }
             }
         }
+    }
+
+    @Test
+    public void testReadSimdPastArrayEnd() {
+        MemoryAccessProvider memory = getConstantReflection().getMemoryAccessProvider();
+        JavaConstant base = getSnippetReflection().forObject(new int[1]);
+        long displacement = UNSAFE.arrayBaseOffset(int[].class);
+
+        Stamp stamp = SimdStamp.broadcast(IntegerStamp.create(32), 4);
+        Assert.assertNull(stamp.readConstant(memory, base, displacement));
     }
 }
