@@ -1806,7 +1806,7 @@ public final class Shape {
                 Shape[] prevArray = (Shape[]) prev;
                 for (Shape prevShape : prevArray) {
                     if (prevShape == nextShape) {
-                        break;
+                        return;
                     }
                 }
                 Shape[] nextArray = Arrays.copyOf(prevArray, prevArray.length + 1);
