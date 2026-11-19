@@ -674,14 +674,14 @@ public abstract class DynamicObject implements TruffleObject {
 
         abstract boolean executeImpl(DynamicObject receiver, Object key, Object value, int propertyFlags, int mode);
 
-        // The output shape can become obsolete independently of the input shape.
         @SuppressWarnings("unused")
         @Specialization(guards = {
                         "guard",
                         "key == cachedKey",
                         "propertyFlagsEqual(propertyFlags, mode, oldShape, newShape, oldProperty, newProperty)",
                         "newLocation == null || newLocation.canStoreValue(value)",
-        }, assumptions = {"oldShapeValidAssumption", "newShapeValidAssumption"}, limit = "SHAPE_CACHE_LIMIT")
+                        "newShape.isValid()",
+        }, assumptions = "oldShapeValidAssumption", limit = "SHAPE_CACHE_LIMIT")
         static boolean doCached(DynamicObject receiver, Object key, Object value, int propertyFlags, int mode,
                         @Bind("receiver.getShape()") Shape shape,
                         @Cached("shape") Shape oldShape,
@@ -691,8 +691,7 @@ public abstract class DynamicObject implements TruffleObject {
                         @Cached("getNewShape(key, value, propertyFlags, mode, oldProperty, oldShape)") Shape newShape,
                         @Cached("getNewProperty(oldShape, newShape, key, oldProperty)") Property newProperty,
                         @Cached("getLocation(newProperty)") Location newLocation,
-                        @Cached("oldShape.getValidAbstractAssumption()") AbstractAssumption oldShapeValidAssumption,
-                        @Cached("newShape.getValidAbstractAssumption()") AbstractAssumption newShapeValidAssumption) {
+                        @Cached("oldShape.getValidAbstractAssumption()") AbstractAssumption oldShapeValidAssumption) {
             CompilerAsserts.partialEvaluationConstant(mode);
             if ((mode & Flags.IF_ABSENT) != 0 && oldProperty != null) {
                 return false;
@@ -2626,8 +2625,9 @@ public abstract class DynamicObject implements TruffleObject {
                         "keysEqual(cachedKeys, keys)",
                         "guard",
                         "plan != null",
+                        "newShape.isValid()",
                         "canStoreAll(newProperties, values, propertyFlags)"
-        }, assumptions = {"oldShapeValidAssumption", "newShapeValidAssumption"}, limit = "SHAPE_CACHE_LIMIT")
+        }, assumptions = {"oldShapeValidAssumption"}, limit = "SHAPE_CACHE_LIMIT")
         static void doCached(DynamicObject receiver, Object[] keys, Object[] values, int[] propertyFlags, int mode,
                         @Bind Node node,
                         @Cached(value = "keys", dimensions = 1) Object[] cachedKeys,
@@ -2639,8 +2639,7 @@ public abstract class DynamicObject implements TruffleObject {
                         @Cached("preparePutAll(keys, values, mode, propertyFlags, oldShape, oldProperties)") PutAllPlan plan,
                         @Bind("plan.newShape()") Shape newShape,
                         @Bind("plan.newProperties()") Property[] newProperties,
-                        @Cached("oldShape.getValidAbstractAssumption()") AbstractAssumption oldShapeValidAssumption,
-                        @Cached("newShape.getValidAbstractAssumption()") AbstractAssumption newShapeValidAssumption) {
+                        @Cached("oldShape.getValidAbstractAssumption()") AbstractAssumption oldShapeValidAssumption) {
             assert keys.length == values.length && (propertyFlags == null || propertyFlags.length == keys.length) : "arrays must have the same length";
             performPutAll(receiver, cachedKeys, values, mode, propertyFlags, oldShape, newShape, oldProperties, newProperties);
         }
