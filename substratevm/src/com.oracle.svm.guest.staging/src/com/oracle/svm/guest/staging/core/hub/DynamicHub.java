@@ -312,7 +312,8 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
 
     /**
      * Class-display type IDs followed by ordinary-interface {@code (interfaceID, itableOffset)}
-     * pairs for iterative lookup. Interface-array assignability is derived from component hubs.
+     * pairs for iterative lookup. Interface-array assignability is derived from array ranks and
+     * elemental types.
      * This array may be used by the garbage collector and therefore needs to live in the image
      * heap or {@link Metaspace}.
      */
@@ -320,10 +321,9 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
     private int[] openTypeWorldTypeCheckSlots;
 
     /**
-     * Unique ID for an interface or an array whose elemental type is an interface;
-     * {@link #NO_INTERFACE_ID} otherwise. Ordinary interface checks and calls use this ID.
-     * Interface-array checks follow component hubs to the elemental interface. IDs must be
-     * positive to distinguish them from empty hash table entries.
+     * Unique ID for an ordinary interface; {@link #NO_INTERFACE_ID} otherwise. Interface checks
+     * and calls use this ID. Interface-array checks use the elemental interface's ID. IDs must
+     * be positive to distinguish them from empty hash table entries.
      */
     @UnknownPrimitiveField(availability = AfterHostedUniverse.class)//
     private int interfaceID;
@@ -420,6 +420,19 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
     @Substitute //
     private final DynamicHub componentType;
 
+    /**
+     * Non-array type obtained by removing all array dimensions, or {@code null} for a non-array
+     * type. Initialized together with the rank when the hub is created, so structural
+     * interface-array checks can read both directly.
+     */
+    private final DynamicHub arrayElementalType;
+
+    /**
+     * Array rank as an unsigned byte. Java arrays support at most 255 dimensions; non-array types
+     * use zero.
+     */
+    private final byte arrayDimensions;
+
     /** Index into the current layer's instance reference map {@code byte[]}. */
     @Platforms(Platform.HOSTED_ONLY.class) //
     private int referenceMapIndex;
@@ -468,13 +481,25 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
 
     @Platforms(Platform.HOSTED_ONLY.class)
     public DynamicHub(Class<?> hostedJavaClass, String name, byte hubType, ReferenceType referenceType, DynamicHub superType,
-                    DynamicHub componentHub, String sourceFileName, int modifiers, short flags, ClassLoader classLoader,
+                    DynamicHub componentHub, boolean isArray, String sourceFileName, int modifiers, short flags, ClassLoader classLoader,
                     Class<?> nestHost, String simpleBinaryName, Object declaringClass, String signature, int layerId) {
         this.hostedJavaClass = hostedJavaClass;
         this.name = name;
         this.hubType = hubType;
         this.referenceType = referenceType.getValue();
         this.componentType = componentHub;
+        /*
+         * Use the analysis type's array classification: restored base-layer types may have
+         * Object.class as their hosted class, and FillerArray has a synthetic component hub.
+         */
+        if (isArray) {
+            int componentDimensions = componentHub.getArrayDimensions();
+            this.arrayElementalType = componentDimensions == 0 ? componentHub : componentHub.arrayElementalType;
+            this.arrayDimensions = (byte) (componentDimensions + 1);
+        } else {
+            this.arrayElementalType = null;
+            this.arrayDimensions = 0;
+        }
 
         assert layerId < CREMA_LAYER_ID;
         this.layerId = safeToByte(layerId);
@@ -621,9 +646,11 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
         companion.interfacesEncoding = interfacesEncoding;
 
         Metaspace metaspace = Metaspace.singleton();
-        VMError.guarantee(metaspace.isInAddressSpace(openTypeWorldTypeCheckSlots), "openTypeWorldTypeCheckSlots must have already been copied to the metaspace");
-        VMError.guarantee(openTypeWorldInterfaceHashTable == null ? !GuestStagingDependencyBridge.singleton().useInterfaceHashing() : metaspace.isInAddressSpace(openTypeWorldInterfaceHashTable),
-                        "openTypeWorldInterfaceHashTable must be in metaspace, or null when interface hashing is disabled");
+        VMError.guarantee(metaspace.isInAddressSpace(openTypeWorldTypeCheckSlots) || Heap.getHeap().isInImageHeap(openTypeWorldTypeCheckSlots),
+                        "openTypeWorldTypeCheckSlots must be in metaspace or the image heap");
+        VMError.guarantee(openTypeWorldInterfaceHashTable == null ? !GuestStagingDependencyBridge.singleton().useInterfaceHashing()
+                        : metaspace.isInAddressSpace(openTypeWorldInterfaceHashTable) || Heap.getHeap().isInImageHeap(openTypeWorldInterfaceHashTable),
+                        "openTypeWorldInterfaceHashTable must be in metaspace or the image heap, or null when interface hashing is disabled");
 
         /* Allocate the hub in the metaspace. */
         DynamicHub hub = metaspace.allocateDynamicHub(vTableEntries);
@@ -654,6 +681,15 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
         writeShort(hub, dynamicHubOffsets.getFlagsOffset(), flags);
 
         writeObject(hub, dynamicHubOffsets.getComponentTypeOffset(), componentHub);
+        if (componentHub != null) {
+            int componentDimensions = componentHub.getArrayDimensions();
+            DynamicHub elementalHub = componentDimensions == 0 ? componentHub : componentHub.arrayElementalType;
+            writeObject(hub, dynamicHubOffsets.getArrayElementalTypeOffset(), elementalHub);
+            writeByte(hub, dynamicHubOffsets.getArrayDimensionsOffset(), (byte) (componentDimensions + 1));
+        } else {
+            writeObject(hub, dynamicHubOffsets.getArrayElementalTypeOffset(), null);
+            writeByte(hub, dynamicHubOffsets.getArrayDimensionsOffset(), (byte) 0);
+        }
 
         writeInt(hub, dynamicHubOffsets.getReferenceMapCompressedOffsetOffset(), referenceMapCompressedOffset);
         writeByte(hub, dynamicHubOffsets.getLayerIdOffset(), safeToByte(CREMA_LAYER_ID));
@@ -1037,6 +1073,18 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
     public DynamicHub getComponentHub() {
         return componentType;
+    }
+
+    /** Returns the array rank in the range 0..255; non-array types have rank zero. */
+    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
+    public int getArrayDimensions() {
+        return arrayDimensions & 0xff;
+    }
+
+    /** Returns the elemental hub of an array, or {@code null} for a non-array type. */
+    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
+    public DynamicHub getArrayElementalHub() {
+        return arrayElementalType;
     }
 
     /**
@@ -2171,13 +2219,15 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
     @Override
     public DynamicHub arrayType() {
         Class<?> clazz = toClass(this);
-        if (clazz == void.class || (clazz.isArray() && SubstrateUtil.arrayTypeDimension(clazz) >= 255)) {
+        int dimensions = getArrayDimensions();
+        if (clazz == void.class || dimensions >= 255) {
             throw new UnsupportedOperationException(new IllegalArgumentException());
         }
         boolean followReflectionConfiguration = ClassLoadingSupport.singleton().followReflectionConfiguration();
         DynamicHub arrayHub = getArrayHub();
-        if (SubstrateGuestOptions.isRuntimeClassLoadingSupported() && arrayHub == null && isRuntimeLoaded()) {
-            // Runtime-loaded components have always-available array metadata, created lazily.
+        DynamicHub elementalHub = dimensions == 0 ? this : getArrayElementalHub();
+        if (SubstrateGuestOptions.isRuntimeClassLoadingSupported() && arrayHub == null && elementalHub.isRuntimeLoaded()) {
+            // Arrays of runtime-loaded elemental types have always-available metadata.
             arrayHub = getOrCreateArrayHub();
         }
         RuntimeDynamicAccessMetadata dynamicAccessMetadata = arrayHub != null ? arrayHub.getDynamicAccessMetadata() : null;

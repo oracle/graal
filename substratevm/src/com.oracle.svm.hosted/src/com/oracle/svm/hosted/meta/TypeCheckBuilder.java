@@ -157,9 +157,10 @@ import jdk.vm.ci.meta.JavaType;
  *
  * <h4>Interface Arrays</h4>
  * <p>
- * Interface-array targets are checked structurally: matching reference-array dimensions are
- * removed through component hubs, then the remaining source type is checked against the target's
- * elemental interface. Their memberships are omitted from both hash tables and iterative entries.
+ * Interface-array targets are checked structurally using the rank and elemental type stored in each hub.
+ * Equal ranks reduce to an elemental-interface check; a higher source rank can match a target
+ * rooted at Cloneable or Serializable. Interface-array memberships are omitted from both hash
+ * tables and iterative entries.
  * For example, {@code C[][]} is assignable to {@code I[][]} if {@code C} implements {@code I}.
  * A remaining source array can implement an elemental marker-interface target, such as
  * {@code int[][]} being assignable to {@code Cloneable[]}. Concrete-array targets continue to use
@@ -300,7 +301,7 @@ public final class TypeCheckBuilder {
      * For type checking purposes, arrays with an interface element type should also be considered
      * as interfaces.
      */
-    private static boolean isInterface(HostedType type) {
+    private static boolean isInterfaceOrInterfaceArray(HostedType type) {
         return type.isInterface() || (type.isArray() && type.getBaseType().isInterface());
     }
 
@@ -542,7 +543,7 @@ public final class TypeCheckBuilder {
                 assert type.loadedFromPriorLayer && type.typeID < startingTypeID && type.interfaceID < startingInterfaceID : "Type initialized multiple times: " + type;
             } else {
                 type.typeID = nextTypeID++;
-                if (isInterface(type)) {
+                if (type.isInterface()) {
                     if (interfaceIdLookup.containsKey(type)) {
                         type.interfaceID = interfaceIdLookup.get(type);
                     } else {
@@ -718,12 +719,12 @@ public final class TypeCheckBuilder {
             Map<HostedType, Integer> numClassDescendantsMap = new HashMap<>();
             for (int i = heightOrderedTypes.size() - 1; i >= 0; i--) {
                 HostedType type = heightOrderedTypes.get(i);
-                if (isInterface(type)) {
+                if (isInterfaceOrInterfaceArray(type)) {
                     continue;
                 }
                 int numDescendants = 0;
                 for (HostedType child : subtypeMap.get(type)) {
-                    if (isInterface(child)) {
+                    if (isInterfaceOrInterfaceArray(child)) {
                         continue;
                     }
                     /* Adding child and its descendants. */
@@ -762,7 +763,7 @@ public final class TypeCheckBuilder {
 
             /* Setting class slot for interfaces to be the same as the object type. */
             for (HostedType type : heightOrderedTypes) {
-                if (isInterface(type)) {
+                if (isInterfaceOrInterfaceArray(type)) {
                     int dim = type.getArrayDimension();
                     assert !classSlotIDMap.containsKey(type);
                     classSlotIDMap.put(type, classSlotIDMap.get(objectType.getArrayClass(dim)));
@@ -775,7 +776,7 @@ public final class TypeCheckBuilder {
          * calculated in {@link InterfaceIDBuilder}.
          */
         void assignID(HostedType type, Map<HostedType, Integer> numClassDescendantsMap, ArrayList<Integer> currentIDs, ArrayList<Integer> numReservedIDs) {
-            assert !isInterface(type);
+            assert !isInterfaceOrInterfaceArray(type);
 
             int numClassDescendants = numClassDescendantsMap.get(type);
             TypeState state = generateTypeState(numClassDescendants, currentIDs, numReservedIDs);
@@ -789,7 +790,7 @@ public final class TypeCheckBuilder {
 
             /* Now assigning IDs to children. */
             for (HostedType subtype : subtypeMap.get(type)) {
-                if (isInterface(subtype)) {
+                if (isInterfaceOrInterfaceArray(subtype)) {
 
                     /*
                      * Only iterate through the class hierarchy.
@@ -1145,7 +1146,7 @@ public final class TypeCheckBuilder {
                 ArrayList<Node> nodes = new ArrayList<>();
                 for (HostedType type : heightOrderedTypes) {
 
-                    boolean isTypeInterface = isInterface(type);
+                    boolean isTypeInterface = isInterfaceOrInterfaceArray(type);
                     EconomicSet<Node> ancestors = interfaceAncestors.computeIfAbsent(type, _ -> isTypeInterface ? EconomicSet.create() : null);
                     if (ancestors == null) {
                         /* This node does not need to be part of the interface graph */
@@ -1979,7 +1980,8 @@ public final class TypeCheckBuilder {
 
         /**
          * Ordinary-interface memberships, whose IDs follow the {@link #classDisplay} in hosted
-         * type-check metadata. Interface-array assignability is checked through component types.
+         * type-check metadata. Interface-array assignability is derived from array ranks and
+         * elemental types.
          */
         Set<HostedType> implementedInterfaces = new HashSet<>(); // noEconomicSet(streaming)
 
@@ -2034,7 +2036,7 @@ public final class TypeCheckBuilder {
         for (HostedType type : heightOrderedTypes) {
             OpenTypeWorldTypeInfo info = getTypeInfo.apply(type, false);
             if (info.classDisplay == null) {
-                assert isInterface(type);
+                assert isInterfaceOrInterfaceArray(type);
                 /*
                  * Interfaces are all indirectly a subtype of the object type (of the corresponding
                  * dimension).
@@ -2057,7 +2059,7 @@ public final class TypeCheckBuilder {
 
             subtypeMap.get(type).forEach(subtype -> {
                 getTypeInfo.apply(subtype, true).implementedInterfaces.addAll(info.implementedInterfaces);
-                if (!isInterface(type)) {
+                if (!isInterfaceOrInterfaceArray(type)) {
                     // assign class display information to subtypes
                     getTypeInfo.apply(subtype, true).computeClassDisplay(info.classDisplay, subtype.getTypeID());
                 }
@@ -2076,7 +2078,7 @@ public final class TypeCheckBuilder {
             HostedType type = entry.getKey();
             OpenTypeWorldTypeInfo info = entry.getValue();
             int idDepth;
-            if (isInterface(type)) {
+            if (isInterfaceOrInterfaceArray(type)) {
                 idDepth = type.isArray() ? DynamicHub.INTERFACE_ARRAY_TYPE_ID_DEPTH : DynamicHub.INTERFACE_TYPE_ID_DEPTH;
             } else {
                 idDepth = info.classDisplay.length - 1;
@@ -2088,7 +2090,10 @@ public final class TypeCheckBuilder {
             int numInterfaceTypes = info.implementedInterfaces.size();
             List<HostedType> orderedInterfaces = info.implementedInterfaces.stream()
                             .sorted(Comparator.comparingInt(HostedType::getInterfaceID)).toList();
-            int[] interfaceIDs = orderedInterfaces.stream().mapToInt(HostedType::getInterfaceID).toArray();
+            int[] interfaceIDs = orderedInterfaces.stream().mapToInt(t -> {
+                VMError.guarantee(t.isInterface(), "Expected an interface membership: %s", t);
+                return t.getInterfaceID();
+            }).toArray();
             int numClassTypes = info.classDisplay.length;
             int[] typeIDSlots = new int[numClassTypes + numInterfaceTypes];
             System.arraycopy(info.classDisplay, 0, typeIDSlots, 0, numClassTypes);
@@ -2111,6 +2116,9 @@ public final class TypeCheckBuilder {
         static boolean compareTypeIDResults(List<HostedType> types) {
             if (!SubstrateOptions.DisableTypeIdResultVerification.getValue()) {
                 List<HostedType> nonBaseLayerTypes = types.stream().filter(t -> !(t.getWrapped().getWrapped() instanceof BaseLayerType)).toList();
+                for (HostedType type : types) {
+                    assert verifyArrayShape(type);
+                }
                 Set<String> mismatchedTypes = ConcurrentHashMap.newKeySet();
                 nonBaseLayerTypes.parallelStream().forEach(superType -> {
                     for (HostedType checkedType : nonBaseLayerTypes) {
@@ -2133,6 +2141,20 @@ public final class TypeCheckBuilder {
                     throw new AssertionError("Verification of type assignment failed");
                 }
             }
+            return true;
+        }
+
+        /** Validates array metadata independently of the pairwise assignability checks below. */
+        private static boolean verifyArrayShape(HostedType type) {
+            HostedType elementalType = type;
+            int dimensions = 0;
+            while (elementalType.isArray()) {
+                elementalType = elementalType.getComponentType();
+                dimensions++;
+            }
+            DynamicHub hub = type.getHub();
+            assert hub.getArrayDimensions() == dimensions : type;
+            assert hub.getArrayElementalHub() == (dimensions == 0 ? null : elementalType.getHub()) : type;
             return true;
         }
 
@@ -2202,7 +2224,7 @@ public final class TypeCheckBuilder {
                     if (!cur.wrapped.isTrackedAcrossLayers()) {
                         continue;
                     }
-                    if (isInterface(cur)) {
+                    if (cur.isInterface()) {
                         int curVal = interfaceTypeIdToImplementors.get(cur, 0);
                         interfaceTypeIdToImplementors.put(cur, curVal + 1);
                     } else {

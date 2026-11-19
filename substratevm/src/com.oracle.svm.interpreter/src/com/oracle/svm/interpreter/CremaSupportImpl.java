@@ -637,12 +637,8 @@ public class CremaSupportImpl implements CremaSupport {
     }
 
     private DynamicHub createArrayHub(DynamicHub componentHub) {
-        int dimensions = 1;
-        DynamicHub elementalHub = componentHub;
-        while (elementalHub.isArray()) {
-            dimensions += 1;
-            elementalHub = elementalHub.getComponentHub();
-        }
+        int dimensions = componentHub.getArrayDimensions() + 1;
+        DynamicHub elementalHub = dimensions == 1 ? componentHub : componentHub.getArrayElementalHub();
         if (dimensions > Constants.MAX_ARRAY_DIMENSIONS) {
             throw new IllegalArgumentException();
         }
@@ -665,17 +661,14 @@ public class CremaSupportImpl implements CremaSupport {
 
         DynamicHub typeCheckSuperHub = getArrayTypeCheckSuperHub(elementalHub, dimensions);
 
-        int interfaceID;
+        int interfaceID = DynamicHub.NO_INTERFACE_ID;
         short typeIDDepth;
         short numClassTypes;
         boolean isInterfaceLikeArray = elementalHub.isInterface();
         if (isInterfaceLikeArray) {
-            // Keep interface-array ID assignment consistent with image-built hubs.
-            interfaceID = TypeIDs.singleton().nextInterfaceId();
             numClassTypes = (short) typeCheckSuperHub.getNumClassTypes();
             typeIDDepth = DynamicHub.INTERFACE_ARRAY_TYPE_ID_DEPTH;
         } else {
-            interfaceID = DynamicHub.NO_INTERFACE_ID;
             int intDepth = typeCheckSuperHub.getTypeIDDepth() + 1;
             int intNumClassTypes = typeCheckSuperHub.getNumClassTypes() + 1;
             VMError.guarantee(intDepth == (short) intDepth, "Type depth overflow");
@@ -689,20 +682,21 @@ public class CremaSupportImpl implements CremaSupport {
         InterpreterResolvedObjectType objectArrayType = (InterpreterResolvedObjectType) DynamicHubUtils.getInterpreterType(objectArrayHub);
         DynamicHub[] interfaceEncodings = (DynamicHub[]) objectArrayHub.getInterfacesEncoding();
 
-        int[] metaspaceTypeCheckSlots;
-        long[] metaspaceInterfaceHashTable;
+        int[] typeCheckSlots;
+        long[] interfaceHashTable;
         int openTypeWorldInterfaceHashParam;
         short numIterableInterfaces;
-        if (isInterfaceLikeArray && typeCheckSuperHub.isRuntimeLoaded()) {
+        if (isInterfaceLikeArray) {
             /*
-             * Structural interface-array checks use component hubs. The class display and ordinary
-             * marker-interface memberships match the Object array of the same dimension, so their
-             * immutable storage can be shared, including any iterative marker-interface entries.
-             * The Object-array hub must be runtime-created so that the shared metadata resides in
-             * metaspace, as required by runtime hubs.
+             * Interface-array membership is derived from the array rank and elemental type. The
+             * class display and ordinary marker-interface memberships match the Object array of
+             * the same dimension, so their immutable storage can be shared, including any iterative
+             * marker-interface entries.
+             * Both image-heap and metaspace arrays remain at fixed addresses and can be read by
+             * GC code.
              */
-            metaspaceTypeCheckSlots = typeCheckSuperHub.getOpenTypeWorldTypeCheckSlots();
-            metaspaceInterfaceHashTable = typeCheckSuperHub.getOpenTypeWorldInterfaceHashTable();
+            typeCheckSlots = typeCheckSuperHub.getOpenTypeWorldTypeCheckSlots();
+            interfaceHashTable = typeCheckSuperHub.getOpenTypeWorldInterfaceHashTable();
             openTypeWorldInterfaceHashParam = typeCheckSuperHub.getOpenTypeWorldInterfaceHashParam();
             numIterableInterfaces = (short) typeCheckSuperHub.getNumIterableInterfaceTypes();
         } else {
@@ -710,8 +704,8 @@ public class CremaSupportImpl implements CremaSupport {
             int[] typeCheckInterfaceIDs = {DynamicHub.fromClass(Cloneable.class).getInterfaceID(), DynamicHub.fromClass(Serializable.class).getInterfaceID()};
             Arrays.sort(typeCheckInterfaceIDs);
             TypeCheckData typeCheckData = computeTypeCheckData(typeID, isInterfaceLikeArray, numClassTypes, typeCheckSuperHub, typeCheckInterfaceIDs, null);
-            metaspaceTypeCheckSlots = Metaspace.singleton().copyToMetaspace(typeCheckData.openTypeWorldTypeCheckSlots());
-            metaspaceInterfaceHashTable = canonicalMetaspaceInterfaceHashTableCache.getOrCreate(typeCheckData.openTypeWorldInterfaceHashTable());
+            typeCheckSlots = Metaspace.singleton().copyToMetaspace(typeCheckData.openTypeWorldTypeCheckSlots());
+            interfaceHashTable = canonicalMetaspaceInterfaceHashTableCache.getOrCreate(typeCheckData.openTypeWorldInterfaceHashTable());
             openTypeWorldInterfaceHashParam = typeCheckData.openTypeWorldInterfaceHashParam();
             numIterableInterfaces = typeCheckData.numIterableInterfaces();
         }
@@ -722,7 +716,7 @@ public class CremaSupportImpl implements CremaSupport {
 
         DynamicHub arrayHub = DynamicHub.allocate(name, superHub, interfaceEncodings, componentHub, null, javaModifiers, flags,
                         loader, null, module, null, null, typeID, interfaceID, false, numClassTypes, typeIDDepth,
-                        numIterableInterfaces, metaspaceTypeCheckSlots, metaspaceInterfaceHashTable, openTypeWorldInterfaceHashParam,
+                        numIterableInterfaces, typeCheckSlots, interfaceHashTable, openTypeWorldInterfaceHashParam,
                         vTableEntries, EMPTY_INT_ARRAY, -1, false, info);
         InterpreterResolvedJavaType componentType = (InterpreterResolvedJavaType) DynamicHubUtils.getInterpreterType(componentHub);
         InterpreterResolvedObjectType superType = (InterpreterResolvedObjectType) DynamicHubUtils.getInterpreterType(superHub);

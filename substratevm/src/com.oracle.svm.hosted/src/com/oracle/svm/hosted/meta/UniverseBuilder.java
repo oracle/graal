@@ -1082,11 +1082,7 @@ public class UniverseBuilder {
         if (type.isArray()) {
             VMError.guarantee(!implementsMethods, "Array types must not have interface dispatch tables: %s", type);
         }
-        int[] interfaceIDs = Arrays.stream(type.typeCheckInterfaceOrder)
-                        .mapToInt(t -> {
-                            VMError.guarantee(t.isInterface(), "Expected an ordinary interface membership: %s", t);
-                            return t.getInterfaceID();
-                        }).toArray();
+        int[] interfaceIDs = Arrays.copyOfRange(type.openTypeWorldTypeCheckSlots, numClassTypes, type.openTypeWorldTypeCheckSlots.length);
         int[] iTableOffsets = type.itableStartingOffsets;
 
         long vTableOffset = dynamicHubLayout.vTableOffset();

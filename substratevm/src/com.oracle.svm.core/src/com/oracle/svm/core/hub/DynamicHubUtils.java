@@ -232,7 +232,7 @@ public final class DynamicHubUtils {
      * <p>
      * When {@code implementsMethods} is false, entries still describe interface membership, but
      * their offsets are sentinels and must not be used for dispatch.
-     * Interface-array types (for example {@code Runnable[]}) use structural component checks and
+     * Interface-array types (for example {@code Runnable[]}) use structural assignability checks and
      * are omitted from both representations. Array hubs still encode their ordinary marker
      * interfaces, {@link Cloneable} and {@link java.io.Serializable}.
      * <p>
@@ -324,13 +324,11 @@ public final class DynamicHubUtils {
      * @param hashParam the parameter to be used for hashing
      */
     @AlwaysInline("Fold the image-wide interface hash format into each lookup")
-    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
     public static int hash(int val, int hashParam) {
         return hash(val, hashParam, SubstrateOptions.usePextInterfaceHashing());
     }
 
     @AlwaysInline("Fold the interface hash format into each lookup")
-    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
     static int hash(int val, int hashParam, boolean usePext) {
         if (usePext) {
             return Integer.compress(val, hashParam);
