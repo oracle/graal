@@ -365,7 +365,7 @@ public abstract class LoopTransformations {
     // flow is mitigated through phi(s) in the main merge if present and
     // passed through the main and post loop phi(s) from the originating pre
     // loop with final phi(s) and data flow patched to the "continue code".
-    // The pre loop is constrained to one iteration for now and will likely
+    // The pre loop is initially shortened by updatePreLoopLimit and will likely
     // be updated to produce vector alignment if applicable.
     public static PreMainPostResult insertPrePostLoops(Loop loop) {
         assert loop.loopBegin().loopExits().isEmpty() || loop.loopBegin().graph().isAfterStage(StageFlag.VALUE_PROXY_REMOVAL) ||
@@ -467,7 +467,7 @@ public abstract class LoopTransformations {
         cleanupMerge(postMergeNode, postLoopExitNode);
         cleanupMerge(mainMergeNode, mainLandingNode);
 
-        // Change the preLoop to execute one iteration for now
+        // Shorten the preLoop using its existing limit comparison
         if (graph.isBeforeStage(StageFlag.VALUE_PROXY_REMOVAL)) {
             /*
              * The pre-loop exit's condition's induction variable start node might be already
@@ -767,8 +767,9 @@ public abstract class LoopTransformations {
     }
 
     private static void updatePreLoopLimit(CountedLoopInfo preCounted) {
-        // Update the pre loops limit test
-        // Make new limit one iteration
+        // Set the pre-loop limit to one stride beyond the body IV start, clipped to the
+        // original limit below. For a head-tested loop with sufficient remaining range,
+        // this allows one iteration with an excluded limit or two with an included limit.
         ValueNode newLimit = AddNode.add(preCounted.getBodyIVStart(), preCounted.getLimitCheckedIV().strideNode(), NodeView.DEFAULT);
 
         // Fetch the variable we are not replacing and configure the one we are
