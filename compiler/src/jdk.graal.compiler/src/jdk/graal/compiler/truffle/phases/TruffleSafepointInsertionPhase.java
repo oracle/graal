@@ -24,9 +24,6 @@
  */
 package jdk.graal.compiler.truffle.phases;
 
-import jdk.graal.compiler.core.common.type.ObjectStamp;
-import jdk.graal.compiler.core.common.type.StampFactory;
-import jdk.graal.compiler.core.common.type.TypeReference;
 import jdk.graal.compiler.debug.DebugCloseable;
 import jdk.graal.compiler.debug.GraalError;
 import jdk.graal.compiler.graph.Node;
@@ -139,8 +136,8 @@ public final class TruffleSafepointInsertionPhase extends Phase {
             // the compilation unit
             JavaConstant javaConstant = TruffleCompilation.lookupCompilable(graph).asJavaConstant();
             JavaConstant rootNode = providers.getConstantReflection().readFieldValue(rootNodeField, javaConstant);
-            ObjectStamp stamp = StampFactory.object(TypeReference.createExactTrusted(rootNodeField.getType().resolve(callTargetClass)));
-            node = new ConstantNode(skipOSRRoot(rootNode), stamp);
+            // Stamp the concrete constant: the declared RootNode type is abstract.
+            node = ConstantNode.forConstant(skipOSRRoot(rootNode), providers.getMetaAccess());
         }
 
         assert node.asJavaConstant() != null : "must be a java constant";
@@ -218,20 +215,17 @@ public final class TruffleSafepointInsertionPhase extends Phase {
             return null;
         }
         JavaConstant rootNode;
-        ObjectStamp stamp;
         if (truffleNode) {
             rootNode = getRootNode(javaConstant);
             if (rootNode == null) {
                 return null;
             }
-            stamp = StampFactory.object(TypeReference.createExactTrusted(rootNodeType));
         } else {
             // we did not find a truffle node but we arrived at executeRootNode of the call target
             // this is common if the truffle safepoint was inserted into a method end.
             rootNode = providers.getConstantReflection().readFieldValue(rootNodeField, javaConstant);
-            stamp = StampFactory.object(TypeReference.createExactTrusted(rootNodeField.getType().resolve(callTargetClass)));
         }
-        return new ConstantNode(skipOSRRoot(rootNode), stamp);
+        return ConstantNode.forConstant(skipOSRRoot(rootNode), providers.getMetaAccess());
     }
 
     private JavaConstant skipOSRRoot(JavaConstant rootNode) {

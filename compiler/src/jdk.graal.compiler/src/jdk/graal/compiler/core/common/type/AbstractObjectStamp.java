@@ -48,16 +48,25 @@ public abstract class AbstractObjectStamp extends AbstractPointerStamp {
     private final boolean exactType;
     private final boolean alwaysArray;
 
+    /**
+     * Normalizes exact types that cannot have instances to always-null or empty, according to
+     * {@code nonNull}.
+     */
     protected AbstractObjectStamp(ResolvedJavaType type, boolean exactType, boolean nonNull, boolean alwaysNull, boolean alwaysArray) {
-        super(nonNull, alwaysNull);
+        super(nonNull, alwaysNull || (!nonNull && exactType && type != null && !isConcreteType(type)));
 
-        /*
-         * Canonicalize the non-exact java.lang.Object to null so that other places like equals do
-         * not need special handling.
-         */
-        this.type = type == null || (!exactType && type.isJavaLangObject()) ? null : type;
+        if (exactType && type != null && !isConcreteType(type)) {
+            this.type = null;
+            this.exactType = nonNull;
+        } else {
+            /*
+             * Canonicalize the non-exact java.lang.Object to null so that other places like equals do
+             * not need special handling.
+             */
+            this.type = type == null || (!exactType && type.isJavaLangObject()) ? null : type;
+            this.exactType = exactType;
+        }
 
-        this.exactType = exactType;
         this.alwaysArray = alwaysArray || (type != null && type.isArray());
     }
 
