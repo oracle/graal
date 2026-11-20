@@ -413,6 +413,10 @@ public abstract class LoopTransformations {
         preLoopBegin.setPreLoop();
         mainLoopBegin.setMainLoop();
         postLoopBegin.setPostLoop();
+        if (preCounted.isInverted()) {
+            mainLoopBegin.setTailCountedPreMainPost();
+            postLoopBegin.setTailCountedPreMainPost();
+        }
 
         if (graph.isBeforeStage(StageFlag.VALUE_PROXY_REMOVAL)) {
             // clear state to avoid problems with usages on the merge

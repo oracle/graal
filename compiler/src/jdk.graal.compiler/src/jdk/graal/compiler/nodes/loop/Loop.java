@@ -944,7 +944,9 @@ public class Loop {
         while (canSkipBodyNode(loopStartNode, true)) {
             loopStartNode = ((FixedWithNextNode) loopStartNode).next();
         }
-        if (loopStartNode instanceof IfNode) {
+        // A split tail-counted loop must keep its tail exit: the head exit bypasses the post loop.
+        // See LoopBeginNode.setTailCountedPreMainPost() for the two exit destinations.
+        if (loopStartNode instanceof IfNode && !loopBegin.isTailCountedPreMainPost()) {
             CountedLoopInfo countedLoopInfo = detectCountedLoopIf((IfNode) loopStartNode, IfPosition.LoopStart, false);
             if (countedLoopInfo != null) {
                 counted = countedLoopInfo;

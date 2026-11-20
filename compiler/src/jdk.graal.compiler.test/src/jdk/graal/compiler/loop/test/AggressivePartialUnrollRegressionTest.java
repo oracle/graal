@@ -386,4 +386,35 @@ public class AggressivePartialUnrollRegressionTest extends GraalCompilerTest {
         }, createCanonicalizerPhase()).apply(g, getDefaultHighTierContext());
         createCanonicalizerPhase().apply(g, getDefaultHighTierContext());
     }
+
+    private void assertLoopsCanExit(String snippet, OptionValues options) {
+        StructuredGraph graph = getFinalGraph(getResolvedJavaMethod(snippet), options);
+        LoopInversionRegressionTest.assertLoopsReachReturn(graph, snippet);
+    }
+
+    /** The shape of the fuzzer finding: the tested value is also used in the body. */
+    public static long shortInclusiveSnippet(long n) {
+        long s = 0;
+        int cnt = 0;
+        final int limit = (int) (n << 2);
+        for (long i = -1; GraalDirectives.injectIterationCount(100, (short) i <= limit); i++) {
+            int x = (short) i;
+            s = s * 3 + x;
+            GraalDirectives.sideEffect(x);
+            if (GraalDirectives.injectBranchProbability(0.001, ++cnt >= 200)) {
+                break;
+            }
+        }
+        return s * 31 + cnt;
+    }
+
+    @Test
+    public void testShortInclusive() {
+        assertLoopsCanExit("shortInclusiveSnippet", getInitialOptions());
+        // Cover zero and two iterations, then exits just before and at the 200-iteration cap.
+        test("shortInclusiveSnippet", -1L);
+        test("shortInclusiveSnippet", 0L);
+        test("shortInclusiveSnippet", 49L);
+        test("shortInclusiveSnippet", 50L);
+    }
 }
