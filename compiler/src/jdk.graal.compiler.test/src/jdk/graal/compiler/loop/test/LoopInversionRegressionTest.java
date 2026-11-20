@@ -28,16 +28,20 @@ import java.util.ArrayDeque;
 import java.util.LinkedHashSet;
 
 import jdk.graal.compiler.api.directives.GraalDirectives;
+import jdk.graal.compiler.core.common.GraalOptions;
 import jdk.graal.compiler.core.test.GraalCompilerTest;
+import jdk.graal.compiler.loop.phases.AggressivePartialUnrollPhase;
 import jdk.graal.compiler.graph.Node;
 import jdk.graal.compiler.loop.phases.LoopInversionPhase;
 import jdk.graal.compiler.nodes.AbstractBeginNode;
 import jdk.graal.compiler.nodes.AbstractEndNode;
 import jdk.graal.compiler.nodes.IfNode;
 import jdk.graal.compiler.nodes.LoopBeginNode;
+import jdk.graal.compiler.nodes.PiNode;
 import jdk.graal.compiler.nodes.ReturnNode;
 import jdk.graal.compiler.nodes.StructuredGraph;
 import jdk.graal.compiler.nodes.StructuredGraph.AllowAssumptions;
+import jdk.graal.compiler.nodes.loop.CountedLoopInfo;
 import jdk.graal.compiler.nodes.loop.Loop;
 import jdk.graal.compiler.nodes.loop.LoopsData;
 import jdk.graal.compiler.options.OptionValues;
@@ -339,5 +343,354 @@ public class LoopInversionRegressionTest extends GraalCompilerTest {
         assertLoopsCanExit("secondCounterSnippet", getInitialOptions());
         test("secondCounterSnippet", Long.MAX_VALUE, 1L);
         test("secondCounterSnippet", 0L, 1L);
+    }
+
+    /**
+     * A signed tail test can canonicalize to unsigned after the pre-loop, although the body IV
+     * still starts below zero. Entry checks and trip counts must account for that first value.
+     */
+    public static long tailCountedSnippet(int n) {
+        long s = 0;
+        int cnt = 0;
+        int[] a = new int[16];
+        int i = -2;
+        do {
+            a[cnt & 15] += i;
+            s += a[(cnt * 7) & 15];
+            if (GraalDirectives.injectBranchProbability(0.01, ++cnt >= 200)) {
+                break;
+            }
+            i++;
+        } while (GraalDirectives.injectBranchProbability(0.99, i < (n & 255)));
+        for (int v : a) {
+            s = s * 31 + v;
+        }
+        return s * 31 + cnt ^ (i * 3);
+    }
+
+    public static long headCountedSnippet(int n) {
+        long s = 0;
+        int cnt = 0;
+        int[] a = new int[16];
+        int i = -2;
+        for (; GraalDirectives.injectBranchProbability(0.99, i < (n & 255)); i++) {
+            a[cnt & 15] += i;
+            s += a[(cnt * 7) & 15];
+            if (GraalDirectives.injectBranchProbability(0.01, ++cnt >= 200)) {
+                break;
+            }
+        }
+        for (int v : a) {
+            s = s * 31 + v;
+        }
+        return s * 31 + cnt ^ (i * 3);
+    }
+
+    private void testValues(OptionValues options, String snippet) {
+        assertLoopsCanExit(snippet, options);
+        // (n & 255) == 0: leaves by the test on i after two iterations
+        test(options, snippet, 0);
+        // leaves by the test on i after 3, 7, 58 and 102 iterations
+        test(options, snippet, 1);
+        test(options, snippet, 5);
+        test(options, snippet, -200);
+        test(options, snippet, 100);
+        // leaves by the test on cnt after 200 iterations
+        test(options, snippet, 200);
+        test(options, snippet, 255);
+    }
+
+    @Test
+    public void testTailCountedDefault() {
+        testValues(getInitialOptions(), "tailCountedSnippet");
+    }
+
+    @Test
+    public void testTailCountedHighTierInversion() {
+        testValues(highTierInversionOptions(), "tailCountedSnippet");
+    }
+
+    @Test
+    public void testHeadCountedHighTierInversion() {
+        testValues(highTierInversionOptions(), "headCountedSnippet");
+    }
+
+    @Test
+    public void testHeadCountedDefault() {
+        testValues(getInitialOptions(), "headCountedSnippet");
+    }
+
+    // Cover both directions, body/test offsets, array/field effects, and split-only control.
+    static long field;
+
+    /* Counts down from 1, the cap exit follows the decrement. */
+    public static long countDownArraySnippet(int n) {
+        long s = 0;
+        int cnt = 0;
+        int[] a = new int[16];
+        final int limit = -(n & 255) - 3;
+        int i = 1;
+        do {
+            a[i & 15] ^= cnt;
+            s = s * 3 + i;
+            i -= 1;
+            if (GraalDirectives.injectBranchProbability(0.01, ++cnt >= 200)) {
+                break;
+            }
+        } while (GraalDirectives.injectBranchProbability(0.99, i > limit));
+        for (int v : a) {
+            s = s * 31 + v;
+        }
+        return s * 31 + cnt;
+    }
+
+    /* Counts down from 1, the cap exit precedes the decrement. */
+    public static long countDownMidExitSnippet(int n) {
+        long s = 0;
+        int cnt = 0;
+        int[] a = new int[16];
+        final int limit = -((n & 255) + 1);
+        int i = 1;
+        do {
+            a[i & 15] ^= cnt;
+            s = s * 3 + i;
+            cnt++;
+            if (GraalDirectives.injectBranchProbability(0.01, cnt > 400)) {
+                break;
+            }
+            i -= 1;
+        } while (GraalDirectives.injectBranchProbability(0.99, i > limit));
+        for (int v : a) {
+            s = s * 31 + v;
+        }
+        return s * 31 + cnt;
+    }
+
+    /* Counts down from 1 with a field store instead of an array store. */
+    public static long countDownFieldSnippet(int n) {
+        long s = 0;
+        int cnt = 0;
+        final int limit = -(n & 255) - 3;
+        int i = 1;
+        field = 0;
+        do {
+            field += i;
+            s += field;
+            i -= 1;
+            cnt++;
+            if (GraalDirectives.injectBranchProbability(0.01, cnt > 400)) {
+                break;
+            }
+        } while (GraalDirectives.injectBranchProbability(0.99, i > limit));
+        return s * 31 + cnt + i;
+    }
+
+    /* Counts up from -4 in a for loop with an inclusive test. */
+    public static long countUpForSnippet(long n) {
+        long s = 0;
+        int cnt = 0;
+        int[] a = new int[16];
+        final long limit = n & 15;
+        long i = -4;
+        for (; GraalDirectives.injectBranchProbability(0.99, i <= limit); i += 1) {
+            a[cnt & 15] += (int) i;
+            s += a[(cnt * 7) & 15];
+            if (GraalDirectives.injectBranchProbability(0.01, ++cnt >= 200)) {
+                break;
+            }
+        }
+        for (int v : a) {
+            s = s * 31 + v;
+        }
+        return s * 31 + cnt ^ (i * 3);
+    }
+
+    /* Counts up from -3 in a do-while loop with an inclusive test. */
+    public static long countUpDoWhileSnippet(long n) {
+        long s = 0;
+        int cnt = 0;
+        int[] a = new int[16];
+        final long limit = n >>> 56;
+        long i = -3;
+        do {
+            s += a[cnt & 15];
+            a[(cnt + 1) & 15] = (int) (i * 3);
+            i += 1;
+            if (GraalDirectives.injectBranchProbability(0.01, ++cnt >= 200)) {
+                break;
+            }
+        } while (GraalDirectives.injectBranchProbability(0.99, i <= limit));
+        for (int v : a) {
+            s = s * 31 + v;
+        }
+        return s * 31 + cnt ^ (i * 3);
+    }
+
+    static final long[] VALUES = {0, 1, 2, 5, 15, 56, 100, 200, 255, 256, -1, -200, Integer.MAX_VALUE, Integer.MIN_VALUE, Long.MAX_VALUE, Long.MIN_VALUE + 9, 0x7F000000};
+
+    OptionValues preMainPostOnlyOptions() {
+        return new OptionValues(getInitialOptions(), AggressivePartialUnrollPhase.Options.InsertPreMainPostOnly, true);
+    }
+
+    private void testIntValues(OptionValues options, String snippet) {
+        assertLoopsCanExit(snippet, options);
+        for (long value : VALUES) {
+            test(options, snippet, (int) value);
+        }
+    }
+
+    private void testLongValues(OptionValues options, String snippet) {
+        assertLoopsCanExit(snippet, options);
+        for (long value : VALUES) {
+            test(options, snippet, value);
+        }
+    }
+
+    @Test
+    public void testCountDownArray() {
+        testIntValues(getInitialOptions(), "countDownArraySnippet");
+    }
+
+    @Test
+    public void testCountDownMidExit() {
+        testIntValues(getInitialOptions(), "countDownMidExitSnippet");
+    }
+
+    @Test
+    public void testCountDownField() {
+        testIntValues(getInitialOptions(), "countDownFieldSnippet");
+    }
+
+    @Test
+    public void testCountUpFor() {
+        testLongValues(getInitialOptions(), "countUpForSnippet");
+    }
+
+    @Test
+    public void testCountUpDoWhile() {
+        testLongValues(getInitialOptions(), "countUpDoWhileSnippet");
+    }
+
+    @Test
+    public void testCountDownArrayPreMainPostOnly() {
+        testIntValues(preMainPostOnlyOptions(), "countDownArraySnippet");
+    }
+
+    @Test
+    public void testCountDownMidExitPreMainPostOnly() {
+        testIntValues(preMainPostOnlyOptions(), "countDownMidExitSnippet");
+    }
+
+    @Test
+    public void testCountDownFieldPreMainPostOnly() {
+        testIntValues(preMainPostOnlyOptions(), "countDownFieldSnippet");
+    }
+
+    @Test
+    public void testCountUpForPreMainPostOnly() {
+        testLongValues(preMainPostOnlyOptions(), "countUpForSnippet");
+    }
+
+    @Test
+    public void testCountUpDoWhilePreMainPostOnly() {
+        testLongValues(preMainPostOnlyOptions(), "countUpDoWhileSnippet");
+    }
+
+    public static long unsignedUpSignedBoundarySnippet(long n) {
+        long i = Long.MAX_VALUE - 1;
+        long limit = Long.MIN_VALUE | (n & 65535);
+        long sum = 0;
+        int count = 0;
+        do {
+            sum = sum * 3 + i;
+            i++;
+            // Keep the cap behind a fixed body node so it is not the head-counted test.
+            GraalDirectives.sideEffect();
+            if (GraalDirectives.injectBranchProbability(0.01, ++count >= 200)) {
+                break;
+            }
+        } while (GraalDirectives.injectBranchProbability(0.99, Long.compareUnsigned(i, limit) < 0));
+        return sum * 31 + count + i;
+    }
+
+    public static long unsignedDownSignedBoundarySnippet(long n) {
+        long i = Long.MIN_VALUE + 1;
+        long limit = Long.MAX_VALUE - (n & 65535);
+        long sum = 0;
+        int count = 0;
+        do {
+            sum = sum * 3 + i;
+            i--;
+            GraalDirectives.sideEffect();
+            if (GraalDirectives.injectBranchProbability(0.01, ++count >= 200)) {
+                break;
+            }
+        } while (GraalDirectives.injectBranchProbability(0.99, Long.compareUnsigned(i, limit) > 0));
+        return sum * 31 + count + i;
+    }
+
+    /** Retains a main loop while testing counters that cross the signed boundary. */
+    private OptionValues unsignedBoundaryOptions() {
+        return new OptionValues(getInitialOptions(), GraalOptions.FullUnroll, false, GraalOptions.LoopPeeling, false,
+                        AggressivePartialUnrollPhase.Options.AggressivePartialUnroll, true, AggressivePartialUnrollPhase.Options.ForceUnroll, true);
+    }
+
+    private void testUnsignedSignedBoundary(OptionValues options, String snippet) {
+        StructuredGraph graph = assertLoopsCanExit(snippet, options);
+        boolean hasMainLoop = false;
+        for (LoopBeginNode loopBegin : graph.getNodes(LoopBeginNode.TYPE)) {
+            hasMainLoop |= loopBegin.isMainLoop();
+        }
+        Assert.assertTrue("unsigned boundary test requires a main loop", hasMainLoop);
+        test(options, snippet, 0L);
+        test(options, snippet, 5L);
+        test(options, snippet, 65535L);
+    }
+
+    @Test
+    public void testUnsignedUpSignedBoundary() {
+        OptionValues options = unsignedBoundaryOptions();
+        testUnsignedSignedBoundary(options, "unsignedUpSignedBoundarySnippet");
+        testUnsignedSignedBoundary(new OptionValues(options, AggressivePartialUnrollPhase.Options.InsertPreMainPostOnly, true), "unsignedUpSignedBoundarySnippet");
+    }
+
+    @Test
+    public void testUnsignedDownSignedBoundary() {
+        OptionValues options = unsignedBoundaryOptions();
+        testUnsignedSignedBoundary(options, "unsignedDownSignedBoundarySnippet");
+        testUnsignedSignedBoundary(new OptionValues(options, AggressivePartialUnrollPhase.Options.InsertPreMainPostOnly, true), "unsignedDownSignedBoundarySnippet");
+    }
+
+    /** The positive Pi is valid for every tested value, including the first wrapped update. */
+    public static long unsignedDownPositivePiSnippet() {
+        long i = Long.MIN_VALUE;
+        long sum = 0;
+        int count = 0;
+        do {
+            GraalDirectives.sideEffect(i);
+            sum += i;
+            count++;
+            i--;
+        } while (Long.compareUnsigned(GraalDirectives.positivePi(i), Long.MAX_VALUE - 5) > 0);
+        return sum * 31 + count;
+    }
+
+    @Test
+    public void testUnsignedDownPositivePi() {
+        StructuredGraph graph = parseEager("unsignedDownPositivePiSnippet", AllowAssumptions.YES);
+        createCanonicalizerPhase().apply(graph, getDefaultHighTierContext());
+        Assert.assertTrue("The checked value must carry a real Pi refinement", graph.getNodes().filter(PiNode.class).isNotEmpty());
+        LoopsData loopsData = getDefaultHighTierContext().getLoopsDataProvider().getLoopsData(graph);
+        Assert.assertEquals(1, loopsData.loops().size());
+        Loop loop = loopsData.loops().get(0);
+        Assert.assertEquals(1, graph.getNodes(IfNode.TYPE).count());
+        // Check the tail-count calculation directly: unsigned MIN_VALUE is above MAX_VALUE - 5,
+        // so the first body iteration is protected. Full loop detection has additional restrictions.
+        CountedLoopInfo counted = loop.detectCountedLoopIf(graph.getNodes(IfNode.TYPE).first(), Loop.IfPosition.LoopEnd, false);
+        Assert.assertNotNull(counted);
+        Assert.assertTrue("A MIN_VALUE to MAX_VALUE update must retain unsigned counting", counted.isUnsignedCheck());
+        Assert.assertEquals(-459L, unsignedDownPositivePiSnippet());
+        assertLoopsCanExit("unsignedDownPositivePiSnippet", getInitialOptions());
+        test("unsignedDownPositivePiSnippet");
     }
 }

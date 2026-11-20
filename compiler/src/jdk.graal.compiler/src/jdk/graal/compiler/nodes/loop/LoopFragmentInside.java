@@ -76,6 +76,8 @@ import jdk.graal.compiler.nodes.VirtualState;
 import jdk.graal.compiler.nodes.calc.AddNode;
 import jdk.graal.compiler.nodes.calc.CompareNode;
 import jdk.graal.compiler.nodes.calc.ConditionalNode;
+import jdk.graal.compiler.nodes.calc.IntegerBelowNode;
+import jdk.graal.compiler.nodes.calc.IntegerLessThanNode;
 import jdk.graal.compiler.nodes.calc.SubNode;
 import jdk.graal.compiler.nodes.extended.AnchoringNode;
 import jdk.graal.compiler.nodes.extended.GuardingNode;
@@ -316,7 +318,8 @@ public class LoopFragmentInside extends LoopFragment {
                 ValueNode newLimit = partialUnrollLimit(opaque, limit, counted);
                 GraalError.guarantee(condition.hasExactlyOneUsage(),
                                 "Unrolling loop %s with condition %s, which has multiple usages. Usages other than the loop exit check would get an incorrect condition.", loop.loopBegin(), condition);
-                condition.replaceFirstInput(limit, graph.addOrUniqueWithInputs(newLimit));
+                CompareNode limitCondition = ensureSignedLimitTestCondition(counted, condition);
+                limitCondition.replaceFirstInput(limit, graph.addOrUniqueWithInputs(newLimit));
                 opaqueUnrolledStrides.put(loop.loopBegin(), opaque);
             } else {
                 assert counted.getLimitCheckedIV().isConstantStride();
@@ -330,6 +333,37 @@ public class LoopFragmentInside extends LoopFragment {
         graph.getDebug().dump(DebugContext.DETAILED_LEVEL, graph, "LoopPartialUnroll %s", loop);
 
         mainLoopBegin.getDebug().dump(DebugContext.VERBOSE_LEVEL, mainLoopBegin.graph(), "After insertWithinAfter %s", mainLoopBegin);
+    }
+
+    /**
+     * Restores signed comparison before adapting a signed tail loop's limit. For example, a tail
+     * loop starting at -1 can test the incremented IV against 1. With tested stamps
+     * {@code i32 [0, 1]} and {@code i32 [1, 1]}, signed and unsigned comparisons are equivalent.
+     * Unrolling can move the limit across zero without arithmetic overflow:
+     *
+     * <pre>{@code
+     * int limit = 1;
+     * int unrolledStride = 2;
+     * int newLimit = limit - unrolledStride; // -1
+     * // Original test: 0 < 1 is true in both orderings.
+     * // Adjusted test: 0 < -1 is false, but compareUnsigned(0, -1) < 0 is true.
+     * }</pre>
+     *
+     * <p>The loop's trip-count arithmetic is signed. Replace the original {@link IntegerBelowNode}
+     * with {@link IntegerLessThanNode} while the old same-sign operands still make them equivalent,
+     * then let the caller install {@code newLimit}. Otherwise an unsigned comparison against -1
+     * can incorrectly continue the unrolled loop. The caller verifies that the condition has a
+     * single usage, so replacement affects only this loop's limit test.
+     */
+    private static CompareNode ensureSignedLimitTestCondition(CountedLoopInfo counted, CompareNode condition) {
+        if (!counted.isUnsignedCheck() && condition instanceof IntegerBelowNode) {
+            assert IntegerStamp.sameSign((IntegerStamp) condition.getX().stamp(NodeView.DEFAULT), (IntegerStamp) condition.getY().stamp(
+                            NodeView.DEFAULT)) : "Unsigned limit test must be equivalent to the signed test";
+            CompareNode signedCondition = condition.graph().addWithoutUnique(new IntegerLessThanNode(condition.getX(), condition.getY()));
+            condition.replaceAndDelete(signedCondition);
+            return signedCondition;
+        }
+        return condition;
     }
 
     public static ValueNode partialUnrollLimit(OpaqueNode opaque, ValueNode limit, CountedLoopInfo counted) {

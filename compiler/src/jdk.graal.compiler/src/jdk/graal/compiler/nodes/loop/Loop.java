@@ -1368,7 +1368,55 @@ public class Loop {
             default:
                 throw GraalError.shouldNotReachHere(condition.toString()); // ExcludeFromJacocoGeneratedReport
         }
+        if (unsigned && condition.isUnsigned() && tailTestNeedsSignedCounting(loop, ifPosition, limit, limitCheckedIV, limitCheckedIVDirection, bodyUsesPrevIterationIV)) {
+            unsigned = false;
+            complexSignednessRange = false;
+        }
         return new CountedLoopConditionData(limitCheckedIV, limit, tripCountLimit, bodyUsesPrevIterationIV, isLimitIncluded, unsigned, complexSignednessRange);
+    }
+
+    /**
+     * Recognizes an unsigned tail test whose operands have the same sign, but whose first body
+     * value is across zero. For example, consider a main or post loop with this iteration range:
+     *
+     * <pre>{@code
+     * int i = -1;
+     * do {
+     *     use(i); // body values: -1, 0, 1, 2
+     * } while (++i < 3); // tested values: 0, 1, 2, 3
+     * }</pre>
+     *
+     * <p>The tested IV has stamp {@code i32 [0, 3]} and the limit has stamp {@code i32 [3, 3]}.
+     * Consequently, canonicalization can use an unsigned comparison without changing the test.
+     * The body IV, however, starts at -1: signed counting must include all four body iterations.
+     * Using the unsigned representation of -1 as the body start loses that range.
+     *
+     * <p>The downward counterpart starts at 0 and tests {@code --i > -3}: its body values are
+     * 0, -1, -2 while both tested operands are negative. Crossing zero requires signed counting
+     * here too. Crossing {@code MIN_VALUE}/{@code MAX_VALUE} instead must retain unsigned counting.
+     * This method leaves the IR test unchanged. It corrects the main/post and downward cases
+     * already accepted by detection; unsplit upward loops with a complex signedness range remain
+     * rejected.
+     */
+    private static boolean tailTestNeedsSignedCounting(Loop loop, IfPosition ifPosition, ValueNode limit, InductionVariable checked, Direction direction, boolean bodyUsesPrevIterationIV) {
+        if (ifPosition != IfPosition.LoopEnd || !bodyUsesPrevIterationIV) {
+            return false;
+        }
+        LoopBeginNode loopBegin = loop.loopBegin();
+        if (loopBegin.isProtectedNonOverflowingUnsigned() || !(loopBegin.isMainLoop() || loopBegin.isPostLoop() || direction == Direction.Down)) {
+            return false;
+        }
+        IntegerStamp checkedStamp = (IntegerStamp) checked.valueNode().stamp(NodeView.DEFAULT);
+        IntegerStamp limitStamp = (IntegerStamp) limit.stamp(NodeView.DEFAULT);
+        if (!IntegerStamp.sameSign(limitStamp, checkedStamp)) {
+            return false;
+        }
+        // Crossing the signed MIN/MAX boundary must retain unsigned counting.
+        if (checkedStamp.isPositive() != (direction == Direction.Up)) {
+            return false;
+        }
+        IntegerStamp bodyStartStamp = (IntegerStamp) InductionVariableHelper.previousIteration(checked).initNode().stamp(NodeView.DEFAULT);
+        return !IntegerStamp.sameSign(bodyStartStamp, checkedStamp);
     }
 
     private static boolean checkProtectionInDominatingBlock(LogicNode requiredProtection, Loop loop) {
