@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023, 2024, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2023, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -40,6 +40,7 @@ import com.oracle.svm.jvmci.shared.code.SubstrateCallingConventionKind;
 import com.oracle.svm.jvmci.shared.meta.SharedMethod;
 import com.oracle.svm.core.pltgot.MethodAddressResolutionPolicy;
 import com.oracle.svm.core.pltgot.PLTGOTConfiguration;
+import com.oracle.svm.core.util.UserError;
 import com.oracle.svm.guest.staging.snippets.SubstrateForeignCallTarget;
 import com.oracle.svm.hosted.meta.HostedMetaAccess;
 import com.oracle.svm.hosted.meta.HostedMethod;
@@ -137,7 +138,10 @@ public abstract class HostedPLTGOTConfiguration extends PLTGOTConfiguration {
     }
 
     public void initializeMethodAddressResolutionSupport(MethodAddressResolutionSupport support) {
-        assert methodAddressResolutionSupport == null : "The field methodAddressResolutionSupport can't be initialized twice.";
+        if (methodAddressResolutionSupport != null) {
+            throw UserError.abort("Cannot register method address resolver support %s: %s is already registered.",
+                            support.getClass().getName(), methodAddressResolutionSupport.getClass().getName());
+        }
         methodAddressResolutionSupport = support;
         methodAddressResolver = support.createMethodAddressResolver();
     }

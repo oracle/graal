@@ -182,7 +182,7 @@ public class CGlobalDataFeature implements InternalFeature {
                 }
 
                 if (constantInfo != null && reason != ParsingReason.JITCompilation) {
-                    /* Use a relocation in code to load the location directly */
+                    /* Create an address-load node. The backend chooses how to load the address. */
                     b.addPush(targetMethod.getSignature().getReturnKind(), new CGlobalDataLoadAddressNode(constantInfo));
                 } else {
                     ValueNode info;

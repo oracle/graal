@@ -381,7 +381,7 @@ class NativeImageDebugInfoProvider extends SharedDebugInfoProvider {
      */
     @Override
     protected Stream<Pair<SharedMethod, CompilationResult>> codeInfo() {
-        return codeCache.getOrderedCompilations().stream().map(pair -> Pair.create(pair.getLeft(), pair.getRight()));
+        return codeCache.getCodeAreaCompilations().stream().map(pair -> Pair.create(pair.getLeft(), pair.getRight()));
     }
 
     /**

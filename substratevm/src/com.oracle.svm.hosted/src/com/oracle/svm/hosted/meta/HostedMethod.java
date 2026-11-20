@@ -24,6 +24,7 @@
  */
 package com.oracle.svm.hosted.meta;
 
+import com.oracle.svm.guest.staging.core.code.CodeInfo;
 import com.oracle.svm.hosted.DeoptStubGuestValue;
 import static com.oracle.svm.shared.util.VMError.intentionallyUnimplemented;
 import static com.oracle.svm.shared.util.VMError.shouldNotReachHereAtRuntime;
@@ -261,8 +262,9 @@ public final class HostedMethod extends HostedElement implements SharedMethod, I
     }
 
     /**
-     * Returns the address offset of the compiled code relative to the code of the first method in
-     * the buffer.
+     * Returns the method's offset in the logical code layout, relative to the first method.
+     * When code compression is enabled, compressed methods are laid out after non-compressed methods so
+     * {@link CodeInfo} metadata can encode all the methods together.
      */
     public int getCodeAddressOffset() {
         if (!isCodeAddressOffsetValid()) {

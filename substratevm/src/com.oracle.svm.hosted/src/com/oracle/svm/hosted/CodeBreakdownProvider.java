@@ -29,22 +29,25 @@ import java.util.Map;
 import java.util.stream.Collectors;
 
 import org.graalvm.nativeimage.ImageSingletons;
+import org.graalvm.collections.Pair;
 
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.BuildtimeAccessOnly;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.NoLayeredCallbacks;
 import com.oracle.svm.shared.singletons.traits.SingletonTraits;
-import com.oracle.svm.hosted.code.CompileQueue.CompileTask;
+import com.oracle.svm.hosted.meta.HostedMethod;
 import com.oracle.svm.hosted.meta.HostedType;
+
+import jdk.graal.compiler.code.CompilationResult;
 
 @SingletonTraits(access = BuildtimeAccessOnly.class, layeredCallbacks = NoLayeredCallbacks.class)
 class CodeBreakdownProvider {
     private Map<HostedType, Long> codeBreakdown;
 
-    CodeBreakdownProvider(Collection<CompileTask> compilationTasks) {
-        codeBreakdown = Map.copyOf(compilationTasks.stream().collect(
+    CodeBreakdownProvider(Collection<Pair<HostedMethod, CompilationResult>> compilations) {
+        codeBreakdown = Map.copyOf(compilations.stream().collect(
                         Collectors.groupingBy(
-                                        compileTask -> compileTask.method.getDeclaringClass(),
-                                        Collectors.summingLong(compileTask -> compileTask.result.getTargetCodeSize()))));
+                                        compilation -> compilation.getLeft().getDeclaringClass(),
+                                        Collectors.summingLong(compilation -> compilation.getRight().getTargetCodeSize()))));
     }
 
     /**

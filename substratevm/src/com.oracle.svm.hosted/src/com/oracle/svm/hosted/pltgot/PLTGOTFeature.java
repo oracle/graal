@@ -61,8 +61,7 @@ import com.oracle.svm.shared.singletons.traits.SingletonTraits;
 import com.oracle.svm.shared.util.VMError;
 
 /**
- * Introduces the PLT and GOT mechanism to native calls that allows resolving the target method's
- * address at runtime.
+ * Uses PLT/GOT to resolve compiled Java method addresses at runtime.
  *
  * To create a custom method address resolver, a user needs to:
  * <ol>
@@ -74,6 +73,9 @@ import com.oracle.svm.shared.util.VMError;
  * For an example resolver and feature, see
  * {@link com.oracle.svm.core.pltgot.IdentityMethodAddressResolver} and
  * {@link IdentityMethodAddressResolverFeature}.
+ * Code compression uses this mechanism to call compressed methods. A call to a compressed method's
+ * PLT stub can trigger decompressing that method (and other methods) in the resolver, also updating
+ * their GOT entries.
  *
  * From an implementation point of view, this feature and the supporting classes implement
  * <a href="https://maskray.me/blog/2021-09-19-all-about-procedure-linkage-table">the PLT (Procedure
@@ -85,9 +87,12 @@ import com.oracle.svm.shared.util.VMError;
  * base. Multiple isolates all see the same GOT. Direct calls of eligible methods are replaced with
  * indirect calls that load the method's address from the GOT.
  *
- * For each eligible method, Native Image constructs a PLT stub. Initially, each GOT entry points to
- * the PLT stub of the method assigned to that GOT entry. Vtable entries of eligible methods also
- * point to the PLT stub.
+ * For each eligible method, Native Image constructs a PLT stub. Each GOT entry initially points to
+ * the resolver entry point within that stub, or directly to the target method if marked for
+ * {@link #markForDirectGOTInitialization direct initialization}. Vtable entries of eligible methods
+ * point to the PLT stub and remain unchanged when the GOT entry changes.
+ * (However, with code compression, decompressing a cluster of code updates GOT entries for all methods in that cluster.
+ * A method can therefore bypass the resolver on its first call after another method triggered decompression of the cluster.)
  *
  * There are two kinds of calls on the native level:
  * <ol>
@@ -97,18 +102,18 @@ import com.oracle.svm.shared.util.VMError;
  * Native image emits direct calls as IP relative calls. If a method is directly called and requires
  * the PLT/GOT, these calls are instead emitted as indirect calls where the address of the method to
  * call is located at HEAP_BASE_REGISTER - ((METHOD_GOT_ENTRY_NO + 1) * WORD_SIZE). Indirect calls, used
- * for virtual calls, are unchanged. For virtual calls, each vtable entry is rewritten to point to
- * the PLT stub associated with the method we are calling, and it will never change during program
- * execution. As a consequence, virtual calls for methods that are resolved with the PLT/GOT
- * mechanism are doubly indirected. Also, we only rewrite the vtable entries for the methods that
- * are called through the PLT/GOT mechanism.
+ * for virtual calls, are unchanged. Vtable method references that permit PLT rewriting and whose
+ * targets have GOT entries point to the corresponding PLT stubs. These vtable entries remain
+ * unchanged during program execution. Therefore, such virtual calls have two levels of indirection.
  *
  * A couple of implementation notes:
  * <ul>
  * <li>The GOT is always mapped relative to the image heap of an isolate and is backed by the same
  * memory across isolates. This means that modifications made to the GOT by one isolate are visible
- * to all other isolates. This mapping is necessary to avoid relocations in the code (we don't want
- * to patch the code at runtime).</li>
+ * to all other isolates. Mapping the GOT at a fixed offset from the image heap avoids having
+ * relocations in compressed methods, which is necessary because compressed methods do not go
+ * through the standard linking process.
+ * </li>
  * <li>Virtual calls now have two levels of indirection instead of one. The vtables contain
  * addresses of PLT stubs corresponding to the virtual methods. A PLT stub either resolves the
  * address of the actual method and writes it to the GOT, or it reads the previously resolved method
@@ -246,8 +251,11 @@ public class PLTGOTFeature implements InternalFeature {
 
     /**
      * Marks methods whose GOT entries are initialized directly to the corresponding method instead
-     * of its PLT stub.
-     * @param methods will bypass runtime address resolution process and are directly routed through GOT
+     * of its PLT stub. Initializing these GOT entries directly bypasses the
+     * {@link com.oracle.svm.core.pltgot.MethodAddressResolutionDispatcher}.
+     * Code compression uses this to bypass the PLT stub and method resolver for non-compressed
+     * methods. Compressed code cannot use direct calls to non-compressed code, so this reduces
+     * indirection.
      */
     public void markForDirectGOTInitialization(Set<? extends SharedMethod> methods) {
         assert methodsForDirectGOTInitialization != null : "It is not possible to mark methods for direct GOT initialization once the initial values have already been written.";

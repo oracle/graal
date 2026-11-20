@@ -65,8 +65,8 @@ import jdk.vm.ci.code.RegisterConfig;
  * When resolving a virtual method the corresponding PLT stub loads the GOT entry associated with
  * the called method via r14 - (GOT_ENTRY + 1) * 8 into the return value register (ie. rax). If the
  * method is already resolved then the second instruction in the PLT stub will jump directly to the
- * resolved method. Otherwise, because the GOT entries are initialized to point to the third
- * instruction in the corresponding PLT stub, the second instruction will jump to the instruction
+ * resolved method. Entries that need runtime resolution initially point to the third instruction
+ * in the corresponding PLT stub. In that case, the second instruction will jump to the instruction
  * below that loads the gotEntry id into the return value register and then the fourth instruction
  * jumps to the {@link AMD64MethodAddressResolutionDispatcher#resolveMethodAddress(long)} that
  * resolves the method with a given got entry.

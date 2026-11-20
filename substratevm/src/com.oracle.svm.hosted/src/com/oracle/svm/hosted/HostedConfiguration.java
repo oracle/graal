@@ -63,6 +63,8 @@ import com.oracle.svm.hosted.analysis.flow.SVMMethodTypeFlowBuilder;
 import com.oracle.svm.hosted.classinitialization.ClassInitializationSupport;
 import com.oracle.svm.hosted.code.CompileQueue;
 import com.oracle.svm.hosted.code.SnippetCompilationPolicy;
+import com.oracle.svm.hosted.codecompression.CodeCompressionOptions;
+import com.oracle.svm.hosted.codecompression.LIRNativeImageCodeCacheWithCompression;
 import com.oracle.svm.hosted.config.DynamicHubLayout;
 import com.oracle.svm.hosted.config.HybridLayout;
 import com.oracle.svm.hosted.image.LIRNativeImageCodeCache;
@@ -564,6 +566,9 @@ public class HostedConfiguration {
     private static final class DefaultNativeImageCodeCacheFactory extends NativeImageCodeCacheFactory {
         @Override
         public NativeImageCodeCache newCodeCache(CompileQueue compileQueue, NativeImageHeap heap, Platform targetPlatform, Path tempDir) {
+            if (CodeCompressionOptions.isCodeCompressionEnabled()) {
+                return new LIRNativeImageCodeCacheWithCompression(compileQueue.getCompilationResults(), heap);
+            }
             return new LIRNativeImageCodeCache(compileQueue.getCompilationResults(), heap);
         }
     }

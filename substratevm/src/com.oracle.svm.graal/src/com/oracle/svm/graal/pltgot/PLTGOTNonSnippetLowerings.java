@@ -114,6 +114,7 @@ public final class PLTGOTNonSnippetLowerings {
              * This forces implementations of a callee method through the PLT/GOT mechanism, even when called
              * in compilations which don't need it.
              * Rewriting vtables in run-time is not possible since they reside in the read-only part of the image heap.
+             * Code compression uses this path for calls to and from (potentially) compressed code.
              */
             SharedMethod compilationRoot = (SharedMethod) graph.method();
             for (SharedMethod implementation : callee.getImplementations()) {

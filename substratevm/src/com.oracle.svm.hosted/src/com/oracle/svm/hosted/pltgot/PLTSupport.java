@@ -119,6 +119,11 @@ public class PLTSupport {
         return computeMethodPLTStubEntryOffset(method, pltTextOffset);
     }
 
+    /**
+     * Computes a stub offset before the image constructor reserves PLT space.
+     * Compression needs this offset when patching method references after heap layout.
+     * This calculation and {@link #reserveTextSectionSpace(int)} must use the same {@code codeCacheSize} and code alignment.
+     */
     public int getMethodPLTStubEntryOffset(SharedMethod method, int codeCacheSize) {
         int assumedOffset = computePLTTextOffset(codeCacheSize);
         assert assumedPLTTextOffset < 0 || assumedPLTTextOffset == assumedOffset;

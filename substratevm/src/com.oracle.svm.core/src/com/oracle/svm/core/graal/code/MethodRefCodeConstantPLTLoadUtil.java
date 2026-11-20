@@ -39,11 +39,22 @@ public final class MethodRefCodeConstantPLTLoadUtil {
 
     /**
      * For a method-reference constant in compiled code, determines whether to load the target's
-     * PLT-stub address instead of its entry address. If this method returns {@code true}, it also
-     * reserves a GOT entry for the target.
+     * PLT-stub address instead of its entry address. Call lowering, where we already decide whether
+     * to redirect calls to PLT stubs, does not handle such constants. If this method returns
+     * {@code true}, it also reserves a GOT entry for the target.
+     *
+     * For example, inlining a virtual call can leave a guard comparing the method address loaded from
+     * the receiver's vtable with a constant pointing to the expected (inlined) method.
+     * The vtable entry can point to the original method or its PLT stub; this is determined only after
+     * compilation. If the method-reference constant is not rewritten and the vtable entry points to
+     * the PLT stub, the comparison always evaluates to false, forcing a call to the PLT stub via the
+     * vtable. However, unintuitively, if both the constant and vtable entry point to the PLT stub, the
+     * inlined code will be used rather than calling the PLT stub.
      *
      * This path embeds PLT-stub offsets relative to the code base register. This avoids linker
-     * relocations for these references, but requires relative code pointers.
+     * relocations for these references, but requires relative code pointers and method references
+     * that permit rewriting the target to the PLT stub. Code compression uses this to avoid generating
+     * relocations that would otherwise prevent an eligible method from being compressed.
      */
     public static boolean shouldLoadPLTStubRelativeToCodeBase(SharedMethod compilationRoot, SubstrateMethodRefConstant targetMethodConstant) {
         if (!SubstrateUtil.HOSTED) {

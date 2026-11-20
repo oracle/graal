@@ -24,8 +24,10 @@
  */
 package com.oracle.svm.core.pltgot;
 
+import com.oracle.svm.core.graal.code.MethodRefCodeConstantPLTLoadUtil;
 import com.oracle.svm.guest.staging.meta.MethodOffset;
 import com.oracle.svm.guest.staging.meta.MethodPointer;
+import com.oracle.svm.guest.staging.meta.MethodRef;
 import org.graalvm.nativeimage.Platform;
 import org.graalvm.nativeimage.Platforms;
 
@@ -37,11 +39,17 @@ import com.oracle.svm.jvmci.shared.meta.SharedMethod;
 @Platforms(Platform.HOSTED_ONLY.class)
 public interface MethodAddressResolutionPolicy {
     /**
-     * Decides whether calls from the given compilation to the given target method should go through PLT/GOT.
+     * Decides whether (non-inlined) calls from the given compilation to the given target method should go through PLT/GOT.
      * This method is invoked on a case-by-case basis during method compilations.
      * For direct calls, it introduces a GOT entry and a PLT stub for the target method.
      * For virtual calls, this method is called separately for each implementation of the declared target.
      * Selected implementations receive GOT entries and PLT stubs, and their vtable entries point to those stubs.
+     *
+     * This method does not affect inlining decisions. Inlined calls do not go through PLT/GOT.
+     * (However, see {@link MethodRefCodeConstantPLTLoadUtil} for particularities with inlining of virtual calls.)
+     *
+     * This method is also called for {@link MethodRef} constants in code if they can be rewritten to use PLT stubs.
+     * This enables avoiding linker relocations, which, for example, is vital for code compression.
      */
     boolean shouldCallViaPLTGOT(SharedMethod compilationRoot, SharedMethod callee);
 

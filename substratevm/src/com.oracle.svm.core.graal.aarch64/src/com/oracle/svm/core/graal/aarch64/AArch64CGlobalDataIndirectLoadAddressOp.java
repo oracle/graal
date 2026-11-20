@@ -65,6 +65,10 @@ public final class AArch64CGlobalDataIndirectLoadAddressOp extends AArch64LIRIns
         Register runtimeBaseAddressRegister = asRegister(runtimeBaseAddress);
         Register offsetRegister = asRegister(offset);
 
+        /*
+         * Patch the CGlobalData offset directly instead of emitting a linker relocation.
+         * Note: code compression needs this offset to be patched before the code is compressed.
+         */
         masm.movWithReferenceAnnotation(offsetRegister, 0, new CGlobalDataIndirectReference(dataInfo));
         if (dataInfo.isSymbolReference()) {
             AArch64Address address = AArch64Address.createRegisterOffsetAddress(64, runtimeBaseAddressRegister, offsetRegister, false);
