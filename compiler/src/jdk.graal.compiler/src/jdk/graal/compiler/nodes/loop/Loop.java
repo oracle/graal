@@ -1212,7 +1212,7 @@ public class Loop {
              * any necessary protection control flow and let later counted loop detection (if so)
              * fail.
              */
-            complexSignednessRange = invertedLoopComplexSignednessRange(ifPosition, condition, limitCheckedIV, bodyUsesPrevIterationIV);
+            complexSignednessRange = invertedLoopComplexSignednessRange(ifPosition, condition, limitCheckedIV, bodyUsesPrevIterationIV, limit);
         }
 
         if (negated) {
@@ -1573,6 +1573,26 @@ public class Loop {
      *                   // >= 0
      * </pre>
      *
+     * The mirrored case is a down-counting loop whose body IV starts non-negative while the
+     * limit-checked IV is negative from its first value on:
+     *
+     * <pre>{@code
+     * int i = 12;
+     * if (i > -111) { // signed entry protection holds
+     *     do {
+     *         use(i); // 12, -2, -16, -30, -44, -58, -72, -86, -100
+     *         i -= 14;
+     *     } while (Integer.compareUnsigned(i, -111) > 0);
+     * }
+     * }</pre>
+     *
+     * <p>The body-start stamp is {@code i32 [12, 12]}, but the tested IV starts at -2. Its negative
+     * values compare to -111 identically in signed and unsigned order; the first body value does
+     * not. All nine body iterations execute, ending when the tested value becomes -114. A
+     * head-style unsigned count starting at 12 instead sees {@code 12 < 4294967185L}, the unsigned
+     * representation of -111, and reports zero iterations. Signed entry protection does not
+     * establish unsigned trip-count safety, including for main/post loops.
+     *
      * In order to still produce correct code and use {@link CountedLoopInfo#getBodyIVStart()} and
      * {@link CountedLoopInfo#getLimit()} to calculate ranges we disallow counted loop detection for
      * such patterns given that -1 to UnsignedInteger.MAX is larger than the unsigned range and can
@@ -1581,16 +1601,24 @@ public class Loop {
      * Users of the {@linkplain CountedLoopInfo API} would need to distinguish between those two
      * cases, however, this is complex and thus we ignore such inverted loops in Graal.
      */
-    protected static boolean invertedLoopComplexSignednessRange(IfPosition ifPosition, Condition condition, InductionVariable limitCheckedIV, boolean bodyUsesPrevIterationIV) {
-        if (limitCheckedIV.getLoop().loopBegin().isProtectedNonOverflowingUnsigned()) {
+    protected static boolean invertedLoopComplexSignednessRange(IfPosition ifPosition, Condition condition, InductionVariable limitCheckedIV, boolean bodyUsesPrevIterationIV, ValueNode limit) {
+        LoopBeginNode loopBegin = limitCheckedIV.getLoop().loopBegin();
+        if (loopBegin.isProtectedNonOverflowingUnsigned()) {
             return false;
         }
         if (ifPosition == IfPosition.LoopEnd && condition.isUnsigned()) {
             if (bodyUsesPrevIterationIV) {
                 ValueNode initNode = InductionVariableHelper.previousIteration(limitCheckedIV).initNode();
-                if (((IntegerStamp) initNode.stamp(NodeView.DEFAULT)).canBeNegative()) {
-                    return true;
+                IntegerStamp bodyStart = (IntegerStamp) initNode.stamp(NodeView.DEFAULT);
+                if (limitCheckedIV.direction() == Direction.Down) {
+                    IntegerStamp limitStamp = (IntegerStamp) limit.stamp(NodeView.DEFAULT);
+                    boolean crossesZero = bodyStart.upperBound() >= 0 && ((IntegerStamp) limitCheckedIV.initNode().stamp(NodeView.DEFAULT)).canBeNegative() && limitStamp.canBeNegative();
+                    // An unsplit loop with a nonnegative or unknown limit still needs the
+                    // explicit unsigned protection established by loop-bound optimization.
+                    boolean keepNegativeStartCheck = !(loopBegin.isMainLoop() || loopBegin.isPostLoop()) && !limitStamp.isStrictlyNegative();
+                    return crossesZero || keepNegativeStartCheck && bodyStart.canBeNegative();
                 }
+                return bodyStart.canBeNegative();
             }
         }
         return false;
@@ -1703,16 +1731,12 @@ public class Loop {
                                 loopBegin().isProtectedNonOverflowingUnsigned()) {
 
                     /*
-                     * If the original loop was guaranteed to not have signedness problems this loop
-                     * cannot have them. That is because the original loop had an entry node that
-                     * guaranteed this. Through unrolling we might lose this info because the entry
-                     * values of IVs are the phi values of the original loops.
+                     * Main/post entry protection does not establish unsigned trip-count safety. A
+                     * signed predecessor can produce a tail test that canonicalizes to unsigned
+                     * while the body still starts on the other side of zero.
                      */
-                    boolean canSkipComplexSignednessRangeCheck = loopBegin().isMainLoop() || loopBegin().isPostLoop();
-                    if (!canSkipComplexSignednessRangeCheck) {
-                        if (countedLoopInfo.isInvertedLoopComplexSignednessRange()) {
-                            return InvertedAnalysisResult.UnsignedNegative;
-                        }
+                    if (countedLoopInfo.isInvertedLoopComplexSignednessRange()) {
+                        return InvertedAnalysisResult.UnsignedNegative;
                     }
                     return InvertedAnalysisResult.createCounted(countedLoopInfo);
                 } else {

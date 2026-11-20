@@ -693,4 +693,80 @@ public class LoopInversionRegressionTest extends GraalCompilerTest {
         assertLoopsCanExit("unsignedDownPositivePiSnippet", getInitialOptions());
         test("unsignedDownPositivePiSnippet");
     }
+
+    public static int unsignedDownFirstBodySnippet() {
+        int i = 12;
+        int count = 0;
+        do {
+            GraalDirectives.sideEffect(i);
+            count++;
+            i -= 14;
+        } while (Integer.compareUnsigned(i, -111) >= 0);
+        return count;
+    }
+
+    public static int unsignedDownFirstBodyAtZeroSnippet() {
+        int i = 0;
+        int count = 0;
+        do {
+            GraalDirectives.sideEffect(i);
+            count++;
+            i -= 14;
+        } while (Integer.compareUnsigned(i, -111) >= 0);
+        return count;
+    }
+
+    private void assertUnsignedDownFirstBody(String snippet, long expected) {
+        StructuredGraph graph = parseEager(snippet, AllowAssumptions.YES);
+        createCanonicalizerPhase().apply(graph, getDefaultHighTierContext());
+        LoopsData loopsData = getDefaultHighTierContext().getLoopsDataProvider().getLoopsData(graph);
+        Assert.assertEquals(1, loopsData.loops().size());
+        Loop loop = loopsData.loops().get(0);
+        // A nonnegative body start can become negative before the first tail test.
+        // Its original signed entry protection does not justify unsigned trip-count arithmetic.
+        loop.loopBegin().setMainLoop();
+        Assert.assertFalse(loop.loopBegin().isProtectedNonOverflowingUnsigned());
+        if (loop.detectCounted()) {
+            Assert.assertEquals("An entered downward main loop cannot have zero trips", expected, loop.counted().constantMaxTripCount().asLong());
+        }
+        test(snippet);
+    }
+
+    @Test
+    public void testUnsignedDownFirstBody() {
+        Assert.assertEquals(9, unsignedDownFirstBodySnippet());
+        assertUnsignedDownFirstBody("unsignedDownFirstBodySnippet", 9);
+    }
+
+    @Test
+    public void testUnsignedDownFirstBodyAtZero() {
+        Assert.assertEquals(8, unsignedDownFirstBodyAtZeroSnippet());
+        assertUnsignedDownFirstBody("unsignedDownFirstBodyAtZeroSnippet", 8);
+    }
+
+    public static int unsignedDownNegativeRegionSnippet() {
+        int i = -2;
+        int count = 0;
+        do {
+            GraalDirectives.sideEffect(i);
+            count++;
+            i -= 14;
+        } while (Integer.compareUnsigned(i, -111) >= 0);
+        return count;
+    }
+
+    @Test
+    public void testUnsignedDownNegativeRegion() {
+        StructuredGraph graph = parseEager("unsignedDownNegativeRegionSnippet", AllowAssumptions.YES);
+        createCanonicalizerPhase().apply(graph, getDefaultHighTierContext());
+        LoopsData data = getDefaultHighTierContext().getLoopsDataProvider().getLoopsData(graph);
+        Assert.assertEquals(1, data.loops().size());
+        Loop loop = data.loops().get(0);
+        Assert.assertTrue(loop.loopBegin().isSimpleLoop());
+        Assert.assertFalse(loop.loopBegin().isProtectedNonOverflowingUnsigned());
+        Assert.assertTrue("A wholly negative unsigned range remains countable", loop.detectCounted());
+        Assert.assertEquals(8L, loop.counted().constantMaxTripCount().asLong());
+        Assert.assertEquals(8, unsignedDownNegativeRegionSnippet());
+        test("unsignedDownNegativeRegionSnippet");
+    }
 }
