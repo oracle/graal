@@ -24,11 +24,23 @@
  */
 package jdk.graal.compiler.loop.test;
 
+import java.util.ArrayDeque;
+import java.util.LinkedHashSet;
+
+import jdk.graal.compiler.api.directives.GraalDirectives;
 import jdk.graal.compiler.core.test.GraalCompilerTest;
+import jdk.graal.compiler.graph.Node;
+import jdk.graal.compiler.loop.phases.LoopInversionPhase;
+import jdk.graal.compiler.nodes.AbstractBeginNode;
+import jdk.graal.compiler.nodes.AbstractEndNode;
+import jdk.graal.compiler.nodes.IfNode;
+import jdk.graal.compiler.nodes.LoopBeginNode;
+import jdk.graal.compiler.nodes.ReturnNode;
 import jdk.graal.compiler.nodes.StructuredGraph;
 import jdk.graal.compiler.nodes.StructuredGraph.AllowAssumptions;
 import jdk.graal.compiler.nodes.loop.Loop;
 import jdk.graal.compiler.nodes.loop.LoopsData;
+import jdk.graal.compiler.options.OptionValues;
 import org.junit.Assert;
 import org.junit.Test;
 
@@ -94,10 +106,11 @@ public class LoopInversionRegressionTest extends GraalCompilerTest {
      * overflows to {@code Integer.MIN_VALUE} before the condition is tested. A proof about subsequent checked
      * increments must not imply that this first update was safe.
      *
-     * <p>Mark the parsed loop as compiler-inverted and assert that counted-loop analysis finds distinct body
-     * and checked IVs and proves the checked IV safe. The calling tests then check the body IV separately: an
-     * entry comparison can make its first update safe, while the boundary-start examples must fail that
-     * proof.
+     * <p>Prefer tail-counted detection by marking the parsed loop as compiler-inverted. These fixtures do not
+     * build the entry protection of an actual inversion, so explicitly ignore that protection to isolate the
+     * overflow proof. Assert distinct body and checked IVs and that the checked IV is safe. The callers check
+     * the body IV separately: an entry comparison can make its first update safe, while the boundary-start
+     * examples must fail that proof.
      */
     private Loop getInvertedCountedLoop(String snippet) {
         StructuredGraph graph = parseEager(snippet, AllowAssumptions.YES);
@@ -105,7 +118,7 @@ public class LoopInversionRegressionTest extends GraalCompilerTest {
         Assert.assertEquals(1, loopsData.loops().size());
         Loop loop = loopsData.loops().get(0);
         loop.loopBegin().setCompilerInverted();
-        Assert.assertTrue(loop.detectCounted());
+        Assert.assertTrue(loop.detectCounted(true));
         Assert.assertTrue(loop.counted().isInverted());
         Assert.assertNotSame(loop.counted().getLimitCheckedIV(), loop.counted().getBodyIV());
         Assert.assertTrue(loop.counted().counterNeverOverflows());
@@ -142,6 +155,45 @@ public class LoopInversionRegressionTest extends GraalCompilerTest {
         Assert.assertTrue(up.counted().ivCanNeverOverflow(up.counted().getBodyIV()));
         Loop down = getInvertedCountedLoop("entryGuardedTailCountedDown");
         Assert.assertTrue(down.counted().ivCanNeverOverflow(down.counted().getBodyIV()));
+    }
+
+    public static int entryProtectedTailLoop(int start, int limit) {
+        if (start >= limit) {
+            return 0;
+        }
+        int i = start;
+        do {
+            // Keep a fixed body node before the tail test to prevent head-counted detection.
+            GraalDirectives.sideEffect(i);
+        } while (++i < limit);
+        return i;
+    }
+
+    @Test
+    public void testLoopCopyDoesNotInheritProtection() {
+        StructuredGraph graph = parseEager("entryProtectedTailLoop", AllowAssumptions.YES);
+        LoopsData data = getDefaultHighTierContext().getLoopsDataProvider().getLoopsData(graph);
+        Assert.assertEquals("The protected fixture must contain one loop", 1, data.loops().size());
+        Loop original = data.loops().get(0);
+        original.loopBegin().setCompilerInverted();
+        Assert.assertTrue("The original loop must have entry protection", original.detectCounted());
+        Assert.assertTrue("The fixture must use its tail test", original.counted().isInverted());
+        original.counted().getLimitTest().setInvertedLoop(original.loopBegin());
+
+        StructuredGraph copy = graph.copy("copied loop without entry guard", null, graph.getDebug(), graph.getOptions());
+        LoopBeginNode copiedHeader = copy.getNodes(LoopBeginNode.TYPE).first();
+        AbstractBeginNode entry = AbstractBeginNode.prevBegin(copiedHeader.forwardEnd());
+        Assert.assertTrue("Expected an entry guard before " + copiedHeader, entry.predecessor() instanceof IfNode);
+        // Remove protection only from the copy; cloning must not turn it into a trusted proof.
+        copy.removeSplitPropagate((IfNode) entry.predecessor(), entry);
+        LoopsData copiedData = getDefaultHighTierContext().getLoopsDataProvider().getLoopsData(copy);
+        Assert.assertEquals("The copy must still contain one loop", 1, copiedData.loops().size());
+        original.resetCounted();
+        Assert.assertTrue("Cloning must preserve protection of the original loop", original.detectCounted());
+        Assert.assertFalse("The copied loop must reprove entry protection", copiedData.loops().get(0).detectCounted());
+
+        test("entryProtectedTailLoop", 0, 0);
+        test("entryProtectedTailLoop", 0, 4);
     }
 
     public static int initiallyWrappingUp(int limit) {
@@ -207,4 +259,85 @@ public class LoopInversionRegressionTest extends GraalCompilerTest {
         test("lagDiffEarlyExit", 0, 10, 5, 7);
     }
 
+    /**
+     * Inversion can fold the moved test of j and expose the unprotected tail test of i.
+     */
+    public static long secondCounterSnippet(long n, long d) {
+        long s = 0;
+        int cnt = 0;
+        int[] a = new int[16];
+        long i = -1;
+        long j = Long.MIN_VALUE;
+        do {
+            s += (i & 0xFFFFFFFFL) * 3 + a[(int) (j & 15)];
+            i += 1;
+            if (j < n + d) {
+                break;
+            }
+            j += -2;
+            if (++cnt >= 150) {
+                break;
+            }
+        } while (Long.compareUnsigned(i, -1) < 0);
+        for (int v : a) {
+            s = s * 31 + v;
+        }
+        return s * 31 + cnt + i - j;
+    }
+
+    OptionValues highTierInversionOptions() {
+        return new OptionValues(getInitialOptions(), LoopInversionPhase.Options.HighTierInversion, true);
+    }
+
+    private StructuredGraph assertLoopsCanExit(String snippet, OptionValues options) {
+        StructuredGraph graph = getFinalGraph(getResolvedJavaMethod(snippet), options);
+        assertLoopsReachReturn(graph, snippet);
+        return graph;
+    }
+
+    /**
+     * Checks reachability before executing compiled code. A faulty loop can lack safepoints,
+     * so a JUnit timeout alone cannot interrupt it.
+     */
+    static void assertLoopsReachReturn(StructuredGraph graph, String snippet) {
+        for (LoopBeginNode loopBegin : graph.getNodes(LoopBeginNode.TYPE)) {
+            boolean reachesReturn = false;
+            LinkedHashSet<Node> visited = new LinkedHashSet<>();
+            ArrayDeque<Node> worklist = new ArrayDeque<>();
+            worklist.push(loopBegin);
+            while (!worklist.isEmpty() && !reachesReturn) {
+                Node cur = worklist.pop();
+                if (!visited.add(cur)) {
+                    continue;
+                }
+                if (cur instanceof ReturnNode) {
+                    reachesReturn = true;
+                } else if (cur instanceof AbstractEndNode end) {
+                    worklist.push(end.merge());
+                } else {
+                    for (Node successor : cur.cfgSuccessors()) {
+                        worklist.push(successor);
+                    }
+                }
+            }
+            Assert.assertTrue("loop " + loopBegin + " of " + snippet + " has no path to a return", reachesReturn);
+        }
+    }
+
+    @Test
+    public void testSecondCounterHighTierInversion() {
+        assertLoopsCanExit("secondCounterSnippet", highTierInversionOptions());
+        // n + d == Long.MIN_VALUE: exits by the test on cnt after 150 iterations
+        test(highTierInversionOptions(), "secondCounterSnippet", Long.MAX_VALUE, 1L);
+        // leaves by the test on j in the first iteration
+        test(highTierInversionOptions(), "secondCounterSnippet", 0L, 1L);
+        test(highTierInversionOptions(), "secondCounterSnippet", Long.MIN_VALUE, 3L);
+    }
+
+    @Test
+    public void testSecondCounterDefault() {
+        assertLoopsCanExit("secondCounterSnippet", getInitialOptions());
+        test("secondCounterSnippet", Long.MAX_VALUE, 1L);
+        test("secondCounterSnippet", 0L, 1L);
+    }
 }

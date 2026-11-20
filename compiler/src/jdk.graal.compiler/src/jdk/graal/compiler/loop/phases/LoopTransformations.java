@@ -986,6 +986,7 @@ public abstract class LoopTransformations {
         fwn1.setNext(next);
         GraphUtil.killCFG(ifNode);
         lb.setCompilerInverted();
+        newControlSplit.setInvertedLoop(lb);
         debug.dump(DebugContext.DETAILED_LEVEL, graph, "Inversion: After rewiring exit path");
         return proxyZeroTripInputs;
     }

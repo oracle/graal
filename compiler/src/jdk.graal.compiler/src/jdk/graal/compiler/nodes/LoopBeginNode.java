@@ -66,7 +66,20 @@ public final class LoopBeginNode extends AbstractMergeNode implements IterableNo
     protected int unswitches;
     protected int splits;
     protected int peelings;
-    protected boolean compilerInverted;
+
+    /**
+     * Identifies one compiler inversion and the tail test moved by it. Immutable node data allows
+     * body-only duplication to replace the header with an ordinary begin without remapping a graph
+     * edge. Cloned headers retain their inversion history, but cloned tests clear the association
+     * because their entry protection may differ. An unrelated replacement exit must also prove
+     * entry protection independently.
+     */
+    static final class InversionId {
+        private InversionId() {
+        }
+    }
+
+    private InversionId inversionId;
     protected LoopType loopType;
     protected int unrollFactor;
     protected int countedDescendantCloneFactor;
@@ -638,12 +651,16 @@ public final class LoopBeginNode extends AbstractMergeNode implements IterableNo
     }
 
     public boolean isCompilerInverted() {
-        return compilerInverted;
+        return inversionId != null;
     }
 
     public void setCompilerInverted() {
-        assert !compilerInverted;
-        compilerInverted = true;
+        assert inversionId == null;
+        inversionId = new InversionId();
+    }
+
+    InversionId getInversionId() {
+        return inversionId;
     }
 
     @Override

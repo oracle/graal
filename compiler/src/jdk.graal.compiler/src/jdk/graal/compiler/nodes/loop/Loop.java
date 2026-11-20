@@ -1635,17 +1635,13 @@ public class Loop {
                 LogicNode requiredProtection = null;
 
                 /*
-                 * We need to ensure the first iteration of an inverted loop is protected.
-                 *
-                 * We can skip this logic (because we know it is protected) if:
-                 *
-                 * 1) Graal inverted the loop in which case it is guaranteed to be protected
-                 *
-                 * 2) Graal unrolled an inverted loop in which process it protects main and post
-                 * loop
-                 *
+                 * The first iteration must be protected for the current tail test. Compiler
+                 * inversion only protects the test it moved: if that test folds away, a different,
+                 * unprotected counter can become the tail test. A surviving moved test retains its
+                 * proof; cloned tests and replacement exits must prove entry protection again.
+                 * Main/post loops and strip-mined inner loops have protected entry values.
                  */
-                if (!(loopBegin().isMainLoop() || loopBegin().isPostLoop() || loopBegin().isCompilerInverted() || loopBegin().isAnyStripMinedInner())) {
+                if (!(countedLoopInfo.getLimitTest().isInvertedLoopTest(loopBegin()) || loopBegin().isMainLoop() || loopBegin().isPostLoop() || loopBegin().isAnyStripMinedInner())) {
                     requiredProtection = CompareNode.createAnyCompareNode(condition, start, limit, null);
                 } else {
                     ignoreProtection = true;
