@@ -1,6 +1,6 @@
 # pylint: disable=line-too-long
 suite = {
-    "mxversion": "7.68.4",
+    "mxversion": "7.89.0",
     "name": "substratevm",
     "version_from" : "compiler",
     "release_from" : "compiler",

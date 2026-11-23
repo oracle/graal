@@ -475,9 +475,9 @@ def _test_libgraal_ctw(extra_vm_arguments):
 def _test_libgraal_truffle(extra_vm_arguments):
     excluded_tests = environ.get("TEST_LIBGRAAL_EXCLUDE")
     if excluded_tests:
-        with NamedTemporaryFile(prefix='blacklist.', mode='w', delete=False) as fp:
+        with NamedTemporaryFile(prefix='exclude-list.', mode='w', delete=False) as fp:
             fp.file.writelines([l + '\n' for l in excluded_tests.split()])
-            unittest_args = ["--blacklist", fp.name]
+            unittest_args = ["--exclude-list", fp.name]
     else:
         unittest_args = []
     unittest_args += ["--enable-timing", "--verbose"]

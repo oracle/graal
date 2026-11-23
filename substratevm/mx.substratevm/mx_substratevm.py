@@ -40,7 +40,7 @@ from itertools import islice
 import importlib
 from os.path import join, exists, dirname
 import shlex
-from argparse import ArgumentParser, ArgumentTypeError
+from argparse import ArgumentParser, ArgumentTypeError, SUPPRESS
 import fnmatch
 import collections
 from abc import ABC, abstractmethod
@@ -1244,8 +1244,8 @@ def _native_junit(
         candidates,
         build_args=None,
         run_args=None,
-        blacklist=None,
-        whitelist=None,
+        exclude_list=None,
+        include_list=None,
         preserve_image=False,
         test_classes_per_run=None,
         include_custom_test_groups=True,
@@ -1274,7 +1274,7 @@ def _native_junit(
         unittest_file = join(junit_root_dir, 'svmjunit.tests')
         # An empty selection produces no file. Discard any selection from a preserved image.
         pathlib.Path(unittest_file).unlink(missing_ok=True)
-        _run_tests(unittest_args, lambda *_: None, _VMLauncher('dummy_launcher', None, mx_compiler.jdk), ['@Test', '@Parameters'], unittest_file, blacklist, whitelist, None, None)
+        _run_tests(unittest_args, lambda *_: None, _VMLauncher('dummy_launcher', None, mx_compiler.jdk), ['@Test', '@Parameters'], unittest_file, exclude_list, include_list, None, None)
         if not exists(unittest_file):
             mx.abort('No matching unit tests found. Skip image build and execution.')
         # mx filters the test list but reports dependencies from before filtering.
@@ -1431,14 +1431,24 @@ def _read_native_unittest_filter(masked_path):
         raise ArgumentTypeError(f'{path}: {error}') from error
 
 
+def _accepts_legacy_unittest_list_options():
+    primary_suite = mx.primary_suite()
+    return primary_suite is None or primary_suite.getMxCompatibility().accepts_legacy_unittest_list_options()
+
+
 def _parse_native_unittest_args(cmdline_args):
     parser = ArgumentParser(prog='mx native-unittest', description='Run unittests as native image.')
-    all_args = ['--build-args', '--run-args', '--blacklist', '--whitelist', '-p', '--preserve-image', '--test-classes-per-run', '--all', '--exclude-custom', '--custom-only']
+    # Leave legacy options unmasked so argparse can reject them when compatibility disables them.
+    all_args = ['--build-args', '--run-args', '--include-list', '--exclude-list', '--blacklist', '--whitelist',
+                '-p', '--preserve-image', '--test-classes-per-run', '--all', '--exclude-custom', '--custom-only']
     cmdline_args = [_mask(arg, all_args) for arg in cmdline_args]
     parser.add_argument(all_args[0], metavar='ARG', nargs='*', default=[])
     parser.add_argument(all_args[1], metavar='ARG', nargs='*', default=[])
-    parser.add_argument('--blacklist', help='run all testcases not specified in <file>', metavar='<file>', type=_read_native_unittest_filter)
-    parser.add_argument('--whitelist', help='run testcases specified in <file> only', metavar='<file>', type=_read_native_unittest_filter)
+    parser.add_argument('--include-list', help='run testcases specified in <file> only', metavar='<file>', type=_read_native_unittest_filter)
+    parser.add_argument('--exclude-list', help='run all testcases not specified in <file>', metavar='<file>', type=_read_native_unittest_filter)
+    if _accepts_legacy_unittest_list_options():
+        parser.add_argument('--whitelist', dest='include_list', help=SUPPRESS, metavar='<file>', type=_read_native_unittest_filter)
+        parser.add_argument('--blacklist', dest='exclude_list', help=SUPPRESS, metavar='<file>', type=_read_native_unittest_filter)
     parser.add_argument('-p', '--preserve-image', help='do not delete the generated native image', action='store_true')
     parser.add_argument('--test-classes-per-run', help='run N test classes per image run, instead of all tests at once', nargs=1, type=int)
     group_selection = parser.add_mutually_exclusive_group()
@@ -1461,8 +1471,8 @@ def _run_native_unittest(native_image, pargs, custom_batch=None, configure_svm_t
     build_args = unmask(pargs.build_args)
     if configure_svm_tests:
         build_args = _native_unittest_resource_args() + build_args
-    blacklist = list(pargs.blacklist or [])
-    whitelist = pargs.whitelist
+    exclude_list = list(pargs.exclude_list or [])
+    include_list = pargs.include_list
     test_classes_per_run = pargs.test_classes_per_run[0] if pargs.test_classes_per_run else None
 
     unittest_args = unmask(pargs.unittest_args)
@@ -1472,21 +1482,21 @@ def _run_native_unittest(native_image, pargs, custom_batch=None, configure_svm_t
         # The truffle_unittests gate relies on explicit selectors to run tests from other suites.
         # Exclude the hosted tests and tracing-agent fixtures because they run on the JVM.
         excluded_tests = _junit_project_classes(candidates, ['com.oracle.svm.test.junit.hosted', 'com.oracle.svm.configure.test'])
-        blacklist.extend(re.compile(re.escape(c) + r'(?:#|$)') for c in excluded_tests)
+        exclude_list.extend(re.compile(re.escape(c) + r'(?:#|$)') for c in excluded_tests)
     else:
         test_classes = _junit_project_classes(candidates, _default_native_only_junit_projects + ['com.oracle.svm.test.junit.shared'])
-        if whitelist:
-            test_classes = [c for c in test_classes if any(pattern.match(c) for pattern in whitelist)]
+        if include_list:
+            test_classes = [c for c in test_classes if any(pattern.match(c) for pattern in include_list)]
         unittest_args = vm_args
-        whitelist = [re.compile(_junit_test_pattern(sorted(test_classes)))]
+        include_list = [re.compile(_junit_test_pattern(sorted(test_classes)))]
     _native_junit(
         native_image,
         unittest_args,
         candidates,
         build_args,
         unmask(pargs.run_args),
-        blacklist,
-        whitelist,
+        exclude_list,
+        include_list,
         pargs.preserve_image,
         test_classes_per_run,
         include_custom_test_groups=not pargs.exclude_custom,
@@ -1554,7 +1564,9 @@ def _unittest_on_hotspot(args, *, excluded_test_classes=None):
     # Only parse runner options. Arguments after '--' belong to the VM and test selectors.
     delimiter = args.index('--') if '--' in args else len(args)
     parser = ArgumentParser(add_help=False)
-    parser.add_argument('--blacklist')
+    parser.add_argument('--exclude-list')
+    if _accepts_legacy_unittest_list_options():
+        parser.add_argument('--blacklist', dest='exclude_list', help=SUPPRESS)
     if excluded_test_classes is not None:
         parser.add_argument('--json-results')
     parsed, remaining = parser.parse_known_args(args[:delimiter])
@@ -1564,17 +1576,17 @@ def _unittest_on_hotspot(args, *, excluded_test_classes=None):
     if excluded_tests is None:
         excluded_tests = _junit_test_classes(_default_native_only_junit_projects + [_java_desktop_junit_project])
     with tempfile.TemporaryDirectory(prefix='svm-unittest-') as directory:
-        blacklist = join(directory, 'excluded-tests.txt')
-        with open(blacklist, 'w', encoding='utf-8') as output:
-            if parsed.blacklist:
-                with open(parsed.blacklist, encoding='utf-8') as user_blacklist:
-                    output.write(user_blacklist.read())
+        exclude_list = join(directory, 'excluded-tests.txt')
+        with open(exclude_list, 'w', encoding='utf-8') as output:
+            if parsed.exclude_list:
+                with open(parsed.exclude_list, encoding='utf-8') as user_exclude_list:
+                    output.write(user_exclude_list.read())
                 output.write('\n')
             for test_class in excluded_tests:
                 output.write(test_class + '\n')
                 # mx retains the method suffix when applying exclusion patterns.
                 output.write(test_class + '#*\n')
-        unittest_args = ['--blacklist', blacklist] + remaining
+        unittest_args = ['--exclude-list', exclude_list] + remaining
         if excluded_test_classes is None:
             return mx_unittest.unittest(unittest_args)
 
