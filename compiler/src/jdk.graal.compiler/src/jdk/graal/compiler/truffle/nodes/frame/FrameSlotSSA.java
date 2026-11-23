@@ -49,6 +49,7 @@ import jdk.graal.compiler.nodes.extended.ValueAnchorNode;
 import jdk.graal.compiler.options.OptionValues;
 import jdk.graal.compiler.truffle.TruffleCompilerOptions;
 import jdk.graal.compiler.util.EconomicHashMap;
+import jdk.vm.ci.meta.JavaKind;
 
 /**
  * Finds the SSA value of an indexed, non-static virtual-frame slot at a read. Each instance
@@ -57,12 +58,15 @@ import jdk.graal.compiler.util.EconomicHashMap;
  * same frame and slot with the required tag and representation. A copy or swap redirects the
  * query to the source slot. A clear kills the previous definition.
  * <p>
- * During decoding, only merges reported to {@link #close} have all their inputs. For example,
+ * During decoding, ordinary merges reported to {@link #close} have all their inputs. For example,
  * after a diamond whose arms store {@code x} and {@code y}, a read can use {@code phi(x, y)};
  * if both arms store the same value node, it can use that node directly. A merge with one
  * predecessor <em>so far</em> does not establish that the value from that path dominates the
- * read. The decoder keeps the getter at such a merge, so its consumers cannot prematurely
- * fold to the first input.
+ * read. For the first version of a merge-explosion key, the decoder can commit to keeping the
+ * current entry separate instead: if a later edge reaches that key, it decodes a second, generic
+ * version rather than adding the edge to the specialized one. All other open merges stop the
+ * search. Across first-entry merges only constants (including boxed Boolean singletons) are
+ * forwarded; a dynamic value may need a loop-exit proxy that cannot be placed until reconstruction.
  * <p>
  * After loop reconstruction, {@link #finish} can also follow backedges and construct loop-exit
  * proxies. Both searches are best effort: an unknown effect, incompatible store or exhausted
@@ -80,11 +84,14 @@ public final class FrameSlotSSA {
 
     private final Map<AbstractMergeNode, Boolean> closed = new EconomicHashMap<>();
     private final Map<EdgeSlot, ValueNode> closedSlots = new EconomicHashMap<>();
+    // Only first versions of MERGE_EXPLODE keys. TRUE means another edge must use a new version.
+    private final Map<AbstractMergeNode, Boolean> firstEntries = new EconomicHashMap<>();
     private final Trace trace;
 
     private static final class Trace {
         final Map<String, Integer> reasons = new EconomicHashMap<>();
         int early;
+        int earlyConstants;
         int delayed;
         int kept;
         int phi;
@@ -115,6 +122,16 @@ public final class FrameSlotSSA {
      */
     public void close(AbstractMergeNode merge) {
         closed.put(merge, Boolean.TRUE);
+    }
+
+    /** Registers the only version of this explosion key that the decoder permits us to seal. */
+    public void registerFirstEntry(AbstractMergeNode merge) {
+        firstEntries.put(merge, Boolean.FALSE);
+    }
+
+    /** Once a second edge is accepted this merge can no longer be specialized for its entry. */
+    public boolean canReuse(AbstractMergeNode merge) {
+        return firstEntries.remove(merge) != Boolean.TRUE;
     }
 
     private static boolean eligible(VirtualFrameGetNode get) {
@@ -152,7 +169,9 @@ public final class FrameSlotSSA {
      * Queries the result of a single-node intrinsic before the decoder publishes it. For example,
      * in {@code setInt(0, x); getInt(0)}, a matching getter can publish {@code x} directly,
      * whether or not it is a constant. A query across a closed merge may add a phi to the graph.
-     * The caller, not this method, removes the getter on success.
+     * For a boxed constant Boolean the query may insert a new box immediately before the getter
+     * to avoid transporting a nonconstant SSA node across a future loop exit. The caller removes
+     * the getter on success.
      *
      * @param result the fixed result just appended by the intrinsic
      * @return the value to publish, or {@code null} to leave the original result in place
@@ -161,15 +180,38 @@ public final class FrameSlotSSA {
         if (result instanceof VirtualFrameGetNode get && eligible(get)) {
             int slot = get.getFrameSlotIndex();
             Node node = get.predecessor();
+            ArrayList<AbstractMergeNode> toSeal = null;
             for (int depth = 0; depth < MAX_EARLY_STEPS && node != null; depth++, node = node.predecessor()) {
                 if (node instanceof VirtualFrameAccessorNode access) {
                     if (sameSpace(access, get)) {
                         if (access instanceof VirtualFrameSetNode set && set.getFrameSlotIndex() == slot) {
                             if (matches(set, get)) {
+                                ValueNode value = set.storedValue();
+                                if (toSeal != null) {
+                                    // Loop exits have not been reconstructed yet. Do not introduce
+                                    // a nonconstant value dependency that would require a proxy.
+                                    if (!value.isConstant()) {
+                                        if (value instanceof BoxNode box && box.getBoxingKind() == JavaKind.Boolean && box.getValue().isConstant() && box.getLastLocationAccess() == null) {
+                                            // Boolean.valueOf selects a singleton. Recreate that
+                                            // pure operation here using just its constant input.
+                                            BoxNode localBox = (BoxNode) box.copyWithInputs();
+                                            get.graph().addBeforeFixed(get, localBox);
+                                            value = localBox;
+                                        } else {
+                                            break;
+                                        }
+                                    }
+                                    for (AbstractMergeNode merge : toSeal) {
+                                        firstEntries.put(merge, Boolean.TRUE);
+                                    }
+                                }
                                 if (trace != null) {
                                     trace.early++;
+                                    if (value.isConstant()) {
+                                        trace.earlyConstants++;
+                                    }
                                 }
-                                return set.storedValue();
+                                return value;
                             }
                             break;
                         }
@@ -178,13 +220,23 @@ public final class FrameSlotSSA {
                             break;
                         }
                     }
-                } else if (node instanceof AbstractMergeNode merge && closed.containsKey(merge)) {
+                } else if (node instanceof AbstractMergeNode merge && firstEntries.containsKey(merge)) {
+                    assert merge.forwardEndCount() == 1;
+                    if (toSeal == null) {
+                        toSeal = new ArrayList<>();
+                    }
+                    toSeal.add(merge);
+                    node = merge.forwardEndAt(0);
+                } else if (node instanceof AbstractMergeNode merge && closed.containsKey(merge) && toSeal == null) {
                     Query query = new Query(get, false, closedSlots, closed);
                     ValueNode value = query.merged(merge, slot, 0);
                     if (value != null) {
                         closedSlots.putAll(query.local);
                         if (trace != null) {
                             trace.early++;
+                            if (value.isConstant()) {
+                                trace.earlyConstants++;
+                            }
                         }
                         return value;
                     }
@@ -264,7 +316,8 @@ public final class FrameSlotSSA {
             }
         }
         if (trace != null) {
-            System.err.printf("FRAME_SSA early=%d sealed=%d phi=%d proxy=%d kept=%d reasons=%s%n", trace.early, trace.delayed, trace.phi, trace.proxy, trace.kept, trace.reasons);
+            System.err.printf("FRAME_SSA early=%d sealed=%d phi=%d proxy=%d kept=%d reasons=%s earlyConstants=%d%n", trace.early, trace.delayed, trace.phi, trace.proxy, trace.kept, trace.reasons,
+                            trace.earlyConstants);
         }
     }
 

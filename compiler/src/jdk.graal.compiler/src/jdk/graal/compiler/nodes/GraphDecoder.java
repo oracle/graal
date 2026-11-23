@@ -2137,6 +2137,19 @@ public class GraphDecoder {
     protected void handleMergeNode(MergeNode merge) {
     }
 
+    /** Notifies a decoder that the first version of an explosion key has one incoming edge. */
+    protected void registerFirstExplosionMerge(MergeNode merge) {
+    }
+
+    /**
+     * A decoder that specialized the first version for its entry may refuse to link another edge
+     * to it. Decode one unspecialized version instead. That version is never registered for
+     * specialization, so revisiting the same key cannot cause unbounded peeling.
+     */
+    protected boolean canReuseExplosionMerge(MergeNode merge) {
+        return true;
+    }
+
     protected void handleLoopExplosionBegin(MethodScope methodScope, LoopScope loopScope, LoopBeginNode loopBegin) {
         checkLoopExplosionIteration(methodScope, loopScope);
 
@@ -2145,6 +2158,7 @@ public class GraphDecoder {
         FrameState frameState = loopBegin.stateAfter();
 
         LoopExplosionKey key = null;
+        boolean firstVersion = false;
         if (methodScope.loopExplosion.mergeLoops()) {
             if (loopScope.trigger == LoopScopeTrigger.START) {
                 /*
@@ -2156,7 +2170,8 @@ public class GraphDecoder {
             }
             key = createLoopExplosionKey(loopScope, frameState);
             LoopExplosionState existingState = loopScope.loopEntryState.iterationStates.get(key);
-            if (existingState != null) {
+            firstVersion = existingState == null;
+            if (!firstVersion && canReuseExplosionMerge(existingState.merge)) {
                 loopBegin.replaceAtUsagesAndDelete(existingState.merge);
                 successor.safeDelete();
                 for (EndNode predecessor : predecessors) {
@@ -2195,6 +2210,10 @@ public class GraphDecoder {
         if (methodScope.loopExplosion.mergeLoops()) {
             LoopExplosionState explosionState = new LoopExplosionState(frameState, merge);
             loopScope.loopEntryState.iterationStates.put(key, explosionState);
+            // LoopDetector can add dispatch edges to the top-level irreducible-loop handler.
+            if (firstVersion && merge != methodScope.loopExplosionHead && predecessors.size() == 1) {
+                registerFirstExplosionMerge(merge);
+            }
         }
     }
 

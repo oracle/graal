@@ -1247,9 +1247,11 @@ public abstract class PEGraphDecoder extends SimplifyingGraphDecoder {
                     var result = graphBuilderContext.lastInstr;
                     ValueNode replacement = forwardPluginRead(result);
                     if (replacement != null) {
-                        invokePredecessor.setNext(null);
+                        // The hook can rematerialize a value immediately before the read.
+                        FixedWithNextNode last = (FixedWithNextNode) result.predecessor();
+                        last.setNext(null);
+                        graphBuilderContext.lastInstr = last;
                         result.safeDelete();
-                        graphBuilderContext.lastInstr = invokePredecessor;
                         graphBuilderContext.pushedNode = replacement;
                     }
                 }

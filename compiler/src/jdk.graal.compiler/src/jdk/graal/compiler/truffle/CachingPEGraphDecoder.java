@@ -71,6 +71,18 @@ public final class CachingPEGraphDecoder extends PEGraphDecoder {
     private final FrameSlotSSA frameSlots;
 
     @Override
+    protected void registerFirstExplosionMerge(MergeNode merge) {
+        if (frameSlots != null) {
+            frameSlots.registerFirstEntry(merge);
+        }
+    }
+
+    @Override
+    protected boolean canReuseExplosionMerge(MergeNode merge) {
+        return frameSlots == null || frameSlots.canReuse(merge);
+    }
+
+    @Override
     protected void handleMergeNode(MergeNode merge) {
         super.handleMergeNode(merge);
         if (frameSlots != null) {

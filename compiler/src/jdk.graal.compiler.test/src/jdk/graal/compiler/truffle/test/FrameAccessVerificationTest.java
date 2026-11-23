@@ -50,6 +50,8 @@ import com.oracle.truffle.api.frame.FrameDescriptor;
 import com.oracle.truffle.api.frame.FrameSlotKind;
 import com.oracle.truffle.api.frame.FrameSlotTypeException;
 import com.oracle.truffle.api.frame.VirtualFrame;
+import com.oracle.truffle.api.nodes.ExplodeLoop;
+import com.oracle.truffle.api.nodes.ExplodeLoop.LoopExplosionKind;
 import com.oracle.truffle.api.nodes.RootNode;
 import com.oracle.truffle.runtime.OptimizedCallTarget;
 
@@ -75,6 +77,86 @@ public class FrameAccessVerificationTest extends PartialEvaluationTest {
 
     private static Result result(Object result, Object... args) {
         return new Result(result, args);
+    }
+
+    @Test
+    public void decodedFramePredicate() {
+        setupContext(Context.newBuilder().allowExperimentalOptions(true).option("compiler.FrameSlotForwarding", "true").build());
+        for (int selector : new int[]{7, 8}) {
+            FrameDescriptor.Builder builder = FrameDescriptor.newBuilder();
+            builder.addSlots(2, FrameSlotKind.Illegal);
+            RootNode root = new RootNode(null, builder.build()) {
+                @Override
+                @ExplodeLoop(kind = LoopExplosionKind.MERGE_EXPLODE)
+                public Object execute(VirtualFrame frame) {
+                    int pc = CompilerDirectives.mergeExplodeKey(0);
+                    while (true) {
+                        switch (pc) {
+                            case 0 -> {
+                                frame.setInt(0, selector);
+                                pc = 1;
+                            }
+                            case 1 -> {
+                                frame.setObject(1, frame.getInt(0) == 7);
+                                pc = 2;
+                            }
+                            case 2 -> {
+                                boolean condition = (boolean) frame.getObject(1);
+                                // This predicate is evaluated by the decoding plugin, not by PEA.
+                                if (CompilerDirectives.inCompiledCode() && !CompilerDirectives.isPartialEvaluationConstant(condition)) {
+                                    return -1;
+                                }
+                                pc = condition ? 3 : 4;
+                            }
+                            case 3 -> {
+                                return 101;
+                            }
+                            case 4 -> {
+                                return 37;
+                            }
+                            default -> throw new AssertionError();
+                        }
+                    }
+                }
+            };
+            doTest(root, FrameAccessVerificationTest::assertReturn, result(selector == 7 ? 101 : 37));
+            Assert.assertTrue(((OptimizedCallTarget) root.getCallTarget()).isValid());
+        }
+    }
+
+    @Test
+    public void revisitedFramePredicate() {
+        setupContext(Context.newBuilder().allowExperimentalOptions(true).option("compiler.FrameSlotForwarding", "true").build());
+        FrameDescriptor.Builder builder = FrameDescriptor.newBuilder();
+        builder.addSlots(2, FrameSlotKind.Illegal);
+        RootNode root = new RootNode(null, builder.build()) {
+            @Override
+            @ExplodeLoop(kind = LoopExplosionKind.MERGE_EXPLODE)
+            public Object execute(VirtualFrame frame) {
+                int pc = CompilerDirectives.mergeExplodeKey(0);
+                while (true) {
+                    switch (pc) {
+                        case 0 -> {
+                            frame.setInt(0, 7);
+                            frame.setInt(1, (int) frame.getArguments()[0]);
+                            pc = 1;
+                        }
+                        case 1 -> {
+                            boolean first = frame.getInt(0) == 7;
+                            int remaining = frame.getInt(1);
+                            if (remaining == 0) {
+                                return first;
+                            }
+                            frame.setInt(0, first ? 8 : 7);
+                            frame.setInt(1, remaining - 1);
+                        }
+                        default -> throw new AssertionError();
+                    }
+                }
+            }
+        };
+        doTest(root, FrameAccessVerificationTest::assertReturn, result(true, 0), result(false, 1), result(true, 2), result(false, 101));
+        Assert.assertTrue(((OptimizedCallTarget) root.getCallTarget()).isValid());
     }
 
     @Test
