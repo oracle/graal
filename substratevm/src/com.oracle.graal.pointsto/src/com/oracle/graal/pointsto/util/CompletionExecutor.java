@@ -246,6 +246,19 @@ public class CompletionExecutor {
         setState(State.UNUSED);
     }
 
+    /**
+     * Drops the operations that were posted since the last {@link #init} but will never be
+     * executed because the executor is not started again. This happens once the analysis is
+     * finished: e.g. rescanning objects in {@code Feature.afterAnalysis} can still post type flow
+     * updates. Such pending operations reference type flows and would otherwise keep large parts of
+     * the type flow graph reachable for the rest of the image build.
+     */
+    public void discardPendingOperations() {
+        if (state.get() == State.BEFORE_START) {
+            postedBeforeStart = Collections.synchronizedList(new ArrayList<>());
+        }
+    }
+
     public boolean isBeforeStart() {
         return state.get() == State.BEFORE_START;
     }
