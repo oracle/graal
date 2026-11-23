@@ -1180,8 +1180,11 @@ public final class FrameWithoutBoxing implements VirtualFrame, MaterializedFrame
         long[] srcIndexedPrimitiveLocals = getIndexedPrimitiveLocals();
         long[] dstIndexedPrimitiveLocals = o.getIndexedPrimitiveLocals();
         for (int i = 0; i < length; i++) {
-            int srcI = srcOffset + i;
-            int dstI = dstOffset + i;
+            // Copy backward when the ranges could overlap in that direction. The offsets are PE
+            // constants, so this also avoids a runtime alias check for distinct frames.
+            int offset = srcOffset < dstOffset ? length - 1 - i : i;
+            int srcI = srcOffset + offset;
+            int dstI = dstOffset + offset;
             writeTag(dstTags, dstI, readTag(srcTags, srcI));
             // Keep scalar copies virtualizable on either side and use each slot's identity:
             // ordinary array accesses for static slots, custom identities for non-static slots.

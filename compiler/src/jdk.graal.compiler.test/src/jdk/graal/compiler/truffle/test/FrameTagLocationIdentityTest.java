@@ -297,6 +297,79 @@ public class FrameTagLocationIdentityTest extends PartialEvaluationTest {
         }
     }
 
+    /** Checks constant-copy overlap semantics for aliased and distinct frames with checked and unchecked access. */
+    @Test
+    public void constantOverlappingCopy() {
+        for (boolean staticSlots : new boolean[]{false, true}) {
+            for (boolean unchecked : new boolean[]{false, true}) {
+                for (int[] range : new int[][]{{0, 1, 3}, {1, 0, 3}, {0, 0, 3}, {0, 4, 3}, {0, 1, 0}}) {
+                    int srcOffset = range[0];
+                    int dstOffset = range[1];
+                    int length = range[2];
+                    FrameDescriptor.Builder builder = FrameDescriptor.newBuilder();
+                    builder.addSlots(8, staticSlots ? FrameSlotKind.Static : FrameSlotKind.Illegal);
+                    FrameDescriptor desc = builder.build();
+                    MaterializedFrame source = newFrame(desc);
+                    MaterializedFrame destination = newFrame(desc);
+                    initializeCopyFrame(source, staticSlots);
+                    initializeCopyFrame(destination, staticSlots);
+                    OptimizedCallTarget target = compileHelper("constantOverlappingCopy", toRootNode(f -> {
+                        FrameWithoutBoxing src = incoming(f, 0);
+                        FrameWithoutBoxing dst = incoming(f, 1);
+                        if (unchecked) {
+                            UNSAFE.copyTo(src, srcOffset, dst, dstOffset, length);
+                        } else {
+                            src.copyTo(srcOffset, dst, dstOffset, length);
+                        }
+                        return dst.getTag(dstOffset);
+                    }), new Object[]{source, destination});
+                    for (boolean alias : new boolean[]{false, true}) {
+                        initializeCopyFrame(source, staticSlots);
+                        MaterializedFrame dst = alias ? source : destination;
+                        Object[] expected = initializeCopyFrame(dst, staticSlots);
+                        byte[] expectedTags = new byte[8];
+                        for (int i = 0; i < expectedTags.length; i++) {
+                            expectedTags[i] = dst.getTag(i);
+                        }
+                        System.arraycopy(expected, srcOffset, expected, dstOffset, length);
+                        System.arraycopy(expectedTags, srcOffset, expectedTags, dstOffset, length);
+                        Assert.assertEquals(expectedTags[dstOffset], target.call(source, dst));
+                        for (int i = 0; i < expected.length; i++) {
+                            Object actual = staticSlots ? (expected[i] instanceof Long ? dst.getLongStatic(i) : dst.getObjectStatic(i)) : dst.getValue(i);
+                            Assert.assertEquals("slot=" + i, expected[i], actual);
+                            Assert.assertEquals(expectedTags[i], dst.getTag(i));
+                        }
+                        assertTrue(target.isValid());
+                    }
+                }
+            }
+        }
+    }
+
+    private static Object[] initializeCopyFrame(MaterializedFrame frame, boolean staticSlots) {
+        Object[] values = new Object[frame.getFrameDescriptor().getNumberOfSlots()];
+        for (int i = 0; i < values.length; i++) {
+            if ((i & 1) == 0) {
+                long value = 42L + i;
+                values[i] = value;
+                if (staticSlots) {
+                    frame.setLongStatic(i, value);
+                } else {
+                    frame.setLong(i, value);
+                }
+            } else {
+                String value = "value" + i;
+                values[i] = value;
+                if (staticSlots) {
+                    frame.setObjectStatic(i, value);
+                } else {
+                    frame.setObject(i, value);
+                }
+            }
+        }
+        return values;
+    }
+
     /** Checks static-slot tag handling through writes, copies, swaps, and clears. */
     @Test
     public void staticTags() {
@@ -559,6 +632,7 @@ public class FrameTagLocationIdentityTest extends PartialEvaluationTest {
             checkedBounds();
             uncheckedAccesses();
             bulkCopy();
+            constantOverlappingCopy();
             staticTags();
             bulkCopyPreservesPayloadReads();
             dynamicCopyObservesSourceWrites();
