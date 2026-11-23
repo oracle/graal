@@ -44,6 +44,7 @@ import java.lang.reflect.Field;
 import java.util.Arrays;
 
 import com.oracle.truffle.api.CompilerDirectives;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.frame.Frame;
 import com.oracle.truffle.api.frame.FrameDescriptor;
 import com.oracle.truffle.api.frame.FrameSlotKind;
@@ -198,7 +199,11 @@ public final class FrameWithoutBoxing implements VirtualFrame, MaterializedFrame
         this.auxiliarySlots = auxiliarySlotsArray;
     }
 
-    /* Currently only used by the debugger to drop a frame. */
+    /*
+     * Currently only used by the debugger to drop a frame. Keep the fills behind a boundary so
+     * guest callers see a memory kill covering both custom and ordinary array identities.
+     */
+    @TruffleBoundary
     void reset() {
         Object defaultValue = descriptor.getDefaultValue();
         byte defaultTag;
