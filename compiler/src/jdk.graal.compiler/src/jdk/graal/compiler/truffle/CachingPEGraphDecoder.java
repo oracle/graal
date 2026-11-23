@@ -37,9 +37,12 @@ import jdk.graal.compiler.graph.SourceLanguagePositionProvider;
 import jdk.graal.compiler.java.GraphBuilderPhase;
 import jdk.graal.compiler.loop.phases.ConvertDeoptimizeToGuardPhase;
 import jdk.graal.compiler.nodes.EncodedGraph;
+import jdk.graal.compiler.nodes.FixedWithNextNode;
 import jdk.graal.compiler.nodes.GraphEncoder;
+import jdk.graal.compiler.nodes.MergeNode;
 import jdk.graal.compiler.nodes.StructuredGraph;
 import jdk.graal.compiler.nodes.StructuredGraph.AllowAssumptions;
+import jdk.graal.compiler.nodes.ValueNode;
 import jdk.graal.compiler.nodes.graphbuilderconf.GraphBuilderConfiguration;
 import jdk.graal.compiler.nodes.graphbuilderconf.InlineInvokePlugin;
 import jdk.graal.compiler.nodes.graphbuilderconf.InvocationPlugins;
@@ -53,6 +56,7 @@ import jdk.graal.compiler.phases.common.CanonicalizerPhase;
 import jdk.graal.compiler.phases.common.DominatorBasedGlobalValueNumberingPhase;
 import jdk.graal.compiler.phases.util.Providers;
 import jdk.graal.compiler.replacements.PEGraphDecoder;
+import jdk.graal.compiler.truffle.nodes.frame.FrameSlotSSA;
 import jdk.graal.compiler.truffle.phases.TruffleEarlyEscapeAnalysisPhase;
 import jdk.graal.compiler.truffle.phases.TruffleEarlyInliningPhase;
 import jdk.vm.ci.code.Architecture;
@@ -63,6 +67,29 @@ import jdk.vm.ci.meta.ResolvedJavaMethod;
  * encoding the graphs).
  */
 public final class CachingPEGraphDecoder extends PEGraphDecoder {
+
+    private final FrameSlotSSA frameSlots = FrameSlotSSA.create();
+
+    @Override
+    protected void handleMergeNode(MergeNode merge) {
+        super.handleMergeNode(merge);
+        if (frameSlots != null) {
+            frameSlots.close(merge);
+        }
+    }
+
+    @Override
+    protected void cleanupGraph(MethodScope rootMethodScope) {
+        super.cleanupGraph(rootMethodScope);
+        if (frameSlots != null) {
+            frameSlots.finish(graph);
+        }
+    }
+
+    @Override
+    protected ValueNode forwardPluginRead(FixedWithNextNode result) {
+        return frameSlots == null ? null : frameSlots.duringDecode(result);
+    }
 
     private static final TimerKey BuildGraphTimer = DebugContext.timer("PartialEvaluation-GraphBuilding");
 

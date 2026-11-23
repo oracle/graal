@@ -171,6 +171,11 @@ import jdk.vm.ci.meta.ResolvedJavaType;
  */
 public abstract class PEGraphDecoder extends SimplifyingGraphDecoder {
 
+    /** Optionally forward a single-node intrinsic before its consumers are decoded. */
+    protected ValueNode forwardPluginRead(@SuppressWarnings("unused") FixedWithNextNode result) {
+        return null;
+    }
+
     private static final Object CACHED_NULL_VALUE = new Object();
 
     private static final TimerKey InvocationPluginTimer = DebugContext.timer("PartialEvaluation-InvocationPlugin").doc("Time spent in invocation plugins.");
@@ -1237,6 +1242,17 @@ public abstract class PEGraphDecoder extends SimplifyingGraphDecoder {
             InvocationPluginReceiver invocationPluginReceiver = new InvocationPluginReceiver(graphBuilderContext);
 
             if (invocationPlugin.execute(graphBuilderContext, targetMethod, invocationPluginReceiver.init(targetMethod, arguments), arguments)) {
+                if (!invocationPlugin.isDecorator() && graphBuilderContext.pushedNode != null && graphBuilderContext.pushedNode == graphBuilderContext.lastInstr &&
+                                graphBuilderContext.lastInstr.predecessor() == invokePredecessor) {
+                    var result = graphBuilderContext.lastInstr;
+                    ValueNode replacement = forwardPluginRead(result);
+                    if (replacement != null) {
+                        invokePredecessor.setNext(null);
+                        result.safeDelete();
+                        graphBuilderContext.lastInstr = invokePredecessor;
+                        graphBuilderContext.pushedNode = replacement;
+                    }
+                }
                 if (invocationPlugin.isDecorator()) {
                     graphBuilderContext.lastInstr.setNext(invoke.asFixedNode());
                     return false;

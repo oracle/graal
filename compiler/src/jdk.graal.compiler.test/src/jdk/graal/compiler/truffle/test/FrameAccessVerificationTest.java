@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2020, 2022, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2020, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -74,6 +74,28 @@ public class FrameAccessVerificationTest extends PartialEvaluationTest {
 
     private static Result result(Object result, Object... args) {
         return new Result(result, args);
+    }
+
+    @Test
+    public void swappedLoopCarriedSlots() {
+        FrameDescriptor.Builder builder = FrameDescriptor.newBuilder();
+        builder.addSlots(3, FrameSlotKind.Illegal);
+        RootNode root = new RootNode(null, builder.build()) {
+            @Override
+            public Object execute(VirtualFrame frame) {
+                int n = (int) frame.getArguments()[0];
+                frame.setInt(0, 7);
+                frame.setInt(1, 11);
+                for (int i = 0; i < n; i++) {
+                    frame.swap(0, 1);
+                }
+                frame.copy(0, 2);
+                frame.clear(0);
+                boundary();
+                return frame.getInt(2);
+            }
+        };
+        doTest(root, FrameAccessVerificationTest::assertReturn, result(7, 0), result(11, 1), result(7, 2), result(11, 5));
     }
 
     @Test
