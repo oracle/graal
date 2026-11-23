@@ -245,6 +245,12 @@ public class TruffleCompilerOptions implements OptionsContainer {
     @Option(help = "Method filter for host methods in which to add instrumentation (syntax: <method>,<method>,....)",  type = OptionType.Debug) //
     public static final OptionKey<String> InstrumentFilter = new OptionKey<>("*.*.*");
 
+    @Option(help = "Forward indexed virtual-frame reads during Truffle partial evaluation.", type = OptionType.Debug) //
+    public static final OptionKey<Boolean> FrameSlotForwarding = new OptionKey<>(false);
+
+    @Option(help = "Report early, cleanup and unforwarded reads per decoded graph when FrameSlotForwarding is enabled.", type = OptionType.Debug) //
+    public static final OptionKey<Boolean> TraceFrameSlotForwarding = new OptionKey<>(false);
+
     @Option(help = "Run the partial escape analysis iteratively in Truffle compilation.", type = OptionType.Debug) //
     public static final OptionKey<Boolean> IterativePartialEscape = new OptionKey<>(false);
 

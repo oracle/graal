@@ -45,6 +45,7 @@ import jdk.graal.compiler.nodes.graphbuilderconf.LoopExplosionPlugin;
 import jdk.graal.compiler.nodes.graphbuilderconf.NodePlugin;
 import jdk.graal.compiler.nodes.graphbuilderconf.ParameterPlugin;
 import jdk.graal.compiler.nodes.spi.CoreProviders;
+import jdk.graal.compiler.options.OptionValues;
 import jdk.graal.compiler.replacements.PEGraphDecoder;
 import jdk.graal.compiler.truffle.nodes.frame.FrameSlotSSA;
 import jdk.vm.ci.code.Architecture;
@@ -52,7 +53,7 @@ import jdk.vm.ci.meta.ResolvedJavaMethod;
 
 public class SubstratePEGraphDecoder extends PEGraphDecoder {
 
-    private final FrameSlotSSA frameSlots = FrameSlotSSA.create();
+    private final FrameSlotSSA frameSlots;
 
     @Override
     protected void handleMergeNode(MergeNode merge) {
@@ -77,12 +78,14 @@ public class SubstratePEGraphDecoder extends PEGraphDecoder {
 
     private final EconomicMap<ResolvedJavaMethod, EncodedGraph> graphCache = EconomicMap.create();
 
-    public SubstratePEGraphDecoder(Architecture architecture, StructuredGraph graph, CoreProviders providers, LoopExplosionPlugin loopExplosionPlugin, InvocationPlugins invocationPlugins,
+    public SubstratePEGraphDecoder(Architecture architecture, StructuredGraph graph, OptionValues compilerOptions, CoreProviders providers, LoopExplosionPlugin loopExplosionPlugin,
+                    InvocationPlugins invocationPlugins,
                     InlineInvokePlugin[] inlineInvokePlugins, ParameterPlugin parameterPlugin, NodePlugin[] nodePlugins,
                     SourceLanguagePositionProvider sourceLanguagePosition, ConcurrentHashMap<SpecialCallTargetCacheKey, Object> specialCallTargetCache,
                     ConcurrentHashMap<ResolvedJavaMethod, Object> invocationPluginsCache) {
         super(architecture, graph, providers, loopExplosionPlugin, invocationPlugins, inlineInvokePlugins, parameterPlugin, nodePlugins,
                         sourceLanguagePosition, specialCallTargetCache, invocationPluginsCache, false, false);
+        this.frameSlots = FrameSlotSSA.create(compilerOptions);
     }
 
     @Override

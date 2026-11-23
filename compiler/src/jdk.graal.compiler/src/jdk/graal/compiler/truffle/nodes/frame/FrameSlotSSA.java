@@ -46,30 +46,72 @@ import jdk.graal.compiler.nodes.ValueProxyNode;
 import jdk.graal.compiler.nodes.extended.BoxNode;
 import jdk.graal.compiler.nodes.extended.UnboxNode;
 import jdk.graal.compiler.nodes.extended.ValueAnchorNode;
+import jdk.graal.compiler.options.OptionValues;
+import jdk.graal.compiler.truffle.TruffleCompilerOptions;
 import jdk.graal.compiler.util.EconomicHashMap;
 
 /**
- * Demand-driven reaching definitions. The fixed graph supplies the edge identities, so inlining,
- * path duplication and pending decoder work do not require copying slot tables. During decode a
- * getter is the pending definition at an open join: consumers cannot fold to the first input.
- * After loop reconstruction all phi predecessors and loop exits are known.
+ * Finds the SSA value of an indexed, non-static virtual-frame slot at a read. Each instance
+ * belongs to one decoder graph. Rather than maintaining a slot table for every decoder path,
+ * a query walks backward along fixed control flow from the read, looking for a store to the
+ * same frame and slot with the required tag and representation. A copy or swap redirects the
+ * query to the source slot. A clear kills the previous definition.
+ * <p>
+ * During decoding, only merges reported to {@link #close} have all their inputs. For example,
+ * after a diamond whose arms store {@code x} and {@code y}, a read can use {@code phi(x, y)};
+ * if both arms store the same value node, it can use that node directly. A merge with one
+ * predecessor <em>so far</em> does not establish that the value from that path dominates the
+ * read. The decoder keeps the getter at such a merge, so its consumers cannot prematurely
+ * fold to the first input.
+ * <p>
+ * After loop reconstruction, {@link #finish} can also follow backedges and construct loop-exit
+ * proxies. Both searches are best effort: an unknown effect, incompatible store or exhausted
+ * search budget can leave the read for escape analysis. Forwarding replaces reads, not stores
+ * or deoptimization frame states.
  */
 public final class FrameSlotSSA {
-    public static FrameSlotSSA create() {
-        return Boolean.getBoolean("experiment.frameSSA") ? new FrameSlotSSA() : null;
-    }
+    // Limit work on the synchronous path before the consumer is decoded.
+    private static final int MAX_EARLY_STEPS = 64;
+    // A single query shares its work budget across all predecessor paths.
+    private static final int MAX_QUERY_STEPS = 8192;
+    // Bound compiler stack use at nested merges and loop exits, not guest loop iterations.
+    private static final int MAX_QUERY_DEPTH = 128;
 
-    private final boolean trace = Boolean.getBoolean("experiment.traceFrameSSA");
     private final Map<AbstractMergeNode, Boolean> closed = new EconomicHashMap<>();
     private final Map<EdgeSlot, ValueNode> closedSlots = new EconomicHashMap<>();
-    private final Map<String, Integer> reasons = trace ? new EconomicHashMap<>() : null;
-    private int early;
-    private int delayed;
-    private int kept;
-    private int phi;
-    private int proxy;
+    private final Trace trace;
 
-    /** Only encoded non-loop merges reach this hook, not keyed explosion headers. */
+    private static final class Trace {
+        final Map<String, Integer> reasons = new EconomicHashMap<>();
+        int early;
+        int delayed;
+        int kept;
+        int phi;
+        int proxy;
+    }
+
+    private FrameSlotSSA(boolean tracing) {
+        trace = tracing ? new Trace() : null;
+    }
+
+    /**
+     * Creates per-graph forwarding state if forwarding is enabled for this compilation.
+     *
+     * @param compilerOptions Truffle compiler options of the engine compiling the graph
+     * @return a fresh instance, or {@code null} when forwarding is disabled; enabling tracing
+     *         alone does not enable forwarding
+     */
+    public static FrameSlotSSA create(OptionValues compilerOptions) {
+        return TruffleCompilerOptions.FrameSlotForwarding.getValue(compilerOptions) ? new FrameSlotSSA(TruffleCompilerOptions.TraceFrameSlotForwarding.getValue(compilerOptions)) : null;
+    }
+
+    /**
+     * Records that every incoming edge of an ordinary encoded merge has been decoded. Call when
+     * the decoder processes the merge of a diamond, not when it first processes either arm.
+     * Do not report a loop header or a synthetic merge that can still receive another edge.
+     *
+     * @param merge the merge whose incoming edges are final
+     */
     public void close(AbstractMergeNode merge) {
         closed.put(merge, Boolean.TRUE);
     }
@@ -105,16 +147,27 @@ public final class FrameSlotSSA {
         return src == slot && access.getAccessFlags().updatesFrame() && !(access instanceof VirtualFrameCopyNode) ? -1 : slot;
     }
 
+    /**
+     * Queries the result of a single-node intrinsic before the decoder publishes it. For example,
+     * in {@code setInt(0, x); getInt(0)}, a matching getter can publish {@code x} directly,
+     * whether or not it is a constant. A query across a closed merge may add a phi to the graph.
+     * The caller, not this method, removes the getter on success.
+     *
+     * @param result the fixed result just appended by the intrinsic
+     * @return the value to publish, or {@code null} to leave the original result in place
+     */
     public ValueNode duringDecode(FixedWithNextNode result) {
         if (result instanceof VirtualFrameGetNode get && eligible(get)) {
             int slot = get.getFrameSlotIndex();
             Node node = get.predecessor();
-            for (int depth = 0; depth < 64 && node != null; depth++, node = node.predecessor()) {
+            for (int depth = 0; depth < MAX_EARLY_STEPS && node != null; depth++, node = node.predecessor()) {
                 if (node instanceof VirtualFrameAccessorNode access) {
                     if (sameSpace(access, get)) {
                         if (access instanceof VirtualFrameSetNode set && set.getFrameSlotIndex() == slot) {
                             if (matches(set, get)) {
-                                early++;
+                                if (trace != null) {
+                                    trace.early++;
+                                }
                                 return set.storedValue();
                             }
                             break;
@@ -129,7 +182,9 @@ public final class FrameSlotSSA {
                     ValueNode value = query.merged(merge, slot, 0);
                     if (value != null) {
                         closedSlots.putAll(query.local);
-                        early++;
+                        if (trace != null) {
+                            trace.early++;
+                        }
                         return value;
                     }
                     query.discard();
@@ -163,18 +218,25 @@ public final class FrameSlotSSA {
         return true;
     }
 
-    /** Finalize pending reads, including already encoded getters not created by a plugin here. */
+    /**
+     * Replaces provable reads in the completed graph, including getters decoded directly from
+     * an encoding. For example, if a loop starts with {@code x} and stores {@code next} on its
+     * backedge, a read in the loop can use a header phi with inputs {@code x} and {@code next}.
+     * This replacement is visible to later phases, not to earlier decoder decisions.
+     *
+     * @param graph this decoder's graph after all predecessors and loop exits are known
+     */
     public void finish(StructuredGraph graph) {
-        if (!trace && graph.getNodes(VirtualFrameGetNode.TYPE).isEmpty()) {
+        if (trace == null && graph.getNodes(VirtualFrameGetNode.TYPE).isEmpty()) {
             return;
         }
         var frames = new EconomicHashMap<NewFrameNode, Boolean>();
         var cache = new EconomicHashMap<EdgeSlot, ValueNode>();
         for (VirtualFrameGetNode get : graph.getNodes(VirtualFrameGetNode.TYPE)) {
             if (!eligible(get)) {
-                kept++;
-                if (trace) {
-                    reasons.merge("ineligible", 1, Integer::sum);
+                if (trace != null) {
+                    trace.kept++;
+                    trace.reasons.merge("ineligible", 1, Integer::sum);
                 }
                 continue;
             }
@@ -183,30 +245,32 @@ public final class FrameSlotSSA {
             ValueNode value = query.after(get.predecessor(), get.getFrameSlotIndex(), 0);
             if (value == null) {
                 query.discard();
-                kept++;
-                if (trace) {
-                    reasons.merge(query.stop, 1, Integer::sum);
+                if (trace != null) {
+                    trace.kept++;
+                    trace.reasons.merge(query.stop, 1, Integer::sum);
                 }
             } else {
                 cache.putAll(query.local);
                 graph.replaceFixedWithFloating(get, value);
-                delayed++;
-                if (value instanceof ValuePhiNode) {
-                    phi++;
-                } else if (value instanceof ValueProxyNode) {
-                    proxy++;
+                if (trace != null) {
+                    trace.delayed++;
+                    if (value instanceof ValuePhiNode) {
+                        trace.phi++;
+                    } else if (value instanceof ValueProxyNode) {
+                        trace.proxy++;
+                    }
                 }
             }
         }
-        if (trace) {
-            System.err.printf("FRAME_SSA early=%d sealed=%d phi=%d proxy=%d kept=%d reasons=%s%n", early, delayed, phi, proxy, kept, reasons);
+        if (trace != null) {
+            System.err.printf("FRAME_SSA early=%d sealed=%d phi=%d proxy=%d kept=%d reasons=%s%n", trace.early, trace.delayed, trace.phi, trace.proxy, trace.kept, trace.reasons);
         }
     }
 
     private record EdgeSlot(Node edge, NewFrameNode frame, int slot, int tag) {
     }
 
-    private static final class Query {
+    private final class Query {
         final VirtualFrameGetNode get;
         final boolean privateFrame;
         final Map<EdgeSlot, ValueNode> cache;
@@ -214,7 +278,7 @@ public final class FrameSlotSSA {
         final ArrayList<ValueNode> allocated = new ArrayList<>();
         final Map<AbstractMergeNode, Boolean> closed;
         String stop = "no-store";
-        int remaining = 8192;
+        int remaining = MAX_QUERY_STEPS;
 
         Query(VirtualFrameGetNode get, boolean privateFrame, Map<EdgeSlot, ValueNode> cache, Map<AbstractMergeNode, Boolean> closed) {
             this.closed = closed;
@@ -224,19 +288,23 @@ public final class FrameSlotSSA {
         }
 
         ValueNode after(Node node, int slot, int depth) {
-            while (node != null && --remaining > 0 && depth < 128) {
+            while (node != null && remaining-- > 0 && depth < MAX_QUERY_DEPTH) {
                 if (node instanceof VirtualFrameAccessorNode access) {
                     if (sameSpace(access, get)) {
                         if (access instanceof VirtualFrameSetNode set && set.getFrameSlotIndex() == slot) {
                             if (matches(set, get)) {
                                 return set.storedValue();
                             }
-                            stop = "tag/representation";
+                            if (trace != null) {
+                                stop = "tag/representation";
+                            }
                             return null;
                         }
                         slot = inputSlot(access, slot);
                         if (slot < 0) {
-                            stop = "clear/overwrite";
+                            if (trace != null) {
+                                stop = "clear/overwrite";
+                            }
                             return null;
                         }
                     }
@@ -255,12 +323,16 @@ public final class FrameSlotSSA {
                     allocated.add(p);
                     return p;
                 } else if (node == get.getFrame() || !(privateFrame || transparent(node))) {
-                    stop = node.getNodeClass().shortName();
+                    if (trace != null) {
+                        stop = node.getNodeClass().shortName();
+                    }
                     return null;
                 }
                 node = node.predecessor();
             }
-            stop = node == null ? "no-store" : "budget";
+            if (trace != null) {
+                stop = node == null ? "no-store" : "budget";
+            }
             return null;
         }
 

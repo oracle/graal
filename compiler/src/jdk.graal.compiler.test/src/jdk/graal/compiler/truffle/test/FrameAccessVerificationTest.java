@@ -38,6 +38,7 @@ import jdk.graal.compiler.nodes.calc.ZeroExtendNode;
 import jdk.graal.compiler.nodes.java.AbstractNewObjectNode;
 import jdk.graal.compiler.nodes.java.ExceptionObjectNode;
 import jdk.graal.compiler.nodes.virtual.AllocatedObjectNode;
+import org.graalvm.polyglot.Context;
 import org.junit.Assert;
 import org.junit.Assume;
 import org.junit.Test;
@@ -78,6 +79,7 @@ public class FrameAccessVerificationTest extends PartialEvaluationTest {
 
     @Test
     public void swappedLoopCarriedSlots() {
+        setupContext(Context.newBuilder().allowExperimentalOptions(true).option("compiler.FrameSlotForwarding", "true").build());
         FrameDescriptor.Builder builder = FrameDescriptor.newBuilder();
         builder.addSlots(3, FrameSlotKind.Illegal);
         RootNode root = new RootNode(null, builder.build()) {

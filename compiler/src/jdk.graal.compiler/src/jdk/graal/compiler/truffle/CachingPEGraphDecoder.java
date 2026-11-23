@@ -68,7 +68,7 @@ import jdk.vm.ci.meta.ResolvedJavaMethod;
  */
 public final class CachingPEGraphDecoder extends PEGraphDecoder {
 
-    private final FrameSlotSSA frameSlots = FrameSlotSSA.create();
+    private final FrameSlotSSA frameSlots;
 
     @Override
     protected void handleMergeNode(MergeNode merge) {
@@ -112,6 +112,7 @@ public final class CachingPEGraphDecoder extends PEGraphDecoder {
      */
     public CachingPEGraphDecoder(Architecture architecture,
                     StructuredGraph graph,
+                    OptionValues compilerOptions,
                     Providers graphCacheProviders,
                     Providers decodingProviders,
                     KnownTruffleTypes truffleTypes,
@@ -133,6 +134,7 @@ public final class CachingPEGraphDecoder extends PEGraphDecoder {
                         invocationPlugins, inlineInvokePlugins, parameterPlugin, nodePlugins, sourceLanguagePositionProvider,
                         new ConcurrentHashMap<>(), new ConcurrentHashMap<>(), needsExplicitException, forceLink);
 
+        this.frameSlots = FrameSlotSSA.create(compilerOptions);
         this.truffleTypes = truffleTypes;
         assert !graphBuilderConfig.trackNodeSourcePosition() || graph.trackNodeSourcePosition();
 
