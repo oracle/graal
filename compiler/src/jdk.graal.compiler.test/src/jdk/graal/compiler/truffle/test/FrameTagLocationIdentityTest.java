@@ -394,6 +394,241 @@ public class FrameTagLocationIdentityTest extends PartialEvaluationTest {
         assertTrue(target.isValid());
     }
 
+    /** Checks that static payload reads common across unrelated object- and primitive-array writes. */
+    @Test
+    public void staticPayloadIdentities() {
+        FrameDescriptor.Builder builder = FrameDescriptor.newBuilder();
+        builder.addSlots(2, FrameSlotKind.Static);
+        MaterializedFrame frame = newFrame(builder.build());
+        Object value = new Object();
+        frame.setObjectStatic(0, value);
+        frame.setLongStatic(1, 42);
+        Object[] objects = new Object[1];
+        long[] primitives = new long[1];
+        OptimizedCallTarget target = compileHelper("staticPayloadIdentities", toRootNode(f -> {
+            FrameWithoutBoxing captured = incoming(f, 0);
+            Object objectBefore = captured.getObjectStatic(0);
+            long primitiveBefore = captured.getLongStatic(1);
+            ((Object[]) f.getArguments()[1])[0] = null;
+            ((long[]) f.getArguments()[2])[0] = 123;
+            return new Object[]{objectBefore, captured.getObjectStatic(0), primitiveBefore, captured.getLongStatic(1)};
+        }), new Object[]{frame, objects, primitives});
+        Assert.assertEquals("Object reads should common across unrelated array writes", 1, frameReads(JavaKind.Object));
+        Assert.assertEquals("Primitive reads should common across unrelated array writes", 1, frameReads(JavaKind.Long));
+        Assert.assertArrayEquals(new Object[]{value, value, 42L, 42L}, (Object[]) target.call(frame, objects, primitives));
+        assertTrue(target.isValid());
+    }
+
+    /** Checks static primitive copies with dynamic indices, self-copies, and raw payload bits. */
+    @Test
+    public void staticPrimitiveCopy() {
+        FrameDescriptor.Builder builder = FrameDescriptor.newBuilder();
+        builder.addSlots(2, FrameSlotKind.Static);
+        MaterializedFrame frame = newFrame(builder.build());
+        frame.setLongStatic(0, 42);
+        frame.setLongStatic(1, 123);
+        OptimizedCallTarget target = compileHelper("staticPrimitiveCopy", toRootNode(f -> {
+            FrameWithoutBoxing captured = incoming(f, 0);
+            int source = (int) f.getArguments()[1];
+            int destination = (int) f.getArguments()[2];
+            long before = captured.getLongStatic(destination);
+            captured.copyPrimitiveStatic(source, destination);
+            return new long[]{before, captured.getLongStatic(destination)};
+        }), new Object[]{frame, 0, 1});
+        for (long value : new long[]{0, -1, Long.MIN_VALUE, Long.MAX_VALUE, 0x7ff8000000000001L}) {
+            for (int source = 0; source < 2; source++) {
+                for (int destination = 0; destination < 2; destination++) {
+                    frame.setLongStatic(0, value);
+                    frame.setLongStatic(1, ~value);
+                    long expected = frame.getLongStatic(source);
+                    long before = frame.getLongStatic(destination);
+                    Assert.assertArrayEquals(new long[]{before, expected}, (long[]) target.call(frame, source, destination));
+                    Assert.assertEquals(expected, frame.getLongStatic(source));
+                    assertTrue(target.isValid());
+
+                    frame.setLongStatic(destination, before);
+                    frame.copyPrimitiveStatic(source, destination);
+                    Assert.assertEquals(expected, frame.getLongStatic(destination));
+                }
+            }
+        }
+    }
+
+    /** Checks all static scalar kinds, including signed zero and NaN payload preservation. */
+    @Test
+    public void staticScalarRoundTrips() {
+        Object[][] values = {
+                        {new Object(), null},
+                        {Byte.MIN_VALUE, Byte.MAX_VALUE},
+                        {false, true},
+                        {Integer.MIN_VALUE, Integer.MAX_VALUE},
+                        {Long.MIN_VALUE, Long.MAX_VALUE},
+                        {-0.0f, Float.intBitsToFloat(0x7fc00001)},
+                        {-0.0d, Double.longBitsToDouble(0x7ff8000000000001L)}
+        };
+        FrameDescriptor.Builder builder = FrameDescriptor.newBuilder();
+        builder.addSlots(2, FrameSlotKind.Static);
+        FrameDescriptor desc = builder.build();
+        for (int kind = 0; kind < values.length; kind++) {
+            final int type = kind;
+            for (Object value : values[kind]) {
+                MaterializedFrame frame = newFrame(desc);
+                // Compile each value shape separately to avoid an unrelated null-profile deopt.
+                OptimizedCallTarget target = compileHelper("staticScalarRoundTrips", toRootNode(f -> staticScalarRoundTrip(incoming(f, 0),
+                                (int) f.getArguments()[1], type, f.getArguments()[2])), new Object[]{frame, 0, value});
+                for (int slot = 0; slot < 2; slot++) {
+                    Object expected = switch (kind) {
+                        case 5 -> Float.floatToRawIntBits((float) value);
+                        case 6 -> Double.doubleToRawLongBits((double) value);
+                        default -> value;
+                    };
+                    Assert.assertEquals(expected, target.call(frame, slot, value));
+                    Assert.assertTrue("kind=" + kind + " slot=" + slot + " value=" + value, target.isValid());
+                    Assert.assertEquals(expected, staticScalarRoundTrip((FrameWithoutBoxing) frame, slot, kind, value));
+                }
+            }
+        }
+    }
+
+    private static Object staticScalarRoundTrip(FrameWithoutBoxing frame, int slot, int kind, Object value) {
+        switch (kind) {
+            case 0:
+                frame.setObjectStatic(slot, value);
+                return frame.getObjectStatic(slot);
+            case 1:
+                frame.setByteStatic(slot, (byte) value);
+                return frame.getByteStatic(slot);
+            case 2:
+                frame.setBooleanStatic(slot, (boolean) value);
+                return frame.getBooleanStatic(slot);
+            case 3:
+                frame.setIntStatic(slot, (int) value);
+                return frame.getIntStatic(slot);
+            case 4:
+                frame.setLongStatic(slot, (long) value);
+                return frame.getLongStatic(slot);
+            case 5:
+                frame.setFloatStatic(slot, (float) value);
+                return Float.floatToRawIntBits(frame.getFloatStatic(slot));
+            case 6:
+                frame.setDoubleStatic(slot, (double) value);
+                return Double.doubleToRawLongBits(frame.getDoubleStatic(slot));
+            default:
+                throw new AssertionError(kind);
+        }
+    }
+
+    /** Checks static object copies and swaps with dynamic indices and aliased slots. */
+    @Test
+    public void staticObjectCopyAndSwap() {
+        FrameDescriptor.Builder builder = FrameDescriptor.newBuilder();
+        builder.addSlots(2, FrameSlotKind.Static);
+        MaterializedFrame frame = newFrame(builder.build());
+        frame.setObjectStatic(0, null);
+        frame.setObjectStatic(1, null);
+        OptimizedCallTarget target = compileHelper("staticObjectCopyAndSwap", toRootNode(f -> {
+            FrameWithoutBoxing captured = incoming(f, 0);
+            int source = (int) f.getArguments()[1];
+            int destination = (int) f.getArguments()[2];
+            Object before = captured.getObjectStatic(destination);
+            captured.copyObjectStatic(source, destination);
+            Object copied = captured.getObjectStatic(destination);
+            captured.setObjectStatic(source, f.getArguments()[3]);
+            captured.swapObjectStatic(source, destination);
+            return new Object[]{before, copied, captured.getObjectStatic(source), captured.getObjectStatic(destination)};
+        }), new Object[]{frame, 0, 1, null});
+        for (Object value : new Object[]{new Object(), null}) {
+            for (int source = 0; source < 2; source++) {
+                for (int destination = 0; destination < 2; destination++) {
+                    Object replacement = new Object();
+                    frame.setObjectStatic(0, value);
+                    frame.setObjectStatic(1, value);
+                    Object expectedSource = source == destination ? replacement : value;
+                    Assert.assertArrayEquals(new Object[]{value, value, expectedSource, replacement}, (Object[]) target.call(frame, source, destination, replacement));
+                    assertTrue(target.isValid());
+                }
+            }
+        }
+    }
+
+    /** Checks bounds failures for static slot operations and the interpreter no-op behavior of primitive clears. */
+    @Test
+    public void staticBounds() {
+        FrameDescriptor.Builder builder = FrameDescriptor.newBuilder();
+        builder.addSlots(2, FrameSlotKind.Static);
+        FrameDescriptor desc = builder.build();
+        for (int operation = 0; operation < 15; operation++) {
+            if (operation == 11 && !FrameWithoutBoxing.class.desiredAssertionStatus()) {
+                // clearPrimitiveStatic is a no-op in the interpreter without assertions, so
+                // deoptimization may complete without a bounds exception.
+                continue;
+            }
+            final int op = operation;
+            for (int index : new int[]{-1, Integer.MIN_VALUE, 2, Integer.MAX_VALUE, 0}) {
+                MaterializedFrame frame = newFrame(desc);
+                OptimizedCallTarget target = compileHelper("staticBounds", toRootNode(f -> {
+                    FrameWithoutBoxing captured = incoming(f, 0);
+                    int slot = (int) f.getArguments()[1];
+                    switch (op) {
+                        case 0:
+                            return captured.getObjectStatic(slot);
+                        case 1:
+                            captured.setObjectStatic(slot, null);
+                            break;
+                        case 2:
+                            return captured.getLongStatic(slot);
+                        case 3:
+                            captured.setLongStatic(slot, 42);
+                            break;
+                        case 4:
+                            captured.copyObjectStatic(slot, 0);
+                            break;
+                        case 5:
+                            captured.copyObjectStatic(0, slot);
+                            break;
+                        case 6:
+                            captured.copyPrimitiveStatic(slot, 0);
+                            break;
+                        case 7:
+                            captured.copyPrimitiveStatic(0, slot);
+                            break;
+                        case 8:
+                            captured.swapObjectStatic(0, slot);
+                            break;
+                        case 9:
+                            captured.swapPrimitiveStatic(slot, 0);
+                            break;
+                        case 10:
+                            captured.clearObjectStatic(slot);
+                            break;
+                        case 11:
+                            captured.clearPrimitiveStatic(slot);
+                            break;
+                        case 12:
+                            captured.clearStatic(slot);
+                            break;
+                        case 13:
+                            captured.copyStatic(0, slot);
+                            break;
+                        case 14:
+                            captured.swapStatic(0, slot);
+                            break;
+                        default:
+                            throw new AssertionError(op);
+                    }
+                    return 0;
+                }), new Object[]{frame, 0});
+                assertTrue(target.isValid());
+                try {
+                    target.call(index == 0 ? newFrame(descriptor(0)) : frame, index);
+                    fail("Expected ArrayIndexOutOfBoundsException for operation=" + op + " index=" + index);
+                } catch (ArrayIndexOutOfBoundsException expected) {
+                    // Also exercised without frame assertions, when only payload checks remain.
+                }
+            }
+        }
+    }
+
     /** Checks that primitive payload reads remain ordered around constant and dynamic frame copies. */
     @Test
     public void bulkCopyPreservesPayloadReads() {
@@ -634,6 +869,11 @@ public class FrameTagLocationIdentityTest extends PartialEvaluationTest {
             bulkCopy();
             constantOverlappingCopy();
             staticTags();
+            staticPayloadIdentities();
+            staticPrimitiveCopy();
+            staticScalarRoundTrips();
+            staticObjectCopyAndSwap();
+            staticBounds();
             bulkCopyPreservesPayloadReads();
             dynamicCopyObservesSourceWrites();
             constantCopyPreservesObjectReads();
