@@ -49,6 +49,8 @@ public class ImageHeap {
     private final ConcurrentHashMap<JavaConstant, /* ImageHeapConstant */ Object> objectsCache;
     /** Store a mapping from types to object snapshots. */
     private final Map<AnalysisType, Set<ImageHeapConstant>> reachableObjects;
+    /** Set by {@link #releaseReachableObjects()}. */
+    private volatile boolean reachableObjectsReleased;
 
     /*
      * Note on the idea of merging the heapObjects and typesToObjects maps:
@@ -104,15 +106,37 @@ public class ImageHeap {
     }
 
     public Set<ImageHeapConstant> getReachableObjects(AnalysisType type) {
+        checkReachableObjectsAvailable();
         return reachableObjects.getOrDefault(type, Collections.emptySet());
     }
 
     public Map<AnalysisType, Set<ImageHeapConstant>> getReachableObjects() {
+        checkReachableObjectsAvailable();
         return reachableObjects;
+    }
+
+    /**
+     * Releases the index from types to their reachable object snapshots. The index is used while
+     * the analysis is running (to scan the snapshots of a type when one of its instance fields
+     * becomes read) and when persisting the image heap of an image layer. The snapshots themselves
+     * stay reachable through {@link #objectsCache}, so this only releases the index (one concurrent
+     * set per type).
+     */
+    public void releaseReachableObjects() {
+        reachableObjectsReleased = true;
+        reachableObjects.clear();
+    }
+
+    private void checkReachableObjectsAvailable() {
+        AnalysisError.guarantee(!reachableObjectsReleased, "The reachable objects index was already released after analysis.");
     }
 
     public boolean addReachableObject(AnalysisType type, ImageHeapConstant heapObj) {
         assert heapObj.isReachable() : heapObj;
+        if (reachableObjectsReleased) {
+            /* Objects that become reachable after the analysis (e.g., by heap verification patches) need not be indexed. */
+            return true;
+        }
         Set<ImageHeapConstant> objectSet = reachableObjects.computeIfAbsent(type, t -> ConcurrentHashMap.newKeySet());
         return objectSet.add(heapObj);
     }
