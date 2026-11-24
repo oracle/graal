@@ -35,7 +35,6 @@ import java.util.Collections;
 import java.util.List;
 
 import org.graalvm.word.LocationIdentity;
-import org.graalvm.word.UnsignedWord;
 
 import jdk.graal.compiler.nodes.extended.LoadAddressNode;
 import jdk.graal.compiler.vector.architecture.VectorArchitecture;
@@ -103,7 +102,6 @@ import jdk.graal.compiler.nodes.memory.MemoryPhiNode;
 import jdk.graal.compiler.nodes.memory.SingleMemoryKill;
 import jdk.graal.compiler.nodes.memory.WriteNode;
 import jdk.graal.compiler.nodes.memory.address.AddressNode;
-import jdk.graal.compiler.nodes.memory.address.AddressNode.Address;
 import jdk.graal.compiler.nodes.memory.address.OffsetAddressNode;
 import jdk.graal.compiler.phases.tiers.LowTierContext;
 import jdk.graal.compiler.replacements.nodes.ZeroMemoryNode;
@@ -163,9 +161,6 @@ public final class VectorWriteNode extends FixedAccessNode implements LowerableV
             GraalError.guarantee(((AbstractObjectStamp) initialValue.stamp(NodeView.DEFAULT)).alwaysNull(), "initializing vector write without a barrier must not write non-null references");
         }
     }
-
-    @NodeIntrinsic
-    public static native void initializingWrite(Address address, long initialValue, UnsignedWord length);
 
     public VectorNode getVector() {
         return (VectorNode) vector;

@@ -94,6 +94,7 @@ import jdk.graal.compiler.graph.Node.ConstantNodeParameter;
 import jdk.graal.compiler.graph.Node.NodeIntrinsic;
 import jdk.graal.compiler.nodes.ConstantNode;
 import jdk.graal.compiler.nodes.FixedNode;
+import jdk.graal.compiler.nodes.GraphState.StageFlag;
 import jdk.graal.compiler.nodes.NamedLocationIdentity;
 import jdk.graal.compiler.nodes.PiNode;
 import jdk.graal.compiler.nodes.SnippetAnchorNode;
@@ -122,6 +123,9 @@ import jdk.graal.compiler.replacements.SnippetCounter;
 import jdk.graal.compiler.replacements.SnippetTemplate;
 import jdk.graal.compiler.replacements.SnippetTemplate.Arguments;
 import jdk.graal.compiler.replacements.SnippetTemplate.SnippetInfo;
+import jdk.graal.compiler.vector.replacements.LoweredDynamicNewObjectArrayNode;
+import jdk.graal.compiler.vector.replacements.LoweredDynamicNewUnknownArrayNode;
+import jdk.graal.compiler.vector.replacements.LoweredNewArrayNode;
 import jdk.vm.ci.meta.JavaKind;
 import jdk.vm.ci.meta.ResolvedJavaField;
 import jdk.vm.ci.meta.ResolvedJavaType;
@@ -771,13 +775,18 @@ public class SubstrateAllocationSnippets extends AllocationSnippets {
             lowerings.put(NewInstanceNode.class, new NewInstanceLowering());
             lowerings.put(NewInstanceWithExceptionNode.class, new NewInstanceLowering());
 
-            lowerings.put(NewArrayNode.class, new NewArrayLowering());
-            lowerings.put(NewArrayWithExceptionNode.class, new NewArrayLowering());
+            NewArrayLowering newArrayLowering = new NewArrayLowering();
+            lowerings.put(NewArrayNode.class, newArrayLowering);
+            lowerings.put(NewArrayWithExceptionNode.class, newArrayLowering);
+            lowerings.put(LoweredNewArrayNode.class, newArrayLowering);
 
             lowerings.put(DynamicNewInstanceNode.class, new DynamicNewInstanceLowering());
             lowerings.put(DynamicNewInstanceWithExceptionNode.class, new DynamicNewInstanceWithExceptionLowering());
 
-            lowerings.put(DynamicNewArrayNode.class, new DynamicNewArrayLowering());
+            DynamicNewArrayLowering dynamicNewArrayLowering = new DynamicNewArrayLowering();
+            lowerings.put(DynamicNewArrayNode.class, dynamicNewArrayLowering);
+            lowerings.put(LoweredDynamicNewObjectArrayNode.class, dynamicNewArrayLowering);
+            lowerings.put(LoweredDynamicNewUnknownArrayNode.class, dynamicNewArrayLowering);
             lowerings.put(DynamicNewArrayWithExceptionNode.class, new DynamicNewArrayWithExceptionLowering());
 
             lowerings.put(NewMultiArrayNode.class, new NewMultiArrayLowering());
@@ -843,6 +852,11 @@ public class SubstrateAllocationSnippets extends AllocationSnippets {
              */
             assert policy == TLABPolicy.Auto;
             return !GraalOptions.ReduceCodeSize.getValue(graph.getOptions());
+        }
+
+        public static boolean canUseOptimizedFilling(StructuredGraph graph, LoweringTool tool) {
+            /* Economy graphs fix reads in the high tier and have no vector lowering phase. */
+            return graph.isBeforeStage(StageFlag.FIXED_READS) && tool.getLowerer().supportsOptimizedFilling(graph.getOptions());
         }
 
         private final class NewInstanceLowering implements NodeLoweringProvider<FixedNode> {
@@ -980,7 +994,7 @@ public class SubstrateAllocationSnippets extends AllocationSnippets {
                 args.add("emitMemoryBarrier", emitMemoryBarrier);
                 args.add("maybeUnroll", length.isConstant());
                 args.add("supportsBulkZeroing", tool.getLowerer().supportsBulkZeroingOfEden());
-                args.add("supportsOptimizedFilling", tool.getLowerer().supportsOptimizedFilling(graph.getOptions()));
+                args.add("supportsOptimizedFilling", canUseOptimizedFilling(graph, tool));
                 args.add("profilingData", getProfilingData(node, type));
                 args.add("withException", withException);
 
@@ -1097,7 +1111,7 @@ public class SubstrateAllocationSnippets extends AllocationSnippets {
                 args.add("fillContents", FillContent.fromBoolean(node.fillContents()));
                 args.add("emitMemoryBarrier", node.emitMemoryBarrier());
                 args.add("supportsBulkZeroing", tool.getLowerer().supportsBulkZeroingOfEden());
-                args.add("supportsOptimizedFilling", tool.getLowerer().supportsOptimizedFilling(graph.getOptions()));
+                args.add("supportsOptimizedFilling", canUseOptimizedFilling(graph, tool));
                 args.add("withException", false);
                 args.add("profilingData", getProfilingData(node, null));
 
@@ -1120,7 +1134,7 @@ public class SubstrateAllocationSnippets extends AllocationSnippets {
                 args.add("fillContents", FillContent.fromBoolean(node.fillContents()));
                 args.add("emitMemoryBarrier", true/* barriers */);
                 args.add("supportsBulkZeroing", tool.getLowerer().supportsBulkZeroingOfEden());
-                args.add("supportsOptimizedFilling", tool.getLowerer().supportsOptimizedFilling(graph.getOptions()));
+                args.add("supportsOptimizedFilling", canUseOptimizedFilling(graph, tool));
                 args.add("withException", true);
                 args.add("profilingData", getProfilingData(node, null));
 
@@ -1160,7 +1174,7 @@ public class SubstrateAllocationSnippets extends AllocationSnippets {
                 args.add("emitMemoryBarrier", node.emitMemoryBarrier());
                 args.add("maybeUnroll", node.getArrayLength().isConstant());
                 args.add("supportsBulkZeroing", tool.getLowerer().supportsBulkZeroingOfEden());
-                args.add("supportsOptimizedFilling", tool.getLowerer().supportsOptimizedFilling(graph.getOptions()));
+                args.add("supportsOptimizedFilling", canUseOptimizedFilling(graph, tool));
                 args.add("profilingData", getProfilingData(node, node.getKnownInstanceType()));
 
                 template(tool, node, args).instantiate(tool.getMetaAccess(), node, SnippetTemplate.DEFAULT_REPLACER, args);

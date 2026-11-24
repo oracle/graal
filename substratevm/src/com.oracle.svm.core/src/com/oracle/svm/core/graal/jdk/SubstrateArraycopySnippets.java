@@ -70,7 +70,8 @@ public final class SubstrateArraycopySnippets extends SubstrateTemplates impleme
 
     protected SubstrateArraycopySnippets(OptionValues options, Providers providers, Map<Class<? extends Node>, NodeLoweringProvider<?>> lowerings) {
         super(options, providers);
-        lowerings.put(ArrayCopyNode.class, new SubstrateArrayCopyLowering());
+        /* The backend can register a specialized lowering during configuration. */
+        lowerings.putIfAbsent(ArrayCopyNode.class, new SubstrateArrayCopyLowering());
     }
 
     /**
@@ -118,7 +119,7 @@ public final class SubstrateArraycopySnippets extends SubstrateTemplates impleme
         throw new ArrayStoreException();
     }
 
-    static final class SubstrateArrayCopyLowering implements NodeLoweringProvider<ArrayCopyNode> {
+    public static class SubstrateArrayCopyLowering implements NodeLoweringProvider<ArrayCopyNode> {
         @Override
         public void lower(ArrayCopyNode node, LoweringTool tool) {
             StructuredGraph graph = node.graph();

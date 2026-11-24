@@ -30,6 +30,7 @@ import static jdk.graal.compiler.nodes.extended.BranchProbabilityNode.probabilit
 import org.graalvm.word.LocationIdentity;
 
 import com.oracle.svm.core.SubstrateTarget;
+import com.oracle.svm.core.graal.jdk.SubstrateArraycopySnippets.SubstrateArrayCopyLowering;
 import com.oracle.svm.core.graal.jdk.SubstrateArraycopySnippets.SubstrateGenericArrayCopyCallNode;
 import com.oracle.svm.core.graal.meta.RuntimeConfiguration;
 import com.oracle.svm.core.graal.meta.SubstrateBasicLoweringProvider;
@@ -58,6 +59,7 @@ import jdk.graal.compiler.replacements.ReplacementsUtil;
 import jdk.graal.compiler.replacements.SnippetCounter;
 import jdk.graal.compiler.replacements.arraycopy.ArrayCopyNode;
 import jdk.graal.compiler.replacements.arraycopy.ArrayCopySnippets;
+import jdk.graal.compiler.replacements.arraycopy.ArrayCopyWithDelayedLoweringNode;
 import jdk.graal.compiler.vector.architecture.VectorArchitecture;
 import jdk.vm.ci.code.TargetDescription;
 import jdk.vm.ci.meta.JavaKind;
@@ -80,6 +82,10 @@ public class SubstrateAMD64LoweringProvider extends SubstrateBasicLoweringProvid
             arraycopySnippets = new ArrayCopySnippets.Templates(new SubstrateAMD64ArrayCopySnippets(), SnippetCounter.Group.NullFactory, options, providers);
             providers.getReplacements().registerSnippetTemplateCache(arraycopySnippets);
         }
+
+        getLowerings().put(ArrayCopyNode.class, new AMD64ArrayCopyLowering());
+        NodeLoweringProvider<ArrayCopyWithDelayedLoweringNode> delayedArrayCopyLowering = arraycopySnippets::lower;
+        getLowerings().put(ArrayCopyWithDelayedLoweringNode.class, delayedArrayCopyLowering);
     }
 
     @SuppressWarnings("unchecked")
@@ -89,8 +95,6 @@ public class SubstrateAMD64LoweringProvider extends SubstrateBasicLoweringProvid
         NodeLoweringProvider lowering = getLowerings().get(n.getClass());
         if (lowering != null) {
             lowering.lower(n, tool);
-        } else if (n instanceof ArrayCopyNode && mayBeVectorized((ArrayCopyNode) n)) {
-            arraycopySnippets.lower((ArrayCopyNode) n, true, tool);
         } else if (n instanceof RemNode) {
             /* No lowering necessary. */
         } else if (n instanceof CodeSynchronizationNode) {
@@ -107,12 +111,30 @@ public class SubstrateAMD64LoweringProvider extends SubstrateBasicLoweringProvid
             return false;
         }
         JavaKind elementKind = arraycopy.getElementKind();
-        if (!arraycopy.isExact() || elementKind == null || !elementKind.isPrimitive()) {
+        if (elementKind == null) {
             return false;
         }
         Stamp elementStamp = StampFactory.forKind(elementKind);
         int maxVectorLength = getVectorArchitecture().getMaxVectorLength(elementStamp);
         return getVectorArchitecture().getSupportedVectorMoveLength(elementStamp, maxVectorLength) > 1;
+    }
+
+    private final class AMD64ArrayCopyLowering extends SubstrateArrayCopyLowering {
+        @Override
+        public void lower(ArrayCopyNode arraycopy, LoweringTool tool) {
+            if (arraycopy.isExact()) {
+                JavaKind elementKind = arraycopy.getElementKind();
+                if (mayBeVectorized(arraycopy)) {
+                    arraycopySnippets.lower(arraycopy, true, tool);
+                    return;
+                } else if (elementKind != null && elementKind.isPrimitive()) {
+                    arraycopySnippets.lower(arraycopy, tool);
+                    return;
+                }
+            }
+
+            super.lower(arraycopy, tool);
+        }
     }
 
     private static final class SubstrateAMD64ArrayCopySnippets extends ArrayCopySnippets {

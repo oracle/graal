@@ -24,10 +24,13 @@
  */
 package com.oracle.svm.core.graal.amd64;
 
+import com.oracle.svm.core.graal.copying.RawMemCopyNode;
+
 import jdk.graal.compiler.graph.Node;
 import jdk.graal.compiler.nodes.CallTargetNode;
 import jdk.graal.compiler.nodes.PrefetchAllocateNode;
 import jdk.graal.compiler.nodes.extended.ForeignCall;
+import jdk.graal.compiler.nodes.extended.LoadAddressNode;
 import jdk.graal.compiler.nodes.extended.NullCheckNode;
 import jdk.graal.compiler.nodes.memory.FixedAccessNode;
 import jdk.graal.compiler.nodes.memory.WriteNode;
@@ -49,7 +52,7 @@ public interface AMD64MemoryMaskingAddressUsagePolicy {
      * pass-through node that acts as a proxy for an address.
      */
     default boolean canUseUnmaskedAddress(@SuppressWarnings("unused") Node addressValue, Node usage) {
-        if (usage instanceof OffsetAddressNode) {
+        if (usage instanceof OffsetAddressNode || usage instanceof LoadAddressNode) {
             return true;
         }
         if (usage instanceof ValueProxy) {
@@ -94,7 +97,7 @@ public interface AMD64MemoryMaskingAddressUsagePolicy {
              */
             return true;
         }
-        if (usage instanceof FixedAccessNode) {
+        if (usage instanceof FixedAccessNode || usage instanceof RawMemCopyNode) {
             return true;
         }
         if (usage instanceof NullCheckNode) {

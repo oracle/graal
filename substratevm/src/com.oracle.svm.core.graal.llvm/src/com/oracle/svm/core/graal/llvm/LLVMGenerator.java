@@ -1498,6 +1498,11 @@ public class LLVMGenerator extends CoreProvidersDelegate implements LIRGenerator
     }
 
     @Override
+    public void emitRawCopy(boolean disjoint, int elementByteSize, Value source, Value target, Value length, Enum<?> runtimeCheckedCPUFeature) {
+        throw unimplemented("the LLVM backend uses the Java memory copy implementation"); // ExcludeFromJacocoGeneratedReport
+    }
+
+    @Override
     public void emitDeadEnd() {
         builder.buildUnreachable();
     }
