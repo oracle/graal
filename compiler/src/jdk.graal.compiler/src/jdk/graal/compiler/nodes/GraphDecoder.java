@@ -2142,9 +2142,13 @@ public class GraphDecoder {
     }
 
     /**
-     * A decoder that specialized the first version for its entry may refuse to link another edge
-     * to it. Decode one unspecialized version instead. That version is never registered for
-     * specialization, so revisiting the same key cannot cause unbounded peeling.
+     * The same explosion key need not imply the same frame contents. For example, if slot 0
+     * holds 7 on first entry, the decoder may fold {@code frame.getInt(0) == 7} and never decode
+     * the false successor. A backedge carrying 9 cannot reuse that version: adding a phi now
+     * would not restore the missing successor. If the slot was overwritten before it was read,
+     * the fold did not depend on the incoming value and does not prevent reuse.
+     * <p>
+     * When reuse is refused, decode one unspecialized version for subsequent visits to the key.
      */
     protected boolean canReuseExplosionMerge(MergeNode merge) {
         return true;
