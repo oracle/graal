@@ -62,9 +62,8 @@ public final class OptimisticFrameVirtualization {
     // the entire dependency chain. Reusing any of those versions invalidates the fact.
     private record Dependency(FirstEntry version, Dependency parent) {
         boolean commit() {
-            int depth = 0;
             for (Dependency d = this; d != null; d = d.parent) {
-                if (d.version.reused || ++depth > 64) {
+                if (d.version.reused) {
                     return false;
                 }
             }
@@ -81,7 +80,6 @@ public final class OptimisticFrameVirtualization {
     private record Snapshot(NewFrameNode frame, Entry[] slots) {
     }
 
-    private static final int SLOT_CELL_BUDGET = 64 * 1024;
     private final Map<FixedNode, Snapshot> pending = new EconomicHashMap<>();
     private final Map<AbstractMergeNode, FirstEntry> firstEntries = new EconomicHashMap<>();
 
@@ -90,7 +88,6 @@ public final class OptimisticFrameVirtualization {
     private NewFrameNode frame;
     private Snapshot incoming;
     private Entry[] writable;
-    private int remainingSlotCells = SLOT_CELL_BUDGET;
     private final boolean trace;
     private int tables;
     private int writes;
@@ -106,20 +103,10 @@ public final class OptimisticFrameVirtualization {
     }
 
     private Entry[] allocateSlots(NewFrameNode target, Entry[] source) {
-        // The constant frame descriptor gives the exact indexed slot count.
-        int width = target.getIndexedFrameSize();
-        if (width > remainingSlotCells) {
-            remainingSlotCells = -1;
-            pending.clear();
-            forget();
-            // Keep firstEntries: previously forwarded reads still constrain reuse.
-            return null;
-        }
-        remainingSlotCells -= width;
         if (trace) {
             tables++;
         }
-        return source == null ? new Entry[width] : source.clone();
+        return source == null ? new Entry[target.getIndexedFrameSize()] : source.clone();
     }
 
     private Entry[] entries() {
@@ -238,9 +225,6 @@ public final class OptimisticFrameVirtualization {
 
     private void specialize(AbstractMergeNode merge, Snapshot state) {
         writable = allocateSlots(state.frame, null);
-        if (writable == null) {
-            return;
-        }
         FirstEntry version = new FirstEntry();
         firstEntries.put(merge, version);
         frame = state.frame;
@@ -268,9 +252,6 @@ public final class OptimisticFrameVirtualization {
             }
         }
         writable = allocateSlots(first.frame, null);
-        if (writable == null) {
-            return;
-        }
         frame = first.frame;
         for (int slot = 0; slot < writable.length; slot++) {
             Entry entry = first.slots[slot];
@@ -303,19 +284,15 @@ public final class OptimisticFrameVirtualization {
         }
     }
 
-    private boolean edit(NewFrameNode target) {
+    private void edit(NewFrameNode target) {
         if (frame != target) {
             forget();
         }
         if (writable == null) {
             writable = allocateSlots(target, incoming == null ? null : incoming.slots);
-            if (writable == null) {
-                return false;
-            }
             frame = target;
             incoming = null;
         }
-        return true;
     }
 
     /** Observe only the segment just emitted by the decoder, never search predecessors. */
@@ -336,10 +313,8 @@ public final class OptimisticFrameVirtualization {
      * rather than treating the absence of an intrinsic as proof that nothing was written.
      */
     public void observe(FixedNode node) {
-        if (remainingSlotCells < 0) {
-            return;
-        }
         if (node instanceof VirtualFrameAccessorNode access) {
+            // Indexed intrinsics are emitted only for in-bounds constant indices.
             if (!access.accessFlags.updatesFrame()) {
                 return;
             }
@@ -348,15 +323,15 @@ public final class OptimisticFrameVirtualization {
             if (access.getType() == VirtualFrameAccessType.Indexed && access.accessFlags == VirtualFrameAccessFlags.NON_STATIC_UPDATE &&
                             target.getIntrinsifyAccessors() && !target.isStatic(index)) {
                 if (access instanceof VirtualFrameSetNode set) {
-                    if (edit(target)) {
-                        writable[index] = new Entry(access.getAccessTag(), set.storedValue(), false, null);
-                        if (trace) {
-                            writes++;
-                        }
+                    edit(target);
+                    writable[index] = new Entry(access.getAccessTag(), set.storedValue(), false, null);
+                    if (trace) {
+                        writes++;
                     }
                     return;
                 }
-                if (frame == target && edit(target)) {
+                if (frame == target) {
+                    edit(target);
                     if (access instanceof VirtualFrameCopyNode copy) {
                         writable[copy.getTargetSlotIndex()] = writable[index];
                         return;
@@ -374,7 +349,8 @@ public final class OptimisticFrameVirtualization {
             }
         } else if (node instanceof BeginNode || node instanceof Invoke || node instanceof FixedGuardNode || node instanceof ValueAnchorNode ||
                         node instanceof BoxNode || node instanceof UnboxNode) {
-            // A normal call doesn't expose the virtual frame to writes in compiled execution.
+            // A normal call cannot mutate an unmaterialized frame. The existing frame
+            // intrinsics and escape analysis enforce that contract without undoing PE rewrites.
             return;
         }
         forget();

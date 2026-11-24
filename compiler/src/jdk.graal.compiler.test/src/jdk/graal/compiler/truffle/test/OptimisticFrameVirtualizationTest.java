@@ -153,7 +153,7 @@ public class OptimisticFrameVirtualizationTest extends PartialEvaluationTest {
     private static volatile int publishedIteration;
 
     @Test
-    public void wideFrameFallsBackWithoutLosingWrites() {
+    public void wideFrameKeepsForwardingUntilMaterialization() {
         var builder = FrameDescriptor.newBuilder();
         builder.addSlots(1024, FrameSlotKind.Illegal);
         var root = new RootNode(null, builder.build()) {
@@ -163,7 +163,7 @@ public class OptimisticFrameVirtualizationTest extends PartialEvaluationTest {
                 frame.setObject(1023, frame.getArguments()[1]);
                 int forwarded = 0;
                 for (int i = 0; i < 72; i++) {
-                    publishedIteration = i; // Prevent coalescing, without a safepoint per write.
+                    publishedIteration = i; // A new table is needed after each unmodeled effect.
                     frame.setInt(3, i);
                     if (CompilerDirectives.isPartialEvaluationConstant(frame.getInt(3))) {
                         forwarded++;
@@ -180,14 +180,30 @@ public class OptimisticFrameVirtualizationTest extends PartialEvaluationTest {
         target.call(false, marker);
         target.compile(true);
         target.waitForCompilation();
-        int count = (int) target.call(false, marker);
-        // 64K cells / 1024 slots: at most 64 snapshots, including the object write.
-        Assert.assertTrue("forwarded: " + count, count > 0 && count < 64);
+        Assert.assertEquals(72, target.call(false, marker));
         Assert.assertTrue(target.isValid());
         Object last = new Object();
         MaterializedFrame materialized = (MaterializedFrame) target.call(true, last);
         Assert.assertSame(last, materialized.getObject(1023));
         Assert.assertEquals(71, materialized.getInt(3));
+    }
+
+    @Test
+    public void outOfBoundsReadKeepsItsException() {
+        RootNode root = frameRoot(1, frame -> {
+            boolean badIndex = (boolean) frame.getArguments()[0];
+            frame.setInt(0, 42);
+            int valid = frame.getInt(0);
+            CompilerAsserts.partialEvaluationConstant(valid);
+            return badIndex ? frame.getInt(1) : valid;
+        });
+        var target = (OptimizedCallTarget) root.getCallTarget();
+        Assert.assertThrows(ArrayIndexOutOfBoundsException.class, () -> target.call(true));
+        Assert.assertEquals(42, target.call(false));
+        compileHelper("outOfBoundsFrameRead", root, new Object[]{false});
+        Assert.assertTrue(target.isValid());
+        Assert.assertEquals(42, target.call(false));
+        Assert.assertThrows(ArrayIndexOutOfBoundsException.class, () -> target.call(true));
     }
 
     @TruffleBoundary
