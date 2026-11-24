@@ -34,13 +34,14 @@ import jdk.graal.compiler.truffle.TruffleCompilerOptions;
 /** Per-decoder state for the alternative virtual-frame strategies. */
 public interface DecodedFrameState {
     static DecodedFrameState create(OptionValues options) {
-        if (TruffleCompilerOptions.OptimisticFrameVirtualization.getValue(options)) {
-            if (TruffleCompilerOptions.FrameSlotForwarding.getValue(options)) {
+        var optimistic = TruffleCompilerOptions.OptimisticFrameVirtualization;
+        if (TruffleCompilerOptions.FrameSlotForwarding.getValue(options)) {
+            if (optimistic.hasBeenSet(options) && optimistic.getValue(options)) {
                 throw new IllegalArgumentException("Choose either OptimisticFrameVirtualization or FrameSlotForwarding.");
             }
-            return new OptimisticFrameVirtualization(TruffleCompilerOptions.TraceFrameSlotForwarding.getValue(options));
+            return FrameSlotSSA.create(options);
         }
-        return FrameSlotSSA.create(options);
+        return optimistic.getValue(options) ? new OptimisticFrameVirtualization(TruffleCompilerOptions.TraceFrameSlotForwarding.getValue(options)) : null;
     }
 
     void registerFirstEntry(AbstractMergeNode merge);

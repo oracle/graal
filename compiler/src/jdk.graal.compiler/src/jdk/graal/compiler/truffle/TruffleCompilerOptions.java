@@ -249,7 +249,7 @@ public class TruffleCompilerOptions implements OptionsContainer {
     public static final OptionKey<Boolean> FrameSlotForwarding = new OptionKey<>(false);
 
     @Option(help = "Simulate indexed virtual-frame reads and writes during decoding, instead of FrameSlotForwarding.", type = OptionType.Debug) //
-    public static final OptionKey<Boolean> OptimisticFrameVirtualization = new OptionKey<>(false);
+    public static final OptionKey<Boolean> OptimisticFrameVirtualization = new OptionKey<>(true);
 
     @Option(help = "Report decoder virtual-frame statistics for the selected frame optimization.", type = OptionType.Debug) //
     public static final OptionKey<Boolean> TraceFrameSlotForwarding = new OptionKey<>(false);

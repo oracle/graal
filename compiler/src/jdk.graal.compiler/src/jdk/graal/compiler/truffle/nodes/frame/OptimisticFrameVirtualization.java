@@ -165,6 +165,11 @@ final class OptimisticFrameVirtualization implements DecodedFrameState {
                 return;
             }
         }
+        if (count == 1) {
+            // Incoming tables are never modified after publication.
+            outgoing.put(merge, states[0]);
+            return;
+        }
         State result = states[0].fork();
         for (int slot = 0; slot < result.slots.length; slot++) {
             Entry first = result.slots[slot];
@@ -200,27 +205,23 @@ final class OptimisticFrameVirtualization implements DecodedFrameState {
         }
         NewFrameNode frame = set.getFrame();
         State before = stateAt(set.predecessor(), 0);
-        int slot = set.getFrameSlotIndex();
-        Entry entry = new Entry(set.getAccessTag(), set.storedValue(), false);
+        // A closed edge may share the incoming state. Update a private table in both cases.
+        State next = before != null && before.frame == frame ? before.fork() : new State(frame, new Entry[frame.getIndexedFrameSize()]);
+        next.slots[set.getFrameSlotIndex()] = new Entry(set.getAccessTag(), set.storedValue(), false);
         if (trace) {
             writes++;
         }
+        VirtualFrameCheckpointNode checkpoint;
         if (set.predecessor() instanceof VirtualFrameCheckpointNode previous && previous.getFrame() == frame && before != null && previous.absorb(set)) {
-            // This still-open checkpoint has no intervening control, state split or observer.
-            // Do not mutate its old table: a closed control edge may already share that state.
-            State next = before.fork();
-            next.slots[slot] = entry;
-            outgoing.put(previous, next);
+            checkpoint = previous;
             set.graph().removeFixed(set);
             if (trace) {
                 absorbed++;
             }
-            return previous;
+        } else {
+            checkpoint = set.graph().add(new VirtualFrameCheckpointNode(set));
+            set.graph().replaceFixedWithFixed(set, checkpoint);
         }
-        State next = before != null && before.frame == frame ? before.fork() : new State(frame, new Entry[frame.getIndexedFrameSize()]);
-        next.slots[slot] = entry;
-        VirtualFrameCheckpointNode checkpoint = set.graph().add(new VirtualFrameCheckpointNode(set));
-        set.graph().replaceFixedWithFixed(set, checkpoint);
         outgoing.put(checkpoint, next);
         return checkpoint;
     }
