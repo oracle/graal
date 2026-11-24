@@ -737,11 +737,7 @@ public class NativeImageGenerator {
                  * StaticAnalysisResult objects is available after this point.
                  */
                 bb.cleanupAfterAnalysis();
-                /*
-                 * The scanned guest elements are only needed until the analysis universe is
-                 * complete.
-                 */
-                loader.guestTypes.releaseScannedElements();
+                releaseScannedGuestElements();
                 /*
                  * The guest type cache strongly references every type looked up so far, and each
                  * JVMCI type caches all of its resolved methods.
@@ -1053,6 +1049,14 @@ public class NativeImageGenerator {
             throw new InterruptImageBuilding("Exiting image generation because of " + SubstrateOptionsParser.commandArgument(NativeImageOptions.ExitAfterAnalysis, "+"));
         }
         return false;
+    }
+
+    /**
+     * Releases the loader's scan tables after analysis. Generators that share a loader with
+     * subsequent builds can retain the tables for those builds.
+     */
+    protected void releaseScannedGuestElements() {
+        loader.guestTypes.releaseScannedElements();
     }
 
     protected boolean verifyAssignableTypes() {
