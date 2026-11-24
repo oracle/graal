@@ -64,6 +64,25 @@ public final class OptimisticFrameVirtualization {
         }
     }
 
+    // Limit cumulative decoder scratch, not just the number of predecessor nodes visited.
+    // 64K reference cells allow 1K snapshots of a 64-slot frame, but at most 16 of a
+    // 4096-slot frame. Charge before allocating, including transient and coalesced writes.
+    private static final int STATE_BUDGET = 64 * 1024;
+    private int remaining = STATE_BUDGET;
+
+    private boolean reserve(int cells) {
+        if (cells > remaining) {
+            if (remaining >= 0) {
+                outgoing.clear();
+                // Keep firstEntries: earlier published reads still constrain merge reuse.
+                remaining = -1;
+            }
+            return false;
+        }
+        remaining -= cells;
+        return true;
+    }
+
     private final Map<Node, State> outgoing = new EconomicHashMap<>();
     private final Map<AbstractMergeNode, Boolean> firstEntries = new EconomicHashMap<>();
     private final Predicate<ResolvedJavaMethod> isBoundary;
@@ -85,7 +104,9 @@ public final class OptimisticFrameVirtualization {
     }
 
     public void registerFirstEntry(AbstractMergeNode merge) {
-        firstEntries.put(merge, false);
+        if (reserve(1)) {
+            firstEntries.put(merge, false);
+        }
     }
 
     public boolean canReuse(AbstractMergeNode merge) {
@@ -98,6 +119,9 @@ public final class OptimisticFrameVirtualization {
      * first-entry version: the decoder has not reconstructed loop exits yet.
      */
     private State stateAt(Node position, int steps) {
+        if (remaining < 0) {
+            return null;
+        }
         Node node = position;
         for (int i = steps; i < 64 && node != null; i++) {
             State state = outgoing.get(node);
@@ -106,7 +130,7 @@ public final class OptimisticFrameVirtualization {
             }
             if (node instanceof AbstractMergeNode merge && firstEntries.containsKey(merge) && merge.forwardEndCount() == 1) {
                 State incoming = stateAt(merge.forwardEndAt(0).predecessor(), i + 1);
-                if (incoming == null) {
+                if (incoming == null || !reserve(incoming.slots.length)) {
                     return null;
                 }
                 State constants = incoming.fork();
@@ -145,7 +169,7 @@ public final class OptimisticFrameVirtualization {
                 if (access.getType() == VirtualFrameAccessType.Indexed && access.getAccessFlags() == VirtualFrameAccessFlags.NON_STATIC_UPDATE &&
                                 (access instanceof VirtualFrameCopyNode || access instanceof VirtualFrameSwapNode || access instanceof VirtualFrameClearNode)) {
                     State before = stateAt(node.predecessor(), i + 1);
-                    if (before == null || before.frame != access.getFrame()) {
+                    if (before == null || before.frame != access.getFrame() || !reserve(before.slots.length)) {
                         return null;
                     }
                     State after = before.fork();
@@ -177,6 +201,9 @@ public final class OptimisticFrameVirtualization {
             return;
         }
         int count = merge.forwardEndCount();
+        if (!reserve(count)) {
+            return;
+        }
         State[] states = new State[count];
         for (int i = 0; i < count; i++) {
             states[i] = stateAt(merge.forwardEndAt(i).predecessor(), 0);
@@ -187,6 +214,9 @@ public final class OptimisticFrameVirtualization {
         if (count == 1) {
             // Incoming tables are never modified after publication.
             outgoing.put(merge, states[0]);
+            return;
+        }
+        if (!reserve(states[0].slots.length)) {
             return;
         }
         State result = states[0].fork();
@@ -224,6 +254,11 @@ public final class OptimisticFrameVirtualization {
         NewFrameNode frame = set.getFrame();
         State before = stateAt(set.predecessor(), 0);
         // A closed edge may share the incoming state. Update a private table in both cases.
+        if (!reserve(frame.getIndexedFrameSize())) {
+            // The ordinary setter stays at the original control point. PEA and deoptimization
+            // see exactly the same writes even though no more reads will be forwarded.
+            return result;
+        }
         State next = before != null && before.frame == frame ? before.fork() : new State(frame, new Entry[frame.getIndexedFrameSize()]);
         next.slots[set.getFrameSlotIndex()] = new Entry(set.getAccessTag(), set.storedValue(), false);
         if (trace) {
