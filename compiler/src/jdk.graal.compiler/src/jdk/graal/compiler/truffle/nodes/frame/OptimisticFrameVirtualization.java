@@ -240,6 +240,7 @@ public final class OptimisticFrameVirtualization {
                 for (State state : states) {
                     phi.addInput(state.slots[slot].value);
                 }
+                phi.inferStamp();
                 result.slots[slot] = new Entry(first.tag, phi, false);
             }
         }
