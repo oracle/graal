@@ -27,9 +27,7 @@ package com.oracle.svm.hosted.image;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
-import java.util.Map;
-import java.util.NavigableMap;
-import java.util.TreeMap;
+import java.util.Arrays;
 import java.util.function.ObjIntConsumer;
 
 import org.graalvm.nativeimage.c.function.RelocatedPointer;
@@ -48,13 +46,26 @@ import jdk.vm.ci.code.site.Reference;
  * buffer for later processing.
  */
 public final class RelocatableBuffer {
+    private static final int INITIAL_RELOCS_CAPACITY = 16;
+
     private final ByteBuffer byteBuffer;
-    private final NavigableMap<Integer, Info> relocations;
+
+    /*
+     * Relocations are stored in columnar form and sorted lazily by offset
+     * (see ensureSorted). Large images can contain millions of relocations.
+     * Columnar storage uses a small fraction of the space that map nodes,
+     * boxed primitives, and record-like objects would require.
+     */
+    private int count = 0;
+    private int[] offsets = new int[INITIAL_RELOCS_CAPACITY];
+    private long[] addends = new long[INITIAL_RELOCS_CAPACITY];
+    private ObjectFile.RelocationKind[] kinds = new ObjectFile.RelocationKind[INITIAL_RELOCS_CAPACITY];
+    private Object[] targets = new Object[INITIAL_RELOCS_CAPACITY];
+    private boolean sorted = true;
 
     public RelocatableBuffer(long size, ByteOrder byteOrder) {
         int intSize = NumUtil.safeToInt(size);
         this.byteBuffer = ByteBuffer.wrap(new byte[intSize]).order(byteOrder);
-        this.relocations = new TreeMap<>();
     }
 
     public void addRelocationWithoutAddend(int offset, ObjectFile.RelocationKind relocationKind, Object targetObject) {
@@ -62,36 +73,72 @@ public final class RelocatableBuffer {
     }
 
     public void addRelocationWithAddend(int offset, ObjectFile.RelocationKind relocationKind, long addend, Object targetObject) {
-        Info info = new Info(relocationKind, addend, targetObject);
-        assert checkNoOverlaps(offset, info);
-        Info existing = relocations.put(offset, info);
-        VMError.guarantee(existing == null, "Offset %d already has relocation %s when inserting: %s", offset, existing, info);
+        assert Info.isValidTarget(targetObject) : targetObject;
+        if (count == offsets.length) {
+            int newLength = count * 2;
+            offsets = Arrays.copyOf(offsets, newLength);
+            addends = Arrays.copyOf(addends, newLength);
+            kinds = Arrays.copyOf(kinds, newLength);
+            targets = Arrays.copyOf(targets, newLength);
+        }
+        if (count > 0 && offset <= offsets[count - 1]) {
+            sorted = false;
+        }
+        offsets[count] = offset;
+        addends[count] = addend;
+        kinds[count] = relocationKind;
+        targets[count] = targetObject;
+        count++;
     }
 
-    private boolean checkNoOverlaps(int offset, Info info) {
-        Map.Entry<Integer, Info> previous = relocations.floorEntry(offset);
-        if (previous != null) {
-            checkNoOverlap(previous.getKey(), previous.getValue(), offset, info);
+    /**
+     * Sorts the relocations by offset and checks that they do not overlap.
+     */
+    private void ensureSorted() {
+        if (!sorted) {
+            long[] keys = new long[count];
+            for (int i = 0; i < count; i++) {
+                assert offsets[i] >= 0 : offsets[i];
+                keys[i] = ((long) offsets[i] << 32) | i;
+            }
+            Arrays.sort(keys);
+            int[] newOffsets = new int[count];
+            long[] newAddends = new long[count];
+            ObjectFile.RelocationKind[] newKinds = new ObjectFile.RelocationKind[count];
+            Object[] newTargets = new Object[count];
+            for (int k = 0; k < count; k++) {
+                int i = (int) keys[k];
+                newOffsets[k] = offsets[i];
+                newAddends[k] = addends[i];
+                newKinds[k] = kinds[i];
+                newTargets[k] = targets[i];
+            }
+            offsets = newOffsets;
+            addends = newAddends;
+            kinds = newKinds;
+            targets = newTargets;
+            sorted = true;
         }
-        Map.Entry<Integer, Info> next = relocations.higherEntry(offset);
-        if (next != null) {
-            checkNoOverlap(offset, info, next.getKey(), next.getValue());
+        for (int i = 1; i < count; i++) {
+            if ((long) offsets[i - 1] + kinds[i - 1].getRelocationSize() > offsets[i]) {
+                throw VMError.shouldNotReachHere("Relocation %s at offset %d overlaps with relocation %s at offset %d", createInfo(i - 1), offsets[i - 1], createInfo(i), offsets[i]);
+            }
         }
-        return true;
     }
 
-    private static void checkNoOverlap(int firstOffset, Info firstInfo, int secondOffset, Info secondInfo) {
-        assert firstOffset <= secondOffset;
-        int firstSize = firstInfo.getRelocationSize();
-        assert (long) firstOffset + firstSize <= secondOffset : String.format("Relocation %s at offset %d overlaps with relocation %s at offset %d", firstInfo, firstOffset, secondInfo, secondOffset);
+    private Info createInfo(int i) {
+        return new Info(kinds[i], addends[i], targets[i]);
     }
 
     public boolean hasRelocations() {
-        return !relocations.isEmpty();
+        return count > 0;
     }
 
     public void forEachRelocation(ObjIntConsumer<Info> action) {
-        relocations.forEach((offset, info) -> action.accept(info, offset));
+        ensureSorted();
+        for (int i = 0; i < count; i++) {
+            action.accept(createInfo(i), offsets[i]);
+        }
     }
 
     public byte[] getBackingArray() {
@@ -118,7 +165,11 @@ public final class RelocatableBuffer {
             this.targetObject = targetObject;
 
             /* Sanity check for allowed groups of target objects. */
-            assert targetObject instanceof Reference || targetObject instanceof MethodRef || targetObject instanceof CGlobalDataBasePointer || targetObject instanceof ImageHeapConstant : targetObject;
+            assert isValidTarget(targetObject) : targetObject;
+        }
+
+        static boolean isValidTarget(Object targetObject) {
+            return targetObject instanceof Reference || targetObject instanceof MethodRef || targetObject instanceof CGlobalDataBasePointer || targetObject instanceof ImageHeapConstant;
         }
 
         public int getRelocationSize() {
