@@ -48,9 +48,8 @@ import jdk.vm.ci.meta.JavaKind;
 
 /**
  * Simulates the indexed slots of a speculatively virtual frame. State is associated with fixed
- * control, never bytecode order. A write updates two things: the decoder's table for subsequent
- * reads, and the original setter for frame verification, deoptimization and PEA. Forgetting
- * a table (for example at an unknown call) never forgets the writes.
+ * control, never bytecode order. Writes only update decoder facts here; the original setters
+ * remain in the graph for frame verification, escape analysis, and deoptimization.
  */
 public final class OptimisticFrameVirtualization {
     private static final class FirstEntry {
@@ -178,11 +177,11 @@ public final class OptimisticFrameVirtualization {
                 return null;
             }
             if (node instanceof VirtualFrameAccessorNode access) {
-                if (!access.getAccessFlags().updatesFrame()) {
+                if (!access.accessFlags.updatesFrame()) {
                     node = node.predecessor();
                     continue;
                 }
-                if (access.getType() == VirtualFrameAccessType.Indexed && access.getAccessFlags() == VirtualFrameAccessFlags.NON_STATIC_UPDATE &&
+                if (access.getType() == VirtualFrameAccessType.Indexed && access.accessFlags == VirtualFrameAccessFlags.NON_STATIC_UPDATE &&
                                 (access instanceof VirtualFrameCopyNode || access instanceof VirtualFrameSwapNode || access instanceof VirtualFrameClearNode)) {
                     State before = stateAt(node.predecessor(), i + 1);
                     if (before == null || before.frame != access.getFrame() || !reserve(before.slots.length)) {
@@ -267,7 +266,7 @@ public final class OptimisticFrameVirtualization {
     }
 
     public void recordWrite(FixedWithNextNode result) {
-        if (!(result instanceof VirtualFrameSetNode set) || set.getType() != VirtualFrameAccessType.Indexed || set.getAccessFlags() != VirtualFrameAccessFlags.NON_STATIC_UPDATE ||
+        if (!(result instanceof VirtualFrameSetNode set) || set.getType() != VirtualFrameAccessType.Indexed || set.accessFlags != VirtualFrameAccessFlags.NON_STATIC_UPDATE ||
                         !set.getFrame().getIntrinsifyAccessors() || set.getFrame().isStatic(set.getFrameSlotIndex())) {
             return;
         }
@@ -289,7 +288,7 @@ public final class OptimisticFrameVirtualization {
 
     public ValueNode duringDecode(FixedWithNextNode result) {
         if (!(result instanceof VirtualFrameAccessorNode get) || get.getType() != VirtualFrameAccessType.Indexed ||
-                        !(get instanceof VirtualFrameGetNode && get.getAccessFlags() == VirtualFrameAccessFlags.NON_STATIC || get instanceof VirtualFrameIsNode ||
+                        !(get instanceof VirtualFrameGetNode && get.accessFlags == VirtualFrameAccessFlags.NON_STATIC || get instanceof VirtualFrameIsNode ||
                                         get instanceof VirtualFrameGetTagNode)) {
             return null;
         }

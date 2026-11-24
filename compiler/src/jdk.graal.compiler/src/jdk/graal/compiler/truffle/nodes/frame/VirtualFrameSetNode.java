@@ -33,6 +33,7 @@ import jdk.graal.compiler.core.common.type.StampFactory;
 import jdk.graal.compiler.debug.Assertions;
 import jdk.graal.compiler.graph.NodeClass;
 import jdk.graal.compiler.nodeinfo.NodeInfo;
+import jdk.graal.compiler.nodes.ConstantNode;
 import jdk.graal.compiler.nodes.NodeView;
 import jdk.graal.compiler.nodes.ValueNode;
 import jdk.graal.compiler.nodes.calc.ReinterpretNode;
@@ -61,7 +62,7 @@ public final class VirtualFrameSetNode extends VirtualFrameAccessorNode implemen
         assert accessFlags.updatesFrame();
     }
 
-    public ValueNode storedValue() {
+    ValueNode storedValue() {
         return value;
     }
 
@@ -83,9 +84,37 @@ public final class VirtualFrameSetNode extends VirtualFrameAccessorNode implemen
                     }
                 }
             }
-        } else if (virtualizeIndexedWrite(tool, frameSlotIndex, accessTag, maybeExtendForOSRStaticAccess(tool), valueKind)) {
-            tool.delete();
-            return;
+        } else {
+            ValueNode tagAlias = tool.getAlias(frame.getTagArray(type));
+            ValueNode dataAlias = tool.getAlias(valueKind == JavaKind.Object ? frame.getObjectArray(type) : frame.getPrimitiveArray(type));
+            if (tagAlias instanceof VirtualObjectNode && dataAlias instanceof VirtualObjectNode) {
+
+                VirtualObjectNode tagVirtual = (VirtualObjectNode) tagAlias;
+                VirtualObjectNode dataVirtual = (VirtualObjectNode) dataAlias;
+
+                if (frameSlotIndex < tagVirtual.entryCount() && frameSlotIndex < dataVirtual.entryCount()) {
+                    ensureStaticSlotAccessConsistency();
+                    if (accessFlags.setsTag()) {
+                        if (accessFlags.isStatic()) {
+                            tool.setVirtualEntry(tagVirtual, frameSlotIndex, getConstantWithStaticModifier(accessTag));
+                        } else {
+                            tool.setVirtualEntry(tagVirtual, frameSlotIndex, getConstant(accessTag));
+                        }
+                    }
+                    ValueNode actualValue = maybeExtendForOSRStaticAccess(tool);
+                    if (tool.setVirtualEntry(dataVirtual, frameSlotIndex, actualValue, valueKind == JavaKind.Object ? JavaKind.Object : JavaKind.Long, -1)) {
+                        if (valueKind == JavaKind.Object) {
+                            // clear out native entry
+                            ValueNode primitiveAlias = tool.getAlias(frame.getPrimitiveArray(type));
+                            if (primitiveAlias instanceof VirtualObjectNode) {
+                                tool.setVirtualEntry((VirtualObjectNode) primitiveAlias, frameSlotIndex, ConstantNode.defaultForKind(JavaKind.Long, graph()), JavaKind.Long, -1);
+                            }
+                        }
+                        tool.delete();
+                        return;
+                    }
+                }
+            }
         }
 
         /*
