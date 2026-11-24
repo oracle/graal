@@ -81,7 +81,7 @@ public final class OptimisticFrameVirtualization {
     private record Snapshot(NewFrameNode frame, Entry[] slots) {
     }
 
-    private static final int STATE_BUDGET = 64 * 1024;
+    private static final int SLOT_CELL_BUDGET = 64 * 1024;
     private final Map<FixedNode, Snapshot> pending = new EconomicHashMap<>();
     private final Map<AbstractMergeNode, FirstEntry> firstEntries = new EconomicHashMap<>();
 
@@ -90,7 +90,7 @@ public final class OptimisticFrameVirtualization {
     private NewFrameNode frame;
     private Snapshot incoming;
     private Entry[] writable;
-    private int remaining = STATE_BUDGET;
+    private int remainingSlotCells = SLOT_CELL_BUDGET;
     private final boolean trace;
     private int tables;
     private int writes;
@@ -105,16 +105,21 @@ public final class OptimisticFrameVirtualization {
         this.trace = trace;
     }
 
-    private boolean reserve(int cells) {
-        if (cells > remaining) {
-            remaining = -1;
+    private Entry[] allocateSlots(NewFrameNode target, Entry[] source) {
+        // The constant frame descriptor gives the exact indexed slot count.
+        int width = target.getIndexedFrameSize();
+        if (width > remainingSlotCells) {
+            remainingSlotCells = -1;
             pending.clear();
             forget();
             // Keep firstEntries: previously forwarded reads still constrain reuse.
-            return false;
+            return null;
         }
-        remaining -= cells;
-        return true;
+        remainingSlotCells -= width;
+        if (trace) {
+            tables++;
+        }
+        return source == null ? new Entry[width] : source.clone();
     }
 
     private Entry[] entries() {
@@ -147,7 +152,7 @@ public final class OptimisticFrameVirtualization {
 
     private void resumeAt(FixedNode node) {
         if (node != next) {
-            if (next != null && next.isAlive() && frame != null && reserve(1)) {
+            if (next != null && next.isAlive() && frame != null) {
                 pending.put(next, freeze());
             }
             resume(pending.remove(node));
@@ -185,9 +190,6 @@ public final class OptimisticFrameVirtualization {
         if (frame != null) {
             Snapshot snapshot = freeze();
             for (Node successor : split.successors()) {
-                if (!reserve(1)) {
-                    break;
-                }
                 pending.put((FixedNode) successor, snapshot);
             }
         }
@@ -221,7 +223,7 @@ public final class OptimisticFrameVirtualization {
                     specialize(merge, state);
                 }
             }
-        } else if (closed && count > 1 && reserve(count)) {
+        } else if (closed && count > 1) {
             Snapshot[] inputs = new Snapshot[count];
             for (int i = 0; i < count; i++) {
                 inputs[i] = pending.remove(merge.forwardEndAt(i));
@@ -235,16 +237,13 @@ public final class OptimisticFrameVirtualization {
     }
 
     private void specialize(AbstractMergeNode merge, Snapshot state) {
-        if (!reserve(state.slots.length + 1)) {
+        writable = allocateSlots(state.frame, null);
+        if (writable == null) {
             return;
         }
         FirstEntry version = new FirstEntry();
         firstEntries.put(merge, version);
         frame = state.frame;
-        writable = new Entry[state.slots.length];
-        if (trace) {
-            tables++;
-        }
         for (int slot = 0; slot < writable.length; slot++) {
             Entry e = state.slots[slot];
             if (e != null && e.value.isAlive()) {
@@ -268,14 +267,11 @@ public final class OptimisticFrameVirtualization {
                 return;
             }
         }
-        if (!reserve(first.slots.length)) {
+        writable = allocateSlots(first.frame, null);
+        if (writable == null) {
             return;
         }
         frame = first.frame;
-        writable = new Entry[first.slots.length];
-        if (trace) {
-            tables++;
-        }
         for (int slot = 0; slot < writable.length; slot++) {
             Entry entry = first.slots[slot];
             if (entry == null || entry.localBox || !entry.value.isAlive()) {
@@ -312,16 +308,12 @@ public final class OptimisticFrameVirtualization {
             forget();
         }
         if (writable == null) {
-            int width = target.getIndexedFrameSize();
-            if (!reserve(width)) {
+            writable = allocateSlots(target, incoming == null ? null : incoming.slots);
+            if (writable == null) {
                 return false;
             }
-            writable = incoming == null ? new Entry[width] : incoming.slots.clone();
             frame = target;
             incoming = null;
-            if (trace) {
-                tables++;
-            }
         }
         return true;
     }
@@ -344,7 +336,7 @@ public final class OptimisticFrameVirtualization {
      * rather than treating the absence of an intrinsic as proof that nothing was written.
      */
     public void observe(FixedNode node) {
-        if (remaining < 0) {
+        if (remainingSlotCells < 0) {
             return;
         }
         if (node instanceof VirtualFrameAccessorNode access) {
