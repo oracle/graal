@@ -81,6 +81,10 @@ public final class FrameSlotSSA {
     private static final int MAX_QUERY_STEPS = 8192;
     // Bound compiler stack use at nested merges and loop exits, not guest loop iterations.
     private static final int MAX_QUERY_DEPTH = 128;
+    // Over n deep queries, failed searches visit at most MAX_QUERY_STEPS + n * MISS_STEPS_PER_QUERY
+    // nodes per phase. Successful proofs keep their allowance for subsequent queries.
+    private static final int MISS_STEPS_PER_QUERY = 128;
+    private int missBudget = MAX_QUERY_STEPS;
 
     private final Map<AbstractMergeNode, Boolean> closed = new EconomicHashMap<>();
     private final Map<EdgeSlot, ValueNode> closedSlots = new EconomicHashMap<>();
@@ -283,6 +287,8 @@ public final class FrameSlotSSA {
         if (trace == null && graph.getNodes(VirtualFrameGetNode.TYPE).isEmpty()) {
             return;
         }
+        // Cleanup searches the completed graph. Start it with a fresh allowance.
+        missBudget = MAX_QUERY_STEPS;
         var frames = new EconomicHashMap<NewFrameNode, Boolean>();
         var cache = new EconomicHashMap<EdgeSlot, ValueNode>();
         for (VirtualFrameGetNode get : graph.getNodes(VirtualFrameGetNode.TYPE)) {
@@ -332,9 +338,11 @@ public final class FrameSlotSSA {
         final ArrayList<ValueNode> allocated = new ArrayList<>();
         final Map<AbstractMergeNode, Boolean> closed;
         String stop = "no-store";
-        int remaining = MAX_QUERY_STEPS;
+        int remaining;
 
         Query(VirtualFrameGetNode get, boolean privateFrame, Map<EdgeSlot, ValueNode> cache, Map<AbstractMergeNode, Boolean> closed) {
+            missBudget = Math.min(MAX_QUERY_STEPS, missBudget + MISS_STEPS_PER_QUERY);
+            remaining = missBudget;
             this.closed = closed;
             this.get = get;
             this.privateFrame = privateFrame;
@@ -342,7 +350,8 @@ public final class FrameSlotSSA {
         }
 
         ValueNode after(Node node, int slot, int depth) {
-            while (node != null && remaining-- > 0 && depth < MAX_QUERY_DEPTH) {
+            while (node != null && remaining > 0 && depth < MAX_QUERY_DEPTH) {
+                remaining--;
                 if (node instanceof VirtualFrameAccessorNode access) {
                     if (sameSpace(access, get)) {
                         if (access instanceof VirtualFrameSetNode set && set.getFrameSlotIndex() == slot) {
@@ -441,6 +450,8 @@ public final class FrameSlotSSA {
         }
 
         void discard() {
+            // Charge only the visits actually spent on this failed query.
+            missBudget = remaining;
             // No provisional phi or proxy has been published to graph consumers or the cache.
             for (ValueNode node : allocated) {
                 node.clearInputs();
