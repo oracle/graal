@@ -257,7 +257,8 @@ public final class OptimisticFrameVirtualization {
             boolean same = true;
             for (int i = 1; i < count; i++) {
                 Entry next = states[i].slots[slot];
-                if (next == null || next.tag != first.tag || next.dependency != first.dependency || !next.value.isAlive() || next.localBox || first.localBox || next.value.getStackKind() != first.value.getStackKind()) {
+                if (next == null || next.tag != first.tag || next.dependency != first.dependency || !next.value.isAlive() || next.localBox || first.localBox ||
+                                next.value.getStackKind() != first.value.getStackKind()) {
                     result.slots[slot] = null;
                     break;
                 }

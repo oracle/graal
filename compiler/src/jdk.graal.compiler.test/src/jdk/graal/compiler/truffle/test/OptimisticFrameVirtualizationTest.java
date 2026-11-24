@@ -61,6 +61,150 @@ public class OptimisticFrameVirtualizationTest extends PartialEvaluationTest {
         };
     }
 
+    @TruffleBoundary
+    private static int iterationMarker(int remaining) {
+        return remaining - 1;
+    }
+
+    private static volatile int publishedIteration;
+
+    @Test
+    public void wideFrameFallsBackWithoutLosingWrites() {
+        var builder = FrameDescriptor.newBuilder();
+        builder.addSlots(1024, FrameSlotKind.Illegal);
+        var root = new RootNode(null, builder.build()) {
+            @Override
+            @ExplodeLoop
+            public Object execute(VirtualFrame frame) {
+                frame.setObject(1023, frame.getArguments()[1]);
+                int forwarded = 0;
+                for (int i = 0; i < 72; i++) {
+                    publishedIteration = i; // Prevent coalescing, without a safepoint per write.
+                    frame.setInt(3, i);
+                    if (CompilerDirectives.isPartialEvaluationConstant(frame.getInt(3))) {
+                        forwarded++;
+                    }
+                }
+                if ((boolean) frame.getArguments()[0]) {
+                    return frame.materialize();
+                }
+                return forwarded;
+            }
+        };
+        Object marker = new Object();
+        var target = (OptimizedCallTarget) root.getCallTarget();
+        target.call(false, marker);
+        target.compile(true);
+        target.waitForCompilation();
+        int count = (int) target.call(false, marker);
+        // 64K cells / 1024 slots: at most 64 snapshots, including the object write.
+        Assert.assertTrue("forwarded: " + count, count > 0 && count < 64);
+        Assert.assertTrue(target.isValid());
+        Object last = new Object();
+        MaterializedFrame materialized = (MaterializedFrame) target.call(true, last);
+        Assert.assertSame(last, materialized.getObject(1023));
+        Assert.assertEquals(71, materialized.getInt(3));
+    }
+
+    @TruffleBoundary
+    private static Object readArray(Object[] array) {
+        return array[0];
+    }
+
+    @Test
+    public void primitiveWriteWithMaterializedObjectLane() throws NoSuchFieldException {
+        Class<?> impl = Truffle.getRuntime().createVirtualFrame(new Object[0], FrameDescriptor.newBuilder().build()).getClass();
+        long offset = UNSAFE.objectFieldOffset(impl.getDeclaredField("indexedLocals"));
+        RootNode root = frameRoot(2, frame -> {
+            Object marker = frame.getArguments()[0];
+            int value = (int) frame.getArguments()[1];
+            frame.setObject(0, marker);
+            Object observed = readArray((Object[]) UNSAFE.getReference(frame, offset));
+            frame.setInt(1, value);
+            return observed == marker ? frame.getInt(1) : -1;
+        });
+        var target = (OptimizedCallTarget) root.getCallTarget();
+        Object marker = new Object();
+        Assert.assertEquals(5, target.call(marker, 5));
+        target.compile(true);
+        target.waitForCompilation();
+        Assert.assertTrue(target.isValid());
+        Assert.assertEquals(43, target.call(new Object(), 43));
+        Assert.assertTrue(target.isValid());
+    }
+
+    @Test
+    public void positiveMergedSlotAtConsumer() {
+        RootNode root = frameRoot(1, frame -> {
+            if ((boolean) frame.getArguments()[0]) {
+                frame.setInt(0, 1);
+            } else {
+                frame.setInt(0, 2);
+            }
+            int value = frame.getInt(0);
+            CompilerAsserts.partialEvaluationConstant(value > 0);
+            return value;
+        });
+        var target = (OptimizedCallTarget) root.getCallTarget();
+        target.call(true);
+        target.call(false);
+        compileHelper("positiveMergedSlot", root, new Object[]{true});
+        Assert.assertEquals(1, target.call(true));
+        Assert.assertEquals(2, target.call(false));
+        Assert.assertTrue(target.isValid());
+    }
+
+    @Test
+    public void explodedVersionsRequireARead() {
+        for (boolean consume : new boolean[]{false, true}) {
+            var builder = FrameDescriptor.newBuilder();
+            builder.addSlots(2, FrameSlotKind.Illegal);
+            var root = new RootNode(null, builder.build()) {
+                @Override
+                @ExplodeLoop(kind = ExplodeLoop.LoopExplosionKind.MERGE_EXPLODE)
+                public Object execute(VirtualFrame frame) {
+                    int pc = CompilerDirectives.mergeExplodeKey(0);
+                    while (true) {
+                        switch (pc) {
+                            case 0 -> {
+                                frame.setInt(1, (int) frame.getArguments()[0]);
+                                frame.setInt(0, 7);
+                                pc = 1;
+                            }
+                            case 1 -> {
+                                if (!consume) {
+                                    frame.setInt(0, 9);
+                                }
+                                boolean first = frame.getInt(0) == 7;
+                                int n = iterationMarker(frame.getInt(1));
+                                if (n < 0) {
+                                    return first;
+                                }
+                                frame.setInt(1, n);
+                                frame.setInt(0, 9);
+                            }
+                            default -> throw new AssertionError();
+                        }
+                    }
+                }
+            };
+            var target = (OptimizedCallTarget) root.getCallTarget();
+            target.call(0);
+            target.call(4);
+            var graph = partialEval(target, new Object[]{2});
+            int versions = 0;
+            for (var invoke : graph.getInvokes()) {
+                if (invoke.getTargetMethod().getName().equals("iterationMarker")) {
+                    versions++;
+                }
+            }
+            Assert.assertEquals(consume ? 2 : 1, versions);
+            compile(target, graph);
+            Assert.assertEquals(consume, target.call(0));
+            Assert.assertEquals(false, target.call(11));
+        }
+    }
+
     @Test
     public void forwardRuntimeObjectToIdentityComparison() {
         RootNode root = frameRoot(2, frame -> {
