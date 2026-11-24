@@ -142,7 +142,7 @@ public class LoadIndexedNode extends AccessIndexedNode implements Virtualizable,
                 ValueNode entry = tool.getEntry(virtual, idx);
                 if (virtual.isVirtualByteArrayAccess(tool.getMetaAccessExtensionProvider(), elementKind())) {
                     if (virtual.canVirtualizeLargeByteArrayUnsafeRead(entry, idx, elementKind(), tool)) {
-                        tool.replaceWith(VirtualArrayNode.virtualizeByteArrayRead(entry, elementKind(), stamp));
+                        VirtualArrayNode.virtualizeByteArrayRead(entry, elementKind(), stamp, tool);
                     }
                 } else if (stamp.isCompatible(entry.stamp(NodeView.DEFAULT))) {
                     tool.replaceWith(entry);

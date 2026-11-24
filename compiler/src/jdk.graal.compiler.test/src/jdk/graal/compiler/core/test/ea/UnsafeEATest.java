@@ -27,6 +27,7 @@ package jdk.graal.compiler.core.test.ea;
 import java.nio.ByteBuffer;
 
 import org.junit.Assert;
+import org.junit.Assume;
 import org.junit.Test;
 
 import jdk.graal.compiler.api.directives.GraalDirectives;
@@ -40,6 +41,7 @@ import jdk.graal.compiler.nodes.extended.RawLoadNode;
 import jdk.graal.compiler.nodes.extended.RawStoreNode;
 import jdk.graal.compiler.nodes.extended.UnsafeAccessNode;
 import jdk.graal.compiler.nodes.java.LoadFieldNode;
+import jdk.internal.misc.Unsafe;
 import jdk.vm.ci.meta.JavaConstant;
 import jdk.vm.ci.meta.JavaKind;
 import jdk.vm.ci.meta.ResolvedJavaMethod;
@@ -376,6 +378,67 @@ public class UnsafeEATest extends EATestBase {
         test("getByte");
         test("getShort");
         test("getChar");
+    }
+
+    private static final long BYTE_ARRAY_BASE_OFFSET = Unsafe.ARRAY_BYTE_BASE_OFFSET;
+
+    public static int virtualByteArrayShortSnippet() {
+        byte[] bytes = new byte[2];
+        UNSAFE.putShort(bytes, BYTE_ARRAY_BASE_OFFSET, Short.MIN_VALUE);
+        return UNSAFE.getShort(bytes, BYTE_ARRAY_BASE_OFFSET);
+    }
+
+    public static int virtualByteArrayCharSnippet() {
+        byte[] bytes = new byte[2];
+        UNSAFE.putShort(bytes, BYTE_ARRAY_BASE_OFFSET, Short.MIN_VALUE);
+        return UNSAFE.getChar(bytes, BYTE_ARRAY_BASE_OFFSET);
+    }
+
+    public static int virtualByteArrayUnsafeByteSnippet() {
+        byte[] bytes = new byte[1];
+        UNSAFE.putByte(bytes, BYTE_ARRAY_BASE_OFFSET, (byte) -1);
+        UNSAFE.putBoolean(bytes, BYTE_ARRAY_BASE_OFFSET, true);
+        return UNSAFE.getByte(bytes, BYTE_ARRAY_BASE_OFFSET);
+    }
+
+    public static int virtualByteArrayIndexedByteSnippet() {
+        byte[] bytes = new byte[1];
+        UNSAFE.putByte(bytes, BYTE_ARRAY_BASE_OFFSET, (byte) -1);
+        UNSAFE.putBoolean(bytes, BYTE_ARRAY_BASE_OFFSET, true);
+        return bytes[0];
+    }
+
+    public static int virtualByteArrayBooleanSnippet() {
+        byte[] bytes = new byte[2];
+        UNSAFE.putByte(bytes, BYTE_ARRAY_BASE_OFFSET, (byte) 2);
+        UNSAFE.putByte(bytes, BYTE_ARRAY_BASE_OFFSET + 1, (byte) 1);
+        return UNSAFE.getBoolean(bytes, BYTE_ARRAY_BASE_OFFSET) ^ UNSAFE.getBoolean(bytes, BYTE_ARRAY_BASE_OFFSET + 1) ? 1 : 0;
+    }
+
+    @Test
+    public void testVirtualByteArrayShort() {
+        testVirtualByteArrayRead("virtualByteArrayShortSnippet", Short.MIN_VALUE);
+    }
+
+    @Test
+    public void testVirtualByteArrayChar() {
+        testVirtualByteArrayRead("virtualByteArrayCharSnippet", 0x8000);
+    }
+
+    @Test
+    public void testVirtualByteArrayByte() {
+        testVirtualByteArrayRead("virtualByteArrayUnsafeByteSnippet", 1);
+        testVirtualByteArrayRead("virtualByteArrayIndexedByteSnippet", 1);
+    }
+
+    @Test
+    public void testVirtualByteArrayBoolean() {
+        testVirtualByteArrayRead("virtualByteArrayBooleanSnippet", 0);
+    }
+
+    private void testVirtualByteArrayRead(String snippet, int expected) {
+        Assume.assumeTrue(getProviders().getPlatformConfigurationProvider().canVirtualizeLargeByteArrayAccess());
+        testEscapeAnalysis(snippet, JavaConstant.forInt(expected), false);
     }
 
     public static long setBoolean() {

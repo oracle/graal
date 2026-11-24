@@ -154,7 +154,7 @@ public class RawLoadNode extends UnsafeAccessNode implements Lowerable, Virtuali
 
                     if (virtual.isVirtualByteArrayAccess(tool.getMetaAccessExtensionProvider(), accessKind())) {
                         if (virtual.canVirtualizeLargeByteArrayUnsafeRead(entry, entryIndex, accessKind(), tool)) {
-                            tool.replaceWith(VirtualArrayNode.virtualizeByteArrayRead(entry, accessKind(), stamp));
+                            VirtualArrayNode.virtualizeByteArrayRead(entry, accessKind(), stamp, tool);
                         }
                     } else if (entry.getStackKind() == getStackKind() || entryKind == accessKind()) {
 

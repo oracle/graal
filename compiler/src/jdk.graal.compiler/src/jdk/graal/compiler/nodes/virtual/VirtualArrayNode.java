@@ -39,6 +39,7 @@ import jdk.graal.compiler.nodes.ValueNode;
 import jdk.graal.compiler.nodes.spi.ArrayLengthProvider;
 import jdk.graal.compiler.nodes.spi.NodeLIRBuilderTool;
 import jdk.graal.compiler.nodes.spi.VirtualizerTool;
+import jdk.graal.compiler.replacements.DefaultJavaLoweringProvider;
 import jdk.vm.ci.meta.ConstantReflectionProvider;
 import jdk.vm.ci.meta.JavaKind;
 import jdk.vm.ci.meta.MetaAccessProvider;
@@ -159,12 +160,16 @@ public class VirtualArrayNode extends VirtualObjectNode implements ArrayLengthPr
     }
 
     /**
-     * Performs some sanity checks.
+     * Replaces a read with a virtual entry interpreted at the load's access width.
      */
-    public static ValueNode virtualizeByteArrayRead(ValueNode entry, JavaKind accessKind, Stamp targetStamp) {
+    public static void virtualizeByteArrayRead(ValueNode entry, JavaKind accessKind, Stamp targetStamp, VirtualizerTool tool) {
         assert !entry.isIllegalConstant();
         assert targetStamp.getStackKind().isPrimitive();
         assert accessKind.getBitCount() <= PrimitiveStamp.getBits(targetStamp) : Assertions.errorMessageContext("entry", entry, "accessKind", accessKind, "targetStamp", targetStamp);
-        return entry;
+        // A subword entry can retain bits outside the bytes it represents in memory.
+        ValueNode narrowed = DefaultJavaLoweringProvider.implicitPrimitiveStoreConvert(accessKind, entry);
+        ValueNode replacement = DefaultJavaLoweringProvider.implicitUnsafePrimitiveLoadConvert(accessKind, narrowed);
+        tool.ensureAdded(replacement);
+        tool.replaceWith(replacement);
     }
 }
