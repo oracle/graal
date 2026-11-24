@@ -143,7 +143,6 @@ import jdk.graal.compiler.options.OptionKey;
 import jdk.graal.compiler.options.OptionType;
 import jdk.graal.compiler.options.OptionValues;
 import jdk.graal.compiler.phases.common.inlining.InliningUtil;
-import jdk.graal.compiler.truffle.nodes.frame.OptimisticFrameVirtualization;
 import jdk.graal.compiler.util.EconomicHashMap;
 import jdk.vm.ci.code.Architecture;
 import jdk.vm.ci.code.BailoutException;
@@ -172,76 +171,15 @@ import jdk.vm.ci.meta.ResolvedJavaType;
  */
 public abstract class PEGraphDecoder extends SimplifyingGraphDecoder {
 
-    protected OptimisticFrameVirtualization frameSlots() {
+    protected ValueNode replacePluginResult(@SuppressWarnings("unused") FixedWithNextNode result) {
         return null;
     }
 
-    @Override
-    protected void enterFixedNode(FixedNode node) {
-        var slots = frameSlots();
-        if (slots != null) {
-            slots.enter(node);
-        }
+    protected void afterInvocationPlugin(@SuppressWarnings("unused") FixedWithNextNode predecessor, @SuppressWarnings("unused") FixedWithNextNode last,
+                    @SuppressWarnings("unused") boolean consumed) {
     }
 
-    @Override
-    protected void continueAt(FixedNode continuation) {
-        var slots = frameSlots();
-        if (slots != null) {
-            slots.advance(continuation);
-        }
-    }
-
-    @Override
-    protected void invalidateContinuation(FixedNode continuation) {
-        var slots = frameSlots();
-        if (slots != null) {
-            slots.invalidate(continuation);
-        }
-    }
-
-    @Override
-    protected void transferMerge(AbstractMergeNode merge, FixedNode continuation, boolean closed, boolean firstExplodedEntry) {
-        var slots = frameSlots();
-        if (slots != null) {
-            slots.join(merge, closed, firstExplodedEntry);
-            slots.advance(continuation);
-        }
-    }
-
-    @Override
-    protected boolean canReuseExplosionMerge(MergeNode merge) {
-        var slots = frameSlots();
-        return slots == null || slots.canReuse(merge);
-    }
-
-    @Override
-    protected void handleFixedNode(MethodScope methodScope, LoopScope loopScope, int nodeOrderId, FixedNode node) {
-        var slots = frameSlots();
-        if (slots == null) {
-            super.handleFixedNode(methodScope, loopScope, nodeOrderId, node);
-            return;
-        }
-        Node predecessor = node.predecessor();
-        FixedNode successor = node instanceof FixedWithNextNode withNext ? withNext.next() : null;
-        super.handleFixedNode(methodScope, loopScope, nodeOrderId, node);
-        if (successor != null && successor.isAlive()) {
-            if (node.isAlive() && node.predecessor() == predecessor && ((FixedWithNextNode) node).next() == successor && successor.predecessor() == node &&
-                            !(predecessor instanceof FixedWithNextNode before && before.next() != node)) {
-                // In particular, a BeginNode may follow a split rather than a linear node.
-                slots.observe(node);
-            } else if (predecessor instanceof FixedWithNextNode before && before.isAlive()) {
-                // Use the resulting effects: canonicalization and node plugins may replace node.
-                slots.observePath(before.next(), successor);
-            } else {
-                slots.forget();
-            }
-            slots.advance(successor);
-        } else if (node.isAlive() && (node instanceof IfNode || node instanceof IntegerSwitchNode)) {
-            slots.split(node);
-        } else {
-            slots.forget();
-        }
+    protected void beforeInlineReturn(@SuppressWarnings("unused") List<ControlSinkNode> exits, @SuppressWarnings("unused") boolean singleReturn) {
     }
 
     private static final Object CACHED_NULL_VALUE = new Object();
@@ -1086,11 +1024,6 @@ public abstract class PEGraphDecoder extends SimplifyingGraphDecoder {
     @Override
     protected void cleanupGraph(MethodScope rootMethodScope) {
         super.cleanupGraph(rootMethodScope);
-        var slots = frameSlots();
-        if (slots != null) {
-            slots.finish(graph);
-        }
-
         for (FrameState frameState : graph.getNodes(FrameState.TYPE)) {
             if (frameState.bci == BytecodeFrame.UNWIND_BCI) {
                 /*
@@ -1315,11 +1248,10 @@ public abstract class PEGraphDecoder extends SimplifyingGraphDecoder {
             InvocationPluginReceiver invocationPluginReceiver = new InvocationPluginReceiver(graphBuilderContext);
 
             if (invocationPlugin.execute(graphBuilderContext, targetMethod, invocationPluginReceiver.init(targetMethod, arguments), arguments)) {
-                var slots = frameSlots();
-                if (slots != null && !invocationPlugin.isDecorator() && graphBuilderContext.pushedNode != null && graphBuilderContext.pushedNode == graphBuilderContext.lastInstr &&
+                if (!invocationPlugin.isDecorator() && graphBuilderContext.pushedNode != null && graphBuilderContext.pushedNode == graphBuilderContext.lastInstr &&
                                 graphBuilderContext.lastInstr.predecessor() == invokePredecessor) {
                     var result = graphBuilderContext.lastInstr;
-                    ValueNode replacement = slots.duringDecode(result);
+                    ValueNode replacement = replacePluginResult(result);
                     if (replacement != null) {
                         // The hook can rematerialize a value immediately before the read.
                         FixedWithNextNode last = (FixedWithNextNode) result.predecessor();
@@ -1329,13 +1261,7 @@ public abstract class PEGraphDecoder extends SimplifyingGraphDecoder {
                         graphBuilderContext.pushedNode = replacement;
                     }
                 }
-                if (slots != null) {
-                    if (graphBuilderContext.lastInstr == null || graphBuilderContext.invokeConsumed) {
-                        slots.forget();
-                    } else if (graphBuilderContext.lastInstr != invokePredecessor) {
-                        slots.observePath(invokePredecessor.next(), graphBuilderContext.lastInstr.next());
-                    }
-                }
+                afterInvocationPlugin(invokePredecessor, graphBuilderContext.lastInstr, graphBuilderContext.invokeConsumed);
                 if (invocationPlugin.isDecorator()) {
                     graphBuilderContext.lastInstr.setNext(invoke.asFixedNode());
                     return false;
@@ -1617,12 +1543,7 @@ public abstract class PEGraphDecoder extends SimplifyingGraphDecoder {
         assert invoke.next() == null;
         assert !(invoke instanceof InvokeWithExceptionNode) || ((InvokeWithExceptionNode) invoke).exceptionEdge() == null;
 
-        var slots = frameSlots();
-        if (slots != null) {
-            // A single return already has an exact continuation. Synthetic return merges and
-            // graphs rewritten by LoopDetector do not transfer slot facts back to the caller.
-            slots.resumeReturn(returnAndUnwindNodes, returnNodeCount == 1 && !inlineScope.loopExplosion.mergeLoops());
-        }
+        beforeInlineReturn(returnAndUnwindNodes, returnNodeCount == 1 && !inlineScope.loopExplosion.mergeLoops());
         ValueNode returnValue;
         if (returnNodeCount == 0) {
             returnValue = null;

@@ -34,7 +34,6 @@ import jdk.graal.compiler.truffle.nodes.frame.VirtualFrameSetNode;
 import org.graalvm.polyglot.Context;
 import org.junit.Assert;
 import org.junit.Before;
-import org.junit.Ignore;
 import org.junit.Test;
 
 import com.oracle.truffle.api.CompilerAsserts;
@@ -75,6 +74,11 @@ public class OptimisticFrameVirtualizationTest extends PartialEvaluationTest {
     @TruffleBoundary
     private static int iterationMarker(int remaining) {
         return remaining - 1;
+    }
+
+    @TruffleBoundary
+    private static int iterationMarker(int[] remaining) {
+        return --remaining[0];
     }
 
     @Test
@@ -270,16 +274,21 @@ public class OptimisticFrameVirtualizationTest extends PartialEvaluationTest {
 
     @Test
     public void backedgeCanReuseVersionAfterOverwritingOperand() {
-        assertBackedgeWithLiveOperand(false);
+        assertBackedgeWithLiveOperand(false, 9);
+    }
+
+    @Test
+    public void matchingLiveOperandReusesFoldedBranch() {
+        assertBackedgeWithLiveOperand(true, 7);
     }
 
     @Test
     public void conflictingLiveOperandDoesNotReuseFoldedBranch() {
-        assertBackedgeWithLiveOperand(true);
+        assertBackedgeWithLiveOperand(true, 9);
     }
 
-    private void assertBackedgeWithLiveOperand(boolean consume) {
-        var root = new RootNode(null, indexedSlots(2)) {
+    private void assertBackedgeWithLiveOperand(boolean consume, int backedgeValue) {
+        var root = new RootNode(null, indexedSlots(1)) {
             @Override
             @ExplodeLoop(kind = ExplodeLoop.LoopExplosionKind.MERGE_EXPLODE)
             public Object execute(VirtualFrame frame) {
@@ -287,7 +296,6 @@ public class OptimisticFrameVirtualizationTest extends PartialEvaluationTest {
                 while (true) {
                     switch (pc) {
                         case 0 -> {
-                            frame.setInt(1, (int) frame.getArguments()[0]);
                             frame.setInt(0, 7);
                             pc = 1;
                         }
@@ -296,12 +304,12 @@ public class OptimisticFrameVirtualizationTest extends PartialEvaluationTest {
                                 frame.setInt(0, 9);
                             }
                             boolean first = frame.getInt(0) == 7;
-                            int n = iterationMarker(frame.getInt(1));
-                            if (n < 0) {
+                            // Keep the trip count out of the tracked slots so only the operand
+                            // under test can constrain reuse of this bytecode.
+                            if (iterationMarker((int[]) frame.getArguments()[0]) < 0) {
                                 return first;
                             }
-                            frame.setInt(1, n);
-                            frame.setInt(0, 9);
+                            frame.setInt(0, backedgeValue);
                         }
                         default -> throw new AssertionError();
                     }
@@ -309,13 +317,14 @@ public class OptimisticFrameVirtualizationTest extends PartialEvaluationTest {
             }
         };
         var target = (OptimizedCallTarget) root.getCallTarget();
-        target.call(0);
-        target.call(4);
-        var graph = partialEval(target, new Object[]{2});
-        Assert.assertEquals(consume ? 2 : 1, countInvokes(graph, "iterationMarker"));
+        target.call(new int[]{0});
+        target.call(new int[]{4});
+        var graph = partialEval(target, new Object[]{new int[]{2}});
+        Assert.assertEquals(consume && backedgeValue != 7 ? 2 : 1, countInvokes(graph, "iterationMarker"));
         compile(target, graph);
-        Assert.assertEquals(consume, target.call(0));
-        Assert.assertEquals(false, target.call(11));
+        Assert.assertEquals(consume, target.call(new int[]{0}));
+        Assert.assertEquals(consume && backedgeValue == 7, target.call(new int[]{11}));
+        Assert.assertTrue(target.isValid());
     }
 
     @Test
@@ -324,7 +333,6 @@ public class OptimisticFrameVirtualizationTest extends PartialEvaluationTest {
     }
 
     @Test
-    @Ignore("Open dispatch merges do not yet forward runtime SSA values")
     public void stackRuntimeValueForwardsWithoutPeeling() {
         assertStackIdentityAcrossDispatch(false);
     }

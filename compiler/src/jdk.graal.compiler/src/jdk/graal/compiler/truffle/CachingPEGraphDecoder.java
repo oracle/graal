@@ -52,8 +52,7 @@ import jdk.graal.compiler.phases.BasePhase;
 import jdk.graal.compiler.phases.common.CanonicalizerPhase;
 import jdk.graal.compiler.phases.common.DominatorBasedGlobalValueNumberingPhase;
 import jdk.graal.compiler.phases.util.Providers;
-import jdk.graal.compiler.replacements.PEGraphDecoder;
-import jdk.graal.compiler.truffle.nodes.frame.OptimisticFrameVirtualization;
+import jdk.graal.compiler.truffle.nodes.frame.TrufflePEGraphDecoder;
 import jdk.graal.compiler.truffle.phases.TruffleEarlyEscapeAnalysisPhase;
 import jdk.graal.compiler.truffle.phases.TruffleEarlyInliningPhase;
 import jdk.vm.ci.code.Architecture;
@@ -63,14 +62,7 @@ import jdk.vm.ci.meta.ResolvedJavaMethod;
  * A graph decoder that provides all necessary encoded graphs on-the-fly (by parsing the methods and
  * encoding the graphs).
  */
-public final class CachingPEGraphDecoder extends PEGraphDecoder {
-
-    private final OptimisticFrameVirtualization frameSlots;
-
-    @Override
-    protected OptimisticFrameVirtualization frameSlots() {
-        return frameSlots;
-    }
+public final class CachingPEGraphDecoder extends TrufflePEGraphDecoder {
 
     private static final TimerKey BuildGraphTimer = DebugContext.timer("PartialEvaluation-GraphBuilding");
 
@@ -93,7 +85,7 @@ public final class CachingPEGraphDecoder extends PEGraphDecoder {
      */
     public CachingPEGraphDecoder(Architecture architecture,
                     StructuredGraph graph,
-                    OptimisticFrameVirtualization frameSlots,
+                    OptionValues compilerOptions,
                     Providers graphCacheProviders,
                     Providers decodingProviders,
                     KnownTruffleTypes truffleTypes,
@@ -111,11 +103,10 @@ public final class CachingPEGraphDecoder extends PEGraphDecoder {
                     boolean allowAssumptionsDuringParsing,
                     boolean needsExplicitException,
                     boolean forceLink) {
-        super(architecture, graph, decodingProviders, loopExplosionPlugin,
+        super(architecture, graph, compilerOptions, decodingProviders, loopExplosionPlugin,
                         invocationPlugins, inlineInvokePlugins, parameterPlugin, nodePlugins, sourceLanguagePositionProvider,
                         new ConcurrentHashMap<>(), new ConcurrentHashMap<>(), needsExplicitException, forceLink);
 
-        this.frameSlots = frameSlots;
         this.truffleTypes = truffleTypes;
         assert !graphBuilderConfig.trackNodeSourcePosition() || graph.trackNodeSourcePosition();
 

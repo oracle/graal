@@ -1416,7 +1416,7 @@ public class GraphDecoder {
     }
 
     /** Data required for merging the start of two equivalent loop iterations. */
-    protected static final class LoopExplosionState {
+    protected static class LoopExplosionState {
         /** The state at the merge point. */
         public final FrameState state;
         /** The corresponding {@link MergeNode} for this loop iteration. */
@@ -1794,6 +1794,7 @@ public class GraphDecoder {
         FixedNode node = (FixedNode) lookupNode(loopScope, nodeOrderId);
 
         if (node.isDeleted()) {
+            takeContinuationData(node);
             return loopScope;
         }
         graph.beforeDecodingFields(node);
@@ -1824,7 +1825,7 @@ public class GraphDecoder {
 
                 FixedNode next = makeStubNode(methodScope, loopScope, nodeOrderId + GraphEncoder.BEGIN_NEXT_ORDER_ID_OFFSET);
                 singleEnd.replaceAtPredecessor(next);
-                transferMerge(merge, next, true, false);
+                transferMerge(merge, next, true, null);
 
                 merge.safeDelete();
                 singleEnd.safeDelete();
@@ -1893,7 +1894,7 @@ public class GraphDecoder {
                 if (methodScope.loopExplosion.useExplosion()) {
                     handleLoopExplosionBegin(methodScope, loopScope, (LoopBeginNode) node);
                 } else {
-                    transferMerge((LoopBeginNode) node, null, false, false);
+                    transferMerge((LoopBeginNode) node, null, false, null);
                 }
             } else if (node instanceof LoopExitNode) {
                 if (methodScope.loopExplosion.useExplosion()) {
@@ -1904,7 +1905,7 @@ public class GraphDecoder {
             } else if (node instanceof MergeNode) {
                 MergeNode merge = (MergeNode) node;
                 handleMergeNode(merge);
-                transferMerge(merge, merge.next(), true, false);
+                transferMerge(merge, merge.next(), true, null);
             } else if (node instanceof AbstractEndNode) {
                 LoopScope phiInputScope = loopScope;
                 LoopScope phiNodeScope = loopScope;
@@ -2004,9 +2005,8 @@ public class GraphDecoder {
                     }
                 }
                 handlePhiFunctions(methodScope, phiInputScope, phiNodeScope, (AbstractEndNode) node, merge);
-                if (node instanceof EndNode end) {
-                    // The join consumes this continuation in forward-end order.
-                    continueAt(end);
+                if (node instanceof EndNode) {
+                    recordMergeInput(merge);
                 }
             } else if (node instanceof Invoke) {
                 InvokeData invokeData = readInvokeData(methodScope, nodeOrderId, (Invoke) node);
@@ -2162,9 +2162,36 @@ public class GraphDecoder {
     protected void invalidateContinuation(@SuppressWarnings("unused") FixedNode continuation) {
     }
 
-    /** Consumes the incoming continuations of a join or loop header. */
+    // Optional payloads for suspended worklist nodes, keyed by the actual decoded continuation,
+    // not by an order ID that may have multiple exploded copies. No payload is copied with a scope.
+    private EconomicMap<FixedNode, Object> continuationData;
+
+    protected final void putContinuationData(FixedNode continuation, Object data) {
+        if (continuationData == null) {
+            continuationData = EconomicMap.create(Equivalence.IDENTITY);
+        }
+        continuationData.put(continuation, data);
+    }
+
+    protected final Object getContinuationData(FixedNode continuation) {
+        return continuationData == null ? null : continuationData.get(continuation);
+    }
+
+    protected final Object takeContinuationData(FixedNode continuation) {
+        return continuationData == null ? null : continuationData.removeKey(continuation);
+    }
+
+    /** The current forward end has just been registered in phi input order. */
+    protected void recordMergeInput(@SuppressWarnings("unused") AbstractMergeNode merge) {
+    }
+
+    /** Consumes the incoming data of a join or loop header. */
     protected void transferMerge(@SuppressWarnings("unused") AbstractMergeNode merge, @SuppressWarnings("unused") FixedNode continuation,
-                    @SuppressWarnings("unused") boolean closed, @SuppressWarnings("unused") boolean firstExplodedEntry) {
+                    @SuppressWarnings("unused") boolean closed, @SuppressWarnings("unused") LoopExplosionState firstEntry) {
+    }
+
+    protected LoopExplosionState createLoopExplosionState(FrameState state, MergeNode merge, @SuppressWarnings("unused") boolean firstEntry) {
+        return new LoopExplosionState(state, merge);
     }
 
     /**
@@ -2176,7 +2203,7 @@ public class GraphDecoder {
      * <p>
      * When reuse is refused, decode one unspecialized version for subsequent visits to the key.
      */
-    protected boolean canReuseExplosionMerge(@SuppressWarnings("unused") MergeNode merge) {
+    protected boolean canReuseExplosionMerge(@SuppressWarnings("unused") LoopExplosionState existing, @SuppressWarnings("unused") LoopBeginNode incoming) {
         return true;
     }
 
@@ -2201,8 +2228,8 @@ public class GraphDecoder {
             key = createLoopExplosionKey(loopScope, frameState);
             LoopExplosionState existingState = loopScope.loopEntryState.iterationStates.get(key);
             firstVersion = existingState == null;
-            if (!firstVersion && canReuseExplosionMerge(existingState.merge)) {
-                transferMerge(loopBegin, null, false, false);
+            if (!firstVersion && canReuseExplosionMerge(existingState, loopBegin)) {
+                transferMerge(loopBegin, null, false, null);
                 loopBegin.replaceAtUsagesAndDelete(existingState.merge);
                 successor.safeDelete();
                 for (EndNode predecessor : predecessors) {
@@ -2231,19 +2258,21 @@ public class GraphDecoder {
             }
         }
 
+        LoopExplosionState explosionState = null;
+        // LoopDetector can add dispatch edges to the top-level irreducible-loop handler.
+        boolean firstEntry = firstVersion && merge != methodScope.loopExplosionHead && predecessors.size() == 1;
+        if (methodScope.loopExplosion.mergeLoops()) {
+            explosionState = createLoopExplosionState(frameState, merge, firstEntry);
+            loopScope.loopEntryState.iterationStates.put(key, explosionState);
+        }
+        transferMerge(loopBegin, successor, false, firstEntry ? explosionState : null);
+
         loopBegin.replaceAtUsagesAndDelete(merge);
         merge.setStateAfter(frameState);
         merge.setNext(successor);
         for (EndNode predecessor : predecessors) {
             merge.addForwardEnd(predecessor);
         }
-
-        if (methodScope.loopExplosion.mergeLoops()) {
-            LoopExplosionState explosionState = new LoopExplosionState(frameState, merge);
-            loopScope.loopEntryState.iterationStates.put(key, explosionState);
-        }
-        // LoopDetector can add dispatch edges to the top-level irreducible-loop handler.
-        transferMerge(merge, successor, false, firstVersion && merge != methodScope.loopExplosionHead && predecessors.size() == 1);
     }
 
     protected LoopExplosionMergeKeyFilter computeMergeKeyFilter(LoopScope loopScope, FrameState frameState) {

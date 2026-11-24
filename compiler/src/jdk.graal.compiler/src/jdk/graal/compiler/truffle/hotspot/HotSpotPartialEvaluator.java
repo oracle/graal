@@ -66,7 +66,6 @@ import jdk.graal.compiler.truffle.TruffleCompilerImpl;
 import jdk.graal.compiler.truffle.TruffleElementCache;
 import jdk.graal.compiler.truffle.TruffleTierContext;
 import jdk.graal.compiler.truffle.phases.DeoptimizeOnExceptionPhase;
-import jdk.graal.compiler.truffle.nodes.frame.OptimisticFrameVirtualization;
 import jdk.vm.ci.meta.ResolvedJavaField;
 import jdk.vm.ci.meta.ResolvedJavaMethod;
 import jdk.vm.ci.meta.ResolvedJavaType;
@@ -156,7 +155,7 @@ public final class HotSpotPartialEvaluator extends PartialEvaluator {
         Providers decoderProviders = config.lastTier().providers().copyWith(constantFieldProvider);
 
         assert !allowAssumptionsDuringParsing || !persistentEncodedGraphCache;
-        return new CachingPEGraphDecoder(config.architecture(), context.graph, OptimisticFrameVirtualization.create(context.compilerOptions),
+        return new CachingPEGraphDecoder(config.architecture(), context.graph, context.compilerOptions,
                         graphCacheProviders, decoderProviders, context.types(), newConfig,
                         loopExplosionPlugin, decodingPlugins, inlineInvokePlugins, parameterPlugin, nodePluginList,
                         sourceLanguagePositionProvider, postParsingPhase, graphCache, createCachedGraphScope,
