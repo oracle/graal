@@ -72,6 +72,54 @@ public class OptimisticFrameVirtualizationTest extends PartialEvaluationTest {
         return remaining - 1;
     }
 
+    @Test
+    public void reuseStraightLineTable() {
+        var builder = FrameDescriptor.newBuilder();
+        builder.addSlots(1024, FrameSlotKind.Illegal);
+        RootNode root = new RootNode(null, builder.build()) {
+            @Override
+            @ExplodeLoop
+            public Object execute(VirtualFrame frame) {
+                Object marker = frame.getArguments()[0];
+                frame.setObject(1000, marker);
+                for (int i = 0; i < 80; i++) {
+                    frame.setInt(i, i);
+                }
+                boolean same = frame.getObject(1000) == marker;
+                CompilerAsserts.partialEvaluationConstant(same);
+                return same && frame.getInt(79) == 79;
+            }
+        };
+        var target = compileHelper("straightLineTable", root, new Object[]{new Object()});
+        Assert.assertEquals(true, target.call(new Object()));
+        Assert.assertTrue(target.isValid());
+    }
+
+    @Test
+    public void tableReuseDoesNotAffectSiblingPath() {
+        RootNode root = frameRoot(2, frame -> {
+            boolean overwrite = (boolean) frame.getArguments()[0];
+            frame.setInt(0, 7);
+            if (overwrite) {
+                frame.setInt(0, 9);
+                frame.setInt(1, 42);
+                int value = frame.getInt(0);
+                CompilerAsserts.partialEvaluationConstant(value);
+                return value;
+            }
+            int value = frame.getInt(0);
+            CompilerAsserts.partialEvaluationConstant(value);
+            return value;
+        });
+        var target = (OptimizedCallTarget) root.getCallTarget();
+        Assert.assertEquals(7, target.call(false));
+        Assert.assertEquals(9, target.call(true));
+        compileHelper("siblingTable", root, new Object[]{false});
+        Assert.assertEquals(7, target.call(false));
+        Assert.assertEquals(9, target.call(true));
+        Assert.assertTrue(target.isValid());
+    }
+
     private static volatile int publishedIteration;
 
     @Test
@@ -276,20 +324,19 @@ public class OptimisticFrameVirtualizationTest extends PartialEvaluationTest {
     @Test
     public void forwardingLeavesWritesForPEA() {
         RootNode root = frameRoot(2, frame -> {
+            int argument = (int) frame.getArguments()[0];
             frame.setInt(0, 7);
-            frame.setObject(1, frame.getArguments()[0]);
-            inspectCaller(0, frame.getArguments()[0]);
+            frame.setInt(1, argument);
             int selector = frame.getInt(0);
             CompilerAsserts.partialEvaluationConstant(selector);
-            return selector;
+            return selector + frame.getInt(1);
         });
-        Object marker = new Object();
         inspectBeforePEA = true;
-        StructuredGraph before = partialEval(root, marker);
+        StructuredGraph before = partialEval(root, 19);
         Assert.assertEquals(1, before.getNodes(NewFrameNode.TYPE).count());
         Assert.assertEquals(2, before.getNodes().filter(VirtualFrameSetNode.class).count());
         inspectBeforePEA = false;
-        StructuredGraph after = partialEval(root, marker);
+        StructuredGraph after = partialEval(root, 19);
         Assert.assertEquals(0, after.getNodes(NewFrameNode.TYPE).count());
         Assert.assertEquals(0, after.getNodes().filter(VirtualFrameSetNode.class).count());
     }

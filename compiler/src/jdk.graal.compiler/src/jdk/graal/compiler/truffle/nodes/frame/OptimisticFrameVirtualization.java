@@ -77,7 +77,16 @@ public final class OptimisticFrameVirtualization {
     private record Entry(int tag, ValueNode value, boolean localBox, Dependency dependency) {
     }
 
-    private record State(NewFrameNode frame, Entry[] slots) {
+    private static final class State {
+        final NewFrameNode frame;
+        final Entry[] slots;
+        boolean shared; // A one-input merge can also refer to this table.
+
+        State(NewFrameNode frame, Entry[] slots) {
+            this.frame = frame;
+            this.slots = slots;
+        }
+
         State fork() {
             return new State(frame, slots.clone());
         }
@@ -85,7 +94,7 @@ public final class OptimisticFrameVirtualization {
 
     // Limit cumulative decoder scratch, not just the number of predecessor nodes visited.
     // 64K reference cells allow 1K snapshots of a 64-slot frame, but at most 16 of a
-    // 4096-slot frame. Charge before allocating, including transient and coalesced writes.
+    // 4096-slot frame. Charge before allocating, including temporary tables.
     private static final int STATE_BUDGET = 64 * 1024;
     private int remaining = STATE_BUDGET;
 
@@ -105,6 +114,8 @@ public final class OptimisticFrameVirtualization {
     private final Map<Node, State> outgoing = new EconomicHashMap<>();
     private final Map<AbstractMergeNode, FirstEntry> firstEntries = new EconomicHashMap<>();
     private final boolean trace;
+    private int stateVisits;
+    private int writeTables;
     private int writes;
     private int reads;
 
@@ -140,14 +151,35 @@ public final class OptimisticFrameVirtualization {
      * first-entry version: the decoder has not reconstructed loop exits yet.
      */
     private State stateAt(Node position, int steps) {
+        return stateAt(position, steps, null);
+    }
+
+    private State stateAt(Node position, int steps, NewFrameNode frameForWrite) {
+        boolean writeLookup = frameForWrite != null;
+        boolean canMove = writeLookup;
         if (remaining < 0) {
             return null;
         }
         Node node = position;
         for (int i = steps; i < 64 && node != null; i++) {
+            if (trace) {
+                stateVisits++;
+            }
             State state = outgoing.get(node);
             if (state != null) {
-                return state;
+                if (!writeLookup) {
+                    return state;
+                }
+                if (canMove && state.frame == frameForWrite && !state.shared && node instanceof VirtualFrameSetNode) {
+                    // Move, don't alias: an earlier lookup that reaches this setter will now
+                    // miss, never see the later writes. The setter is still a barrier.
+                    outgoing.remove(node);
+                    return state;
+                }
+                return copyForWrite(state, frameForWrite);
+            }
+            if (!(node instanceof FixedWithNextNode)) {
+                canMove = false;
             }
             if (node instanceof AbstractMergeNode merge && firstEntries.containsKey(merge) && merge.forwardEndCount() == 1) {
                 State incoming = stateAt(merge.forwardEndAt(0).predecessor(), i + 1);
@@ -172,7 +204,7 @@ public final class OptimisticFrameVirtualization {
                 }
                 if (any) {
                     outgoing.put(merge, constants);
-                    return constants;
+                    return writeLookup ? copyForWrite(constants, frameForWrite) : constants;
                 }
                 return null;
             }
@@ -199,7 +231,7 @@ public final class OptimisticFrameVirtualization {
                         after.slots[src] = null;
                     }
                     outgoing.put(node, after);
-                    return after;
+                    return writeLookup ? copyForWrite(after, frameForWrite) : after;
                 }
             }
             // Normal calls do not expose the active virtual frame. Writable stack inspection
@@ -229,7 +261,7 @@ public final class OptimisticFrameVirtualization {
             }
         }
         if (count == 1) {
-            // Incoming tables are never modified after publication.
+            states[0].shared = true;
             outgoing.put(merge, states[0]);
             return;
         }
@@ -265,20 +297,29 @@ public final class OptimisticFrameVirtualization {
         outgoing.put(merge, result);
     }
 
+    private State copyForWrite(State state, NewFrameNode frame) {
+        if (!reserve(frame.getIndexedFrameSize())) {
+            return null;
+        }
+        if (trace) {
+            writeTables++;
+        }
+        return state != null && state.frame == frame ? state.fork() : new State(frame, new Entry[frame.getIndexedFrameSize()]);
+    }
+
     public void recordWrite(FixedWithNextNode result) {
         if (!(result instanceof VirtualFrameSetNode set) || set.getType() != VirtualFrameAccessType.Indexed || set.accessFlags != VirtualFrameAccessFlags.NON_STATIC_UPDATE ||
                         !set.getFrame().getIntrinsifyAccessors() || set.getFrame().isStatic(set.getFrameSlotIndex())) {
             return;
         }
         NewFrameNode frame = set.getFrame();
-        State before = stateAt(set.predecessor(), 0);
-        // A closed edge may share the incoming state. Update a private table in both cases.
-        if (!reserve(frame.getIndexedFrameSize())) {
-            // The ordinary setter stays at the original control point. PEA and deoptimization
-            // see exactly the same writes even though no more reads will be forwarded.
-            return;
+        State next = stateAt(set.predecessor(), 0, frame);
+        if (next == null) {
+            next = copyForWrite(null, frame);
+            if (next == null) {
+                return;
+            }
         }
-        State next = before != null && before.frame == frame ? before.fork() : new State(frame, new Entry[frame.getIndexedFrameSize()]);
         next.slots[set.getFrameSlotIndex()] = new Entry(set.getAccessTag(), set.storedValue(), false, null);
         if (trace) {
             writes++;
@@ -324,7 +365,8 @@ public final class OptimisticFrameVirtualization {
 
     public void finish(StructuredGraph graph) {
         if (trace) {
-            System.err.printf("FRAME_VIRTUAL writes=%d earlyReads=%d remainingReads=%d%n", writes, reads, graph.getNodes(VirtualFrameGetNode.TYPE).count());
+            System.err.printf("FRAME_VIRTUAL writes=%d earlyReads=%d remainingReads=%d stateVisits=%d writeTables=%d%n", writes, reads, graph.getNodes(VirtualFrameGetNode.TYPE).count(), stateVisits,
+                            writeTables);
         }
     }
 }
