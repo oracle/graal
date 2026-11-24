@@ -187,6 +187,7 @@ public abstract class TrufflePEGraphDecoder extends PEGraphDecoder {
     private SlotState slots;
     private boolean shared;
     private int tables;
+    private int sharedJoins;
     private int writes;
     private int reads;
 
@@ -362,6 +363,20 @@ public abstract class TrufflePEGraphDecoder extends PEGraphDecoder {
 
     private void mergeSlots(AbstractMergeNode merge, List<SlotState> inputs) {
         SlotState first = inputs.getFirst();
+        int inputIndex = 1;
+        while (inputIndex < inputs.size() && inputs.get(inputIndex) == first) {
+            inputIndex++;
+        }
+        if (inputIndex == inputs.size()) {
+            // Every predecessor already shares this state. Other continuations may still use it.
+            slots = first;
+            shared = true;
+            if (trace) {
+                sharedJoins++;
+            }
+            return;
+        }
+
         edit(first.frame);
         for (int slot = 0; slot < slots.values.length; slot++) {
             ValueNode value = first.values[slot];
@@ -604,7 +619,8 @@ public abstract class TrufflePEGraphDecoder extends PEGraphDecoder {
     protected void cleanupGraph(MethodScope rootMethodScope) {
         super.cleanupGraph(rootMethodScope);
         if (trace) {
-            System.err.printf("FRAME_VIRTUAL writes=%d earlyReads=%d remainingReads=%d tables=%d%n", writes, reads, graph.getNodes(VirtualFrameGetNode.TYPE).count(), tables);
+            System.err.printf("FRAME_VIRTUAL writes=%d earlyReads=%d remainingReads=%d tables=%d sharedJoins=%d%n", writes, reads, graph.getNodes(VirtualFrameGetNode.TYPE).count(), tables,
+                            sharedJoins);
         }
     }
 }
