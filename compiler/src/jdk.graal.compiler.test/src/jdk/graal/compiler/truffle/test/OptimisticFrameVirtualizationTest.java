@@ -34,16 +34,17 @@ import jdk.graal.compiler.truffle.nodes.frame.VirtualFrameSetNode;
 import org.graalvm.polyglot.Context;
 import org.junit.Assert;
 import org.junit.Before;
+import org.junit.Ignore;
 import org.junit.Test;
 
 import com.oracle.truffle.api.CompilerAsserts;
 import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.Truffle;
-import com.oracle.truffle.api.frame.FrameInstance.FrameAccess;
-import com.oracle.truffle.api.frame.FrameSlotTypeException;
 import com.oracle.truffle.api.frame.FrameDescriptor;
+import com.oracle.truffle.api.frame.FrameInstance.FrameAccess;
 import com.oracle.truffle.api.frame.FrameSlotKind;
+import com.oracle.truffle.api.frame.FrameSlotTypeException;
 import com.oracle.truffle.api.frame.MaterializedFrame;
 import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.nodes.ExplodeLoop;
@@ -56,10 +57,14 @@ public class OptimisticFrameVirtualizationTest extends PartialEvaluationTest {
         setupContext(Context.newBuilder().allowExperimentalOptions(true).option("compiler.OptimisticFrameVirtualization", "true").build());
     }
 
-    private static RootNode frameRoot(int slots, FrameFunction body) {
+    private static FrameDescriptor indexedSlots(int slots) {
         var builder = FrameDescriptor.newBuilder();
         builder.addSlots(slots, FrameSlotKind.Illegal);
-        return new RootNode(null, builder.build()) {
+        return builder.build();
+    }
+
+    private static RootNode frameRoot(int slots, FrameFunction body) {
+        return new RootNode(null, indexedSlots(slots)) {
             @Override
             public Object execute(VirtualFrame frame) {
                 return body.execute(frame);
@@ -74,9 +79,7 @@ public class OptimisticFrameVirtualizationTest extends PartialEvaluationTest {
 
     @Test
     public void reuseStraightLineTable() {
-        var builder = FrameDescriptor.newBuilder();
-        builder.addSlots(1024, FrameSlotKind.Illegal);
-        RootNode root = new RootNode(null, builder.build()) {
+        RootNode root = new RootNode(null, indexedSlots(1024)) {
             @Override
             @ExplodeLoop
             public Object execute(VirtualFrame frame) {
@@ -122,9 +125,7 @@ public class OptimisticFrameVirtualizationTest extends PartialEvaluationTest {
 
     @Test
     public void unrolledExitsDoNotReuseTheFirstExitValue() {
-        var builder = FrameDescriptor.newBuilder();
-        builder.addSlots(1, FrameSlotKind.Illegal);
-        RootNode root = new RootNode(null, builder.build()) {
+        RootNode root = new RootNode(null, indexedSlots(1)) {
             @Override
             @ExplodeLoop(kind = ExplodeLoop.LoopExplosionKind.FULL_UNROLL)
             public Object execute(VirtualFrame frame) {
@@ -154,9 +155,7 @@ public class OptimisticFrameVirtualizationTest extends PartialEvaluationTest {
 
     @Test
     public void wideFrameKeepsForwardingUntilMaterialization() {
-        var builder = FrameDescriptor.newBuilder();
-        builder.addSlots(1024, FrameSlotKind.Illegal);
-        var root = new RootNode(null, builder.build()) {
+        var root = new RootNode(null, indexedSlots(1024)) {
             @Override
             @ExplodeLoop
             public Object execute(VirtualFrame frame) {
@@ -270,54 +269,121 @@ public class OptimisticFrameVirtualizationTest extends PartialEvaluationTest {
     }
 
     @Test
-    public void explodedVersionsRequireARead() {
-        for (boolean consume : new boolean[]{false, true}) {
-            var builder = FrameDescriptor.newBuilder();
-            builder.addSlots(2, FrameSlotKind.Illegal);
-            var root = new RootNode(null, builder.build()) {
-                @Override
-                @ExplodeLoop(kind = ExplodeLoop.LoopExplosionKind.MERGE_EXPLODE)
-                public Object execute(VirtualFrame frame) {
-                    int pc = CompilerDirectives.mergeExplodeKey(0);
-                    while (true) {
-                        switch (pc) {
-                            case 0 -> {
-                                frame.setInt(1, (int) frame.getArguments()[0]);
-                                frame.setInt(0, 7);
-                                pc = 1;
-                            }
-                            case 1 -> {
-                                if (!consume) {
-                                    frame.setInt(0, 9);
-                                }
-                                boolean first = frame.getInt(0) == 7;
-                                int n = iterationMarker(frame.getInt(1));
-                                if (n < 0) {
-                                    return first;
-                                }
-                                frame.setInt(1, n);
+    public void backedgeCanReuseVersionAfterOverwritingOperand() {
+        assertBackedgeWithLiveOperand(false);
+    }
+
+    @Test
+    public void conflictingLiveOperandDoesNotReuseFoldedBranch() {
+        assertBackedgeWithLiveOperand(true);
+    }
+
+    private void assertBackedgeWithLiveOperand(boolean consume) {
+        var root = new RootNode(null, indexedSlots(2)) {
+            @Override
+            @ExplodeLoop(kind = ExplodeLoop.LoopExplosionKind.MERGE_EXPLODE)
+            public Object execute(VirtualFrame frame) {
+                int pc = CompilerDirectives.mergeExplodeKey(0);
+                while (true) {
+                    switch (pc) {
+                        case 0 -> {
+                            frame.setInt(1, (int) frame.getArguments()[0]);
+                            frame.setInt(0, 7);
+                            pc = 1;
+                        }
+                        case 1 -> {
+                            if (!consume) {
                                 frame.setInt(0, 9);
                             }
-                            default -> throw new AssertionError();
+                            boolean first = frame.getInt(0) == 7;
+                            int n = iterationMarker(frame.getInt(1));
+                            if (n < 0) {
+                                return first;
+                            }
+                            frame.setInt(1, n);
+                            frame.setInt(0, 9);
                         }
+                        default -> throw new AssertionError();
                     }
                 }
-            };
-            var target = (OptimizedCallTarget) root.getCallTarget();
-            target.call(0);
-            target.call(4);
-            var graph = partialEval(target, new Object[]{2});
-            int versions = 0;
-            for (var invoke : graph.getInvokes()) {
-                if (invoke.getTargetMethod().getName().equals("iterationMarker")) {
-                    versions++;
+            }
+        };
+        var target = (OptimizedCallTarget) root.getCallTarget();
+        target.call(0);
+        target.call(4);
+        var graph = partialEval(target, new Object[]{2});
+        Assert.assertEquals(consume ? 2 : 1, countInvokes(graph, "iterationMarker"));
+        compile(target, graph);
+        Assert.assertEquals(consume, target.call(0));
+        Assert.assertEquals(false, target.call(11));
+    }
+
+    @Test
+    public void stackConstantForwardsWithoutPeeling() {
+        assertStackIdentityAcrossDispatch(true);
+    }
+
+    @Test
+    @Ignore("Open dispatch merges do not yet forward runtime SSA values")
+    public void stackRuntimeValueForwardsWithoutPeeling() {
+        assertStackIdentityAcrossDispatch(false);
+    }
+
+    private void assertStackIdentityAcrossDispatch(boolean constantOperand) {
+        var root = new RootNode(null, indexedSlots(3)) {
+            @Override
+            @ExplodeLoop(kind = ExplodeLoop.LoopExplosionKind.MERGE_EXPLODE)
+            public Object execute(VirtualFrame frame) {
+                frame.setInt(2, (int) frame.getArguments()[1]);
+                int bci = CompilerDirectives.mergeExplodeKey(0);
+                while (true) {
+                    switch (bci) {
+                        case 0 -> { // PUSH_ARG (or PUSH_CONST for the control case)
+                            frame.setObject(0, constantOperand ? this : frame.getArguments()[0]);
+                            bci = 1;
+                        }
+                        case 1 -> { // DUP
+                            frame.copy(0, 1);
+                            bci = 2;
+                        }
+                        case 2 -> { // IF_REF_EQ
+                            boolean same = frame.getObject(0) == frame.getObject(1);
+                            CompilerAsserts.partialEvaluationConstant(same);
+                            if (!same) {
+                                return false;
+                            }
+                            int remaining = iterationMarker(frame.getInt(2));
+                            if (remaining < 0) {
+                                return true;
+                            }
+                            frame.setInt(2, remaining);
+                            bci = 0; // Re-enter before the push, not at the consumer.
+                        }
+                        default -> throw new AssertionError();
+                    }
                 }
             }
-            Assert.assertEquals(consume ? 2 : 1, versions);
-            compile(target, graph);
-            Assert.assertEquals(consume, target.call(0));
-            Assert.assertEquals(false, target.call(11));
+        };
+        var target = (OptimizedCallTarget) root.getCallTarget();
+        Object marker = new Object();
+        Assert.assertEquals(true, target.call(marker, 0));
+        Assert.assertEquals(true, target.call(marker, 4));
+        StructuredGraph graph = partialEval(target, new Object[]{marker, 2});
+        Assert.assertEquals("expected one copy of the stack consumer", 1, countInvokes(graph, "iterationMarker"));
+        compile(target, graph);
+        Assert.assertEquals(true, target.call(new Object(), 0));
+        Assert.assertEquals(true, target.call(new Object(), 11));
+        Assert.assertTrue(target.isValid());
+    }
+
+    private static int countInvokes(StructuredGraph graph, String methodName) {
+        int count = 0;
+        for (var invoke : graph.getInvokes()) {
+            if (invoke.getTargetMethod().getName().equals(methodName)) {
+                count++;
+            }
         }
+        return count;
     }
 
     @Test
@@ -429,13 +495,7 @@ public class OptimisticFrameVirtualizationTest extends PartialEvaluationTest {
         target.call(first);
         target.call(second);
         StructuredGraph graph = partialEval(target, new Object[]{first});
-        boolean hasCall = false;
-        for (var invoke : graph.getInvokes()) {
-            if (invoke.getTargetMethod().getName().equals("run")) {
-                hasCall = true;
-            }
-        }
-        Assert.assertTrue("expected a residual call", hasCall);
+        Assert.assertTrue("expected a residual call", countInvokes(graph, "run") > 0);
         target.compile(true);
         target.waitForCompilation();
         int before = count[0];
@@ -565,9 +625,7 @@ public class OptimisticFrameVirtualizationTest extends PartialEvaluationTest {
 
     @Test
     public void materializeAfterCompilationAndRecompile() {
-        var builder = FrameDescriptor.newBuilder();
-        builder.addSlots(2, FrameSlotKind.Illegal);
-        var root = new RootNode(null, builder.build()) {
+        var root = new RootNode(null, indexedSlots(2)) {
             @Override
             public Object execute(VirtualFrame frame) {
                 Object marker = frame.getArguments()[1];
@@ -606,9 +664,7 @@ public class OptimisticFrameVirtualizationTest extends PartialEvaluationTest {
     @Test
     public void materializeWideFrameAfterCopySwapAndClear() {
         final int slots = 65;
-        var builder = FrameDescriptor.newBuilder();
-        builder.addSlots(slots, FrameSlotKind.Illegal);
-        var root = new RootNode(null, builder.build()) {
+        var root = new RootNode(null, indexedSlots(slots)) {
             @Override
             @ExplodeLoop
             public Object execute(VirtualFrame frame) {
