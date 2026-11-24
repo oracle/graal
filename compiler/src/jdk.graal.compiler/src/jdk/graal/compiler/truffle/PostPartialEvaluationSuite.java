@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2013, 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2013, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -38,6 +38,7 @@ import jdk.graal.compiler.phases.common.CanonicalizerPhase;
 import jdk.graal.compiler.phases.common.ConditionalEliminationPhase;
 import jdk.graal.compiler.phases.common.InsertProxyPhase;
 import jdk.graal.compiler.phases.common.inlining.InliningUtil;
+import jdk.graal.compiler.truffle.nodes.frame.FrameStateMappingPhase;
 import jdk.graal.compiler.truffle.phases.FrameAccessVerificationPhase;
 import jdk.graal.compiler.truffle.phases.PhiTransformPhase;
 import jdk.graal.compiler.truffle.phases.TrufflePreserveFrameStateCleanupPhase;
@@ -83,6 +84,9 @@ public class PostPartialEvaluationSuite extends PhaseSuite<TruffleTierContext> {
         appendPhase(canonicalizerPhase);
         appendPhase(new ConditionalEliminationPhase(canonicalizerPhase, false));
         appendPhase(new FrameAccessVerificationPhase());
+        if (TruffleCompilerOptions.OptimisticFrameVirtualization.getValue(optionValues)) {
+            appendPhase(new FrameStateMappingPhase());
+        }
         appendPhase(new PartialEscapePhase(iterativePartialEscape, canonicalizerPhase, optionValues));
         appendPhase(new PhiTransformPhase(canonicalizerPhase));
     }

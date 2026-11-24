@@ -83,8 +83,10 @@ public class SubstratePEGraphDecoder extends PEGraphDecoder {
     }
 
     @Override
-    protected FixedWithNextNode virtualizePluginWrite(FixedWithNextNode result) {
-        return frameSlots == null ? result : frameSlots.virtualizeWrite(result);
+    protected void recordPluginWrite(FixedWithNextNode result) {
+        if (frameSlots != null) {
+            frameSlots.recordWrite(result);
+        }
     }
 
     @Override

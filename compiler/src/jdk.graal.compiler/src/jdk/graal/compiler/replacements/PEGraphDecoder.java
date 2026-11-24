@@ -171,9 +171,9 @@ import jdk.vm.ci.meta.ResolvedJavaType;
  */
 public abstract class PEGraphDecoder extends SimplifyingGraphDecoder {
 
-    /** Optionally absorb a single-node, void intrinsic into decoder-local virtual state. */
-    protected FixedWithNextNode virtualizePluginWrite(FixedWithNextNode result) {
-        return result;
+    /** Observe a single-node void intrinsic without changing the graph. */
+    @SuppressWarnings("unused")
+    protected void recordPluginWrite(FixedWithNextNode result) {
     }
 
     /** Optionally forward a single-node intrinsic before its consumers are decoded. */
@@ -1262,7 +1262,7 @@ public abstract class PEGraphDecoder extends SimplifyingGraphDecoder {
                 }
                 if (!invocationPlugin.isDecorator() && graphBuilderContext.pushedNode == null && graphBuilderContext.lastInstr != null &&
                                 graphBuilderContext.lastInstr.predecessor() == invokePredecessor) {
-                    graphBuilderContext.lastInstr = virtualizePluginWrite(graphBuilderContext.lastInstr);
+                    recordPluginWrite(graphBuilderContext.lastInstr);
                 }
                 if (invocationPlugin.isDecorator()) {
                     graphBuilderContext.lastInstr.setNext(invoke.asFixedNode());

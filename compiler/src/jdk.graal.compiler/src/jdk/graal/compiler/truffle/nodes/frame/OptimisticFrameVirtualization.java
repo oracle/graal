@@ -51,7 +51,7 @@ import jdk.vm.ci.meta.ResolvedJavaMethod;
 /**
  * Simulates the indexed slots of a speculatively virtual frame. State is associated with fixed
  * control, never bytecode order. A write updates two things: the decoder's table for subsequent
- * reads, and the graph's dirty entries for frame verification, deoptimization and PEA. Forgetting
+ * reads, and the original setter for frame verification, deoptimization and PEA. Forgetting
  * a table (for example at an unknown call) never forgets the writes.
  */
 public final class OptimisticFrameVirtualization {
@@ -110,7 +110,6 @@ public final class OptimisticFrameVirtualization {
     private final Predicate<ResolvedJavaMethod> isBoundary;
     private final boolean trace;
     private int writes;
-    private int absorbed;
     private int reads;
 
     public static OptimisticFrameVirtualization create(OptionValues options, Predicate<ResolvedJavaMethod> isBoundary) {
@@ -184,7 +183,7 @@ public final class OptimisticFrameVirtualization {
             }
             if (node instanceof Invoke invoke && invoke.getTargetMethod() != null && isBoundary.test(invoke.getTargetMethod())) {
                 // The active frame is virtual: exposing it to boundary code requires materialization
-                // or stack inspection. Both leave this compiled execution. Keep the checkpoint and
+                // or stack inspection. Both leave this compiled execution. Keep the setter and
                 // the invoke (and its frame state); only carry the slot facts on the normal edge.
                 node = node.predecessor();
                 continue;
@@ -276,10 +275,10 @@ public final class OptimisticFrameVirtualization {
         outgoing.put(merge, result);
     }
 
-    public FixedWithNextNode virtualizeWrite(FixedWithNextNode result) {
+    public void recordWrite(FixedWithNextNode result) {
         if (!(result instanceof VirtualFrameSetNode set) || set.getType() != VirtualFrameAccessType.Indexed || set.getAccessFlags() != VirtualFrameAccessFlags.NON_STATIC_UPDATE ||
                         !set.getFrame().getIntrinsifyAccessors() || set.getFrame().isStatic(set.getFrameSlotIndex())) {
-            return result;
+            return;
         }
         NewFrameNode frame = set.getFrame();
         State before = stateAt(set.predecessor(), 0);
@@ -287,26 +286,14 @@ public final class OptimisticFrameVirtualization {
         if (!reserve(frame.getIndexedFrameSize())) {
             // The ordinary setter stays at the original control point. PEA and deoptimization
             // see exactly the same writes even though no more reads will be forwarded.
-            return result;
+            return;
         }
         State next = before != null && before.frame == frame ? before.fork() : new State(frame, new Entry[frame.getIndexedFrameSize()]);
         next.slots[set.getFrameSlotIndex()] = new Entry(set.getAccessTag(), set.storedValue(), false, null);
         if (trace) {
             writes++;
         }
-        VirtualFrameCheckpointNode checkpoint;
-        if (set.predecessor() instanceof VirtualFrameCheckpointNode previous && previous.getFrame() == frame && before != null && previous.absorb(set)) {
-            checkpoint = previous;
-            set.graph().removeFixed(set);
-            if (trace) {
-                absorbed++;
-            }
-        } else {
-            checkpoint = set.graph().add(new VirtualFrameCheckpointNode(set));
-            set.graph().replaceFixedWithFixed(set, checkpoint);
-        }
-        outgoing.put(checkpoint, next);
-        return checkpoint;
+        outgoing.put(set, next);
     }
 
     public ValueNode duringDecode(FixedWithNextNode result) {
@@ -337,20 +324,8 @@ public final class OptimisticFrameVirtualization {
     }
 
     public void finish(StructuredGraph graph) {
-        // Only now can we know a plain begin has no anchored users. Do not cross a state split,
-        // even when no generated machine instruction would separate the two writes.
-        for (VirtualFrameCheckpointNode checkpoint : graph.getNodes(VirtualFrameCheckpointNode.TYPE)) {
-            Node pred = checkpoint.predecessor();
-            while (pred instanceof BeginNode && pred.hasNoUsages()) {
-                pred = pred.predecessor();
-            }
-            if (pred instanceof VirtualFrameCheckpointNode previous && previous.getFrame() == checkpoint.getFrame() && previous.absorb(checkpoint)) {
-                graph.removeFixed(checkpoint);
-            }
-        }
         if (trace) {
-            System.err.printf("FRAME_VIRTUAL writes=%d absorbedDuringDecode=%d checkpoints=%d earlyReads=%d remainingReads=%d%n", writes, absorbed,
-                            graph.getNodes(VirtualFrameCheckpointNode.TYPE).count(), reads, graph.getNodes(VirtualFrameGetNode.TYPE).count());
+            System.err.printf("FRAME_VIRTUAL writes=%d earlyReads=%d remainingReads=%d%n", writes, reads, graph.getNodes(VirtualFrameGetNode.TYPE).count());
         }
     }
 }

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2013, 2024, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2013, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -306,20 +306,7 @@ public final class NewFrameNode extends FixedWithNextNode implements IterableNod
             ValueNode[] indexedPrimitiveArrayEntryState = new ValueNode[indexedFrameSize];
             ValueNode[] indexedTagArrayEntryState = new ValueNode[indexedFrameSize];
 
-            JavaConstant illegalDefaultValue = null;
-            // the field may not be defined in older Truffle versions.
-            if (types.FrameDescriptor_illegalDefaultValue != null) {
-                illegalDefaultValue = tool.getConstantReflection().readFieldValue(types.FrameDescriptor_illegalDefaultValue, null);
-            }
-
-            if (illegalDefaultValue != null && tool.getConstantReflection().constantEquals(frameDefaultValue.asJavaConstant(), illegalDefaultValue)) {
-                Arrays.fill(indexedObjectArrayEntryState, ConstantNode.defaultForKind(JavaKind.Object, graph()));
-                Arrays.fill(indexedTagArrayEntryState, smallIntConstants.get(FrameSlotKindIllegalTag));
-            } else {
-                Arrays.fill(indexedObjectArrayEntryState, frameDefaultValue);
-                Arrays.fill(indexedTagArrayEntryState, smallIntConstants.get(0));
-            }
-
+            initializeObjectAndTagEntries(tool.getConstantReflection(), indexedObjectArrayEntryState, indexedTagArrayEntryState);
             Arrays.fill(indexedPrimitiveArrayEntryState, defaultLong);
             tool.createVirtualObject((VirtualObjectNode) virtualFrameArrays.get(INDEXED_OBJECT_ARRAY), indexedObjectArrayEntryState, Collections.<MonitorIdNode> emptyList(), sourcePosition, false);
             tool.createVirtualObject((VirtualObjectNode) virtualFrameArrays.get(INDEXED_PRIMITIVE_ARRAY), indexedPrimitiveArrayEntryState, Collections.<MonitorIdNode> emptyList(), sourcePosition,
@@ -332,6 +319,28 @@ public final class NewFrameNode extends FixedWithNextNode implements IterableNod
             tool.createVirtualObject((VirtualObjectNode) virtualFrameArrays.get(AUXILIARY_SLOTS_ARRAY), auxiliarySlotArrayEntryState, Collections.<MonitorIdNode> emptyList(), sourcePosition, false);
         }
 
+        ValueNode[] frameEntryState = initialFrameEntries();
+        /*
+         * The new frame is created with "ensureVirtualized" enabled, so that it cannot be
+         * materialized. This can only be lifted by a AllowMaterializeNode, which corresponds to a
+         * frame.materialize() call.
+         */
+        tool.createVirtualObject(virtualFrame, frameEntryState, Collections.<MonitorIdNode> emptyList(), sourcePosition, true);
+        tool.replaceWithVirtual(virtualFrame);
+    }
+
+    void initializeObjectAndTagEntries(ConstantReflectionProvider reflection, ValueNode[] objects, ValueNode[] tags) {
+        JavaConstant illegal = types.FrameDescriptor_illegalDefaultValue == null ? null : reflection.readFieldValue(types.FrameDescriptor_illegalDefaultValue, null);
+        if (illegal != null && reflection.constantEquals(frameDefaultValue.asJavaConstant(), illegal)) {
+            Arrays.fill(objects, ConstantNode.defaultForKind(JavaKind.Object, graph()));
+            Arrays.fill(tags, smallIntConstants.get(FrameSlotKindIllegalTag));
+        } else {
+            Arrays.fill(objects, frameDefaultValue);
+            Arrays.fill(tags, smallIntConstants.get(0));
+        }
+    }
+
+    ValueNode[] initialFrameEntries() {
         assert types.FrameWithoutBoxing_instanceFields.length == 6 : "Must have 6 known fields but found " + types.FrameWithoutBoxing_instanceFields;
         ValueNode[] frameEntryState = new ValueNode[types.FrameWithoutBoxing_instanceFields.length];
         List<ResolvedJavaField> frameFieldList = Arrays.asList(types.FrameWithoutBoxing_instanceFields);
@@ -341,13 +350,7 @@ public final class NewFrameNode extends FixedWithNextNode implements IterableNod
         frameEntryState[frameFieldList.indexOf(types.FrameWithoutBoxing_indexedTags)] = virtualFrameArrays.get(INDEXED_TAGS_ARRAY);
         frameEntryState[frameFieldList.indexOf(types.FrameWithoutBoxing_arguments)] = getArguments();
         frameEntryState[frameFieldList.indexOf(types.FrameWithoutBoxing_auxiliarySlots)] = virtualFrameArrays.get(AUXILIARY_SLOTS_ARRAY);
-        /*
-         * The new frame is created with "ensureVirtualized" enabled, so that it cannot be
-         * materialized. This can only be lifted by a AllowMaterializeNode, which corresponds to a
-         * frame.materialize() call.
-         */
-        tool.createVirtualObject(virtualFrame, frameEntryState, Collections.<MonitorIdNode> emptyList(), sourcePosition, true);
-        tool.replaceWithVirtual(virtualFrame);
+        return frameEntryState;
     }
 
     @Override
