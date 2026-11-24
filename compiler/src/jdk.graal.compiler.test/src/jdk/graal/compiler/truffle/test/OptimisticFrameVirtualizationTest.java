@@ -25,6 +25,14 @@
 
 package jdk.graal.compiler.truffle.test;
 
+import jdk.graal.compiler.nodes.FrameState;
+import jdk.graal.compiler.nodes.StructuredGraph;
+import jdk.graal.compiler.nodes.virtual.VirtualObjectState;
+import jdk.graal.compiler.options.OptionValues;
+import jdk.graal.compiler.phases.BasePhase.PhaseOptions;
+import jdk.graal.compiler.truffle.nodes.frame.NewFrameNode;
+import jdk.graal.compiler.truffle.nodes.frame.VirtualFrameSetNode;
+
 import org.graalvm.polyglot.Context;
 import org.junit.Assert;
 import org.junit.Before;
@@ -241,6 +249,69 @@ public class OptimisticFrameVirtualizationTest extends PartialEvaluationTest {
                 return caller.getObject(1);
             });
             Assert.assertSame(marker, observed);
+        }
+    }
+
+    private boolean inspectBeforePEA;
+
+    @Override
+    protected OptionValues getGraalOptions() {
+        OptionValues options = super.getGraalOptions();
+        return inspectBeforePEA ? new OptionValues(options, PhaseOptions.CompilationExcludePhases, "PartialEscape") : options;
+    }
+
+    @Test
+    public void mapsOnlyFullyModeledFrames() {
+        inspectBeforePEA = true;
+        for (boolean swap : new boolean[]{false, true}) {
+            RootNode root = frameRoot(2, frame -> {
+                frame.setInt(0, 7);
+                frame.setObject(1, frame.getArguments()[0]);
+                if (swap) {
+                    frame.swap(0, 1);
+                }
+                inspectCaller(0, frame.getArguments()[0]);
+                return 7;
+            });
+            StructuredGraph graph = partialEval(root, new Object());
+            Assert.assertEquals(swap ? 1 : 0, graph.getNodes(NewFrameNode.TYPE).count());
+            Assert.assertEquals(swap ? 2 : 0, graph.getNodes().filter(VirtualFrameSetNode.class).count());
+            if (!swap) {
+                boolean found = false;
+                for (FrameState fs : graph.getNodes(FrameState.TYPE)) {
+                    for (int i = 0; i < fs.virtualObjectMappingCount(); i++) {
+                        if (fs.virtualObjectMappingAt(i) instanceof VirtualObjectState mapping && mapping.object().type().toJavaName().equals("com.oracle.truffle.api.impl.FrameWithoutBoxing")) {
+                            found = true;
+                        }
+                    }
+                }
+                Assert.assertTrue("expected a deoptimization mapping before PEA", found);
+            }
+        }
+    }
+
+    @Test
+    public void stackWalkAtTwoDifferentWrites() {
+        RootNode root = frameRoot(2, frame -> {
+            Object first = frame.getArguments()[0];
+            Object second = frame.getArguments()[1];
+            frame.setInt(0, 7);
+            frame.setObject(1, first);
+            inspectCaller((int) frame.getArguments()[2], first);
+            frame.setObject(1, second);
+            inspectCaller((int) frame.getArguments()[3], second);
+            return frame.getInt(0);
+        });
+        var target = (OptimizedCallTarget) root.getCallTarget();
+        Object a = new Object();
+        Object b = new Object();
+        for (int site = 0; site < 2; site++) {
+            Assert.assertEquals(41, target.call(a, b, 1 - site, site));
+            Assert.assertEquals(7, target.call(b, a, 0, 0));
+            target.compile(true);
+            target.waitForCompilation();
+            Assert.assertTrue(target.isValid());
+            Assert.assertEquals(41, target.call(b, a, site == 0 ? 2 : 0, site == 1 ? 2 : 0));
         }
     }
 
