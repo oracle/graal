@@ -47,13 +47,13 @@ import jdk.graal.compiler.nodes.graphbuilderconf.ParameterPlugin;
 import jdk.graal.compiler.nodes.spi.CoreProviders;
 import jdk.graal.compiler.options.OptionValues;
 import jdk.graal.compiler.replacements.PEGraphDecoder;
-import jdk.graal.compiler.truffle.nodes.frame.FrameSlotSSA;
+import jdk.graal.compiler.truffle.nodes.frame.DecodedFrameState;
 import jdk.vm.ci.code.Architecture;
 import jdk.vm.ci.meta.ResolvedJavaMethod;
 
 public class SubstratePEGraphDecoder extends PEGraphDecoder {
 
-    private final FrameSlotSSA frameSlots;
+    private final DecodedFrameState frameSlots;
 
     @Override
     protected void registerFirstExplosionMerge(MergeNode merge) {
@@ -84,6 +84,11 @@ public class SubstratePEGraphDecoder extends PEGraphDecoder {
     }
 
     @Override
+    protected FixedWithNextNode virtualizePluginWrite(FixedWithNextNode result) {
+        return frameSlots == null ? result : frameSlots.virtualizeWrite(result);
+    }
+
+    @Override
     protected ValueNode forwardPluginRead(FixedWithNextNode result) {
         return frameSlots == null ? null : frameSlots.duringDecode(result);
     }
@@ -97,7 +102,7 @@ public class SubstratePEGraphDecoder extends PEGraphDecoder {
                     ConcurrentHashMap<ResolvedJavaMethod, Object> invocationPluginsCache) {
         super(architecture, graph, providers, loopExplosionPlugin, invocationPlugins, inlineInvokePlugins, parameterPlugin, nodePlugins,
                         sourceLanguagePosition, specialCallTargetCache, invocationPluginsCache, false, false);
-        this.frameSlots = FrameSlotSSA.create(compilerOptions);
+        this.frameSlots = DecodedFrameState.create(compilerOptions);
     }
 
     @Override

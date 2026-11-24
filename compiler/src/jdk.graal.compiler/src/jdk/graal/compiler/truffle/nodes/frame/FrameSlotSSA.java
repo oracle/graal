@@ -73,7 +73,7 @@ import jdk.vm.ci.meta.JavaKind;
  * search budget can leave the read for escape analysis. Forwarding replaces reads, not stores
  * or deoptimization frame states.
  */
-public final class FrameSlotSSA {
+public final class FrameSlotSSA implements DecodedFrameState {
     // Across 10 sampled HotSpot compilations, maxima were 20 early steps, 1,963 query visits and depth 19.
     // Limit work on the synchronous path before the consumer is decoded.
     private static final int MAX_EARLY_STEPS = 64;
@@ -124,16 +124,19 @@ public final class FrameSlotSSA {
      *
      * @param merge the merge whose incoming edges are final
      */
+    @Override
     public void close(AbstractMergeNode merge) {
         closed.put(merge, Boolean.TRUE);
     }
 
     /** Registers the only version of this explosion key that the decoder permits us to seal. */
+    @Override
     public void registerFirstEntry(AbstractMergeNode merge) {
         firstEntries.put(merge, Boolean.FALSE);
     }
 
     /** Once a second edge is accepted this merge can no longer be specialized for its entry. */
+    @Override
     public boolean canReuse(AbstractMergeNode merge) {
         return firstEntries.remove(merge) != Boolean.TRUE;
     }
@@ -180,6 +183,7 @@ public final class FrameSlotSSA {
      * @param result the fixed result just appended by the intrinsic
      * @return the value to publish, or {@code null} to leave the original result in place
      */
+    @Override
     public ValueNode duringDecode(FixedWithNextNode result) {
         if (result instanceof VirtualFrameGetNode get && eligible(get)) {
             int slot = get.getFrameSlotIndex();
@@ -283,6 +287,7 @@ public final class FrameSlotSSA {
      *
      * @param graph this decoder's graph after all predecessors and loop exits are known
      */
+    @Override
     public void finish(StructuredGraph graph) {
         if (trace == null && graph.getNodes(VirtualFrameGetNode.TYPE).isEmpty()) {
             return;

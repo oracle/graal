@@ -81,7 +81,16 @@ public class FrameAccessVerificationTest extends PartialEvaluationTest {
 
     @Test
     public void decodedFramePredicate() {
-        setupContext(Context.newBuilder().allowExperimentalOptions(true).option("compiler.FrameSlotForwarding", "true").build());
+        decodedFramePredicate("compiler.FrameSlotForwarding");
+    }
+
+    @Test
+    public void decodedFramePredicateVirtual() {
+        decodedFramePredicate("compiler.OptimisticFrameVirtualization");
+    }
+
+    private void decodedFramePredicate(String option) {
+        setupContext(Context.newBuilder().allowExperimentalOptions(true).option(option, "true").build());
         for (int selector : new int[]{7, 8}) {
             FrameDescriptor.Builder builder = FrameDescriptor.newBuilder();
             builder.addSlots(2, FrameSlotKind.Illegal);
@@ -126,7 +135,16 @@ public class FrameAccessVerificationTest extends PartialEvaluationTest {
 
     @Test
     public void revisitedFramePredicate() {
-        setupContext(Context.newBuilder().allowExperimentalOptions(true).option("compiler.FrameSlotForwarding", "true").build());
+        revisitedFramePredicate("compiler.FrameSlotForwarding");
+    }
+
+    @Test
+    public void revisitedFramePredicateVirtual() {
+        revisitedFramePredicate("compiler.OptimisticFrameVirtualization");
+    }
+
+    private void revisitedFramePredicate(String option) {
+        setupContext(Context.newBuilder().allowExperimentalOptions(true).option(option, "true").build());
         FrameDescriptor.Builder builder = FrameDescriptor.newBuilder();
         builder.addSlots(2, FrameSlotKind.Illegal);
         RootNode root = new RootNode(null, builder.build()) {
@@ -161,7 +179,16 @@ public class FrameAccessVerificationTest extends PartialEvaluationTest {
 
     @Test
     public void swappedLoopCarriedSlots() {
-        setupContext(Context.newBuilder().allowExperimentalOptions(true).option("compiler.FrameSlotForwarding", "true").build());
+        swappedLoopCarriedSlots("compiler.FrameSlotForwarding");
+    }
+
+    @Test
+    public void swappedLoopCarriedSlotsVirtual() {
+        swappedLoopCarriedSlots("compiler.OptimisticFrameVirtualization");
+    }
+
+    private void swappedLoopCarriedSlots(String option) {
+        setupContext(Context.newBuilder().allowExperimentalOptions(true).option(option, "true").build());
         FrameDescriptor.Builder builder = FrameDescriptor.newBuilder();
         builder.addSlots(3, FrameSlotKind.Illegal);
         RootNode root = new RootNode(null, builder.build()) {
@@ -180,6 +207,35 @@ public class FrameAccessVerificationTest extends PartialEvaluationTest {
             }
         };
         doTest(root, FrameAccessVerificationTest::assertReturn, result(7, 0), result(11, 1), result(7, 2), result(11, 5));
+    }
+
+    @Test
+    public void virtualWritesSurviveDeoptimization() {
+        setupContext(Context.newBuilder().allowExperimentalOptions(true).option("compiler.OptimisticFrameVirtualization", "true").build());
+        FrameDescriptor.Builder builder = FrameDescriptor.newBuilder();
+        builder.addSlots(2, FrameSlotKind.Illegal);
+        RootNode root = new RootNode(null, builder.build()) {
+            @Override
+            public Object execute(VirtualFrame frame) {
+                int n = (int) frame.getArguments()[0];
+                frame.setInt(0, n);
+                frame.setObject(1, frame.getArguments()[1]);
+                frame.setInt(0, n + 1);
+                if (n < 0) {
+                    CompilerDirectives.transferToInterpreterAndInvalidate();
+                    var materialized = frame.materialize();
+                    return new Object[]{materialized.getInt(0), materialized.getObject(1)};
+                }
+                return new Object[]{frame.getInt(0), frame.getObject(1)};
+            }
+        };
+        doTest(root, FrameAccessVerificationTest::assertReturn, result(new Object[]{11, "warm"}, 10, "warm"));
+        OptimizedCallTarget target = (OptimizedCallTarget) root.getCallTarget();
+        Object marker = new Object();
+        Object[] recovered = (Object[]) target.call(-12, marker);
+        Assert.assertEquals(-11, recovered[0]);
+        Assert.assertSame(marker, recovered[1]);
+        Assert.assertFalse(target.isValid());
     }
 
     @Test

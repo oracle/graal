@@ -1,0 +1,271 @@
+/*
+ * Copyright (c) 2026, Oracle and/or its affiliates. All rights reserved.
+ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
+ *
+ * This code is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License version 2 only, as
+ * published by the Free Software Foundation.  Oracle designates this
+ * particular file as subject to the "Classpath" exception as provided
+ * by Oracle in the LICENSE file that accompanied this code.
+ *
+ * This code is distributed in the hope that it will be useful, but WITHOUT
+ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+ * version 2 for more details (a copy is included in the LICENSE file that
+ * accompanied this code).
+ *
+ * You should have received a copy of the GNU General Public License version
+ * 2 along with this work; if not, write to the Free Software Foundation,
+ * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ *
+ * Please contact Oracle, 500 Oracle Parkway, Redwood Shores, CA 94065 USA
+ * or visit www.oracle.com if you need additional information or have any
+ * questions.
+ */
+package jdk.graal.compiler.truffle.nodes.frame;
+
+import java.util.Map;
+
+import jdk.graal.compiler.graph.Node;
+import jdk.graal.compiler.nodes.AbstractMergeNode;
+import jdk.graal.compiler.nodes.BeginNode;
+import jdk.graal.compiler.nodes.FixedGuardNode;
+import jdk.graal.compiler.nodes.FixedWithNextNode;
+import jdk.graal.compiler.nodes.IfNode;
+import jdk.graal.compiler.nodes.LoopBeginNode;
+import jdk.graal.compiler.nodes.NodeView;
+import jdk.graal.compiler.nodes.StructuredGraph;
+import jdk.graal.compiler.nodes.ValueNode;
+import jdk.graal.compiler.nodes.ValuePhiNode;
+import jdk.graal.compiler.nodes.extended.BoxNode;
+import jdk.graal.compiler.nodes.extended.UnboxNode;
+import jdk.graal.compiler.nodes.extended.ValueAnchorNode;
+import jdk.graal.compiler.util.EconomicHashMap;
+import jdk.vm.ci.meta.JavaKind;
+
+/**
+ * Simulates the indexed slots of a speculatively virtual frame. State is associated with fixed
+ * control, never bytecode order. A write updates two things: the decoder's table for subsequent
+ * reads, and the graph's dirty entries for frame verification, deoptimization and PEA. Forgetting
+ * a table (for example at an unknown call) never forgets the writes.
+ */
+final class OptimisticFrameVirtualization implements DecodedFrameState {
+    private record Entry(int tag, ValueNode value, boolean localBox) {
+    }
+
+    private record State(NewFrameNode frame, Entry[] slots) {
+        State fork() {
+            return new State(frame, slots.clone());
+        }
+    }
+
+    private final Map<Node, State> outgoing = new EconomicHashMap<>();
+    private final Map<AbstractMergeNode, Boolean> firstEntries = new EconomicHashMap<>();
+    private final boolean trace;
+    private int writes;
+    private int absorbed;
+    private int reads;
+
+    OptimisticFrameVirtualization(boolean trace) {
+        this.trace = trace;
+    }
+
+    @Override
+    public void registerFirstEntry(AbstractMergeNode merge) {
+        firstEntries.put(merge, false);
+    }
+
+    @Override
+    public boolean canReuse(AbstractMergeNode merge) {
+        return firstEntries.remove(merge) != Boolean.TRUE;
+    }
+
+    /*
+     * Resolve the control edge to a table, not a reaching store. Unobserved mutations, loop
+     * headers/exits, and exceptional control are barriers. Never move a dynamic value out of a
+     * first-entry version: the decoder has not reconstructed loop exits yet.
+     */
+    private State stateAt(Node node, int steps) {
+        for (int i = steps; i < 64 && node != null; i++) {
+            State state = outgoing.get(node);
+            if (state != null) {
+                return state;
+            }
+            if (node instanceof AbstractMergeNode merge && firstEntries.containsKey(merge) && merge.forwardEndCount() == 1) {
+                State incoming = stateAt(merge.forwardEndAt(0).predecessor(), i + 1);
+                if (incoming == null) {
+                    return null;
+                }
+                State constants = incoming.fork();
+                boolean any = false;
+                for (int slot = 0; slot < constants.slots.length; slot++) {
+                    Entry e = constants.slots[slot];
+                    if (e != null && e.value.isAlive() && e.value.isConstant()) {
+                        any = true;
+                    } else if (e != null && e.value.isAlive() && e.value instanceof BoxNode box && box.getBoxingKind() == JavaKind.Boolean &&
+                                    box.getValue().isConstant() && box.getLastLocationAccess() == null) {
+                        constants.slots[slot] = new Entry(e.tag, box, true);
+                        any = true;
+                    } else {
+                        constants.slots[slot] = null;
+                    }
+                }
+                if (any) {
+                    firstEntries.put(merge, true);
+                    outgoing.put(merge, constants);
+                    return constants;
+                }
+                return null;
+            }
+            if (node instanceof VirtualFrameAccessorNode access) {
+                if (!access.getAccessFlags().updatesFrame()) {
+                    node = node.predecessor();
+                    continue;
+                }
+                if (access.getType() == VirtualFrameAccessType.Indexed && access.getAccessFlags() == VirtualFrameAccessFlags.NON_STATIC_UPDATE &&
+                                (access instanceof VirtualFrameCopyNode || access instanceof VirtualFrameSwapNode || access instanceof VirtualFrameClearNode)) {
+                    State before = stateAt(node.predecessor(), i + 1);
+                    if (before == null || before.frame != access.getFrame()) {
+                        return null;
+                    }
+                    State after = before.fork();
+                    int src = access.getFrameSlotIndex();
+                    if (access instanceof VirtualFrameCopyNode copy) {
+                        after.slots[copy.getTargetSlotIndex()] = before.slots[src];
+                    } else if (access instanceof VirtualFrameSwapNode swap) {
+                        int dst = swap.getTargetSlotIndex();
+                        after.slots[dst] = before.slots[src];
+                        after.slots[src] = before.slots[dst];
+                    } else {
+                        after.slots[src] = null;
+                    }
+                    outgoing.put(node, after);
+                    return after;
+                }
+            }
+            if (!(node instanceof BeginNode || node instanceof IfNode || node instanceof FixedGuardNode || node instanceof ValueAnchorNode ||
+                            node instanceof BoxNode || node instanceof UnboxNode)) {
+                return null;
+            }
+            node = node.predecessor();
+        }
+        return null;
+    }
+
+    @Override
+    public void close(AbstractMergeNode merge) {
+        if (merge instanceof LoopBeginNode || merge.forwardEndCount() == 0) {
+            return;
+        }
+        int count = merge.forwardEndCount();
+        State[] states = new State[count];
+        for (int i = 0; i < count; i++) {
+            states[i] = stateAt(merge.forwardEndAt(i).predecessor(), 0);
+            if (states[i] == null || i > 0 && states[i].frame != states[0].frame) {
+                return;
+            }
+        }
+        State result = states[0].fork();
+        for (int slot = 0; slot < result.slots.length; slot++) {
+            Entry first = result.slots[slot];
+            if (first == null || !first.value.isAlive()) {
+                result.slots[slot] = null;
+                continue;
+            }
+            boolean same = true;
+            for (int i = 1; i < count; i++) {
+                Entry next = states[i].slots[slot];
+                if (next == null || next.tag != first.tag || !next.value.isAlive() || next.localBox || first.localBox || next.value.getStackKind() != first.value.getStackKind()) {
+                    result.slots[slot] = null;
+                    break;
+                }
+                same &= next.value == first.value;
+            }
+            if (!same && result.slots[slot] != null) {
+                ValuePhiNode phi = merge.graph().addWithoutUnique(new ValuePhiNode(first.value.stamp(NodeView.DEFAULT).unrestricted(), merge));
+                for (State state : states) {
+                    phi.addInput(state.slots[slot].value);
+                }
+                result.slots[slot] = new Entry(first.tag, phi, false);
+            }
+        }
+        outgoing.put(merge, result);
+    }
+
+    @Override
+    public FixedWithNextNode virtualizeWrite(FixedWithNextNode result) {
+        if (!(result instanceof VirtualFrameSetNode set) || set.getType() != VirtualFrameAccessType.Indexed || set.getAccessFlags() != VirtualFrameAccessFlags.NON_STATIC_UPDATE ||
+                        !set.getFrame().getIntrinsifyAccessors() || set.getFrame().isStatic(set.getFrameSlotIndex())) {
+            return result;
+        }
+        NewFrameNode frame = set.getFrame();
+        State before = stateAt(set.predecessor(), 0);
+        int slot = set.getFrameSlotIndex();
+        Entry entry = new Entry(set.getAccessTag(), set.storedValue(), false);
+        if (trace) {
+            writes++;
+        }
+        if (set.predecessor() instanceof VirtualFrameCheckpointNode previous && previous.getFrame() == frame && before != null && previous.absorb(set)) {
+            // This still-open checkpoint has no intervening control, state split or observer.
+            // Do not mutate its old table: a closed control edge may already share that state.
+            State next = before.fork();
+            next.slots[slot] = entry;
+            outgoing.put(previous, next);
+            set.graph().removeFixed(set);
+            if (trace) {
+                absorbed++;
+            }
+            return previous;
+        }
+        State next = before != null && before.frame == frame ? before.fork() : new State(frame, new Entry[frame.getIndexedFrameSize()]);
+        next.slots[slot] = entry;
+        VirtualFrameCheckpointNode checkpoint = set.graph().add(new VirtualFrameCheckpointNode(set));
+        set.graph().replaceFixedWithFixed(set, checkpoint);
+        outgoing.put(checkpoint, next);
+        return checkpoint;
+    }
+
+    @Override
+    public ValueNode duringDecode(FixedWithNextNode result) {
+        if (!(result instanceof VirtualFrameGetNode get) || get.getType() != VirtualFrameAccessType.Indexed || get.getAccessFlags() != VirtualFrameAccessFlags.NON_STATIC) {
+            return null;
+        }
+        State state = stateAt(get.predecessor(), 0);
+        if (state == null || state.frame != get.getFrame()) {
+            return null;
+        }
+        Entry entry = state.slots[get.getFrameSlotIndex()];
+        if (entry == null || !entry.value.isAlive() || entry.tag != get.getAccessTag() || entry.value.getStackKind() != get.getStackKind()) {
+            // The ordinary getter retains its tag guard, including definite mismatch deopts.
+            return null;
+        }
+        if (trace) {
+            reads++;
+        }
+        if (entry.localBox) {
+            BoxNode box = (BoxNode) entry.value.copyWithInputs();
+            get.graph().addBeforeFixed(get, box);
+            return box;
+        }
+        return entry.value;
+    }
+
+    @Override
+    public void finish(StructuredGraph graph) {
+        // Only now can we know a plain begin has no anchored users. Do not cross a state split,
+        // even when no generated machine instruction would separate the two writes.
+        for (VirtualFrameCheckpointNode checkpoint : graph.getNodes(VirtualFrameCheckpointNode.TYPE)) {
+            Node pred = checkpoint.predecessor();
+            while (pred instanceof BeginNode && pred.hasNoUsages()) {
+                pred = pred.predecessor();
+            }
+            if (pred instanceof VirtualFrameCheckpointNode previous && previous.getFrame() == checkpoint.getFrame() && previous.absorb(checkpoint)) {
+                graph.removeFixed(checkpoint);
+            }
+        }
+        if (trace) {
+            System.err.printf("FRAME_VIRTUAL writes=%d absorbedDuringDecode=%d checkpoints=%d earlyReads=%d remainingReads=%d%n", writes, absorbed,
+                            graph.getNodes(VirtualFrameCheckpointNode.TYPE).count(), reads, graph.getNodes(VirtualFrameGetNode.TYPE).count());
+        }
+    }
+}

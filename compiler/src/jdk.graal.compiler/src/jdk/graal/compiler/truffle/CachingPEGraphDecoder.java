@@ -56,7 +56,7 @@ import jdk.graal.compiler.phases.common.CanonicalizerPhase;
 import jdk.graal.compiler.phases.common.DominatorBasedGlobalValueNumberingPhase;
 import jdk.graal.compiler.phases.util.Providers;
 import jdk.graal.compiler.replacements.PEGraphDecoder;
-import jdk.graal.compiler.truffle.nodes.frame.FrameSlotSSA;
+import jdk.graal.compiler.truffle.nodes.frame.DecodedFrameState;
 import jdk.graal.compiler.truffle.phases.TruffleEarlyEscapeAnalysisPhase;
 import jdk.graal.compiler.truffle.phases.TruffleEarlyInliningPhase;
 import jdk.vm.ci.code.Architecture;
@@ -68,7 +68,7 @@ import jdk.vm.ci.meta.ResolvedJavaMethod;
  */
 public final class CachingPEGraphDecoder extends PEGraphDecoder {
 
-    private final FrameSlotSSA frameSlots;
+    private final DecodedFrameState frameSlots;
 
     @Override
     protected void registerFirstExplosionMerge(MergeNode merge) {
@@ -96,6 +96,11 @@ public final class CachingPEGraphDecoder extends PEGraphDecoder {
         if (frameSlots != null) {
             frameSlots.finish(graph);
         }
+    }
+
+    @Override
+    protected FixedWithNextNode virtualizePluginWrite(FixedWithNextNode result) {
+        return frameSlots == null ? result : frameSlots.virtualizeWrite(result);
     }
 
     @Override
@@ -146,7 +151,7 @@ public final class CachingPEGraphDecoder extends PEGraphDecoder {
                         invocationPlugins, inlineInvokePlugins, parameterPlugin, nodePlugins, sourceLanguagePositionProvider,
                         new ConcurrentHashMap<>(), new ConcurrentHashMap<>(), needsExplicitException, forceLink);
 
-        this.frameSlots = FrameSlotSSA.create(compilerOptions);
+        this.frameSlots = DecodedFrameState.create(compilerOptions);
         this.truffleTypes = truffleTypes;
         assert !graphBuilderConfig.trackNodeSourcePosition() || graph.trackNodeSourcePosition();
 

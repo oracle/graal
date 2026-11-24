@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2024, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2024, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -248,7 +248,10 @@ public class TruffleCompilerOptions implements OptionsContainer {
     @Option(help = "Forward indexed virtual-frame reads during Truffle partial evaluation.", type = OptionType.Debug) //
     public static final OptionKey<Boolean> FrameSlotForwarding = new OptionKey<>(false);
 
-    @Option(help = "Report early, cleanup and unforwarded reads per decoded graph when FrameSlotForwarding is enabled.", type = OptionType.Debug) //
+    @Option(help = "Simulate indexed virtual-frame reads and writes during decoding, instead of FrameSlotForwarding.", type = OptionType.Debug) //
+    public static final OptionKey<Boolean> OptimisticFrameVirtualization = new OptionKey<>(false);
+
+    @Option(help = "Report decoder virtual-frame statistics for the selected frame optimization.", type = OptionType.Debug) //
     public static final OptionKey<Boolean> TraceFrameSlotForwarding = new OptionKey<>(false);
 
     @Option(help = "Run the partial escape analysis iteratively in Truffle compilation.", type = OptionType.Debug) //

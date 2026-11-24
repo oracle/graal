@@ -171,6 +171,11 @@ import jdk.vm.ci.meta.ResolvedJavaType;
  */
 public abstract class PEGraphDecoder extends SimplifyingGraphDecoder {
 
+    /** Optionally absorb a single-node, void intrinsic into decoder-local virtual state. */
+    protected FixedWithNextNode virtualizePluginWrite(FixedWithNextNode result) {
+        return result;
+    }
+
     /** Optionally forward a single-node intrinsic before its consumers are decoded. */
     protected ValueNode forwardPluginRead(@SuppressWarnings("unused") FixedWithNextNode result) {
         return null;
@@ -1254,6 +1259,10 @@ public abstract class PEGraphDecoder extends SimplifyingGraphDecoder {
                         result.safeDelete();
                         graphBuilderContext.pushedNode = replacement;
                     }
+                }
+                if (!invocationPlugin.isDecorator() && graphBuilderContext.pushedNode == null && graphBuilderContext.lastInstr != null &&
+                                graphBuilderContext.lastInstr.predecessor() == invokePredecessor) {
+                    graphBuilderContext.lastInstr = virtualizePluginWrite(graphBuilderContext.lastInstr);
                 }
                 if (invocationPlugin.isDecorator()) {
                     graphBuilderContext.lastInstr.setNext(invoke.asFixedNode());
