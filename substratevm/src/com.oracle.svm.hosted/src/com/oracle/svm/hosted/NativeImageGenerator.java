@@ -737,6 +737,11 @@ public class NativeImageGenerator {
                  * StaticAnalysisResult objects is available after this point.
                  */
                 bb.cleanupAfterAnalysis();
+                /*
+                 * The scanned guest elements are only needed until the analysis universe is
+                 * complete.
+                 */
+                loader.guestTypes.releaseScannedElements();
             } catch (UnsupportedFeatureException ufe) {
                 throw UserError.abort(ufe, "%s", ufe.getMessage());
             }

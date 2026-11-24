@@ -133,6 +133,13 @@ public final class GuestTypes {
     private final Set<ResolvedJavaType> typesToIncludeUnconditionally = ConcurrentHashMap.newKeySet();
     private final Set<String> includedJavaPackages = ConcurrentHashMap.newKeySet();
 
+    /**
+     * Set by {@link #releaseScannedElements()}. After that point, the queries over the scanned
+     * types, methods and fields ({@link #findSubtypes}, {@link #findAnnotatedMethods}, ...) are no
+     * longer available.
+     */
+    private volatile boolean scannedElementsReleased;
+
     public GuestTypes(GuestAccess guestAccess, Platform platform) {
         this.guestAccess = guestAccess;
         this.platform = platform;
@@ -243,6 +250,7 @@ public final class GuestTypes {
     }
 
     public List<ResolvedJavaType> findSubtypes(ResolvedJavaType baseType, boolean includeHostedOnly) {
+        checkScannedElementsAvailable();
         ArrayList<ResolvedJavaType> subtypes = new ArrayList<>();
         addSubtypes(applicationTypes, baseType, subtypes);
         if (includeHostedOnly) {
@@ -280,6 +288,7 @@ public final class GuestTypes {
     }
 
     public EconomicSet<ResolvedJavaType> getApplicationTypes() {
+        checkScannedElementsAvailable();
         return applicationTypes;
     }
 
@@ -288,6 +297,7 @@ public final class GuestTypes {
      * rather than from a Native Image builder container.
      */
     public boolean isUserType(ResolvedJavaType type) {
+        checkScannedElementsAvailable();
         return !builderTypes.contains(type);
     }
 
@@ -303,6 +313,7 @@ public final class GuestTypes {
      * {@link Class} mirror for the annotation.
      */
     public List<ResolvedJavaMethod> findAnnotatedMethods(ResolvedJavaType annotationType) {
+        checkScannedElementsAvailable();
         ArrayList<ResolvedJavaMethod> result = new ArrayList<>();
         for (ResolvedJavaMethod method : applicationMethods) {
             if (GuestAnnotationAccess.getAnnotationValue(method, annotationType, false) != null) {
@@ -508,7 +519,38 @@ public final class GuestTypes {
         }
     }
 
+    /**
+     * Releases the sets of scanned {@linkplain #applicationTypes types},
+     * {@linkplain #applicationMethods methods} and {@linkplain #applicationFields fields}. They are
+     * only queried while setting up and running the analysis, but they reference JVMCI metadata for
+     * every class found on the image class path and module path (including the builder's own
+     * modules), together with their methods, fields, signatures and parsed annotations. Releasing
+     * them once the analysis universe is complete makes that metadata unreachable unless the hosted
+     * universe still needs it.
+     */
+    public void releaseScannedElements() {
+        scannedElementsReleased = true;
+        synchronized (applicationTypes) {
+            applicationTypes.clear();
+        }
+        synchronized (applicationMethods) {
+            applicationMethods.clear();
+        }
+        synchronized (applicationFields) {
+            applicationFields.clear();
+        }
+        synchronized (hostedOnlyTypes) {
+            hostedOnlyTypes.clear();
+        }
+        builderTypes.clear();
+    }
+
+    private void checkScannedElementsAvailable() {
+        VMError.guarantee(!scannedElementsReleased, "The scanned guest types, methods and fields were already released after analysis.");
+    }
+
     public List<ResolvedJavaField> findAnnotatedFields(Class<? extends Annotation> annotationClass) {
+        checkScannedElementsAvailable();
         ArrayList<ResolvedJavaField> result = new ArrayList<>();
         for (ResolvedJavaField field : applicationFields) {
             if (GuestAnnotationAccess.getAnnotationValue(field, annotationClass) != null) {
@@ -519,6 +561,7 @@ public final class GuestTypes {
     }
 
     public List<ResolvedJavaType> findAnnotatedTypes(Class<? extends Annotation> annotationClass, boolean includeHostedOnly) {
+        checkScannedElementsAvailable();
         ArrayList<ResolvedJavaType> types = new ArrayList<>();
         addAnnotatedClasses(applicationTypes, annotationClass, types);
         if (includeHostedOnly) {
