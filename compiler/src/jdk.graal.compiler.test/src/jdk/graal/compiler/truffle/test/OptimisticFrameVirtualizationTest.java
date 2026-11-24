@@ -30,6 +30,12 @@ import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
 
+import com.oracle.truffle.api.CompilerAsserts;
+import com.oracle.truffle.api.CompilerDirectives;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
+import com.oracle.truffle.api.Truffle;
+import com.oracle.truffle.api.frame.FrameInstance.FrameAccess;
+import com.oracle.truffle.api.frame.FrameSlotTypeException;
 import com.oracle.truffle.api.frame.FrameDescriptor;
 import com.oracle.truffle.api.frame.FrameSlotKind;
 import com.oracle.truffle.api.frame.MaterializedFrame;
@@ -42,6 +48,174 @@ public class OptimisticFrameVirtualizationTest extends PartialEvaluationTest {
     @Before
     public void enableVirtualization() {
         setupContext(Context.newBuilder().allowExperimentalOptions(true).option("compiler.OptimisticFrameVirtualization", "true").build());
+    }
+
+    private static RootNode frameRoot(int slots, FrameFunction body) {
+        var builder = FrameDescriptor.newBuilder();
+        builder.addSlots(slots, FrameSlotKind.Illegal);
+        return new RootNode(null, builder.build()) {
+            @Override
+            public Object execute(VirtualFrame frame) {
+                return body.execute(frame);
+            }
+        };
+    }
+
+    @Test
+    public void forwardRuntimeObjectToIdentityComparison() {
+        RootNode root = frameRoot(2, frame -> {
+            Object value = frame.getArguments()[0];
+            Object replacement = frame.getArguments()[1];
+            frame.setObject(0, value);
+            frame.copy(0, 1);
+            frame.setObject(0, replacement);
+            Object copy = frame.getObject(1);
+            // Only the identity comparison, not the argument, is a PE constant. A getter
+            // eliminated later by escape analysis cannot satisfy this assertion during decode.
+            CompilerAsserts.partialEvaluationConstant(copy == value);
+            return copy == frame.getObject(0);
+        });
+        Object a = new Object();
+        Object b = new Object();
+        Assert.assertEquals(false, root.getCallTarget().call(a, b));
+        Assert.assertEquals(true, root.getCallTarget().call(a, a));
+        var target = compileHelper("dynamicIdentity", root, new Object[]{a, b});
+        Assert.assertEquals(true, target.call(b, b));
+        Assert.assertEquals(false, target.call(b, a));
+        Assert.assertTrue(target.isValid());
+    }
+
+    @TruffleBoundary
+    private static void inspectCaller(int mode, Object marker) {
+        if (mode != 0) {
+            Object observed = Truffle.getRuntime().iterateFrames(f -> {
+                if (mode == 2) {
+                    Assert.assertTrue("expected an installed guest frame", f.getCompilationTier() > 0);
+                }
+                var caller = f.getFrame(FrameAccess.READ_WRITE);
+                caller.setInt(0, 41);
+                return caller.getObject(1);
+            });
+            Assert.assertSame(marker, observed);
+        }
+    }
+
+    @Test
+    public void constantAcrossBoundaryAndStackWalk() {
+        RootNode root = frameRoot(2, frame -> {
+            int mode = (int) frame.getArguments()[0];
+            Object marker = frame.getArguments()[1];
+            frame.setInt(0, 7);
+            frame.setObject(1, marker);
+            inspectCaller(mode, marker);
+            int selector = frame.getInt(0);
+            CompilerAsserts.partialEvaluationConstant(selector);
+            return selector;
+        });
+        Object marker = new Object();
+        var target = (OptimizedCallTarget) root.getCallTarget();
+        Assert.assertEquals(41, target.call(1, marker));
+        Assert.assertEquals(7, target.call(0, marker));
+        target.compile(true);
+        target.waitForCompilation();
+        Assert.assertTrue(target.isValid());
+        Assert.assertEquals(7, target.call(0, marker));
+        Assert.assertEquals(41, target.call(2, new Object()));
+    }
+
+    @Test
+    public void typedReadAfterMixedTagMerge() {
+        RootNode root = frameRoot(1, frame -> {
+            int value = (int) frame.getArguments()[0];
+            if (value < 0) {
+                frame.setByte(0, (byte) value);
+            } else {
+                frame.setInt(0, value);
+            }
+            try {
+                return frame.getInt(0);
+            } catch (FrameSlotTypeException expected) {
+                // Byte and Int both use an Int stack value. A failed tag check resumes here
+                // in the interpreter, with the byte written before the read.
+                Assert.assertTrue(CompilerDirectives.inInterpreter());
+                return 1000 + frame.getByte(0);
+            }
+        });
+        Assert.assertEquals(993, root.getCallTarget().call(-7));
+        var target = compileHelper("mixedTags", root, new Object[]{17});
+        Assert.assertEquals(41, target.call(41));
+        Assert.assertTrue(target.isValid());
+        Assert.assertEquals(981, target.call(-19));
+        Assert.assertFalse(target.isValid());
+    }
+
+    @Test
+    public void mergeDifferentRuntimeWrites() {
+        RootNode root = frameRoot(1, frame -> {
+            int a = (int) frame.getArguments()[0];
+            int b = (int) frame.getArguments()[1];
+            if (a < b) {
+                frame.setInt(0, a + 1);
+            } else {
+                frame.setInt(0, b - 1);
+            }
+            return frame.getInt(0);
+        });
+        Assert.assertEquals(3, root.getCallTarget().call(2, 5));
+        Assert.assertEquals(1, root.getCallTarget().call(5, 2));
+        var target = compileHelper("dynamicMerge", root, new Object[]{2, 5});
+        Assert.assertEquals(-12, target.call(-13, 4));
+        Assert.assertEquals(-14, target.call(4, -13));
+        Assert.assertEquals(99, target.call(100, 100));
+        Assert.assertTrue(target.isValid());
+    }
+
+    @Test
+    public void runtimeValuesAcrossLoopExit() {
+        RootNode root = frameRoot(2, frame -> {
+            int n = (int) frame.getArguments()[0];
+            frame.setInt(0, (int) frame.getArguments()[1]);
+            frame.setInt(1, (int) frame.getArguments()[2]);
+            for (int i = 0; i < n; i++) {
+                int sum = frame.getInt(0) + frame.getInt(1);
+                frame.copy(1, 0);
+                frame.setInt(1, sum);
+            }
+            return new int[]{frame.getInt(0), frame.getInt(1)};
+        });
+        root.getCallTarget().call(0, 1, 2);
+        root.getCallTarget().call(3, 1, 2);
+        var target = compileHelper("dynamicLoopExit", root, new Object[]{3, 1, 2});
+        Assert.assertArrayEquals(new int[]{-7, 11}, (int[]) target.call(0, -7, 11));
+        Assert.assertArrayEquals(new int[]{11, 4}, (int[]) target.call(1, -7, 11));
+        Assert.assertArrayEquals(new int[]{19, 34}, (int[]) target.call(4, -7, 11));
+        Assert.assertTrue(target.isValid());
+    }
+
+    @Test
+    public void runtimeIndexMayAliasEitherKnownSlot() {
+        RootNode root = frameRoot(2, frame -> {
+            int index = (int) frame.getArguments()[0];
+            int value = (int) frame.getArguments()[1];
+            frame.setInt(0, value);
+            frame.setInt(1, -value);
+            int old = frame.getInt(index);
+            frame.setInt(index, value + 1);
+            return new int[]{old, frame.getInt(0), frame.getInt(1)};
+        });
+        Assert.assertArrayEquals(new int[]{5, 6, -5}, (int[]) root.getCallTarget().call(0, 5));
+        Assert.assertArrayEquals(new int[]{-5, 5, 6}, (int[]) root.getCallTarget().call(1, 5));
+        var target = compileHelper("indexAlias", root, new Object[]{1, 5});
+        Assert.assertArrayEquals(new int[]{-17, -16, 17}, (int[]) target.call(0, -17));
+        Assert.assertArrayEquals(new int[]{17, -17, -16}, (int[]) target.call(1, -17));
+        // A dynamic index can materialize the backing arrays. After accessor speculation
+        // fails, the recompiled target must support both aliases without another invalidation.
+        if (!target.isValid()) {
+            compileHelper("indexAliasAfterDeopt", root, new Object[]{0, -17});
+        }
+        Assert.assertArrayEquals(new int[]{31, 32, -31}, (int[]) target.call(0, 31));
+        Assert.assertArrayEquals(new int[]{-31, 31, 32}, (int[]) target.call(1, 31));
+        Assert.assertTrue(target.isValid());
     }
 
     @Test
