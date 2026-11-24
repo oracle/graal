@@ -28,13 +28,12 @@ package com.oracle.objectfile.elf;
 import static java.lang.Math.toIntExact;
 
 import java.nio.ByteBuffer;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.Map;
-import java.util.Objects;
-import java.util.TreeMap;
-import java.util.function.Function;
 
+import org.graalvm.collections.EconomicSet;
 import com.oracle.objectfile.BuildDependency;
 import com.oracle.objectfile.ElementImpl;
 import com.oracle.objectfile.LayoutDecision;
@@ -42,14 +41,11 @@ import com.oracle.objectfile.LayoutDecisionMap;
 import com.oracle.objectfile.ObjectFile;
 import com.oracle.objectfile.ObjectFile.Element;
 import com.oracle.objectfile.ObjectFile.RelocationMethod;
-import com.oracle.objectfile.ObjectFile.RelocationRecord;
-import com.oracle.objectfile.ObjectFile.Symbol;
 import com.oracle.objectfile.elf.ELFObjectFile.ELFSection;
 import com.oracle.objectfile.elf.ELFObjectFile.ELFSectionFlag;
 import com.oracle.objectfile.elf.ELFObjectFile.SectionType;
 import com.oracle.objectfile.io.AssemblyBuffer;
 import com.oracle.objectfile.io.OutputAssembler;
-import org.graalvm.collections.EconomicSet;
 
 public class ELFRelocationSection extends ELFSection {
 
@@ -123,53 +119,25 @@ public class ELFRelocationSection extends ELFSection {
         long toLong();
     }
 
-    private static final class Entry implements RelocationRecord {
-        final ELFSection section;
-        final long offset;
-        final ELFRelocationMethod t;
-        final ELFSymtab.Entry sym;
-        final long addend; // we only use this if we're a rela section, i.e. if withExplicitAddends
-
-        Entry(ELFSection section, long offset, ELFRelocationMethod t, ELFSymtab.Entry sym, long addend) {
-            this.section = section;
-            this.offset = offset;
-            this.t = t;
-            this.sym = sym;
-            this.addend = addend;
-        }
-
-        @Override
-        public long getOffset() {
-            return offset;
-        }
-
-        @Override
-        public Symbol getReferencedSymbol() {
-            return sym;
-        }
-
-        @Override
-        public boolean equals(Object obj) {
-            if (this == obj) {
-                return true;
-            }
-            if (obj != null && getClass() == obj.getClass()) {
-                Entry other = (Entry) obj;
-                return Objects.equals(section, other.section) && offset == other.offset && Objects.equals(t, other.t) && Objects.equals(sym, other.sym) && addend == other.addend;
-            }
-            return false;
-        }
-
-        @Override
-        public int hashCode() {
-            return (((section.hashCode() * 31 + Long.hashCode(offset)) * 31 + t.hashCode()) * 31 + sym.hashCode()) * 31 + Long.hashCode(addend);
-        }
-    }
+    private static final int INITIAL_RELOCS_CAPACITY = 16;
 
     private final boolean withExplicitAddends;
     private final ELFSection relocated;
     private final ELFSymtab syms;
-    private final Map<Entry, Entry> entries = new TreeMap<>(Comparator.comparingLong(Entry::getOffset));
+    /*
+     * The relocation records, in columnar form. A relocation section can hold millions
+     * of records. Columnar storage uses a small fraction of the space that map nodes,
+     * boxed primitives, and record-like objects would require. Records are kept sorted
+     * by offset; for equal offsets only the first added record is kept.
+     */
+    private int count = 0;
+    private long[] offsets = new long[INITIAL_RELOCS_CAPACITY];
+    private long[] addends = new long[INITIAL_RELOCS_CAPACITY];
+    private ELFSection[] sections = new ELFSection[INITIAL_RELOCS_CAPACITY];
+    private ELFRelocationMethod[] methods = new ELFRelocationMethod[INITIAL_RELOCS_CAPACITY];
+    private ELFSymtab.Entry[] symbols = new ELFSymtab.Entry[INITIAL_RELOCS_CAPACITY];
+    /** True if the records are sorted by offset and have unique offsets. */
+    private boolean sorted = true;
 
     ELFRelocationSection(ELFObjectFile owner, String name, ELFSection relocated, ELFSymtab syms, boolean withExplicitAddends) {
         owner.super(name, owner.getWordSizeInBytes(), withExplicitAddends ? SectionType.RELA : SectionType.REL, EnumSet.noneOf(ELFSectionFlag.class), -1);
@@ -201,7 +169,91 @@ public class ELFRelocationSection extends ELFSection {
                 throw new IllegalStateException("Cannot create relocation without addend in .rela section");
             }
         }
-        entries.computeIfAbsent(new Entry(s, offset, t, sym, addend), Function.identity());
+        if (count == offsets.length) {
+            int newLength = count * 2;
+            offsets = Arrays.copyOf(offsets, newLength);
+            addends = Arrays.copyOf(addends, newLength);
+            sections = Arrays.copyOf(sections, newLength);
+            methods = Arrays.copyOf(methods, newLength);
+            symbols = Arrays.copyOf(symbols, newLength);
+        }
+        if (count > 0 && offset <= offsets[count - 1]) {
+            sorted = false;
+        }
+        offsets[count] = offset;
+        addends[count] = addend;
+        sections[count] = s;
+        methods[count] = t;
+        symbols[count] = sym;
+        count++;
+    }
+
+    /** Returns the record indices ordered by offset, ties by index (i.e., a stable order). */
+    private int[] sortedOrder() {
+        int[] order = new int[count];
+        long maxOffset = 0;
+        for (int i = 0; i < count; i++) {
+            maxOffset = Math.max(maxOffset, offsets[i]);
+        }
+        int indexBits = 64 - Long.numberOfLeadingZeros(Math.max(count - 1, 1));
+        if (maxOffset >= 0 && 64 - Long.numberOfLeadingZeros(maxOffset) + indexBits < 63) {
+            /* Pack offset and index into one long to sort primitives without boxing. */
+            long[] keys = new long[count];
+            for (int i = 0; i < count; i++) {
+                keys[i] = (offsets[i] << indexBits) | i;
+            }
+            Arrays.sort(keys);
+            long indexMask = (1L << indexBits) - 1;
+            for (int k = 0; k < count; k++) {
+                order[k] = (int) (keys[k] & indexMask);
+            }
+        } else {
+            Integer[] boxed = new Integer[count];
+            for (int i = 0; i < count; i++) {
+                boxed[i] = i;
+            }
+            Arrays.sort(boxed, Comparator.comparingLong((Integer i) -> offsets[i]).thenComparingInt(i -> i));
+            for (int k = 0; k < count; k++) {
+                order[k] = boxed[k];
+            }
+        }
+        return order;
+    }
+
+    /**
+     * Sorts the records by offset (stable) and removes records whose offset was already used by an
+     * earlier record, matching the semantics of a map keyed by offset with put-if-absent.
+     */
+    private void ensureSorted() {
+        if (sorted) {
+            return;
+        }
+        int[] order = sortedOrder();
+        long[] newOffsets = new long[count];
+        long[] newAddends = new long[count];
+        ELFSection[] newSections = new ELFSection[count];
+        ELFRelocationMethod[] newMethods = new ELFRelocationMethod[count];
+        ELFSymtab.Entry[] newSymbols = new ELFSymtab.Entry[count];
+        int n = 0;
+        for (int k = 0; k < count; k++) {
+            int i = order[k];
+            if (n > 0 && newOffsets[n - 1] == offsets[i]) {
+                continue;
+            }
+            newOffsets[n] = offsets[i];
+            newAddends[n] = addends[i];
+            newSections[n] = sections[i];
+            newMethods[n] = methods[i];
+            newSymbols[n] = symbols[i];
+            n++;
+        }
+        offsets = newOffsets;
+        addends = newAddends;
+        sections = newSections;
+        methods = newMethods;
+        symbols = newSymbols;
+        count = n;
+        sorted = true;
     }
 
     public boolean isDynamic() {
@@ -247,8 +299,8 @@ public class ELFRelocationSection extends ELFSection {
 
         if (isDynamic()) {
             EconomicSet<ELFSection> referenced = EconomicSet.create();
-            for (Entry ent : entries.keySet()) {
-                referenced.add(ent.section);
+            for (int i = 0; i < count; i++) {
+                referenced.add(sections[i]);
             }
             for (ELFSection es : referenced) {
                 deps.add(BuildDependency.createOrGet(ourContent, decisions.get(es).getDecision(LayoutDecision.Kind.VADDR)));
@@ -261,24 +313,24 @@ public class ELFRelocationSection extends ELFSection {
     @Override
     public byte[] getOrDecideContent(Map<Element, LayoutDecisionMap> alreadyDecided, byte[] contentHint) {
         /* We blat out our list of relocation records. */
-        OutputAssembler oa = AssemblyBuffer.createOutputAssembler(ByteBuffer.allocate(entries.size() * new EntryStruct().getWrittenSize()).order(getOwner().getByteOrder()));
-        for (Entry ent : entries.keySet()) {
-            long offset = !isDynamic() ? ent.offset : (int) alreadyDecided.get(ent.section).getDecidedValue(LayoutDecision.Kind.VADDR) + ent.offset;
+        ensureSorted();
+        OutputAssembler oa = AssemblyBuffer.createOutputAssembler(ByteBuffer.allocate(count * new EntryStruct().getWrittenSize()).order(getOwner().getByteOrder()));
+        for (int i = 0; i < count; i++) {
+            long offset = !isDynamic() ? offsets[i] : (int) alreadyDecided.get(sections[i]).getDecidedValue(LayoutDecision.Kind.VADDR) + offsets[i];
             long info;
-            int symIndex = syms.indexOf(ent.sym);
+            int symIndex = syms.indexOf(symbols[i]);
             assert symIndex >= 0 : "symbol not found";
             switch (getOwner().getFileClass()) {
                 case ELFCLASS32:
-                    info = ((symIndex << 8) & 0xffffffffL) + (ent.t.toLong() & 0xffL);
+                    info = ((symIndex << 8) & 0xffffffffL) + (methods[i].toLong() & 0xffL);
                     break;
                 case ELFCLASS64:
-                    info = (((long) symIndex) << 32) + (ent.t.toLong() & 0xffffffffL);
+                    info = (((long) symIndex) << 32) + (methods[i].toLong() & 0xffffffffL);
                     break;
                 default:
                     throw new RuntimeException(getOwner().getFileClass().toString());
             }
-            long addend = ent.addend;
-            new EntryStruct(offset, info, addend).write(oa);
+            new EntryStruct(offset, info, addends[i]).write(oa);
         }
         return oa.getBlob();
     }
@@ -290,7 +342,8 @@ public class ELFRelocationSection extends ELFSection {
 
     @Override
     public int getOrDecideSize(Map<Element, LayoutDecisionMap> alreadyDecided, int sizeHint) {
-        return entries.size() * (new EntryStruct().getWrittenSize());
+        ensureSorted();
+        return count * (new EntryStruct().getWrittenSize());
     }
 
     @Override
