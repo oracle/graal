@@ -742,6 +742,11 @@ public class NativeImageGenerator {
                  * complete.
                  */
                 loader.guestTypes.releaseScannedElements();
+                /*
+                 * The guest type cache strongly references every type looked up so far, and each
+                 * JVMCI type caches all of its resolved methods.
+                 */
+                GuestAccess.get().clearTypeCacheIfRedundant();
             } catch (UnsupportedFeatureException ufe) {
                 throw UserError.abort(ufe, "%s", ufe.getMessage());
             }

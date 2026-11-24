@@ -329,6 +329,21 @@ public final class GuestAccess implements VMAccess {
         };
     }
 
+    /**
+     * Clears {@link #typeCache} if that cache is redundant, i.e., if the underlying
+     * {@link MetaAccessProvider} returns the same {@link ResolvedJavaType} for a class for as long
+     * as that type is strongly reachable. This holds when the guest context is not
+     * {@linkplain #isFullyIsolated() fully isolated}: HotSpot JVMCI caches types per class with weak
+     * references. The cache strongly references every type ever looked up and each JVMCI type in
+     * turn caches all of its resolved methods (with their signatures and parsed annotations), so
+     * the cache keeps the metadata of all classes scanned during class-path scanning alive.
+     */
+    public void clearTypeCacheIfRedundant() {
+        if (!isFullyIsolated()) {
+            typeCache.clear();
+        }
+    }
+
     public ResolvedJavaType lookupType(Class<?> cls) {
         return typeCache.computeIfAbsent(cls, metaAccess::lookupJavaType);
     }
