@@ -110,7 +110,7 @@ public abstract class TrufflePEGraphDecoder extends PEGraphDecoder {
     private static final class FrameExplosionState extends LoopExplosionState {
         NewFrameNode frame;
         List<Requirement> requirements;
-        boolean reused;
+        boolean requirementsSealed;
 
         FrameExplosionState(FrameState state, MergeNode merge) {
             super(state, merge);
@@ -128,7 +128,7 @@ public abstract class TrufflePEGraphDecoder extends PEGraphDecoder {
         }
 
         void require(int slot, byte tag, ValueNode value) {
-            if (reused) {
+            if (requirementsSealed) {
                 return;
             }
             if (requirements == null) {
@@ -156,11 +156,16 @@ public abstract class TrufflePEGraphDecoder extends PEGraphDecoder {
     private record Origin(FrameExplosionState owner, int slot, Origin parent) {
         boolean canRequire(byte tag, ValueNode value) {
             for (Origin origin = this; origin != null; origin = origin.parent) {
-                if (origin.owner.reused) {
-                    Requirement existing = origin.owner.requirement(origin.slot);
-                    if (existing == null || existing.tag != tag || (value != null && existing.value != value)) {
-                        return false;
-                    }
+                if (!origin.owner.requirementsSealed) {
+                    continue;
+                }
+                Requirement existing = origin.owner.requirement(origin.slot);
+                if (existing == null || existing.tag != tag) {
+                    return false;
+                }
+                // A recorded tag check does not establish the slot's value.
+                if (value != null && existing.value != value) {
+                    return false;
                 }
             }
             return true;
@@ -243,21 +248,25 @@ public abstract class TrufflePEGraphDecoder extends PEGraphDecoder {
         int count = merge.forwardEndCount();
         if (count == 1) {
             continueAt(merge);
-        } else {
-            Object previous = takeContinuationData(merge);
-            if (slots != null) {
-                if (count == 2 && previous instanceof SlotState first && first.frame == slots.frame) {
-                    var states = new ArrayList<SlotState>(2);
-                    states.add(first);
-                    states.add(slots);
-                    putContinuationData(merge, new MergeInputs(states));
-                } else if (previous instanceof MergeInputs inputs && inputs.states.getFirst().frame == slots.frame) {
-                    inputs.states.add(slots);
-                    putContinuationData(merge, inputs);
-                }
-            }
-            forget();
+            return;
         }
+
+        Object previous = takeContinuationData(merge);
+        if (slots == null) {
+            // The merge can only forward slots if all its inputs are known.
+            forget();
+            return;
+        }
+        if (count == 2 && previous instanceof SlotState first && first.frame == slots.frame) {
+            var states = new ArrayList<SlotState>(2);
+            states.add(first);
+            states.add(slots);
+            putContinuationData(merge, new MergeInputs(states));
+        } else if (previous instanceof MergeInputs inputs && inputs.states.getFirst().frame == slots.frame) {
+            inputs.states.add(slots);
+            putContinuationData(merge, inputs);
+        }
+        forget();
     }
 
     @Override
@@ -303,7 +312,7 @@ public abstract class TrufflePEGraphDecoder extends PEGraphDecoder {
         }
         // Seal the requirement set before validating the edge: the incoming values can themselves
         // depend on earlier reads from this version. They must not introduce unchecked requirements.
-        version.reused = true;
+        version.requirementsSealed = true;
         if (version.requirements == null) {
             return true;
         }
@@ -366,8 +375,12 @@ public abstract class TrufflePEGraphDecoder extends PEGraphDecoder {
             for (int i = 1; i < inputs.size(); i++) {
                 SlotState input = inputs.get(i);
                 ValueNode other = input.values[slot];
+                if (other == null || !other.isAlive() || tag != input.tags[slot] || other.getStackKind() != value.getStackKind()) {
+                    compatible = false;
+                    break;
+                }
                 // Different tentative origins would require proving both chains on a use.
-                if (other == null || !other.isAlive() || tag != input.tags[slot] || origin != input.origin(slot) || other.getStackKind() != value.getStackKind()) {
+                if (origin != input.origin(slot)) {
                     compatible = false;
                     break;
                 }
@@ -411,8 +424,7 @@ public abstract class TrufflePEGraphDecoder extends PEGraphDecoder {
         FixedNode successor = node instanceof FixedWithNextNode withNext ? withNext.next() : null;
         super.handleFixedNode(methodScope, loopScope, nodeOrderId, node);
         if (successor != null && successor.isAlive()) {
-            if (node.isAlive() && node.predecessor() == predecessor && ((FixedWithNextNode) node).next() == successor && successor.predecessor() == node &&
-                            !(predecessor instanceof FixedWithNextNode before && before.next() != node)) {
+            if (remainsOnPath((FixedWithNextNode) node, predecessor, successor)) {
                 observe(node);
             } else if (predecessor instanceof FixedWithNextNode before && before.isAlive()) {
                 observePath(before.next(), successor);
@@ -428,6 +440,14 @@ public abstract class TrufflePEGraphDecoder extends PEGraphDecoder {
         } else {
             forget();
         }
+    }
+
+    private static boolean remainsOnPath(FixedWithNextNode node, Node predecessor, FixedNode successor) {
+        if (!node.isAlive() || node.predecessor() != predecessor || node.next() != successor || successor.predecessor() != node) {
+            return false;
+        }
+        // Check both directions: decoding may have replaced the predecessor's outgoing edge.
+        return !(predecessor instanceof FixedWithNextNode before) || before.next() == node;
     }
 
     @Override
@@ -474,41 +494,12 @@ public abstract class TrufflePEGraphDecoder extends PEGraphDecoder {
 
     private void observe(FixedNode node) {
         if (node instanceof VirtualFrameAccessorNode access) {
-            if (!access.accessFlags.updatesFrame()) {
-                return;
+            if (access.accessFlags.updatesFrame()) {
+                observeFrameWrite(access);
             }
-            NewFrameNode frame = access.getFrame();
-            int index = access.getFrameSlotIndex();
-            if (access.getType() == VirtualFrameAccessType.Indexed && access.accessFlags == VirtualFrameAccessFlags.NON_STATIC_UPDATE &&
-                            frame.getIntrinsifyAccessors() && !frame.isStatic(index)) {
-                if (access instanceof VirtualFrameSetNode set) {
-                    edit(frame);
-                    slots.set(index, set.storedValue(), (byte) access.getAccessTag(), null);
-                    if (trace) {
-                        writes++;
-                    }
-                    return;
-                }
-                if (slots != null && slots.frame == frame) {
-                    edit(frame);
-                    if (access instanceof VirtualFrameCopyNode copy) {
-                        slots.set(copy.getTargetSlotIndex(), slots.values[index], slots.tags[index], slots.origin(index));
-                        return;
-                    } else if (access instanceof VirtualFrameSwapNode swap) {
-                        int dest = swap.getTargetSlotIndex();
-                        ValueNode value = slots.values[dest];
-                        byte tag = slots.tags[dest];
-                        Origin origin = slots.origin(dest);
-                        slots.set(dest, slots.values[index], slots.tags[index], slots.origin(index));
-                        slots.set(index, value, tag, origin);
-                        return;
-                    } else if (access instanceof VirtualFrameClearNode) {
-                        slots.set(index, null, (byte) 0, null);
-                        return;
-                    }
-                }
-            }
-        } else if (node instanceof BeginNode || node instanceof Invoke || node instanceof FixedGuardNode || node instanceof ValueAnchorNode ||
+            return;
+        }
+        if (node instanceof BeginNode || node instanceof Invoke || node instanceof FixedGuardNode || node instanceof ValueAnchorNode ||
                         node instanceof BoxNode || node instanceof UnboxNode) {
             // A normal call cannot mutate an unmaterialized frame. Existing frame intrinsics
             // and escape analysis enforce that contract without undoing PE rewrites.
@@ -517,18 +508,71 @@ public abstract class TrufflePEGraphDecoder extends PEGraphDecoder {
         forget();
     }
 
+    private void observeFrameWrite(VirtualFrameAccessorNode access) {
+        if (access.getType() != VirtualFrameAccessType.Indexed || access.accessFlags != VirtualFrameAccessFlags.NON_STATIC_UPDATE) {
+            forget();
+            return;
+        }
+
+        NewFrameNode frame = access.getFrame();
+        int index = access.getFrameSlotIndex();
+        if (!frame.getIntrinsifyAccessors() || frame.isStatic(index)) {
+            forget();
+            return;
+        }
+        if (access instanceof VirtualFrameSetNode set) {
+            edit(frame);
+            slots.set(index, set.storedValue(), (byte) access.getAccessTag(), null);
+            if (trace) {
+                writes++;
+            }
+            return;
+        }
+
+        if (slots == null || slots.frame != frame) {
+            forget();
+            return;
+        }
+        edit(frame);
+        switch (access) {
+            case VirtualFrameCopyNode copy -> slots.set(copy.getTargetSlotIndex(), slots.values[index], slots.tags[index], slots.origin(index));
+            case VirtualFrameSwapNode swap -> {
+                int dest = swap.getTargetSlotIndex();
+                ValueNode value = slots.values[dest];
+                byte tag = slots.tags[dest];
+                Origin origin = slots.origin(dest);
+                slots.set(dest, slots.values[index], slots.tags[index], slots.origin(index));
+                slots.set(index, value, tag, origin);
+            }
+            case VirtualFrameClearNode clear -> slots.set(index, null, (byte) 0, null);
+            default -> forget();
+        }
+    }
+
     @Override
     protected ValueNode replacePluginResult(FixedWithNextNode result) {
-        if (slots == null || !(result instanceof VirtualFrameAccessorNode get) || get.getType() != VirtualFrameAccessType.Indexed ||
-                        !(get instanceof VirtualFrameGetNode && get.accessFlags == VirtualFrameAccessFlags.NON_STATIC || get instanceof VirtualFrameIsNode ||
-                                        get instanceof VirtualFrameGetTagNode) || slots.frame != get.getFrame()) {
+        if (slots == null || !(result instanceof VirtualFrameAccessorNode get)) {
             return null;
         }
+        if (get.getType() != VirtualFrameAccessType.Indexed || slots.frame != get.getFrame()) {
+            return null;
+        }
+        boolean readValue = get instanceof VirtualFrameGetNode;
+        if (readValue) {
+            if (get.accessFlags != VirtualFrameAccessFlags.NON_STATIC) {
+                return null;
+            }
+        } else if (!(get instanceof VirtualFrameIsNode || get instanceof VirtualFrameGetTagNode)) {
+            return null;
+        }
+
         int index = get.getFrameSlotIndex();
         ValueNode value = slots.values[index];
+        if (value == null || !value.isAlive()) {
+            return null;
+        }
         byte tag = slots.tags[index];
-        boolean readValue = get instanceof VirtualFrameGetNode;
-        if (value == null || !value.isAlive() || (readValue && (tag != get.getAccessTag() || value.getStackKind() != get.getStackKind()))) {
+        if (readValue && (tag != get.getAccessTag() || value.getStackKind() != get.getStackKind())) {
             return null;
         }
         Origin origin = slots.origin(index);
