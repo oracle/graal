@@ -142,6 +142,21 @@ public class OptimisticFrameVirtualizationTest extends PartialEvaluationTest {
     }
 
     @Test
+    public void tagQueriesAtConsumer() {
+        RootNode root = frameRoot(2, frame -> {
+            int n = (int) frame.getArguments()[0];
+            frame.setInt(0, n);
+            frame.copy(0, 1);
+            boolean matches = frame.isInt(1) && !frame.isByte(1) && frame.getTag(1) == FrameSlotKind.Int.tag;
+            CompilerAsserts.partialEvaluationConstant(matches);
+            return matches ? n : -1;
+        });
+        var target = compileHelper("tagQueries", root, new Object[]{7});
+        Assert.assertEquals(42, target.call(42));
+        Assert.assertTrue(target.isValid());
+    }
+
+    @Test
     public void positiveMergedSlotAtConsumer() {
         RootNode root = frameRoot(1, frame -> {
             if ((boolean) frame.getArguments()[0]) {

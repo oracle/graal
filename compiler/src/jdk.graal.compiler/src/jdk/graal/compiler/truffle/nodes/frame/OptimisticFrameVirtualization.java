@@ -288,7 +288,9 @@ public final class OptimisticFrameVirtualization {
     }
 
     public ValueNode duringDecode(FixedWithNextNode result) {
-        if (!(result instanceof VirtualFrameGetNode get) || get.getType() != VirtualFrameAccessType.Indexed || get.getAccessFlags() != VirtualFrameAccessFlags.NON_STATIC) {
+        if (!(result instanceof VirtualFrameAccessorNode get) || get.getType() != VirtualFrameAccessType.Indexed ||
+                        !(get instanceof VirtualFrameGetNode && get.getAccessFlags() == VirtualFrameAccessFlags.NON_STATIC || get instanceof VirtualFrameIsNode ||
+                                        get instanceof VirtualFrameGetTagNode)) {
             return null;
         }
         State state = stateAt(get.predecessor(), 0);
@@ -296,7 +298,7 @@ public final class OptimisticFrameVirtualization {
             return null;
         }
         Entry entry = state.slots[get.getFrameSlotIndex()];
-        if (entry == null || !entry.value.isAlive() || entry.tag != get.getAccessTag() || entry.value.getStackKind() != get.getStackKind()) {
+        if (entry == null || !entry.value.isAlive() || (get instanceof VirtualFrameGetNode && (entry.tag != get.getAccessTag() || entry.value.getStackKind() != get.getStackKind()))) {
             // The ordinary getter retains its tag guard, including definite mismatch deopts.
             return null;
         }
@@ -305,6 +307,13 @@ public final class OptimisticFrameVirtualization {
         }
         if (trace) {
             reads++;
+        }
+        // Entries describe non-static indexed slots; their tags need no static-tag normalization.
+        if (get instanceof VirtualFrameGetTagNode) {
+            return get.getConstant(entry.tag);
+        }
+        if (get instanceof VirtualFrameIsNode) {
+            return get.getConstant(entry.tag == get.getAccessTag() ? 1 : 0);
         }
         if (entry.localBox) {
             BoxNode box = (BoxNode) entry.value.copyWithInputs();
