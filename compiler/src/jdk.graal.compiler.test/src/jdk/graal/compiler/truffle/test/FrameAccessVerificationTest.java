@@ -81,16 +81,7 @@ public class FrameAccessVerificationTest extends PartialEvaluationTest {
 
     @Test
     public void decodedFramePredicate() {
-        decodedFramePredicate("compiler.FrameSlotForwarding");
-    }
-
-    @Test
-    public void decodedFramePredicateVirtual() {
-        decodedFramePredicate("compiler.OptimisticFrameVirtualization");
-    }
-
-    private void decodedFramePredicate(String option) {
-        setupContext(Context.newBuilder().allowExperimentalOptions(true).option(option, "true").build());
+        setupContext(Context.newBuilder().allowExperimentalOptions(true).option("compiler.OptimisticFrameVirtualization", "true").build());
         for (int selector : new int[]{7, 8}) {
             FrameDescriptor.Builder builder = FrameDescriptor.newBuilder();
             builder.addSlots(2, FrameSlotKind.Illegal);
@@ -135,16 +126,7 @@ public class FrameAccessVerificationTest extends PartialEvaluationTest {
 
     @Test
     public void revisitedFramePredicate() {
-        revisitedFramePredicate("compiler.FrameSlotForwarding");
-    }
-
-    @Test
-    public void revisitedFramePredicateVirtual() {
-        revisitedFramePredicate("compiler.OptimisticFrameVirtualization");
-    }
-
-    private void revisitedFramePredicate(String option) {
-        setupContext(Context.newBuilder().allowExperimentalOptions(true).option(option, "true").build());
+        setupContext(Context.newBuilder().allowExperimentalOptions(true).option("compiler.OptimisticFrameVirtualization", "true").build());
         FrameDescriptor.Builder builder = FrameDescriptor.newBuilder();
         builder.addSlots(2, FrameSlotKind.Illegal);
         RootNode root = new RootNode(null, builder.build()) {
@@ -179,16 +161,7 @@ public class FrameAccessVerificationTest extends PartialEvaluationTest {
 
     @Test
     public void swappedLoopCarriedSlots() {
-        swappedLoopCarriedSlots("compiler.FrameSlotForwarding");
-    }
-
-    @Test
-    public void swappedLoopCarriedSlotsVirtual() {
-        swappedLoopCarriedSlots("compiler.OptimisticFrameVirtualization");
-    }
-
-    private void swappedLoopCarriedSlots(String option) {
-        setupContext(Context.newBuilder().allowExperimentalOptions(true).option(option, "true").build());
+        setupContext(Context.newBuilder().allowExperimentalOptions(true).option("compiler.OptimisticFrameVirtualization", "true").build());
         FrameDescriptor.Builder builder = FrameDescriptor.newBuilder();
         builder.addSlots(3, FrameSlotKind.Illegal);
         RootNode root = new RootNode(null, builder.build()) {

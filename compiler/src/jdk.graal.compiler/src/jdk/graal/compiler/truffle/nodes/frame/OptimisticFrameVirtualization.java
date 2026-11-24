@@ -25,6 +25,7 @@
 package jdk.graal.compiler.truffle.nodes.frame;
 
 import java.util.Map;
+import java.util.function.Predicate;
 
 import jdk.graal.compiler.graph.Node;
 import jdk.graal.compiler.nodes.AbstractMergeNode;
@@ -32,6 +33,7 @@ import jdk.graal.compiler.nodes.BeginNode;
 import jdk.graal.compiler.nodes.FixedGuardNode;
 import jdk.graal.compiler.nodes.FixedWithNextNode;
 import jdk.graal.compiler.nodes.IfNode;
+import jdk.graal.compiler.nodes.Invoke;
 import jdk.graal.compiler.nodes.LoopBeginNode;
 import jdk.graal.compiler.nodes.NodeView;
 import jdk.graal.compiler.nodes.StructuredGraph;
@@ -40,8 +42,11 @@ import jdk.graal.compiler.nodes.ValuePhiNode;
 import jdk.graal.compiler.nodes.extended.BoxNode;
 import jdk.graal.compiler.nodes.extended.UnboxNode;
 import jdk.graal.compiler.nodes.extended.ValueAnchorNode;
+import jdk.graal.compiler.options.OptionValues;
+import jdk.graal.compiler.truffle.TruffleCompilerOptions;
 import jdk.graal.compiler.util.EconomicHashMap;
 import jdk.vm.ci.meta.JavaKind;
+import jdk.vm.ci.meta.ResolvedJavaMethod;
 
 /**
  * Simulates the indexed slots of a speculatively virtual frame. State is associated with fixed
@@ -49,7 +54,7 @@ import jdk.vm.ci.meta.JavaKind;
  * reads, and the graph's dirty entries for frame verification, deoptimization and PEA. Forgetting
  * a table (for example at an unknown call) never forgets the writes.
  */
-final class OptimisticFrameVirtualization implements DecodedFrameState {
+public final class OptimisticFrameVirtualization {
     private record Entry(int tag, ValueNode value, boolean localBox) {
     }
 
@@ -61,21 +66,28 @@ final class OptimisticFrameVirtualization implements DecodedFrameState {
 
     private final Map<Node, State> outgoing = new EconomicHashMap<>();
     private final Map<AbstractMergeNode, Boolean> firstEntries = new EconomicHashMap<>();
+    private final Predicate<ResolvedJavaMethod> isBoundary;
     private final boolean trace;
     private int writes;
     private int absorbed;
     private int reads;
 
-    OptimisticFrameVirtualization(boolean trace) {
+    public static OptimisticFrameVirtualization create(OptionValues options, Predicate<ResolvedJavaMethod> isBoundary) {
+        if (!TruffleCompilerOptions.OptimisticFrameVirtualization.getValue(options)) {
+            return null;
+        }
+        return new OptimisticFrameVirtualization(isBoundary, TruffleCompilerOptions.TraceOptimisticFrameVirtualization.getValue(options));
+    }
+
+    private OptimisticFrameVirtualization(Predicate<ResolvedJavaMethod> isBoundary, boolean trace) {
+        this.isBoundary = isBoundary;
         this.trace = trace;
     }
 
-    @Override
     public void registerFirstEntry(AbstractMergeNode merge) {
         firstEntries.put(merge, false);
     }
 
-    @Override
     public boolean canReuse(AbstractMergeNode merge) {
         return firstEntries.remove(merge) != Boolean.TRUE;
     }
@@ -85,7 +97,8 @@ final class OptimisticFrameVirtualization implements DecodedFrameState {
      * headers/exits, and exceptional control are barriers. Never move a dynamic value out of a
      * first-entry version: the decoder has not reconstructed loop exits yet.
      */
-    private State stateAt(Node node, int steps) {
+    private State stateAt(Node position, int steps) {
+        Node node = position;
         for (int i = steps; i < 64 && node != null; i++) {
             State state = outgoing.get(node);
             if (state != null) {
@@ -116,6 +129,13 @@ final class OptimisticFrameVirtualization implements DecodedFrameState {
                     return constants;
                 }
                 return null;
+            }
+            if (node instanceof Invoke invoke && invoke.getTargetMethod() != null && isBoundary.test(invoke.getTargetMethod())) {
+                // The active frame is virtual: exposing it to boundary code requires materialization
+                // or stack inspection. Both leave this compiled execution. Keep the checkpoint and
+                // the invoke (and its frame state); only carry the slot facts on the normal edge.
+                node = node.predecessor();
+                continue;
             }
             if (node instanceof VirtualFrameAccessorNode access) {
                 if (!access.getAccessFlags().updatesFrame()) {
@@ -152,7 +172,6 @@ final class OptimisticFrameVirtualization implements DecodedFrameState {
         return null;
     }
 
-    @Override
     public void close(AbstractMergeNode merge) {
         if (merge instanceof LoopBeginNode || merge.forwardEndCount() == 0) {
             return;
@@ -197,7 +216,6 @@ final class OptimisticFrameVirtualization implements DecodedFrameState {
         outgoing.put(merge, result);
     }
 
-    @Override
     public FixedWithNextNode virtualizeWrite(FixedWithNextNode result) {
         if (!(result instanceof VirtualFrameSetNode set) || set.getType() != VirtualFrameAccessType.Indexed || set.getAccessFlags() != VirtualFrameAccessFlags.NON_STATIC_UPDATE ||
                         !set.getFrame().getIntrinsifyAccessors() || set.getFrame().isStatic(set.getFrameSlotIndex())) {
@@ -226,7 +244,6 @@ final class OptimisticFrameVirtualization implements DecodedFrameState {
         return checkpoint;
     }
 
-    @Override
     public ValueNode duringDecode(FixedWithNextNode result) {
         if (!(result instanceof VirtualFrameGetNode get) || get.getType() != VirtualFrameAccessType.Indexed || get.getAccessFlags() != VirtualFrameAccessFlags.NON_STATIC) {
             return null;
@@ -251,7 +268,6 @@ final class OptimisticFrameVirtualization implements DecodedFrameState {
         return entry.value;
     }
 
-    @Override
     public void finish(StructuredGraph graph) {
         // Only now can we know a plain begin has no anchored users. Do not cross a state split,
         // even when no generated machine instruction would separate the two writes.

@@ -45,15 +45,14 @@ import jdk.graal.compiler.nodes.graphbuilderconf.LoopExplosionPlugin;
 import jdk.graal.compiler.nodes.graphbuilderconf.NodePlugin;
 import jdk.graal.compiler.nodes.graphbuilderconf.ParameterPlugin;
 import jdk.graal.compiler.nodes.spi.CoreProviders;
-import jdk.graal.compiler.options.OptionValues;
 import jdk.graal.compiler.replacements.PEGraphDecoder;
-import jdk.graal.compiler.truffle.nodes.frame.DecodedFrameState;
+import jdk.graal.compiler.truffle.nodes.frame.OptimisticFrameVirtualization;
 import jdk.vm.ci.code.Architecture;
 import jdk.vm.ci.meta.ResolvedJavaMethod;
 
 public class SubstratePEGraphDecoder extends PEGraphDecoder {
 
-    private final DecodedFrameState frameSlots;
+    private final OptimisticFrameVirtualization frameSlots;
 
     @Override
     protected void registerFirstExplosionMerge(MergeNode merge) {
@@ -95,14 +94,14 @@ public class SubstratePEGraphDecoder extends PEGraphDecoder {
 
     private final EconomicMap<ResolvedJavaMethod, EncodedGraph> graphCache = EconomicMap.create();
 
-    public SubstratePEGraphDecoder(Architecture architecture, StructuredGraph graph, OptionValues compilerOptions, CoreProviders providers, LoopExplosionPlugin loopExplosionPlugin,
+    public SubstratePEGraphDecoder(Architecture architecture, StructuredGraph graph, OptimisticFrameVirtualization frameSlots, CoreProviders providers, LoopExplosionPlugin loopExplosionPlugin,
                     InvocationPlugins invocationPlugins,
                     InlineInvokePlugin[] inlineInvokePlugins, ParameterPlugin parameterPlugin, NodePlugin[] nodePlugins,
                     SourceLanguagePositionProvider sourceLanguagePosition, ConcurrentHashMap<SpecialCallTargetCacheKey, Object> specialCallTargetCache,
                     ConcurrentHashMap<ResolvedJavaMethod, Object> invocationPluginsCache) {
         super(architecture, graph, providers, loopExplosionPlugin, invocationPlugins, inlineInvokePlugins, parameterPlugin, nodePlugins,
                         sourceLanguagePosition, specialCallTargetCache, invocationPluginsCache, false, false);
-        this.frameSlots = DecodedFrameState.create(compilerOptions);
+        this.frameSlots = frameSlots;
     }
 
     @Override
