@@ -35,10 +35,7 @@ import com.oracle.svm.graal.RuntimeCompilationSupport;
 
 import jdk.graal.compiler.graph.SourceLanguagePositionProvider;
 import jdk.graal.compiler.nodes.EncodedGraph;
-import jdk.graal.compiler.nodes.FixedWithNextNode;
-import jdk.graal.compiler.nodes.MergeNode;
 import jdk.graal.compiler.nodes.StructuredGraph;
-import jdk.graal.compiler.nodes.ValueNode;
 import jdk.graal.compiler.nodes.graphbuilderconf.InlineInvokePlugin;
 import jdk.graal.compiler.nodes.graphbuilderconf.InvocationPlugins;
 import jdk.graal.compiler.nodes.graphbuilderconf.LoopExplosionPlugin;
@@ -55,43 +52,8 @@ public class SubstratePEGraphDecoder extends PEGraphDecoder {
     private final OptimisticFrameVirtualization frameSlots;
 
     @Override
-    protected void registerFirstExplosionMerge(MergeNode merge) {
-        if (frameSlots != null) {
-            frameSlots.registerFirstEntry(merge);
-        }
-    }
-
-    @Override
-    protected boolean canReuseExplosionMerge(MergeNode merge) {
-        return frameSlots == null || frameSlots.canReuse(merge);
-    }
-
-    @Override
-    protected void handleMergeNode(MergeNode merge) {
-        super.handleMergeNode(merge);
-        if (frameSlots != null) {
-            frameSlots.close(merge);
-        }
-    }
-
-    @Override
-    protected void cleanupGraph(MethodScope rootMethodScope) {
-        super.cleanupGraph(rootMethodScope);
-        if (frameSlots != null) {
-            frameSlots.finish(graph);
-        }
-    }
-
-    @Override
-    protected void recordPluginWrite(FixedWithNextNode result) {
-        if (frameSlots != null) {
-            frameSlots.recordWrite(result);
-        }
-    }
-
-    @Override
-    protected ValueNode forwardPluginRead(FixedWithNextNode result) {
-        return frameSlots == null ? null : frameSlots.duringDecode(result);
+    protected OptimisticFrameVirtualization frameSlots() {
+        return frameSlots;
     }
 
     private final EconomicMap<ResolvedJavaMethod, EncodedGraph> graphCache = EconomicMap.create();

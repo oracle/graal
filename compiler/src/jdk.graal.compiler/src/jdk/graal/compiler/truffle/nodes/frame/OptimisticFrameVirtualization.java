@@ -24,17 +24,19 @@
  */
 package jdk.graal.compiler.truffle.nodes.frame;
 
+import java.util.List;
 import java.util.Map;
 
 import jdk.graal.compiler.graph.Node;
 import jdk.graal.compiler.nodes.AbstractMergeNode;
 import jdk.graal.compiler.nodes.BeginNode;
+import jdk.graal.compiler.nodes.ControlSinkNode;
 import jdk.graal.compiler.nodes.FixedGuardNode;
+import jdk.graal.compiler.nodes.FixedNode;
 import jdk.graal.compiler.nodes.FixedWithNextNode;
-import jdk.graal.compiler.nodes.IfNode;
 import jdk.graal.compiler.nodes.Invoke;
-import jdk.graal.compiler.nodes.LoopBeginNode;
 import jdk.graal.compiler.nodes.NodeView;
+import jdk.graal.compiler.nodes.ReturnNode;
 import jdk.graal.compiler.nodes.StructuredGraph;
 import jdk.graal.compiler.nodes.ValueNode;
 import jdk.graal.compiler.nodes.ValuePhiNode;
@@ -47,9 +49,8 @@ import jdk.graal.compiler.util.EconomicHashMap;
 import jdk.vm.ci.meta.JavaKind;
 
 /**
- * Simulates the indexed slots of a speculatively virtual frame. State is associated with fixed
- * control, never bytecode order. Writes only update decoder facts here; the original setters
- * remain in the graph for frame verification, escape analysis, and deoptimization.
+ * Forwards tagged indexed slots during decoding. Only the active continuation can mutate a
+ * table. Pending edges share immutable snapshots. Setters stay in the graph for ordinary PEA.
  */
 public final class OptimisticFrameVirtualization {
     private static final class FirstEntry {
@@ -77,63 +78,120 @@ public final class OptimisticFrameVirtualization {
     private record Entry(int tag, ValueNode value, boolean localBox, Dependency dependency) {
     }
 
-    private static final class State {
-        final NewFrameNode frame;
-        final Entry[] slots;
-        boolean shared; // A one-input merge can also refer to this table.
-
-        State(NewFrameNode frame, Entry[] slots) {
-            this.frame = frame;
-            this.slots = slots;
-        }
-
-        State fork() {
-            return new State(frame, slots.clone());
-        }
+    private record Snapshot(NewFrameNode frame, Entry[] slots) {
     }
 
-    // Limit cumulative decoder scratch, not just the number of predecessor nodes visited.
-    // 64K reference cells allow 1K snapshots of a 64-slot frame, but at most 16 of a
-    // 4096-slot frame. Charge before allocating, including temporary tables.
     private static final int STATE_BUDGET = 64 * 1024;
-    private int remaining = STATE_BUDGET;
-
-    private boolean reserve(int cells) {
-        if (cells > remaining) {
-            if (remaining >= 0) {
-                outgoing.clear();
-                // Keep firstEntries: earlier published reads still constrain merge reuse.
-                remaining = -1;
-            }
-            return false;
-        }
-        remaining -= cells;
-        return true;
-    }
-
-    private final Map<Node, State> outgoing = new EconomicHashMap<>();
+    private final Map<FixedNode, Snapshot> pending = new EconomicHashMap<>();
     private final Map<AbstractMergeNode, FirstEntry> firstEntries = new EconomicHashMap<>();
+
+    // The fast path: one owner, one next node, no snapshot for straight-line control.
+    private FixedNode next;
+    private NewFrameNode frame;
+    private Snapshot incoming;
+    private Entry[] writable;
+    private int remaining = STATE_BUDGET;
     private final boolean trace;
-    private int stateVisits;
-    private int writeTables;
+    private int tables;
     private int writes;
     private int reads;
 
     public static OptimisticFrameVirtualization create(OptionValues options) {
-        if (!TruffleCompilerOptions.OptimisticFrameVirtualization.getValue(options)) {
-            return null;
-        }
-        return new OptimisticFrameVirtualization(TruffleCompilerOptions.TraceOptimisticFrameVirtualization.getValue(options));
+        return TruffleCompilerOptions.OptimisticFrameVirtualization.getValue(options) ? new OptimisticFrameVirtualization(TruffleCompilerOptions.TraceOptimisticFrameVirtualization.getValue(options))
+                        : null;
     }
 
     private OptimisticFrameVirtualization(boolean trace) {
         this.trace = trace;
     }
 
-    public void registerFirstEntry(AbstractMergeNode merge) {
-        if (reserve(1)) {
-            firstEntries.put(merge, new FirstEntry());
+    private boolean reserve(int cells) {
+        if (cells > remaining) {
+            remaining = -1;
+            pending.clear();
+            forget();
+            // Keep firstEntries: previously forwarded reads still constrain reuse.
+            return false;
         }
+        remaining -= cells;
+        return true;
+    }
+
+    private Entry[] entries() {
+        return writable == null ? incoming.slots : writable;
+    }
+
+    private void resume(Snapshot snapshot) {
+        incoming = snapshot;
+        frame = snapshot == null ? null : snapshot.frame;
+        writable = null;
+    }
+
+    public void forget() {
+        resume(null);
+    }
+
+    private Snapshot freeze() {
+        if (writable != null) {
+            incoming = new Snapshot(frame, writable);
+            writable = null;
+        }
+        return incoming;
+    }
+
+    public void enter(FixedNode node) {
+        if (!(node instanceof AbstractMergeNode)) {
+            resumeAt(node);
+        }
+    }
+
+    private void resumeAt(FixedNode node) {
+        if (node != next) {
+            if (next != null && next.isAlive() && frame != null && reserve(1)) {
+                pending.put(next, freeze());
+            }
+            resume(pending.remove(node));
+        }
+        next = null;
+    }
+
+    public void advance(FixedNode successor) {
+        next = frame == null ? null : successor;
+    }
+
+    public void invalidate(FixedNode continuation) {
+        pending.remove(continuation);
+        if (next == continuation) {
+            next = null;
+            forget();
+        }
+    }
+
+    public void resumeReturn(List<ControlSinkNode> exits, boolean singleReturn) {
+        Snapshot result = null;
+        for (ControlSinkNode exit : exits) {
+            if (exit instanceof ReturnNode) {
+                enter(exit);
+                if (singleReturn && exit.isAlive()) {
+                    result = freeze();
+                }
+            }
+        }
+        next = null;
+        resume(result);
+    }
+
+    public void split(FixedNode split) {
+        if (frame != null) {
+            Snapshot snapshot = freeze();
+            for (Node successor : split.successors()) {
+                if (!reserve(1)) {
+                    break;
+                }
+                pending.put((FixedNode) successor, snapshot);
+            }
+        }
+        forget();
     }
 
     public boolean canReuse(AbstractMergeNode merge) {
@@ -145,186 +203,189 @@ public final class OptimisticFrameVirtualization {
         return true;
     }
 
-    /*
-     * Resolve the control edge to a table, not a reaching store. Unobserved mutations, loop
-     * headers/exits, and exceptional control are barriers. Never move a dynamic value out of a
-     * first-entry version: the decoder has not reconstructed loop exits yet.
-     */
-    private State stateAt(Node position, int steps) {
-        return stateAt(position, steps, null);
-    }
-
-    private State stateAt(Node position, int steps, NewFrameNode frameForWrite) {
-        boolean writeLookup = frameForWrite != null;
-        boolean canMove = writeLookup;
-        if (remaining < 0) {
-            return null;
-        }
-        Node node = position;
-        for (int i = steps; i < 64 && node != null; i++) {
-            if (trace) {
-                stateVisits++;
-            }
-            State state = outgoing.get(node);
-            if (state != null) {
-                if (!writeLookup) {
-                    return state;
-                }
-                if (canMove && state.frame == frameForWrite && !state.shared && node instanceof VirtualFrameSetNode) {
-                    // Move, don't alias: an earlier lookup that reaches this setter will now
-                    // miss, never see the later writes. The setter is still a barrier.
-                    outgoing.remove(node);
-                    return state;
-                }
-                return copyForWrite(state, frameForWrite);
-            }
-            if (!(node instanceof FixedWithNextNode)) {
-                canMove = false;
-            }
-            if (node instanceof AbstractMergeNode merge && firstEntries.containsKey(merge) && merge.forwardEndCount() == 1) {
-                State incoming = stateAt(merge.forwardEndAt(0).predecessor(), i + 1);
-                if (incoming == null || !reserve(incoming.slots.length)) {
-                    return null;
-                }
-                State constants = incoming.fork();
-                FirstEntry version = firstEntries.get(merge);
-                boolean any = false;
-                for (int slot = 0; slot < constants.slots.length; slot++) {
-                    Entry e = constants.slots[slot];
-                    if (e != null && e.value.isAlive() && e.value.isConstant()) {
-                        constants.slots[slot] = new Entry(e.tag, e.value, false, new Dependency(version, e.dependency));
-                        any = true;
-                    } else if (e != null && e.value.isAlive() && e.value instanceof BoxNode box && box.getBoxingKind() == JavaKind.Boolean &&
-                                    box.getValue().isConstant() && box.getLastLocationAccess() == null) {
-                        constants.slots[slot] = new Entry(e.tag, box, true, new Dependency(version, e.dependency));
-                        any = true;
-                    } else {
-                        constants.slots[slot] = null;
-                    }
-                }
-                if (any) {
-                    outgoing.put(merge, constants);
-                    return writeLookup ? copyForWrite(constants, frameForWrite) : constants;
-                }
-                return null;
-            }
-            if (node instanceof VirtualFrameAccessorNode access) {
-                if (!access.accessFlags.updatesFrame()) {
-                    node = node.predecessor();
-                    continue;
-                }
-                if (access.getType() == VirtualFrameAccessType.Indexed && access.accessFlags == VirtualFrameAccessFlags.NON_STATIC_UPDATE &&
-                                (access instanceof VirtualFrameCopyNode || access instanceof VirtualFrameSwapNode || access instanceof VirtualFrameClearNode)) {
-                    State before = stateAt(node.predecessor(), i + 1);
-                    if (before == null || before.frame != access.getFrame() || !reserve(before.slots.length)) {
-                        return null;
-                    }
-                    State after = before.fork();
-                    int src = access.getFrameSlotIndex();
-                    if (access instanceof VirtualFrameCopyNode copy) {
-                        after.slots[copy.getTargetSlotIndex()] = before.slots[src];
-                    } else if (access instanceof VirtualFrameSwapNode swap) {
-                        int dst = swap.getTargetSlotIndex();
-                        after.slots[dst] = before.slots[src];
-                        after.slots[src] = before.slots[dst];
-                    } else {
-                        after.slots[src] = null;
-                    }
-                    outgoing.put(node, after);
-                    return writeLookup ? copyForWrite(after, frameForWrite) : after;
-                }
-            }
-            // Normal calls do not expose the active virtual frame. Writable stack inspection
-            // leaves compiled execution. The call and its deoptimization state stay in the graph.
-            if (!(node instanceof Invoke || node instanceof BeginNode || node instanceof IfNode || node instanceof FixedGuardNode || node instanceof ValueAnchorNode ||
-                            node instanceof BoxNode || node instanceof UnboxNode)) {
-                return null;
-            }
-            node = node.predecessor();
-        }
-        return null;
-    }
-
-    public void close(AbstractMergeNode merge) {
-        if (merge instanceof LoopBeginNode || merge.forwardEndCount() == 0) {
-            return;
-        }
+    public void join(AbstractMergeNode merge, boolean closed, boolean firstExplodedEntry) {
         int count = merge.forwardEndCount();
-        if (!reserve(count)) {
+        if (closed && count == 1 && next == merge.forwardEndAt(0)) {
+            // An elided one-input join is just another linear continuation.
+            next = null;
             return;
         }
-        State[] states = new State[count];
-        for (int i = 0; i < count; i++) {
-            states[i] = stateAt(merge.forwardEndAt(i).predecessor(), 0);
-            if (states[i] == null || i > 0 && states[i].frame != states[0].frame) {
+        resumeAt(merge);
+        forget();
+        if (count == 1) {
+            Snapshot state = pending.remove(merge.forwardEndAt(0));
+            if (state != null) {
+                if (closed) {
+                    resume(state);
+                } else if (firstExplodedEntry) {
+                    specialize(merge, state);
+                }
+            }
+        } else if (closed && count > 1 && reserve(count)) {
+            Snapshot[] inputs = new Snapshot[count];
+            for (int i = 0; i < count; i++) {
+                inputs[i] = pending.remove(merge.forwardEndAt(i));
+            }
+            mergeSlots(merge, inputs);
+        } else {
+            for (var end : merge.forwardEnds()) {
+                pending.remove(end);
+            }
+        }
+    }
+
+    private void specialize(AbstractMergeNode merge, Snapshot state) {
+        if (!reserve(state.slots.length + 1)) {
+            return;
+        }
+        FirstEntry version = new FirstEntry();
+        firstEntries.put(merge, version);
+        frame = state.frame;
+        writable = new Entry[state.slots.length];
+        if (trace) {
+            tables++;
+        }
+        for (int slot = 0; slot < writable.length; slot++) {
+            Entry e = state.slots[slot];
+            if (e != null && e.value.isAlive()) {
+                if (e.value.isConstant()) {
+                    writable[slot] = new Entry(e.tag, e.value, false, new Dependency(version, e.dependency));
+                } else if (e.value instanceof BoxNode box && box.getBoxingKind() == JavaKind.Boolean &&
+                                box.getValue().isConstant() && box.getLastLocationAccess() == null) {
+                    writable[slot] = new Entry(e.tag, box, true, new Dependency(version, e.dependency));
+                }
+            }
+        }
+    }
+
+    private void mergeSlots(AbstractMergeNode merge, Snapshot[] inputs) {
+        Snapshot first = inputs[0];
+        if (first == null) {
+            return;
+        }
+        for (Snapshot input : inputs) {
+            if (input == null || input.frame != first.frame) {
                 return;
             }
         }
-        if (count == 1) {
-            states[0].shared = true;
-            outgoing.put(merge, states[0]);
+        if (!reserve(first.slots.length)) {
             return;
         }
-        if (!reserve(states[0].slots.length)) {
-            return;
+        frame = first.frame;
+        writable = new Entry[first.slots.length];
+        if (trace) {
+            tables++;
         }
-        State result = states[0].fork();
-        for (int slot = 0; slot < result.slots.length; slot++) {
-            Entry first = result.slots[slot];
-            if (first == null || !first.value.isAlive()) {
-                result.slots[slot] = null;
+        for (int slot = 0; slot < writable.length; slot++) {
+            Entry entry = first.slots[slot];
+            if (entry == null || entry.localBox || !entry.value.isAlive()) {
                 continue;
             }
             boolean same = true;
-            for (int i = 1; i < count; i++) {
-                Entry next = states[i].slots[slot];
-                if (next == null || next.tag != first.tag || next.dependency != first.dependency || !next.value.isAlive() || next.localBox || first.localBox ||
-                                next.value.getStackKind() != first.value.getStackKind()) {
-                    result.slots[slot] = null;
+            boolean compatible = true;
+            for (int i = 1; i < inputs.length; i++) {
+                Entry other = inputs[i].slots[slot];
+                if (other == null || other.localBox || other.tag != entry.tag || other.dependency != entry.dependency ||
+                                !other.value.isAlive() || other.value.getStackKind() != entry.value.getStackKind()) {
+                    compatible = false;
                     break;
                 }
-                same &= next.value == first.value;
+                same &= other.value == entry.value;
             }
-            if (!same && result.slots[slot] != null) {
-                ValuePhiNode phi = merge.graph().addWithoutUnique(new ValuePhiNode(first.value.stamp(NodeView.DEFAULT).unrestricted(), merge));
-                for (State state : states) {
-                    phi.addInput(state.slots[slot].value);
+            if (compatible) {
+                if (same) {
+                    writable[slot] = entry;
+                } else {
+                    ValuePhiNode phi = merge.graph().addWithoutUnique(new ValuePhiNode(entry.value.stamp(NodeView.DEFAULT).unrestricted(), merge));
+                    for (Snapshot input : inputs) {
+                        phi.addInput(input.slots[slot].value);
+                    }
+                    phi.inferStamp();
+                    writable[slot] = new Entry(entry.tag, phi, false, entry.dependency);
                 }
-                phi.inferStamp();
-                result.slots[slot] = new Entry(first.tag, phi, false, first.dependency);
             }
         }
-        outgoing.put(merge, result);
     }
 
-    private State copyForWrite(State state, NewFrameNode frame) {
-        if (!reserve(frame.getIndexedFrameSize())) {
-            return null;
+    private boolean edit(NewFrameNode target) {
+        if (frame != target) {
+            forget();
         }
-        if (trace) {
-            writeTables++;
+        if (writable == null) {
+            int width = target.getIndexedFrameSize();
+            if (!reserve(width)) {
+                return false;
+            }
+            writable = incoming == null ? new Entry[width] : incoming.slots.clone();
+            frame = target;
+            incoming = null;
+            if (trace) {
+                tables++;
+            }
         }
-        return state != null && state.frame == frame ? state.fork() : new State(frame, new Entry[frame.getIndexedFrameSize()]);
+        return true;
     }
 
-    public void recordWrite(FixedWithNextNode result) {
-        if (!(result instanceof VirtualFrameSetNode set) || set.getType() != VirtualFrameAccessType.Indexed || set.accessFlags != VirtualFrameAccessFlags.NON_STATIC_UPDATE ||
-                        !set.getFrame().getIntrinsifyAccessors() || set.getFrame().isStatic(set.getFrameSlotIndex())) {
-            return;
-        }
-        NewFrameNode frame = set.getFrame();
-        State next = stateAt(set.predecessor(), 0, frame);
-        if (next == null) {
-            next = copyForWrite(null, frame);
-            if (next == null) {
+    /** Observe only the segment just emitted by the decoder, never search predecessors. */
+    public void observePath(FixedNode start, FixedNode continuation) {
+        for (FixedNode node = start; node != continuation;) {
+            if (node instanceof FixedWithNextNode fixed) {
+                observe(fixed);
+                node = fixed.next();
+            } else {
+                forget();
                 return;
             }
         }
-        next.slots[set.getFrameSlotIndex()] = new Entry(set.getAccessTag(), set.storedValue(), false, null);
-        if (trace) {
-            writes++;
+    }
+
+    /**
+     * Observe a decoded fixed effect on its normal path. For an unmodeled effect, forget facts
+     * rather than treating the absence of an intrinsic as proof that nothing was written.
+     */
+    public void observe(FixedNode node) {
+        if (remaining < 0) {
+            return;
         }
-        outgoing.put(set, next);
+        if (node instanceof VirtualFrameAccessorNode access) {
+            if (!access.accessFlags.updatesFrame()) {
+                return;
+            }
+            NewFrameNode target = access.getFrame();
+            int index = access.getFrameSlotIndex();
+            if (access.getType() == VirtualFrameAccessType.Indexed && access.accessFlags == VirtualFrameAccessFlags.NON_STATIC_UPDATE &&
+                            target.getIntrinsifyAccessors() && !target.isStatic(index)) {
+                if (access instanceof VirtualFrameSetNode set) {
+                    if (edit(target)) {
+                        writable[index] = new Entry(access.getAccessTag(), set.storedValue(), false, null);
+                        if (trace) {
+                            writes++;
+                        }
+                    }
+                    return;
+                }
+                if (frame == target && edit(target)) {
+                    if (access instanceof VirtualFrameCopyNode copy) {
+                        writable[copy.getTargetSlotIndex()] = writable[index];
+                        return;
+                    } else if (access instanceof VirtualFrameSwapNode swap) {
+                        int dst = swap.getTargetSlotIndex();
+                        Entry tmp = writable[dst];
+                        writable[dst] = writable[index];
+                        writable[index] = tmp;
+                        return;
+                    } else if (access instanceof VirtualFrameClearNode) {
+                        writable[index] = null;
+                        return;
+                    }
+                }
+            }
+        } else if (node instanceof BeginNode || node instanceof Invoke || node instanceof FixedGuardNode || node instanceof ValueAnchorNode ||
+                        node instanceof BoxNode || node instanceof UnboxNode) {
+            // A normal call doesn't expose the virtual frame to writes in compiled execution.
+            return;
+        }
+        forget();
     }
 
     public ValueNode duringDecode(FixedWithNextNode result) {
@@ -333,11 +394,10 @@ public final class OptimisticFrameVirtualization {
                                         get instanceof VirtualFrameGetTagNode)) {
             return null;
         }
-        State state = stateAt(get.predecessor(), 0);
-        if (state == null || state.frame != get.getFrame()) {
+        if (frame != get.getFrame()) {
             return null;
         }
-        Entry entry = state.slots[get.getFrameSlotIndex()];
+        Entry entry = entries()[get.getFrameSlotIndex()];
         if (entry == null || !entry.value.isAlive() || (get instanceof VirtualFrameGetNode && (entry.tag != get.getAccessTag() || entry.value.getStackKind() != get.getStackKind()))) {
             // The ordinary getter retains its tag guard, including definite mismatch deopts.
             return null;
@@ -365,8 +425,7 @@ public final class OptimisticFrameVirtualization {
 
     public void finish(StructuredGraph graph) {
         if (trace) {
-            System.err.printf("FRAME_VIRTUAL writes=%d earlyReads=%d remainingReads=%d stateVisits=%d writeTables=%d%n", writes, reads, graph.getNodes(VirtualFrameGetNode.TYPE).count(), stateVisits,
-                            writeTables);
+            System.err.printf("FRAME_VIRTUAL writes=%d earlyReads=%d remainingReads=%d tables=%d%n", writes, reads, graph.getNodes(VirtualFrameGetNode.TYPE).count(), tables);
         }
     }
 }

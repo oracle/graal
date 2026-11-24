@@ -120,6 +120,36 @@ public class OptimisticFrameVirtualizationTest extends PartialEvaluationTest {
         Assert.assertTrue(target.isValid());
     }
 
+    @Test
+    public void unrolledExitsDoNotReuseTheFirstExitValue() {
+        var builder = FrameDescriptor.newBuilder();
+        builder.addSlots(1, FrameSlotKind.Illegal);
+        RootNode root = new RootNode(null, builder.build()) {
+            @Override
+            @ExplodeLoop(kind = ExplodeLoop.LoopExplosionKind.FULL_UNROLL)
+            public Object execute(VirtualFrame frame) {
+                int stop = (int) frame.getArguments()[0];
+                frame.setInt(0, 0);
+                for (int i = 1; i <= 3; i++) {
+                    frame.setInt(0, i);
+                    if (i == stop) {
+                        break;
+                    }
+                }
+                return frame.getInt(0);
+            }
+        };
+        var target = (OptimizedCallTarget) root.getCallTarget();
+        for (int i = 1; i <= 3; i++) {
+            Assert.assertEquals(i, target.call(i));
+        }
+        compileHelper("unrolledExits", root, new Object[]{1});
+        for (int i = 1; i <= 3; i++) {
+            Assert.assertEquals(i, target.call(i));
+        }
+        Assert.assertTrue(target.isValid());
+    }
+
     private static volatile int publishedIteration;
 
     @Test

@@ -1798,6 +1798,7 @@ public class GraphDecoder {
         }
         graph.beforeDecodingFields(node);
         try {
+            enterFixedNode(node);
             if (DUMP_DURING_FIXED_NODE_PROCESSING) {
                 if (node != null) {
                     try {
@@ -1823,6 +1824,7 @@ public class GraphDecoder {
 
                 FixedNode next = makeStubNode(methodScope, loopScope, nodeOrderId + GraphEncoder.BEGIN_NEXT_ORDER_ID_OFFSET);
                 singleEnd.replaceAtPredecessor(next);
+                transferMerge(merge, next, true, false);
 
                 merge.safeDelete();
                 singleEnd.safeDelete();
@@ -1890,6 +1892,8 @@ public class GraphDecoder {
             if (node instanceof LoopBeginNode) {
                 if (methodScope.loopExplosion.useExplosion()) {
                     handleLoopExplosionBegin(methodScope, loopScope, (LoopBeginNode) node);
+                } else {
+                    transferMerge((LoopBeginNode) node, null, false, false);
                 }
             } else if (node instanceof LoopExitNode) {
                 if (methodScope.loopExplosion.useExplosion()) {
@@ -1898,7 +1902,9 @@ public class GraphDecoder {
                     handleProxyNodes(methodScope, loopScope, (LoopExitNode) node);
                 }
             } else if (node instanceof MergeNode) {
-                handleMergeNode(((MergeNode) node));
+                MergeNode merge = (MergeNode) node;
+                handleMergeNode(merge);
+                transferMerge(merge, merge.next(), true, false);
             } else if (node instanceof AbstractEndNode) {
                 LoopScope phiInputScope = loopScope;
                 LoopScope phiNodeScope = loopScope;
@@ -1998,6 +2004,10 @@ public class GraphDecoder {
                     }
                 }
                 handlePhiFunctions(methodScope, phiInputScope, phiNodeScope, (AbstractEndNode) node, merge);
+                if (node instanceof EndNode end) {
+                    // The join consumes this continuation in forward-end order.
+                    continueAt(end);
+                }
             } else if (node instanceof Invoke) {
                 InvokeData invokeData = readInvokeData(methodScope, nodeOrderId, (Invoke) node);
                 resultScope = handleInvoke(methodScope, loopScope, invokeData);
@@ -2006,6 +2016,9 @@ public class GraphDecoder {
                 resultScope = handleMethodHandle(methodScope, loopScope, invokableData);
             } else if (node instanceof ReturnNode || node instanceof UnwindNode) {
                 methodScope.returnAndUnwindNodes.add((ControlSinkNode) node);
+                if (node instanceof ReturnNode && methodScope.isInlinedMethod()) {
+                    continueAt(node);
+                }
             } else {
                 handleFixedNode(methodScope, loopScope, nodeOrderId, node);
             }
@@ -2137,8 +2150,21 @@ public class GraphDecoder {
     protected void handleMergeNode(MergeNode merge) {
     }
 
-    /** Notifies a decoder that the first version of an explosion key has one incoming edge. */
-    protected void registerFirstExplosionMerge(MergeNode merge) {
+    /** Resumes any decoder-local state published for this exact worklist node. */
+    protected void enterFixedNode(@SuppressWarnings("unused") FixedNode node) {
+    }
+
+    /** Publishes the active decoder-local state to a single continuation. */
+    protected void continueAt(@SuppressWarnings("unused") FixedNode continuation) {
+    }
+
+    /** Invalidates state published for a continuation whose incoming edges have changed. */
+    protected void invalidateContinuation(@SuppressWarnings("unused") FixedNode continuation) {
+    }
+
+    /** Consumes the incoming continuations of a join or loop header. */
+    protected void transferMerge(@SuppressWarnings("unused") AbstractMergeNode merge, @SuppressWarnings("unused") FixedNode continuation,
+                    @SuppressWarnings("unused") boolean closed, @SuppressWarnings("unused") boolean firstExplodedEntry) {
     }
 
     /**
@@ -2150,7 +2176,7 @@ public class GraphDecoder {
      * <p>
      * When reuse is refused, decode one unspecialized version for subsequent visits to the key.
      */
-    protected boolean canReuseExplosionMerge(MergeNode merge) {
+    protected boolean canReuseExplosionMerge(@SuppressWarnings("unused") MergeNode merge) {
         return true;
     }
 
@@ -2176,6 +2202,7 @@ public class GraphDecoder {
             LoopExplosionState existingState = loopScope.loopEntryState.iterationStates.get(key);
             firstVersion = existingState == null;
             if (!firstVersion && canReuseExplosionMerge(existingState.merge)) {
+                transferMerge(loopBegin, null, false, false);
                 loopBegin.replaceAtUsagesAndDelete(existingState.merge);
                 successor.safeDelete();
                 for (EndNode predecessor : predecessors) {
@@ -2214,11 +2241,9 @@ public class GraphDecoder {
         if (methodScope.loopExplosion.mergeLoops()) {
             LoopExplosionState explosionState = new LoopExplosionState(frameState, merge);
             loopScope.loopEntryState.iterationStates.put(key, explosionState);
-            // LoopDetector can add dispatch edges to the top-level irreducible-loop handler.
-            if (firstVersion && merge != methodScope.loopExplosionHead && predecessors.size() == 1) {
-                registerFirstExplosionMerge(merge);
-            }
         }
+        // LoopDetector can add dispatch edges to the top-level irreducible-loop handler.
+        transferMerge(merge, successor, false, firstVersion && merge != methodScope.loopExplosionHead && predecessors.size() == 1);
     }
 
     protected LoopExplosionMergeKeyFilter computeMergeKeyFilter(LoopScope loopScope, FrameState frameState) {
@@ -2631,8 +2656,13 @@ public class GraphDecoder {
         assert loopExitSuccessor.predecessor() == null;
         if (merge != null) {
             merge.getNodeClass().getSuccessorEdges().update(merge, null, loopExitSuccessor);
+            // The outer scope has not decoded this continuation yet. It now has multiple exits.
+            invalidateContinuation(loopExitSuccessor);
         } else {
             begin.getNodeClass().getSuccessorEdges().update(begin, null, loopExitSuccessor);
+            if (!methodScope.loopExplosion.mergeLoops()) {
+                continueAt(loopExitSuccessor);
+            }
         }
     }
 
