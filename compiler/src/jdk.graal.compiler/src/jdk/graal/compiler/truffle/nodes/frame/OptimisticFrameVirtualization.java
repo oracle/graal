@@ -55,7 +55,29 @@ import jdk.vm.ci.meta.ResolvedJavaMethod;
  * a table (for example at an unknown call) never forgets the writes.
  */
 public final class OptimisticFrameVirtualization {
-    private record Entry(int tag, ValueNode value, boolean localBox) {
+    private static final class FirstEntry {
+        boolean used;
+        boolean reused;
+    }
+
+    // A tentative fact may cross several one-ended explosion merges. Overwriting it drops
+    // the entire dependency chain. Reusing any of those versions invalidates the fact.
+    private record Dependency(FirstEntry version, Dependency parent) {
+        boolean commit() {
+            int depth = 0;
+            for (Dependency d = this; d != null; d = d.parent) {
+                if (d.version.reused || ++depth > 64) {
+                    return false;
+                }
+            }
+            for (Dependency d = this; d != null; d = d.parent) {
+                d.version.used = true;
+            }
+            return true;
+        }
+    }
+
+    private record Entry(int tag, ValueNode value, boolean localBox, Dependency dependency) {
     }
 
     private record State(NewFrameNode frame, Entry[] slots) {
@@ -84,7 +106,7 @@ public final class OptimisticFrameVirtualization {
     }
 
     private final Map<Node, State> outgoing = new EconomicHashMap<>();
-    private final Map<AbstractMergeNode, Boolean> firstEntries = new EconomicHashMap<>();
+    private final Map<AbstractMergeNode, FirstEntry> firstEntries = new EconomicHashMap<>();
     private final Predicate<ResolvedJavaMethod> isBoundary;
     private final boolean trace;
     private int writes;
@@ -105,12 +127,17 @@ public final class OptimisticFrameVirtualization {
 
     public void registerFirstEntry(AbstractMergeNode merge) {
         if (reserve(1)) {
-            firstEntries.put(merge, false);
+            firstEntries.put(merge, new FirstEntry());
         }
     }
 
     public boolean canReuse(AbstractMergeNode merge) {
-        return firstEntries.remove(merge) != Boolean.TRUE;
+        FirstEntry version = firstEntries.remove(merge);
+        if (version == null || version.used) {
+            return version == null;
+        }
+        version.reused = true;
+        return true;
     }
 
     /*
@@ -134,21 +161,22 @@ public final class OptimisticFrameVirtualization {
                     return null;
                 }
                 State constants = incoming.fork();
+                FirstEntry version = firstEntries.get(merge);
                 boolean any = false;
                 for (int slot = 0; slot < constants.slots.length; slot++) {
                     Entry e = constants.slots[slot];
                     if (e != null && e.value.isAlive() && e.value.isConstant()) {
+                        constants.slots[slot] = new Entry(e.tag, e.value, false, new Dependency(version, e.dependency));
                         any = true;
                     } else if (e != null && e.value.isAlive() && e.value instanceof BoxNode box && box.getBoxingKind() == JavaKind.Boolean &&
                                     box.getValue().isConstant() && box.getLastLocationAccess() == null) {
-                        constants.slots[slot] = new Entry(e.tag, box, true);
+                        constants.slots[slot] = new Entry(e.tag, box, true, new Dependency(version, e.dependency));
                         any = true;
                     } else {
                         constants.slots[slot] = null;
                     }
                 }
                 if (any) {
-                    firstEntries.put(merge, true);
                     outgoing.put(merge, constants);
                     return constants;
                 }
@@ -229,7 +257,7 @@ public final class OptimisticFrameVirtualization {
             boolean same = true;
             for (int i = 1; i < count; i++) {
                 Entry next = states[i].slots[slot];
-                if (next == null || next.tag != first.tag || !next.value.isAlive() || next.localBox || first.localBox || next.value.getStackKind() != first.value.getStackKind()) {
+                if (next == null || next.tag != first.tag || next.dependency != first.dependency || !next.value.isAlive() || next.localBox || first.localBox || next.value.getStackKind() != first.value.getStackKind()) {
                     result.slots[slot] = null;
                     break;
                 }
@@ -241,7 +269,7 @@ public final class OptimisticFrameVirtualization {
                     phi.addInput(state.slots[slot].value);
                 }
                 phi.inferStamp();
-                result.slots[slot] = new Entry(first.tag, phi, false);
+                result.slots[slot] = new Entry(first.tag, phi, false, first.dependency);
             }
         }
         outgoing.put(merge, result);
@@ -261,7 +289,7 @@ public final class OptimisticFrameVirtualization {
             return result;
         }
         State next = before != null && before.frame == frame ? before.fork() : new State(frame, new Entry[frame.getIndexedFrameSize()]);
-        next.slots[set.getFrameSlotIndex()] = new Entry(set.getAccessTag(), set.storedValue(), false);
+        next.slots[set.getFrameSlotIndex()] = new Entry(set.getAccessTag(), set.storedValue(), false, null);
         if (trace) {
             writes++;
         }
@@ -291,6 +319,9 @@ public final class OptimisticFrameVirtualization {
         Entry entry = state.slots[get.getFrameSlotIndex()];
         if (entry == null || !entry.value.isAlive() || entry.tag != get.getAccessTag() || entry.value.getStackKind() != get.getStackKind()) {
             // The ordinary getter retains its tag guard, including definite mismatch deopts.
+            return null;
+        }
+        if (entry.dependency != null && !entry.dependency.commit()) {
             return null;
         }
         if (trace) {
