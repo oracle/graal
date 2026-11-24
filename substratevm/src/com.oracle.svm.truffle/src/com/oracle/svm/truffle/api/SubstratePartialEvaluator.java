@@ -76,7 +76,7 @@ public class SubstratePartialEvaluator extends PartialEvaluator {
     protected PEGraphDecoder createGraphDecoder(TruffleTierContext context, InvocationPlugins invocationPlugins, InlineInvokePlugin[] inlineInvokePlugins, ParameterPlugin parameterPlugin,
                     NodePlugin[] nodePlugins, SourceLanguagePositionProvider sourceLanguagePositionProvider, EconomicMap<ResolvedJavaMethod, EncodedGraph> graphCache,
                     Supplier<AutoCloseable> createCachedGraphScope) {
-        return new SubstratePEGraphDecoder(config.architecture(), context.graph, OptimisticFrameVirtualization.create(context.compilerOptions, method -> getMethodInfo(method).isTruffleBoundary()),
+        return new SubstratePEGraphDecoder(config.architecture(), context.graph, OptimisticFrameVirtualization.create(context.compilerOptions),
                         config.lastTier().providers().copyWith(this.constantFieldProvider), loopExplosionPlugin,
                         invocationPlugins,
                         inlineInvokePlugins, parameterPlugin, nodePlugins, sourceLanguagePositionProvider, specialCallTargetCache, invocationPluginsCache);

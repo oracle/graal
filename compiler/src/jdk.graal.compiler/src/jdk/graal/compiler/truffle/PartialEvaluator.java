@@ -244,7 +244,6 @@ public abstract class PartialEvaluator {
         return new PartialEvaluationMethodInfo(getLoopExplosionKind(explodeLoop, unwrapType.apply(types.ExplodeLoop_LoopExplosionKind)),
                         getInlineKind(runtime, truffleBoundary, truffleCallBoundary, method, true, types),
                         getInlineKind(runtime, truffleBoundary, truffleCallBoundary, method, false, types),
-                        truffleBoundary != null,
                         method.canBeInlined(),
                         specialization);
     }

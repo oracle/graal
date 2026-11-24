@@ -156,7 +156,7 @@ public final class HotSpotPartialEvaluator extends PartialEvaluator {
         Providers decoderProviders = config.lastTier().providers().copyWith(constantFieldProvider);
 
         assert !allowAssumptionsDuringParsing || !persistentEncodedGraphCache;
-        return new CachingPEGraphDecoder(config.architecture(), context.graph, OptimisticFrameVirtualization.create(context.compilerOptions, method -> getMethodInfo(method).isTruffleBoundary()),
+        return new CachingPEGraphDecoder(config.architecture(), context.graph, OptimisticFrameVirtualization.create(context.compilerOptions),
                         graphCacheProviders, decoderProviders, context.types(), newConfig,
                         loopExplosionPlugin, decodingPlugins, inlineInvokePlugins, parameterPlugin, nodePluginList,
                         sourceLanguagePositionProvider, postParsingPhase, graphCache, createCachedGraphScope,

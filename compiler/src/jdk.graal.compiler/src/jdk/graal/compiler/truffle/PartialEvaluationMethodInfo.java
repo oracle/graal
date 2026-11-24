@@ -36,7 +36,6 @@ import com.oracle.truffle.compiler.TruffleCompilerRuntime.LoopExplosionKind;
  * @param inlineForTruffleBoundary Gets an object describing whether and how a method can be inlined
  *            based on Truffle directives after partial evaluation e.g. during later inlining
  *            phases.
- * @param isTruffleBoundary Whether the method is explicitly annotated with {@code TruffleBoundary}.
  * @param isInlineable Determines if {@code method} can be inlined by the runtime (independently
  *            from Truffle).
  * @param isSpecializationMethod Determines if {@code method} is annotated by
@@ -46,7 +45,6 @@ public record PartialEvaluationMethodInfo(
                 LoopExplosionKind loopExplosion,
                 InlineKind inlineForPartialEvaluation,
                 InlineKind inlineForTruffleBoundary,
-                boolean isTruffleBoundary,
                 boolean isInlineable,
                 boolean isSpecializationMethod) {
 }

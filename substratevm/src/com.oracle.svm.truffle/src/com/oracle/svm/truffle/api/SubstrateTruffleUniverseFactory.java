@@ -106,7 +106,6 @@ public final class SubstrateTruffleUniverseFactory extends SubstrateUniverseFact
                 info = new PartialEvaluationMethodInfo(info.loopExplosion(),
                                 info.inlineForPartialEvaluation(),
                                 info.inlineForTruffleBoundary(),
-                                info.isTruffleBoundary(),
                                 // override inlinable for uninterruptible methods here
                                 false,
                                 info.isSpecializationMethod());

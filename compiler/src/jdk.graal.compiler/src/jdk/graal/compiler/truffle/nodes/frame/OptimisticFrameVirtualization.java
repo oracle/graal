@@ -25,7 +25,6 @@
 package jdk.graal.compiler.truffle.nodes.frame;
 
 import java.util.Map;
-import java.util.function.Predicate;
 
 import jdk.graal.compiler.graph.Node;
 import jdk.graal.compiler.nodes.AbstractMergeNode;
@@ -46,7 +45,6 @@ import jdk.graal.compiler.options.OptionValues;
 import jdk.graal.compiler.truffle.TruffleCompilerOptions;
 import jdk.graal.compiler.util.EconomicHashMap;
 import jdk.vm.ci.meta.JavaKind;
-import jdk.vm.ci.meta.ResolvedJavaMethod;
 
 /**
  * Simulates the indexed slots of a speculatively virtual frame. State is associated with fixed
@@ -107,20 +105,18 @@ public final class OptimisticFrameVirtualization {
 
     private final Map<Node, State> outgoing = new EconomicHashMap<>();
     private final Map<AbstractMergeNode, FirstEntry> firstEntries = new EconomicHashMap<>();
-    private final Predicate<ResolvedJavaMethod> isBoundary;
     private final boolean trace;
     private int writes;
     private int reads;
 
-    public static OptimisticFrameVirtualization create(OptionValues options, Predicate<ResolvedJavaMethod> isBoundary) {
+    public static OptimisticFrameVirtualization create(OptionValues options) {
         if (!TruffleCompilerOptions.OptimisticFrameVirtualization.getValue(options)) {
             return null;
         }
-        return new OptimisticFrameVirtualization(isBoundary, TruffleCompilerOptions.TraceOptimisticFrameVirtualization.getValue(options));
+        return new OptimisticFrameVirtualization(TruffleCompilerOptions.TraceOptimisticFrameVirtualization.getValue(options));
     }
 
-    private OptimisticFrameVirtualization(Predicate<ResolvedJavaMethod> isBoundary, boolean trace) {
-        this.isBoundary = isBoundary;
+    private OptimisticFrameVirtualization(boolean trace) {
         this.trace = trace;
     }
 
@@ -181,13 +177,6 @@ public final class OptimisticFrameVirtualization {
                 }
                 return null;
             }
-            if (node instanceof Invoke invoke && invoke.getTargetMethod() != null && isBoundary.test(invoke.getTargetMethod())) {
-                // The active frame is virtual: exposing it to boundary code requires materialization
-                // or stack inspection. Both leave this compiled execution. Keep the setter and
-                // the invoke (and its frame state); only carry the slot facts on the normal edge.
-                node = node.predecessor();
-                continue;
-            }
             if (node instanceof VirtualFrameAccessorNode access) {
                 if (!access.getAccessFlags().updatesFrame()) {
                     node = node.predecessor();
@@ -214,7 +203,9 @@ public final class OptimisticFrameVirtualization {
                     return after;
                 }
             }
-            if (!(node instanceof BeginNode || node instanceof IfNode || node instanceof FixedGuardNode || node instanceof ValueAnchorNode ||
+            // Normal calls do not expose the active virtual frame. Writable stack inspection
+            // leaves compiled execution. The call and its deoptimization state stay in the graph.
+            if (!(node instanceof Invoke || node instanceof BeginNode || node instanceof IfNode || node instanceof FixedGuardNode || node instanceof ValueAnchorNode ||
                             node instanceof BoxNode || node instanceof UnboxNode)) {
                 return null;
             }

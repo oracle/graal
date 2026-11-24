@@ -316,6 +316,39 @@ public class OptimisticFrameVirtualizationTest extends PartialEvaluationTest {
     }
 
     @Test
+    public void constantAcrossUnannotatedCall() {
+        RootNode root = frameRoot(1, frame -> {
+            Runnable action = (Runnable) frame.getArguments()[0];
+            frame.setInt(0, 7);
+            action.run();
+            int value = frame.getInt(0);
+            CompilerAsserts.partialEvaluationConstant(value);
+            return value;
+        });
+        int[] count = {0};
+        Runnable first = () -> count[0]++;
+        Runnable second = () -> count[0] += 2;
+        var target = (OptimizedCallTarget) root.getCallTarget();
+        target.call(first);
+        target.call(second);
+        StructuredGraph graph = partialEval(target, new Object[]{first});
+        boolean hasCall = false;
+        for (var invoke : graph.getInvokes()) {
+            if (invoke.getTargetMethod().getName().equals("run")) {
+                hasCall = true;
+            }
+        }
+        Assert.assertTrue("expected a residual call", hasCall);
+        target.compile(true);
+        target.waitForCompilation();
+        int before = count[0];
+        Assert.assertEquals(7, target.call(first));
+        Assert.assertEquals(7, target.call(second));
+        Assert.assertEquals(before + 3, count[0]);
+        Assert.assertTrue(target.isValid());
+    }
+
+    @Test
     public void constantAcrossBoundaryAndStackWalk() {
         RootNode root = frameRoot(2, frame -> {
             int mode = (int) frame.getArguments()[0];
