@@ -34,12 +34,9 @@ import jdk.graal.compiler.graph.IterableNodeType;
 import jdk.graal.compiler.graph.NodeClass;
 import jdk.graal.compiler.graph.NodeInputList;
 import jdk.graal.compiler.nodeinfo.NodeInfo;
-import jdk.graal.compiler.nodes.ConstantNode;
 import jdk.graal.compiler.nodes.ValueNode;
 import jdk.graal.compiler.nodes.spi.Virtualizable;
 import jdk.graal.compiler.nodes.spi.VirtualizerTool;
-import jdk.graal.compiler.nodes.virtual.VirtualObjectNode;
-import jdk.vm.ci.meta.JavaKind;
 
 /**
  * The dirty part of a decoder virtual frame at a fixed control point. Entries are graph inputs
@@ -101,25 +98,14 @@ public final class VirtualFrameCheckpointNode extends VirtualFrameAccessorNode i
 
     @Override
     public void virtualize(VirtualizerTool tool) {
-        if (tool.getAlias(frame.getTagArray(type)) instanceof VirtualObjectNode tagArray &&
-                        tool.getAlias(frame.getObjectArray(type)) instanceof VirtualObjectNode objects &&
-                        tool.getAlias(frame.getPrimitiveArray(type)) instanceof VirtualObjectNode primitives) {
-            for (int i = 0; i < values.size(); i++) {
-                ValueNode value = values.get(i);
-                boolean object = value.getStackKind() == JavaKind.Object;
-                tool.setVirtualEntry(tagArray, slots[i], getConstant(tags[i]));
-                if (!tool.setVirtualEntry(object ? objects : primitives, slots[i], value, object ? JavaKind.Object : JavaKind.Long, -1)) {
-                    insertDeoptimization(tool);
-                    return;
-                }
-                if (object) {
-                    tool.setVirtualEntry(primitives, slots[i], ConstantNode.defaultForKind(JavaKind.Long, graph()), JavaKind.Long, -1);
-                }
+        for (int i = 0; i < values.size(); i++) {
+            ValueNode value = values.get(i);
+            if (!virtualizeIndexedWrite(tool, slots[i], tags[i], value, value.getStackKind())) {
+                insertDeoptimization(tool);
+                return;
             }
-            tool.delete();
-        } else {
-            insertDeoptimization(tool);
         }
+        tool.delete();
     }
 
     @Override

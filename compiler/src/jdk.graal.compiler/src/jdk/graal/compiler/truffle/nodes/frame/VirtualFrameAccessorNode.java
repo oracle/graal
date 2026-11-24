@@ -41,6 +41,7 @@ import jdk.graal.compiler.nodes.debug.ControlFlowAnchored;
 import jdk.graal.compiler.nodes.extended.OpaqueValueNode;
 import jdk.graal.compiler.nodes.graphbuilderconf.InvocationPlugin.Receiver;
 import jdk.graal.compiler.nodes.spi.VirtualizerTool;
+import jdk.graal.compiler.nodes.virtual.VirtualObjectNode;
 import jdk.vm.ci.meta.DeoptimizationAction;
 import jdk.vm.ci.meta.DeoptimizationReason;
 import jdk.vm.ci.meta.JavaConstant;
@@ -110,6 +111,26 @@ public abstract class VirtualFrameAccessorNode extends FixedWithNextNode impleme
      */
     protected final void ensureStaticSlotAccessConsistency() {
         GraalError.guarantee(getFrame().isStatic(getFrameSlotIndex()) == accessFlags.isStatic(), "Inconsistent Static slot usage.");
+    }
+
+    protected final boolean virtualizeIndexedWrite(VirtualizerTool tool, int slot, int tag, ValueNode value, JavaKind valueKind) {
+        boolean object = valueKind == JavaKind.Object;
+        if (!(tool.getAlias(frame.getTagArray(type)) instanceof VirtualObjectNode tags) ||
+                        !(tool.getAlias(object ? frame.getObjectArray(type) : frame.getPrimitiveArray(type)) instanceof VirtualObjectNode data) ||
+                        slot >= tags.entryCount() || slot >= data.entryCount()) {
+            return false;
+        }
+        GraalError.guarantee(frame.isStatic(slot) == accessFlags.isStatic(), "Inconsistent Static slot usage.");
+        if (accessFlags.setsTag()) {
+            tool.setVirtualEntry(tags, slot, accessFlags.isStatic() ? getConstantWithStaticModifier(tag) : getConstant(tag));
+        }
+        if (!tool.setVirtualEntry(data, slot, value, object ? JavaKind.Object : JavaKind.Long, -1)) {
+            return false;
+        }
+        if (object && tool.getAlias(frame.getPrimitiveArray(type)) instanceof VirtualObjectNode primitives) {
+            tool.setVirtualEntry(primitives, slot, ConstantNode.defaultForKind(JavaKind.Long, graph()), JavaKind.Long, -1);
+        }
+        return true;
     }
 
     protected final void insertDeoptimization(VirtualizerTool tool) {
