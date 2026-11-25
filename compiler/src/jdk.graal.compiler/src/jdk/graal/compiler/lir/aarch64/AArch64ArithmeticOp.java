@@ -946,6 +946,12 @@ public enum AArch64ArithmeticOp {
                 case MUL:
                     masm.neon.mulVVV(size, eSize, dst, src1, src2);
                     break;
+                case SMULL:
+                    masm.neon.smullVVV(ElementSize.fromKind(a.getPlatformKind()), dst, src1, src2);
+                    break;
+                case UMULL:
+                    masm.neon.umullVVV(ElementSize.fromKind(a.getPlatformKind()), dst, src1, src2);
+                    break;
                 case TST:
                     masm.neon.cmtstVVV(size, eSize, dst, src1, src2);
                     break;
