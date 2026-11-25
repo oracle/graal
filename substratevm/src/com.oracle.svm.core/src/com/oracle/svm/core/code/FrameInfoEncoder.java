@@ -228,7 +228,7 @@ public class FrameInfoEncoder {
             boolean isLambdaFormCompiled = ((SharedMethod) method).isLambdaFormCompiled();
             int sourceMethodFlags = computeSourceMethodFlags(method, isHidden, isLambdaFormCompiled);
             String methodSignature = method.getSignature().toMethodDescriptor();
-            String sourceMethodName = stringTable.deduplicate(encoder.encodeMethod(source.getMethodName(), sourceClass), true);
+            String sourceMethodName = stringTable.deduplicate(encoder.encodeMethod(source.getMethodName(), method.getDeclaringClass()), true);
             String sourceMethodSignature = CodeInfoEncoder.shouldEncodeMethodSignatureAndModifiers() ? stringTable.deduplicate(methodSignature, true) : methodSignature;
             resultFrameInfo.setSourceFields(sourceClass, sourceMethodName, sourceMethodSignature, sourceMethodFlags);
         }

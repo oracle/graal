@@ -299,7 +299,7 @@ public class RuntimeMetadataEncoderImpl implements RuntimeMetadataEncoder {
     public void addClassMetadata(HostedType type, ResolvedJavaType[] innerClasses) {
         AnalysisType analysisType = type.getWrapped();
         Class<?> javaClass = type.getHub().getHostedJavaClass();
-        Object enclosingMethodInfo = getEnclosingMethodInfo(javaClass);
+        Object enclosingMethodInfo = getEnclosingMethodInfo(javaClass, type);
         RecordComponentMetadata[] recordComponents = getRecordComponents(type, javaClass);
         int enabledQueries = dataBuilder.getEnabledReflectionQueries(analysisType);
         ResolvedJavaType[] permittedSubclasses = getPermittedSubclasses(type, enabledQueries);
@@ -357,13 +357,13 @@ public class RuntimeMetadataEncoderImpl implements RuntimeMetadataEncoder {
 
     private static final Method getEnclosingMethod0 = ReflectionUtil.lookupMethod(Class.class, "getEnclosingMethod0");
 
-    private Object getEnclosingMethodInfo(Class<?> clazz) {
+    private Object getEnclosingMethodInfo(Class<?> clazz, ResolvedJavaType type) {
         try {
             Object[] enclosingMethod = (Object[]) getEnclosingMethod0.invoke(clazz);
             if (enclosingMethod == null || enclosingMethod[1] == null) {
                 return enclosingMethod;
             }
-            enclosingMethod[1] = symbolEncoder.encodeMethod((String) enclosingMethod[1], clazz);
+            enclosingMethod[1] = symbolEncoder.encodeMethod((String) enclosingMethod[1], type);
             return enclosingMethod;
         } catch (InvocationTargetException e) {
             if (e.getCause() instanceof LinkageError) {

@@ -628,7 +628,7 @@ public class SVMHost extends HostVM {
          * There is no need to have file names and simple binary names as interned strings. So we
          * perform our own de-duplication.
          */
-        String sourceFileName = stringTable.deduplicate(encoder.encodeSourceFile(type.getSourceFileName(), javaClass), true);
+        String sourceFileName = stringTable.deduplicate(encoder.encodeSourceFile(type.getSourceFileName(), type), true);
         String simpleBinaryName = stringTable.deduplicate(getSimpleBinaryName(originalType), true);
 
         ResolvedJavaType nestHostType = GuestAccess.get().getNestHost(originalType);

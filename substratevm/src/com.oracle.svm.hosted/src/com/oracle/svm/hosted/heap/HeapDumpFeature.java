@@ -255,7 +255,7 @@ public class HeapDumpFeature implements InternalFeature {
         int location = field.getLocation();
         assert location >= 0;
         output.putU1(getType(field).ordinal());
-        String encodedFieldName = symbolEncoder.encodeField(field.getName(), field.getDeclaringClass().getClass());
+        String encodedFieldName = symbolEncoder.encodeField(field.getName(), field.getDeclaringClass());
         output.putUV(addFieldName(encodedFieldName, fieldNames));
         output.putUV(location);
     }
