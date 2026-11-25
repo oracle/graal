@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2021, 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2021, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -24,18 +24,18 @@
  */
 package jdk.graal.compiler.lir.aarch64;
 
-import static jdk.vm.ci.code.ValueUtil.asRegister;
 import static jdk.graal.compiler.lir.LIRInstruction.OperandFlag.REG;
+import static jdk.vm.ci.code.ValueUtil.asRegister;
 
 import jdk.graal.compiler.asm.aarch64.AArch64ASIMDAssembler.ASIMDSize;
 import jdk.graal.compiler.asm.aarch64.AArch64ASIMDAssembler.ElementSize;
 import jdk.graal.compiler.asm.aarch64.AArch64MacroAssembler;
 import jdk.graal.compiler.core.common.LIRKind;
+import jdk.graal.compiler.debug.Assertions;
 import jdk.graal.compiler.debug.GraalError;
-import jdk.graal.compiler.lir.asm.CompilationResultBuilder;
 import jdk.graal.compiler.lir.LIRInstructionClass;
 import jdk.graal.compiler.lir.Opcode;
-
+import jdk.graal.compiler.lir.asm.CompilationResultBuilder;
 import jdk.graal.compiler.lir.gen.LIRGeneratorTool;
 import jdk.vm.ci.aarch64.AArch64Kind;
 import jdk.vm.ci.code.Register;
@@ -58,12 +58,23 @@ public enum AArch64PermuteOp {
         private static final LIRInstructionClass<ASIMDBinaryOp> TYPE = LIRInstructionClass.create(ASIMDBinaryOp.class);
 
         @Opcode private final AArch64PermuteOp op;
+        private final ElementSize eSize;
+
         @Def({REG}) protected AllocatableValue result;
         @Use({REG}) protected AllocatableValue a;
         @Use({REG}) protected AllocatableValue b;
 
         public ASIMDBinaryOp(AArch64PermuteOp op, AllocatableValue result, AllocatableValue a, AllocatableValue b) {
+            this(op, ElementSize.fromKind(result.getPlatformKind()), result, a, b);
+        }
+
+        /**
+         * Permutes groups of {@code eSize} rather than inferring the permutation granularity from
+         * the result lane type.
+         */
+        public ASIMDBinaryOp(AArch64PermuteOp op, ElementSize eSize, AllocatableValue result, AllocatableValue a, AllocatableValue b) {
             super(TYPE);
+            this.eSize = eSize;
             this.op = op;
             this.result = result;
             this.a = a;
@@ -73,7 +84,6 @@ public enum AArch64PermuteOp {
         @Override
         public void emitCode(CompilationResultBuilder crb, AArch64MacroAssembler masm) {
             ASIMDSize size = ASIMDSize.fromVectorKind(result.getPlatformKind());
-            ElementSize eSize = ElementSize.fromKind(result.getPlatformKind());
             Register resultReg = asRegister(result);
             Register aReg = asRegister(a);
             Register bReg = asRegister(b);
@@ -162,6 +172,41 @@ public enum AArch64PermuteOp {
                 currentIdxReg = xtmp1Reg;
             }
             masm.neon.tblVVV(vSize, asRegister(result), asRegister(source), currentIdxReg);
+        }
+    }
+
+    @Opcode("EXT")
+    public static final class ExtractOp extends AArch64LIRInstruction {
+        private static final LIRInstructionClass<ExtractOp> TYPE = LIRInstructionClass.create(ExtractOp.class);
+
+        @Def({REG}) protected AllocatableValue result;
+        @Use({REG}) protected AllocatableValue a;
+        @Use({REG}) protected AllocatableValue b;
+        private final int byteOffset;
+
+        /**
+         * Extracts one register of bytes starting at {@code byteOffset} in the concatenation of
+         * {@code a} followed by {@code b}.
+         */
+        public ExtractOp(AllocatableValue result, AllocatableValue a, AllocatableValue b, int byteOffset) {
+            super(TYPE);
+            this.result = result;
+            this.a = a;
+            this.b = b;
+            this.byteOffset = byteOffset;
+            assert checkParameters(result, a, b, byteOffset);
+        }
+
+        private static boolean checkParameters(AllocatableValue result, AllocatableValue a, AllocatableValue b, int byteOffset) {
+            int size = result.getPlatformKind().getSizeInBytes();
+            assert a.getPlatformKind().getSizeInBytes() == size && b.getPlatformKind().getSizeInBytes() == size : Assertions.errorMessageContext("result", result, "a", a, "b", b);
+            assert 0 < byteOffset && byteOffset < size : Assertions.errorMessageContext("byteOffset", byteOffset, "size", size);
+            return true;
+        }
+
+        @Override
+        public void emitCode(CompilationResultBuilder crb, AArch64MacroAssembler masm) {
+            masm.neon.extVVV(ASIMDSize.fromVectorKind(result.getPlatformKind()), asRegister(result), asRegister(a), asRegister(b), byteOffset);
         }
     }
 }
