@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2021, 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2021, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -31,12 +31,14 @@ import jdk.graal.compiler.core.aarch64.AArch64PointerAddNode;
 import jdk.graal.compiler.core.common.type.Stamp;
 import jdk.graal.compiler.core.match.ComplexMatchResult;
 import jdk.graal.compiler.debug.GraalError;
+import jdk.graal.compiler.lir.aarch64.AArch64ArithmeticOp;
 import jdk.graal.compiler.lir.gen.LIRGeneratorTool;
 import jdk.graal.compiler.nodes.ConstantNode;
 import jdk.graal.compiler.nodes.IfNode;
 import jdk.graal.compiler.nodes.NodeView;
 import jdk.graal.compiler.nodes.ValueNode;
 import jdk.graal.compiler.nodes.calc.BinaryNode;
+import jdk.graal.compiler.nodes.calc.IntegerConvertNode;
 import jdk.graal.compiler.nodes.calc.IntegerLessThanNode;
 import jdk.graal.compiler.nodes.calc.LeftShiftNode;
 import jdk.graal.compiler.nodes.calc.MulNode;
@@ -354,19 +356,30 @@ public class AArch64VectorNodeMatchRules extends AArch64NodeMatchRules {
         }
     }
 
-    // GR-31745 TODO add support
-    /*
-     * Need different logic than parent (need to know input length and pick between mul, smull), but
-     * should be able to do this.
-     */
+    /// Folds two sign extensions (`SMULL`) or two zero extensions (`UMULL`) into a widening
+    /// multiply. Both instructions read the low 64 bits of each input and produce a 128-bit
+    /// result with twice the input lane width. For example, `smull v0.4s, v1.4h, v2.4h` multiplies
+    /// four pairs of signed 16-bit integers to produce four 32-bit products.
     @Override
-    public ComplexMatchResult signedMultiplyLong(MulNode mul, ValueNode a, ValueNode b) {
+    protected ComplexMatchResult multiplyLong(MulNode mul, ValueNode a, ValueNode b, AArch64ArithmeticOp op) {
         assert allOrNoSimdStamps(mul, a, b) : "All or no simd stamp failed " + stampString(mul, a, b);
-        if (isSimdStamp(mul)) {
-            return null;
-        } else {
-            return super.signedMultiplyLong(mul, a, b);
+        if (!(mul.stamp(NodeView.DEFAULT) instanceof SimdStamp stamp)) {
+            return super.multiplyLong(mul, a, b, op);
         }
+        IntegerConvertNode<?> x = (IntegerConvertNode<?>) mul.getX();
+        IntegerConvertNode<?> y = (IntegerConvertNode<?>) mul.getY();
+        int inputBits = x.getInputBits();
+        int resultBits = x.getResultBits();
+        if (!(inputBits == y.getInputBits() && resultBits == y.getResultBits() &&
+                        (inputBits == Byte.SIZE || inputBits == Short.SIZE || inputBits == Integer.SIZE) &&
+                        resultBits == 2 * inputBits && stamp.getVectorLength() * resultBits == 128)) {
+            return null;
+        }
+        return builder -> {
+            var result = gen.newVariable(gen.getLIRKind(stamp));
+            gen.append(AArch64ArithmeticOp.generateASIMDBinaryInstruction(op, result, gen.asAllocatable(operand(a)), gen.asAllocatable(operand(b))));
+            return result;
+        };
     }
 
     /* No NEON equivalent. */
