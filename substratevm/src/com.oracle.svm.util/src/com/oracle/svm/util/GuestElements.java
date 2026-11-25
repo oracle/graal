@@ -28,6 +28,7 @@ import java.io.InputStream;
 import java.io.Serializable;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.VarHandle;
+import java.lang.ref.PhantomReference;
 import java.lang.ref.Reference;
 import java.lang.ref.ReferenceQueue;
 import java.lang.ref.SoftReference;
@@ -210,6 +211,8 @@ public abstract sealed class GuestElements permits GuestAccess.GuestElementsImpl
     public final ResolvedJavaMethod java_lang_ref_Reference_refersTo = lookupMethod(java_lang_ref_Reference, "refersTo", Object.class);
 
     public final ResolvedJavaType java_lang_ref_ReferenceQueue = lookupType(ReferenceQueue.class);
+
+    public final ResolvedJavaType java_lang_ref_PhantomReference = lookupType(PhantomReference.class);
 
     public final ResolvedJavaType java_lang_ref_SoftReference = lookupType(SoftReference.class);
 

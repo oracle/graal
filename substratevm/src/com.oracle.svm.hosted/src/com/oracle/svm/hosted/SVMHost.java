@@ -28,7 +28,6 @@ import java.lang.reflect.AnnotatedElement;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
-import java.lang.reflect.Proxy;
 import java.nio.file.Path;
 import java.util.Collection;
 import java.util.Comparator;
@@ -47,7 +46,6 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
 
 import org.graalvm.collections.EconomicSet;
-import org.graalvm.nativeimage.AnnotationAccess;
 import org.graalvm.nativeimage.ImageSingletons;
 import org.graalvm.nativeimage.Platform;
 import org.graalvm.nativeimage.c.constant.CConstant;
@@ -84,8 +82,6 @@ import com.oracle.svm.core.encoder.SymbolEncoder;
 import com.oracle.svm.core.graal.meta.SubstrateForeignCallLinkage;
 import com.oracle.svm.core.graal.meta.SubstrateForeignCallsProvider;
 import com.oracle.svm.core.graal.stackvalue.StackValueNode;
-import com.oracle.svm.guest.staging.core.heap.FillerArray;
-import com.oracle.svm.guest.staging.core.heap.StoredContinuation;
 import com.oracle.svm.core.heap.Target_java_lang_ref_Reference;
 import com.oracle.svm.core.hub.PredefinedClassesSupport;
 import com.oracle.svm.core.imagelayer.DynamicImageLayerInfo;
@@ -99,11 +95,12 @@ import com.oracle.svm.core.threadlocal.VMThreadLocalSupport;
 import com.oracle.svm.core.util.Counter;
 import com.oracle.svm.core.util.HostedStringDeduplication;
 import com.oracle.svm.core.util.UserError;
+import com.oracle.svm.guest.staging.core.heap.FillerArray;
+import com.oracle.svm.guest.staging.core.heap.StoredContinuation;
 import com.oracle.svm.guest.staging.core.heap.UnknownClass;
 import com.oracle.svm.guest.staging.core.hub.DynamicHub;
 import com.oracle.svm.guest.staging.core.hub.DynamicHubCompanion;
 import com.oracle.svm.guest.staging.hub.HubType;
-import com.oracle.svm.guest.staging.hub.Hybrid;
 import com.oracle.svm.guest.staging.hub.ReferenceType;
 import com.oracle.svm.hosted.analysis.SVMParsingSupport;
 import com.oracle.svm.hosted.c.libc.HostedLibCBase;
@@ -159,7 +156,6 @@ import jdk.graal.compiler.api.replacements.Fold;
 import jdk.graal.compiler.core.common.spi.ForeignCallDescriptor;
 import jdk.graal.compiler.core.common.spi.ForeignCallsProvider;
 import jdk.graal.compiler.debug.DebugContext;
-import jdk.graal.compiler.debug.GraalError;
 import jdk.graal.compiler.debug.MethodFilter;
 import jdk.graal.compiler.graph.Node;
 import jdk.graal.compiler.graph.Node.NodeIntrinsic;
@@ -610,14 +606,14 @@ public class SVMHost extends HostVM {
             superHub = dynamicHub(type.getSuperclass());
         }
         Class<?> javaClass = OriginalClassProvider.getJavaClass(type);
+        ResolvedJavaType originalType = OriginalClassProvider.getOriginalType(type);
         DynamicHub componentHub = null;
         if (type.isArray()) {
             componentHub = dynamicHub(type.getComponentType());
-        } else if (javaClass == FillerArray.class) {
-            Hybrid hybrid = AnnotationAccess.getAnnotation(javaClass, Hybrid.class);
-            componentHub = dynamicHub(hybrid.componentType());
+        } else if (GuestAccess.get().lookupType(FillerArray.class).equals(originalType)) {
+            componentHub = dynamicHub(type.getUniverse().lookup(HybridGuestValue.get(originalType).componentType()));
         }
-        int modifiers = javaClass.getModifiers();
+        int modifiers = JVMCIReflectionUtil.getJavaLanguageModifiers(originalType);
 
         ClassLoader hubClassLoader = DynamicProxySupport.singleton().getHubClassLoader(javaClass);
 
@@ -634,39 +630,48 @@ public class SVMHost extends HostVM {
         String sourceFileName = stringTable.deduplicate(encoder.encodeSourceFile(type.getSourceFileName(), javaClass), true);
         String simpleBinaryName = stringTable.deduplicate(getSimpleBinaryName(javaClass), true);
 
-        Class<?> nestHost = javaClass.getNestHost();
-        VMError.guarantee(platformSupported(nestHost), "The NestHost %s for %s is not available in this platform.", nestHost, javaClass);
+        ResolvedJavaType nestHostType = GuestAccess.get().getNestHost(originalType);
+        VMError.guarantee(platformSupported(nestHostType), "The NestHost %s for %s is not available in this platform.", nestHostType, originalType);
+        Class<?> nestHost = OriginalClassProvider.getJavaClass(nestHostType);
 
-        boolean isHidden = javaClass.isHidden();
-        boolean isRecord = javaClass.isRecord();
-        boolean isSealed = javaClass.isSealed();
+        boolean isHidden = originalType.isHidden();
+        boolean isRecord = originalType.isRecord();
+        boolean isSealed = JVMCIReflectionUtil.isSealed(originalType);
         boolean isVMInternal = GuestAnnotationAccess.isAnnotationPresent(type, GuestAccess.elements().InternalVMMethod);
         boolean isLinked = type.isLinked();
 
         nestHost = PredefinedClassesSupport.maybeAdjustLambdaNestHost(className, javaClass, classLoader, nestHost);
 
         /*
-         * All proxy classes, even the ones that we create artificially via DynamicProxySupport, are
-         * proper proxy classes in the host VM.
+         * Classes generated by DynamicProxySupport are proper proxy classes in the VM that
+         * defined them, so the guest Proxy.isProxyClass check also recognizes them.
          */
-        boolean isProxyClass = Proxy.isProxyClass(javaClass);
+        boolean isProxyClass = JVMCIReflectionUtil.isProxyClass(originalType);
 
-        short flags = DynamicHub.makeFlags(javaClass.isPrimitive(), javaClass.isInterface(), isHidden, isRecord,
+        short flags = DynamicHub.makeFlags(originalType.isPrimitive(), originalType.isInterface(), isHidden, isRecord,
                         type.hasDefaultMethods(), type.declaresDefaultMethods(), isSealed, isVMInternal, isLinked, isProxyClass);
 
-        return new DynamicHub(javaClass, className, computeHubType(type), ReferenceType.computeReferenceType(javaClass),
+        return new DynamicHub(javaClass, className, computeHubType(type), computeReferenceType(originalType),
                         superHub, componentHub, type.isArray(), sourceFileName, modifiers, flags, hubClassLoader, nestHost,
-                        simpleBinaryName, getDeclaringClass(javaClass), getSignature(javaClass), layerId);
+                        simpleBinaryName, getDeclaringClass(javaClass), JVMCIReflectionUtil.getGenericSignature(originalType), layerId);
     }
 
-    private static final Method getSignature = ReflectionUtil.lookupMethod(Class.class, "getGenericSignature0");
-
-    private static String getSignature(Class<?> javaClass) {
-        try {
-            return (String) getSignature.invoke(javaClass);
-        } catch (IllegalAccessException | InvocationTargetException e) {
-            throw GraalError.shouldNotReachHere(e); // ExcludeFromJacocoGeneratedReport
+    /**
+     * Guest-type equivalent of {@link ReferenceType#computeReferenceType(Class)}. Keep the two
+     * classifications in sync.
+     */
+    private static ReferenceType computeReferenceType(ResolvedJavaType type) {
+        if (GuestAccess.elements().java_lang_ref_Reference.isAssignableFrom(type)) {
+            if (GuestAccess.elements().java_lang_ref_PhantomReference.isAssignableFrom(type)) {
+                return ReferenceType.Phantom;
+            } else if (GuestAccess.elements().java_lang_ref_SoftReference.isAssignableFrom(type)) {
+                return ReferenceType.Soft;
+            } else {
+                /* Treat all other java.lang.Reference subclasses as weak references. */
+                return ReferenceType.Weak;
+            }
         }
+        return ReferenceType.None;
     }
 
     private final Method getDeclaringClass0 = ReflectionUtil.lookupMethod(Class.class, "getDeclaringClass0");
