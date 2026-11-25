@@ -93,6 +93,11 @@ public class AArch64PermuteNode extends UnaryNode implements LIRLowerable {
         return this;
     }
 
+    /// Returns the input lane selected for `destinationLane`, in elements rather than bytes.
+    public int sourceLane(int destinationLane) {
+        return destinationMapping[destinationLane];
+    }
+
     private SimdConstant generatePermuteMapping() {
         int mapLength = destinationMapping.length;
         byte[] byteMap = new byte[mapLength * elementByteSize];
