@@ -197,8 +197,8 @@ import jdk.vm.ci.meta.annotation.Annotated;
 import jdk.vm.ci.runtime.JVMCI;
 
 public class SVMHost extends HostVM {
-    private final ConcurrentHashMap<AnalysisType, DynamicHub> typeToHub = new ConcurrentHashMap<>();
-    private final ConcurrentHashMap<DynamicHub, AnalysisType> hubToType = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<AnalysisType, JavaConstant> typeToHub = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<JavaConstant, AnalysisType> hubToType = new ConcurrentHashMap<>();
     private final boolean verifyNamingConventions;
 
     public enum UsageKind {
@@ -476,18 +476,21 @@ public class SVMHost extends HostVM {
 
     @Override
     public void registerType(AnalysisType analysisType) {
-        DynamicHub hub = createHub(analysisType);
+        JavaConstant hub = createHub(analysisType);
 
         registerType(analysisType, hub);
     }
 
     @Override
     public void registerType(AnalysisType analysisType, int identityHashCode) {
-        DynamicHub hub = createHub(analysisType);
+        JavaConstant hub = createHub(analysisType);
 
+        /*
+         * The reverse-map key hashes the hub referent, so restore its persisted identity hash code
+         * before registering it in either map.
+         */
         ConstantReflectionProvider constantReflection = GuestAccess.get().getProviders().getConstantReflection();
-        JavaConstant hubConstant = GuestAccess.get().getSnippetReflection().forObject(hub);
-        int actualHashCode = constantReflection.makeIdentityHashCode(hubConstant, identityHashCode);
+        int actualHashCode = constantReflection.makeIdentityHashCode(hub, identityHashCode);
         if (actualHashCode != identityHashCode) {
             throw VMError.shouldNotReachHere("The identity hash code was already set to %d when trying to set it to %d from the base layer.",
                             actualHashCode, identityHashCode);
@@ -499,7 +502,7 @@ public class SVMHost extends HostVM {
     /**
      * Register the hub->type and type->hub mappings.
      */
-    private void registerType(AnalysisType analysisType, DynamicHub hub) {
+    private void registerType(AnalysisType analysisType, JavaConstant hub) {
         Object existing = typeToHub.put(analysisType, hub);
         assert existing == null;
         existing = hubToType.put(hub, analysisType);
@@ -530,7 +533,7 @@ public class SVMHost extends HostVM {
         if (optionAllowUnsafeAllocationOfAllInstantiatedTypes != null) {
             if (optionAllowUnsafeAllocationOfAllInstantiatedTypes) {
                 type.registerAsUnsafeAllocated("All types are registered as Unsafe allocated via option -H:+AllowUnsafeAllocationOfAllInstantiatedTypes");
-                typeToHub.get(type).setCanUnsafeAllocate();
+                dynamicHub(type).setCanUnsafeAllocate();
             } else {
                 /*
                  * No default registration for unsafe allocation, setting the explicit option has
@@ -539,7 +542,7 @@ public class SVMHost extends HostVM {
             }
         } else if (!missingRegistrationSupport.reportMissingRegistrationErrors(type)) {
             type.registerAsUnsafeAllocated("Type is not listed as ThrowMissingRegistrationError and therefore registered as Unsafe allocated automatically for compatibility reasons");
-            typeToHub.get(type).setCanUnsafeAllocate();
+            dynamicHub(type).setCanUnsafeAllocate();
         }
     }
 
@@ -594,6 +597,18 @@ public class SVMHost extends HostVM {
     }
 
     public DynamicHub dynamicHub(ResolvedJavaType type) {
+        JavaConstant hubConstant = dynamicHubConstant(type);
+        if (hubConstant.isNull()) {
+            return null;
+        }
+        return GuestAccess.get().asHostObject(DynamicHub.class, hubConstant);
+    }
+
+    /**
+     * Returns the raw guest hub constant, not an image-heap-wrapped constant. An unregistered
+     * supported type is represented by the guest null sentinel.
+     */
+    public JavaConstant dynamicHubConstant(ResolvedJavaType type) {
         AnalysisType aType;
         if (type instanceof AnalysisType) {
             aType = (AnalysisType) type;
@@ -603,21 +618,23 @@ public class SVMHost extends HostVM {
             throw VMError.shouldNotReachHere("Found unsupported type: " + type);
         }
         /* Ensure that the hub is registered in both typeToHub and hubToType. */
-        return typeToHub.get(aType);
+        JavaConstant hub = typeToHub.get(aType);
+        return hub == null ? JavaConstant.NULL_POINTER : hub;
     }
 
     public AnalysisType lookupType(DynamicHub hub) {
         assert hub != null : "Hub must not be null";
-        return hubToType.get(hub);
+        JavaConstant hubConstant = GuestAccess.get().getSnippetReflection().forObject(hub);
+        return hubToType.get(hubConstant);
     }
 
-    private DynamicHub createHub(AnalysisType type) {
+    private JavaConstant createHub(AnalysisType type) {
         GuestAccess guestAccess = GuestAccess.get();
         ConstantReflectionProvider guestConstantReflection = guestAccess.getProviders().getConstantReflection();
         var guestSnippetReflection = guestAccess.getSnippetReflection();
-        DynamicHub superHub = null;
+        JavaConstant superHub = JavaConstant.NULL_POINTER;
         if ((type.isInstanceClass() && type.getSuperclass() != null) || type.isArray()) {
-            superHub = dynamicHub(type.getSuperclass());
+            superHub = dynamicHubConstant(type.getSuperclass());
         }
         ResolvedJavaType originalType = OriginalClassProvider.getOriginalType(type);
         JavaConstant javaClassConstant = guestConstantReflection.asJavaClass(originalType);
@@ -626,11 +643,11 @@ public class SVMHost extends HostVM {
          * defined them, so the guest Proxy.isProxyClass check also recognizes them.
          */
         boolean isProxyClass = JVMCIReflectionUtil.isProxyClass(originalType);
-        DynamicHub componentHub = null;
+        JavaConstant componentHub = JavaConstant.NULL_POINTER;
         if (type.isArray()) {
-            componentHub = dynamicHub(type.getComponentType());
+            componentHub = dynamicHubConstant(type.getComponentType());
         } else if (GuestAccess.get().lookupType(FillerArray.class).equals(originalType)) {
-            componentHub = dynamicHub(type.getUniverse().lookup(HybridGuestValue.get(originalType).componentType()));
+            componentHub = dynamicHubConstant(type.getUniverse().lookup(HybridGuestValue.get(originalType).componentType()));
         }
         int modifiers = JVMCIReflectionUtil.getJavaLanguageModifiers(originalType);
 
@@ -673,16 +690,16 @@ public class SVMHost extends HostVM {
         JavaConstant simpleBinaryNameConstant = simpleBinaryName == null ? JavaConstant.NULL_POINTER : guestConstantReflection.forString(simpleBinaryName);
         JavaConstant signatureConstant = signature == null ? JavaConstant.NULL_POINTER : guestConstantReflection.forString(signature);
         return invokeDynamicHubConstructor(javaClassConstant, guestConstantReflection.forString(className), computeHubType(type), guestAccess.invokeStatic(computeReferenceType, javaClassConstant),
-                        guestSnippetReflection.forObject(superHub), guestSnippetReflection.forObject(componentHub), type.isArray(), sourceFileNameConstant, modifiers, flags, guestClassLoader, nestHostConstant,
+                        superHub, componentHub, type.isArray(), sourceFileNameConstant, modifiers, flags, guestClassLoader, nestHostConstant,
                         simpleBinaryNameConstant, declaringClassConstant, signatureConstant, layerId);
     }
 
-    private DynamicHub invokeDynamicHubConstructor(JavaConstant javaClassConstant, JavaConstant classNameConstant, byte hubType, JavaConstant referenceTypeConstant,
+    private JavaConstant invokeDynamicHubConstructor(JavaConstant javaClassConstant, JavaConstant classNameConstant, byte hubType, JavaConstant referenceTypeConstant,
                     JavaConstant superHubConstant, JavaConstant componentHubConstant, boolean isArray, JavaConstant sourceFileNameConstant, int modifiers, short flags,
                     JavaConstant classLoaderConstant, JavaConstant nestHostConstant, JavaConstant simpleBinaryNameConstant,
                     JavaConstant declaringClassConstant, JavaConstant signatureConstant, int hubLayerId) {
         GuestAccess guestAccess = GuestAccess.get();
-        JavaConstant hub = guestAccess.invoke(dynamicHubConstructor, null,
+        return guestAccess.invoke(dynamicHubConstructor, null,
                         javaClassConstant,
                         classNameConstant,
                         JavaConstant.forByte(hubType),
@@ -699,7 +716,6 @@ public class SVMHost extends HostVM {
                         declaringClassConstant,
                         signatureConstant,
                         JavaConstant.forInt(hubLayerId));
-        return guestAccess.asHostObject(DynamicHub.class, hub);
     }
 
     private final Method getDeclaringClass0 = ReflectionUtil.lookupMethod(Class.class, "getDeclaringClass0");
@@ -1804,7 +1820,7 @@ public class SVMHost extends HostVM {
     @Override
     public String loaderName(AnalysisType type) {
         var originalLoader = OriginalClassProvider.getJavaClass(type).getClassLoader();
-        var runtimeLoader = typeToHub.get(type).getClassLoader();
+        var runtimeLoader = dynamicHub(type).getClassLoader();
         if (Objects.equals(originalLoader, runtimeLoader)) {
             return loaderName(originalLoader);
         }
