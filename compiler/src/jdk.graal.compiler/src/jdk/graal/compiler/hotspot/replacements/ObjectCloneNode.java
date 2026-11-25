@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2013, 2023, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2013, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -84,6 +84,17 @@ public final class ObjectCloneNode extends BasicObjectCloneNode {
     @Override
     @SuppressWarnings("try")
     public void lower(LoweringTool tool) {
+        ObjectStamp improvedStamp = betterStamp(getObject(), stamp(NodeView.DEFAULT));
+        if (improvedStamp != null) {
+            // Macro parameters and the node stamp must be refreshed together after late refinement.
+            ObjectCloneNode replacement;
+            try (InliningLog.UpdateScope updateScope = InliningLog.openUpdateScopeTrackingReplacement(graph().getInliningLog(), this)) {
+                replacement = graph().add(duplicateWithNewStamp(improvedStamp));
+                graph().replaceFixedWithFixed(this, replacement);
+            }
+            replacement.lower(tool);
+            return;
+        }
         /* Check if we previously inferred a concrete type but somehow lost track of it. */
         ResolvedJavaType concreteInputType = ObjectClone.getConcreteType(getObject().stamp(NodeView.DEFAULT));
         ResolvedJavaType cachedConcreteType = ObjectClone.getConcreteType(stamp(NodeView.DEFAULT));
