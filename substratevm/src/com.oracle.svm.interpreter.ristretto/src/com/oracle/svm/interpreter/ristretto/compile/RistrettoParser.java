@@ -28,6 +28,7 @@ import com.oracle.svm.interpreter.metadata.InterpreterResolvedJavaField;
 import com.oracle.svm.interpreter.ristretto.meta.RistrettoField;
 import com.oracle.svm.interpreter.ristretto.meta.RistrettoMetaAccess;
 
+import jdk.graal.compiler.bytecode.Bytecodes;
 import jdk.graal.compiler.core.common.PermanentBailoutException;
 import jdk.graal.compiler.java.BytecodeParser;
 import jdk.graal.compiler.java.GraphBuilderPhase;
@@ -81,6 +82,16 @@ public class RistrettoParser extends BytecodeParser {
             }
         }
         return super.genLoadField(receiver, field);
+    }
+
+    @Override
+    public boolean needsExplicitException() {
+        /*
+         * The multi-array allocation stub only visits dimensions reached during recursive allocation.
+         * Check every dimension before entering it, even after a zero dimension, and retain the
+         * bytecode's exception dispatch for a negative size.
+         */
+        return getStream().currentBC() == Bytecodes.MULTIANEWARRAY || super.needsExplicitException();
     }
 
     /// Keeps the symbolic interface receiver check before a call is devirtualized or inlined.

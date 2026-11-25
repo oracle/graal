@@ -82,6 +82,7 @@ import com.oracle.svm.shared.singletons.traits.SingletonTraits;
 import com.oracle.svm.shared.util.VMError;
 
 import jdk.graal.compiler.api.replacements.Fold;
+import jdk.graal.compiler.bytecode.Bytecodes;
 import jdk.graal.compiler.core.common.spi.ConstantFieldProvider;
 import jdk.graal.compiler.debug.DebugContext;
 import jdk.graal.compiler.debug.DebugDumpHandlersFactory;
@@ -91,14 +92,18 @@ import jdk.graal.compiler.java.BytecodeParser;
 import jdk.graal.compiler.java.GraphBuilderPhase;
 import jdk.graal.compiler.loop.phases.ConvertDeoptimizeToGuardPhase;
 import jdk.graal.compiler.nodes.CallTargetNode;
+import jdk.graal.compiler.nodes.ConstantNode;
+import jdk.graal.compiler.nodes.FixedGuardNode;
 import jdk.graal.compiler.nodes.FrameState;
 import jdk.graal.compiler.nodes.GraphDecoder;
 import jdk.graal.compiler.nodes.GraphEncoder;
 import jdk.graal.compiler.nodes.InvokeWithExceptionNode;
 import jdk.graal.compiler.nodes.NodeClassMap;
+import jdk.graal.compiler.nodes.NodeView;
 import jdk.graal.compiler.nodes.StateSplit;
 import jdk.graal.compiler.nodes.StructuredGraph;
 import jdk.graal.compiler.nodes.ValueNode;
+import jdk.graal.compiler.nodes.calc.IntegerLessThanNode;
 import jdk.graal.compiler.nodes.extended.BytecodeExceptionNode;
 import jdk.graal.compiler.nodes.graphbuilderconf.GraphBuilderConfiguration;
 import jdk.graal.compiler.nodes.graphbuilderconf.IntrinsicContext;
@@ -119,6 +124,8 @@ import jdk.graal.compiler.replacements.nodes.MacroWithExceptionNode;
 import jdk.graal.compiler.truffle.phases.DeoptimizeOnExceptionPhase;
 import jdk.vm.ci.code.Architecture;
 import jdk.vm.ci.code.BytecodeFrame;
+import jdk.vm.ci.meta.DeoptimizationAction;
+import jdk.vm.ci.meta.DeoptimizationReason;
 import jdk.vm.ci.meta.JavaConstant;
 import jdk.vm.ci.meta.JavaKind;
 import jdk.vm.ci.meta.MetaAccessProvider;
@@ -533,6 +540,18 @@ public class RuntimeCompiledMethodSupport {
         RuntimeBytecodeParser(GraphBuilderPhase.Instance graphBuilderInstance, StructuredGraph graph, BytecodeParser parent, ResolvedJavaMethod method, int entryBCI,
                         IntrinsicContext intrinsicContext, SVMHost svmHost) {
             super(graphBuilderInstance, graph, parent, method, entryBCI, intrinsicContext, svmHost, false);
+        }
+
+        @Override
+        public ValueNode maybeEmitExplicitNegativeArraySizeCheck(ValueNode arrayLength) {
+            if (getStream().currentBC() != Bytecodes.MULTIANEWARRAY) {
+                return super.maybeEmitExplicitNegativeArraySizeCheck(arrayLength);
+            }
+            // The stub only visits allocated dimensions. Deoptimize before allocation so the
+            // AOT code can throw for a negative dimension, even after a zero dimension.
+            var negative = append(IntegerLessThanNode.create(arrayLength, ConstantNode.forInt(0), NodeView.DEFAULT));
+            append(new FixedGuardNode(negative, DeoptimizationReason.BoundsCheckException, DeoptimizationAction.None, true));
+            return arrayLength;
         }
 
         @Override
