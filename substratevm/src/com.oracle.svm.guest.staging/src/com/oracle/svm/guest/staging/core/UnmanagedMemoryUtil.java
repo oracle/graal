@@ -24,6 +24,8 @@
  */
 package com.oracle.svm.guest.staging.core;
 
+import static com.oracle.svm.shared.Uninterruptible.CALLED_FROM_UNINTERRUPTIBLE_CODE;
+
 import org.graalvm.word.Pointer;
 import org.graalvm.word.UnsignedWord;
 import org.graalvm.word.WordBase;
@@ -56,15 +58,24 @@ import com.oracle.svm.shared.Uninterruptible;
  */
 public final class UnmanagedMemoryUtil {
     /**
-     * Copy bytes from one memory area to another. The memory areas may overlap. Guarantees to use
+     * Copy bytes from one memory area to another. The memory areas may overlap. If the addresses
+     * are equal, the copy returns without accessing memory. Guarantees to use
      * the largest-possible data type for each individual read and write operation.
      */
-    @IntrinsicCandidate
-    @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
+    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
     public static void copy(Pointer from, Pointer to, UnsignedWord size) {
+        if (from.equal(to)) {
+            return;
+        }
+        copyNonEqual(from, to, size);
+    }
+
+    @IntrinsicCandidate
+    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
+    private static void copyNonEqual(Pointer from, Pointer to, UnsignedWord size) {
         if (from.aboveThan(to)) {
             copyForward(from, to, size);
-        } else if (from.belowThan(to)) {
+        } else {
             copyBackward(from, to, size);
         }
     }

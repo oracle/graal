@@ -64,7 +64,7 @@ class MemoryCopyPluginsFeature implements InternalFeature {
     }
 
     private static void registerRawCopyPlugins(Registration unmanagedMemUtil, Registration javaMemUtil) {
-        unmanagedMemUtil.register(new RequiredInvocationPlugin("copy", Pointer.class, Pointer.class, UnsignedWord.class) {
+        unmanagedMemUtil.register(new RequiredInvocationPlugin("copyNonEqual", Pointer.class, Pointer.class, UnsignedWord.class) {
             @Override
             public boolean apply(GraphBuilderContext b, ResolvedJavaMethod targetMethod, Receiver unused, ValueNode from, ValueNode to, ValueNode size) {
                 b.add(new RawMemCopyNode(JavaKind.Byte, false, from, to, size, LocationIdentity.any()));
