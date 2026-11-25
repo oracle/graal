@@ -31,10 +31,11 @@ import static jdk.graal.compiler.loop.phases.CountedStripMiningUtility.toLong;
 import static jdk.graal.compiler.phases.common.util.LoopUtility.isInt;
 import static jdk.graal.compiler.phases.common.util.LoopUtility.isLong;
 
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Optional;
 import java.util.function.Predicate;
-import java.util.function.Supplier;
 
 import org.graalvm.collections.EconomicMap;
 import org.graalvm.collections.EconomicSet;
@@ -339,13 +340,20 @@ public class CountedStripMiningPhase extends BasePhase<MidTierContext> {
         }
     }
 
+    /** The exit test selected before preparation replaces the loop phis. */
+    private record SelectedExit(IfNode limitTest, boolean inverted) {
+        boolean matches(Loop loop) {
+            return loop != null && loop.isCounted() && loop.counted().getLimitTest() == limitTest && loop.counted().isInverted() == inverted;
+        }
+    }
+
     /**
      * Structurally prepare a graph for the strip mining optimization: this means merge loop ends,
-     * remove unnecessary {@link ProxyNode}, insert {@link BeginNode} so all loop bodies start with
-     * a fixed with next nodes, and try to create {@link LoopExitNode} for deopt counted loops.
+     * remove unnecessary {@link ProxyNode}, insert a {@link BeginNode} for existing tail-counted
+     * loops, and try to create {@link LoopExitNode} for deopt counted loops.
      */
     @SuppressWarnings({"try"})
-    private static EconomicMap<ValuePhiNode, ValuePhiNode> prepareGraphForStripMining(StructuredGraph graph, MidTierContext context, EconomicSet<LoopBeginNode> stripMiningCandidates,
+    private static EconomicMap<ValuePhiNode, ValuePhiNode> prepareGraphForStripMining(StructuredGraph graph, MidTierContext context, EconomicMap<LoopBeginNode, SelectedExit> stripMiningCandidates,
                     CanonicalizerPhase canonicalizer, LoopsData computedData) {
 
         CFGTouchedListener cfgValid = new CFGTouchedListener();
@@ -355,7 +363,7 @@ public class CountedStripMiningPhase extends BasePhase<MidTierContext> {
         boolean cfgInvalidated = cfgValid.cfgInvalidated;
         // first merge loop ends, this changes the CFG, then do any loop ex related changes
         for (LoopBeginNode lb : graph.getNodes(LoopBeginNode.TYPE)) {
-            if (stripMiningCandidates.contains(lb)) {
+            if (stripMiningCandidates.containsKey(lb)) {
                 cfgInvalidated = LoopUtility.mergeLoopEnds(lb) || cfgInvalidated;
             }
         }
@@ -366,9 +374,15 @@ public class CountedStripMiningPhase extends BasePhase<MidTierContext> {
         } else {
             loopsData = context.getLoopsDataProvider().getLoopsData(graph);
             loopsData.detectCountedLoops();
+            MapCursor<LoopBeginNode, SelectedExit> candidates = stripMiningCandidates.getEntries();
+            while (candidates.advance()) {
+                if (!candidates.getValue().matches(loopsData.loop(candidates.getKey()))) {
+                    candidates.remove();
+                }
+            }
         }
         for (Loop lex : loopsData.countedLoops()) {
-            if (stripMiningCandidates.contains(lex.loopBegin())) {
+            if (stripMiningCandidates.containsKey(lex.loopBegin())) {
                 for (Node inside : lex.inside().nodes()) {
                     if (inside instanceof FloatingIntegerDivRemNode<?>) {
                         /*
@@ -438,7 +452,7 @@ public class CountedStripMiningPhase extends BasePhase<MidTierContext> {
          * preserve proxy stamps.
          */
         for (Loop lex : loopsData.countedLoops()) {
-            if (stripMiningCandidates.contains(lex.loopBegin())) {
+            if (stripMiningCandidates.containsKey(lex.loopBegin())) {
                 LoopBeginNode lb = lex.loopBegin();
                 for (LoopExitNode loopExit : lb.loopExits()) {
                     for (ValueProxyNode vp : loopExit.proxies().filter(ValueProxyNode.class).snapshot()) {
@@ -473,7 +487,7 @@ public class CountedStripMiningPhase extends BasePhase<MidTierContext> {
          * loop phis and their backedge values to have clean, unoptimized stamps.
          */
         EconomicMap<ValuePhiNode, ValuePhiNode> newPhisToOriginalOnes = EconomicMap.create();
-        for (LoopBeginNode lb : stripMiningCandidates) {
+        for (LoopBeginNode lb : stripMiningCandidates.getKeys()) {
             for (ValuePhiNode phi : lb.valuePhis().snapshot()) {
                 assert phi.valueCount() == 2 : Assertions.errorMessage(phi, phi.values());
                 ValuePhiNode copy = graph.addWithoutUnique(new ValuePhiNode(phi.stamp(NodeView.DEFAULT).unrestricted(), lb));
@@ -490,35 +504,39 @@ public class CountedStripMiningPhase extends BasePhase<MidTierContext> {
         return newPhisToOriginalOnes;
     }
 
+    private static LazyValue<ScheduleResult> lazyEarliestSchedule(StructuredGraph graph) {
+        return new LazyValue<>(() -> {
+            SchedulePhase.runWithoutContextOptimizations(graph, SchedulingStrategy.EARLIEST);
+            return graph.getLastSchedule();
+        });
+    }
+
     /**
      * Find, using structural and heuristic checks, candidate loops for strip mining.
      */
-    private EconomicSet<LoopBeginNode> findStripMiningCandidates(StructuredGraph graph, MidTierContext context, LoopsData loopsData) {
+    private EconomicMap<LoopBeginNode, SelectedExit> findStripMiningCandidates(StructuredGraph graph, MidTierContext context, LoopsData loopsData) {
         EconomicSet<LoopBeginNode> stripMiningCandidates = EconomicSet.create();
         final DebugContext debug = graph.getDebug();
-        final LazyValue<ScheduleResult> lazySched = new LazyValue<>(new Supplier<ScheduleResult>() {
-
-            @Override
-            public ScheduleResult get() {
-                SchedulePhase.runWithoutContextOptimizations(graph, SchedulingStrategy.EARLIEST);
-                return graph.getLastSchedule();
-            }
-        });
-        // we gather the safepoint plan, but never apply anything with it
-        final LoopSafepointEliminationPhase.LoopSafepointPlan graphSafepointOptimizationPlan = safepointPlanProvider.optimize(graph, context, loopsData);
+        final LazyValue<ScheduleResult> lazySched = lazyEarliestSchedule(graph);
+        final LazyValue<LoopSafepointPlan> lazySafepointPlan = lazySafepointPlan(graph, context, loopsData);
         for (Loop loop : loopsData.countedLoops()) {
             if (!canStripMine(loop, graph, lazySched, context)) {
                 FailedCanStripMine.increment(debug);
                 continue;
             }
-            if (!shouldStripMine(loop, graphSafepointOptimizationPlan, lazySched, graph, context)) {
+            if (!shouldStripMine(loop, lazySafepointPlan, lazySched, graph, context)) {
                 FailedShouldStripMine.increment(debug);
                 continue;
             }
             stripMiningCandidates.add(loop.loopBegin());
         }
         double codeSizeIncreaseFactor = GlobalProfilesOptimizationUtility.selectOptionBySignificance(graph, Options.CountedStripMiningBudget, Options.CountedStripMiningBudgetHotCode);
-        return pruneStripMiningCandidates(stripMiningCandidates, loopsData.getCFG(), codeSizeIncreaseFactor);
+        EconomicMap<LoopBeginNode, SelectedExit> selected = EconomicMap.create();
+        for (LoopBeginNode loopBegin : pruneStripMiningCandidates(stripMiningCandidates, loopsData.getCFG(), codeSizeIncreaseFactor)) {
+            CountedLoopInfo counted = loopsData.loop(loopBegin).counted();
+            selected.put(loopBegin, new SelectedExit(counted.getLimitTest(), counted.isInverted()));
+        }
+        return selected;
     }
 
     /**
@@ -619,28 +637,54 @@ public class CountedStripMiningPhase extends BasePhase<MidTierContext> {
      * Actually perform the strip mining optimization on all candidate loops that satisfy any
      * heuristical or structural preconditions.
      */
-    private static EconomicSet<LoopBeginNode> stripMineCandidateLoops(StructuredGraph graph, CoreProviders context, EconomicSet<LoopBeginNode> stripMiningCandidates, NodeBitMap obsoleteGuards,
+    private EconomicSet<LoopBeginNode> stripMineCandidateLoops(StructuredGraph graph, MidTierContext context, EconomicMap<LoopBeginNode, SelectedExit> stripMiningCandidates, NodeBitMap obsoleteGuards,
                     EconomicMap<ValuePhiNode, ValuePhiNode> newUnrestrictedToOldPhis) {
         EconomicSet<LoopBeginNode> stripMined = EconomicSet.create();
-        outer: while (true) { // TERMINATION ARGUMENT: processing a fixed set of candidate loops
+        outer: while (true) { // TERMINATION ARGUMENT: each restart prepares or removes a candidate in a fixed set
             CompilationAlarm.checkProgress(graph);
             LoopsData loopsData = context.getLoopsDataProvider().getLoopsData(graph);
             loopsData.detectCountedLoops();
-            for (Loop lex : loopsData.countedLoops()) {
-                if (stripMiningCandidates.contains(lex.loopBegin())) {
-                    if (canStripMineAfterPreparation(lex)) {
-                        if (TTY_PRINT_STRIP_MINING) {
-                            TTY.println("Strip mining %s in %s, %s with counted exit %s", lex, graph.method(), graph.compilationId(), lex.counted().getCountedExit());
+            LazyValue<ScheduleResult> lazySchedule = lazyEarliestSchedule(graph);
+            LazyValue<LoopSafepointPlan> lazySafepointPlan = lazySafepointPlan(graph, context, loopsData);
+            List<Loop> countedLoops = loopsData.countedLoops();
+            List<AbstractBeginNode> bodiesToPrepare = null;
+            for (Loop lex : countedLoops) {
+                CountedLoopInfo counted = lex.counted();
+                if (counted.isInverted() && !(counted.getBody().next() instanceof BeginNode)) {
+                    SelectedExit selected = stripMiningCandidates.get(lex.loopBegin());
+                    if (selected != null && selected.matches(lex) && canStripMineAfterPreparation(lex, graph, lazySchedule, lazySafepointPlan, context)) {
+                        if (bodiesToPrepare == null) {
+                            bodiesToPrepare = new ArrayList<>();
                         }
-                        performStripMiningTransformationForLoop(lex, graph, obsoleteGuards, newUnrestrictedToOldPhis);
-                        graph.getOptimizationLog().report(CountedStripMiningPhase.class, "LoopStripMining", lex.loopBegin());
-                        stripMiningCandidates.remove(lex.loopBegin());
-                        stripMined.add(lex.loopBegin());
-                        continue outer;
-                    } else {
-                        stripMiningCandidates.remove(lex.loopBegin());
+                        bodiesToPrepare.add(counted.getBody());
                     }
                 }
+            }
+            if (bodiesToPrepare != null) {
+                // Add all placeholders before rebuilding the CFG and rechecking the candidates.
+                for (AbstractBeginNode body : bodiesToPrepare) {
+                    graph.addAfterFixed(body, graph.add(new BeginNode()));
+                }
+                continue;
+            }
+            for (Loop lex : countedLoops) {
+                SelectedExit selected = stripMiningCandidates.get(lex.loopBegin());
+                if (selected == null) {
+                    continue;
+                }
+                if (!selected.matches(lex) || !canStripMineAfterPreparation(lex, graph, lazySchedule, lazySafepointPlan, context)) {
+                    stripMiningCandidates.removeKey(lex.loopBegin());
+                    continue;
+                }
+                CountedLoopInfo counted = lex.counted();
+                if (TTY_PRINT_STRIP_MINING) {
+                    TTY.println("Strip mining %s in %s, %s with counted exit %s", lex, graph.method(), graph.compilationId(), counted.getCountedExit());
+                }
+                performStripMiningTransformationForLoop(lex, graph, obsoleteGuards, newUnrestrictedToOldPhis);
+                graph.getOptimizationLog().report(CountedStripMiningPhase.class, "LoopStripMining", lex.loopBegin());
+                stripMiningCandidates.removeKey(lex.loopBegin());
+                stripMined.add(lex.loopBegin());
+                continue outer;
             }
             break;
         }
@@ -648,12 +692,19 @@ public class CountedStripMiningPhase extends BasePhase<MidTierContext> {
     }
 
     /**
-     * In very infrequent patterns (deopt counted loops with code between the exit condition and the
-     * deopt) we cannot create a simple loop exit for the deopt and thus still cannot strip mine
-     * deopt counted candidate loops.
+     * The rewrite needs a {@link LoopExitNode} at the selected exit. Recheck the prepared loop's
+     * structure using its current induction variable, and recheck profitability for tail loops.
      */
-    private static boolean canStripMineAfterPreparation(Loop lex) {
-        return lex.counted().getCountedExit() instanceof LoopExitNode;
+    private boolean canStripMineAfterPreparation(Loop lex, StructuredGraph graph, LazyValue<ScheduleResult> lazySchedule,
+                    LazyValue<LoopSafepointPlan> lazySafepointPlan, MidTierContext context) {
+        CountedLoopInfo counted = lex.counted();
+        return counted.getCountedExit() instanceof LoopExitNode && canStripMine(lex, graph, lazySchedule, context) && (!counted.isInverted() || shouldStripMine(lex, lazySafepointPlan, lazySchedule,
+                        graph, context));
+    }
+
+    private LazyValue<LoopSafepointPlan> lazySafepointPlan(StructuredGraph graph, MidTierContext context, LoopsData loopsData) {
+        // Use the safepoint plan to assess profitability without applying it to the graph.
+        return new LazyValue<>(() -> safepointPlanProvider.optimize(graph, context, loopsData));
     }
 
     @SuppressWarnings({"try"})
@@ -674,7 +725,7 @@ public class CountedStripMiningPhase extends BasePhase<MidTierContext> {
              */
             loopsData.detectCountedLoops();
 
-            final EconomicSet<LoopBeginNode> candidateLoops = findStripMiningCandidates(graph, context, loopsData);
+            final EconomicMap<LoopBeginNode, SelectedExit> candidateLoops = findStripMiningCandidates(graph, context, loopsData);
 
             if (!candidateLoops.isEmpty()) {
                 obsoleteGuards = graph.createNodeBitMap();
@@ -1232,8 +1283,7 @@ public class CountedStripMiningPhase extends BasePhase<MidTierContext> {
 
         AbstractBeginNode falseSuccessor = outerLimitTest.falseSuccessor();
         if (inverted) {
-            // for tail counted loops we introduce a strip mining placeholder fixed with next node
-            // during preparation to ensure we have a fixed with next node as the body next node
+            // The final tail-loop preparation ensures a fixed-with-next node after the body.
             innerBodyBegin = (FixedWithNextNode) countedLoop.getBody().next();
             originalOuterBodyBegin = outer.getDuplicatedNode(innerBodyBegin);
 
@@ -2199,7 +2249,7 @@ public class CountedStripMiningPhase extends BasePhase<MidTierContext> {
      *
      * @param context
      */
-    private boolean shouldStripMine(Loop loop, LoopSafepointPlan graphSafepointOptimizationPlan, LazyValue<ScheduleResult> lazySched, StructuredGraph graph, MidTierContext context) {
+    private boolean shouldStripMine(Loop loop, LazyValue<LoopSafepointPlan> lazySafepointPlan, LazyValue<ScheduleResult> lazySched, StructuredGraph graph, MidTierContext context) {
         DebugContext debug = graph.getDebug();
         CountedLoopInfo countedLoop = loop.counted();
         InductionVariable counter = countedLoop.getLimitCheckedIV();
@@ -2230,7 +2280,7 @@ public class CountedStripMiningPhase extends BasePhase<MidTierContext> {
              * 2. long range check hoisting: check if there are long range checks inside the loop
              * that are subject to hoisting afterwards
              */
-            if (!(canHoistLongRangeCheckAfterStripMining(loop) || canRemoveSafepoint(loop, graphSafepointOptimizationPlan, lazySched, context))) {
+            if (!(canHoistLongRangeCheckAfterStripMining(loop) || canRemoveSafepoint(loop, lazySafepointPlan.get(), lazySched, context))) {
                 FailedShouldStripMineNoBenefit.increment(debug);
                 return false;
             }

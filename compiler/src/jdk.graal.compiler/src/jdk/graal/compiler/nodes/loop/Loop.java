@@ -1268,7 +1268,11 @@ public class Loop {
                              * limit and overflow in a loop like `for (i = 0; i != 11; i += 2)`.
                              */
                             long mustBeClearLowBits = CodeUtil.mask(Long.numberOfTrailingZeros(NumUtil.safeAbs(constantStride)));
-                            strideOK = (initStamp.mayBeSet() & mustBeClearLowBits) == 0 && (counterStamp.mayBeSet() & mustBeClearLowBits) == 0 && (limitStamp.mayBeSet() & mustBeClearLowBits) == 0;
+                            // Each update of a basic IV preserves the low bits of its initial value,
+                            // even if the loop phi currently has an unrestricted stamp.
+                            boolean basicHeadIV = ifPosition == IfPosition.LoopStart && limitCheckedIV instanceof BasicInductionVariable;
+                            strideOK = ((initStamp.mayBeSet() | limitStamp.mayBeSet()) & mustBeClearLowBits) == 0 &&
+                                            (basicHeadIV || (counterStamp.mayBeSet() & mustBeClearLowBits) == 0);
                         }
                         if (!strideOK) {
                             return null;
