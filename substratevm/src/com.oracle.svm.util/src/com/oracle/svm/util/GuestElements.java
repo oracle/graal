@@ -140,6 +140,7 @@ public abstract sealed class GuestElements permits GuestAccess.GuestElementsImpl
     public final ResolvedJavaMethod java_lang_Class_getAnnotation = lookupMethod(java_lang_Class, "getAnnotation", Class.class);
     public final ResolvedJavaMethod java_lang_Class_getClassLoader = lookupMethod(java_lang_Class, "getClassLoader");
     public final ResolvedJavaMethod java_lang_Class_getGenericSignature0 = lookupMethod(java_lang_Class, "getGenericSignature0");
+    public final ResolvedJavaMethod java_lang_Class_getNestHost = lookupMethod(java_lang_Class, "getNestHost");
     public final ResolvedJavaMethod java_lang_Class_getNestMembers = lookupMethod(java_lang_Class, "getNestMembers");
     public final ResolvedJavaMethod java_lang_Class_getRecordComponents = lookupMethod(java_lang_Class, "getRecordComponents");
     public final ResolvedJavaMethod java_lang_Class_getSigners = lookupMethod(java_lang_Class, "getSigners");
