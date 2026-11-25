@@ -615,6 +615,17 @@ public final class JVMCIReflectionUtil {
     }
 
     /**
+     * Returns whether the guest class mirror is sealed, as reported by {@link Class#isSealed()}.
+     */
+    public static boolean isSealed(ResolvedJavaType type) {
+        // GR-82205: HotSpot JVMCI reports an empty PermittedSubclasses attribute as unsealed.
+        GuestAccess access = GuestAccess.get();
+        ConstantReflectionProvider constantReflection = access.getProviders().getConstantReflection();
+        JavaConstant classConstant = constantReflection.asJavaClass(OriginalClassProvider.getOriginalType(type));
+        return access.invoke(access.elements.java_lang_Class_isSealed, classConstant).asBoolean();
+    }
+
+    /**
      * Returns the type that declares {@code type}, equivalent to {@link Class#getDeclaringClass()}
      * on the underlying class, or {@code null} if {@code type} is not a member type.
      * <p>
