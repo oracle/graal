@@ -193,6 +193,7 @@ public abstract sealed class GuestElements permits GuestAccess.GuestElementsImpl
     public final ResolvedJavaMethod java_lang_Object_toString = lookupMethod(java_lang_Object, "toString");
 
     public final ResolvedJavaType java_lang_String = lookupType(String.class);
+    public final ResolvedJavaMethod java_lang_String_init_String = JVMCIReflectionUtil.getDeclaredConstructor(java_lang_String, java_lang_String);
 
     public final ResolvedJavaType java_lang_Package = lookupType(Package.class);
 

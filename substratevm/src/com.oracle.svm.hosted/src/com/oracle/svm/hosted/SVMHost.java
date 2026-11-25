@@ -659,8 +659,8 @@ public class SVMHost extends HostVM {
          * There is no need to have file names and simple binary names as interned strings. So we
          * perform our own de-duplication.
          */
-        String sourceFileName = stringTable.deduplicate(encoder.encodeSourceFile(type.getSourceFileName(), type), true);
-        String simpleBinaryName = stringTable.deduplicate(getSimpleBinaryName(originalType), true);
+        JavaConstant sourceFileNameConstant = stringTable.deduplicateGuestString(encoder.encodeSourceFile(type.getSourceFileName(), type));
+        JavaConstant simpleBinaryNameConstant = stringTable.deduplicateGuestString(getSimpleBinaryName(originalType));
 
         ResolvedJavaType nestHostType = GuestAccess.get().getNestHost(originalType);
         VMError.guarantee(platformSupported(nestHostType), "The NestHost %s for %s is not available in this platform.", nestHostType, originalType);
@@ -682,8 +682,6 @@ public class SVMHost extends HostVM {
 
         String signature = JVMCIReflectionUtil.getGenericSignature(originalType);
         JavaConstant declaringClassConstant = getDeclaringClass(originalType, javaClassConstant);
-        JavaConstant sourceFileNameConstant = sourceFileName == null ? JavaConstant.NULL_POINTER : guestConstantReflection.forString(sourceFileName);
-        JavaConstant simpleBinaryNameConstant = simpleBinaryName == null ? JavaConstant.NULL_POINTER : guestConstantReflection.forString(simpleBinaryName);
         JavaConstant signatureConstant = signature == null ? JavaConstant.NULL_POINTER : guestConstantReflection.forString(signature);
         return invokeDynamicHubConstructor(javaClassConstant, guestConstantReflection.forString(className), computeHubType(type), guestAccess.invokeStatic(computeReferenceType, javaClassConstant),
                         superHub, componentHub, type.isArray(), sourceFileNameConstant, modifiers, flags, guestClassLoader, nestHostConstant,
