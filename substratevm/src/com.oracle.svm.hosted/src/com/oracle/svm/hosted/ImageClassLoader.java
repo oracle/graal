@@ -61,11 +61,13 @@ import com.oracle.svm.shared.util.LogUtils;
 import com.oracle.svm.shared.util.VMError;
 import com.oracle.svm.util.GuestAccess;
 import com.oracle.svm.util.HostedModuleSupport;
+import com.oracle.svm.util.JVMCIReflectionUtil;
 import com.oracle.svm.util.TypeResult;
 
 import jdk.graal.compiler.options.OptionValues;
 import jdk.graal.compiler.vmaccess.ResolvedJavaModule;
 import jdk.graal.compiler.vmaccess.ResolvedJavaModuleLayer;
+import jdk.vm.ci.meta.JavaConstant;
 import jdk.vm.ci.meta.ResolvedJavaField;
 import jdk.vm.ci.meta.ResolvedJavaType;
 import jdk.vm.ci.meta.annotation.Annotated;
@@ -202,7 +204,62 @@ public final class ImageClassLoader {
 
     public boolean isCoreType(Class<?> clazz) {
         GuestAccess guestAccess = GuestAccess.get();
-        return getCoreGuestModules().contains(guestAccess.getModule(guestAccess.lookupType(clazz)));
+        return isCoreType(guestAccess.lookupType(clazz));
+    }
+
+    public boolean isCoreType(ResolvedJavaType type) {
+        return getCoreGuestModules().contains(GuestAccess.get().getModule(type));
+    }
+
+    JavaConstant getDynamicHubClassLoader(ResolvedJavaType originalType, boolean isProxyClass) {
+        /* Proxy arrays inherit the remapped loader of their elemental proxy class. */
+        ResolvedJavaType elementalType = originalType.getElementalType();
+        boolean isElementalProxyClass = originalType.isArray() ? JVMCIReflectionUtil.isProxyClass(elementalType) : isProxyClass;
+        if (!isElementalProxyClass) {
+            return getReportedClassLoader(originalType);
+        }
+
+        ResolvedJavaType[] interfaces = elementalType.getInterfaces();
+        JavaConstant commonLoader = JavaConstant.NULL_POINTER;
+        ResolvedJavaType commonInterface = null;
+        for (ResolvedJavaType intf : interfaces) {
+            JavaConstant intfLoader = getReportedClassLoader(intf);
+            if (isSameOrParentGuestClassLoader(commonLoader, intfLoader)) {
+                commonLoader = intfLoader;
+                commonInterface = intf;
+            } else if (!isSameOrParentGuestClassLoader(intfLoader, commonLoader)) {
+                throw incompatibleGuestClassLoaders(commonInterface, commonLoader, intf, intfLoader);
+            }
+        }
+        return commonLoader;
+    }
+
+    private JavaConstant getReportedClassLoader(ResolvedJavaType type) {
+        if (isCoreType(type)) {
+            return JavaConstant.NULL_POINTER;
+        }
+        return JVMCIReflectionUtil.getClassLoader(type);
+    }
+
+    private static boolean isSameOrParentGuestClassLoader(JavaConstant parent, JavaConstant child) {
+        if (parent.isNull()) {
+            return true;
+        }
+        GuestAccess guestAccess = GuestAccess.get();
+        JavaConstant current = child;
+        while (!current.isNull()) {
+            if (parent.equals(current)) {
+                return true;
+            }
+            current = guestAccess.invoke(guestAccess.elements.java_lang_ClassLoader_getParent, current);
+        }
+        return false;
+    }
+
+    private static IllegalArgumentException incompatibleGuestClassLoaders(ResolvedJavaType firstInterface, JavaConstant firstLoader,
+                    ResolvedJavaType secondInterface, JavaConstant secondLoader) {
+        return new IllegalArgumentException("Proxy interfaces have incomparable effective class loaders: " +
+                        firstInterface.toClassName() + " (" + firstLoader + ") and " + secondInterface.toClassName() + " (" + secondLoader + ")");
     }
 
     /**
