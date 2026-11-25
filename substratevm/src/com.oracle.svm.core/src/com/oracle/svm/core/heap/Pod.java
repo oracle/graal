@@ -71,6 +71,9 @@ import jdk.vm.ci.meta.JavaKind;
  * necessary to manually emit the correct GC read/write barriers (for example via
  * {@link BarrieredAccess}) whenever such an object field is accessed.
  *
+ * <p>
+ * {@code GR-73512} tracks migrating {@code Pod} and its support machinery for Project Terminus.
+ *
  * @param <T> The interface of the {@linkplain #getFactory() factory} that allocates instances.
  */
 public final class Pod<T> {
