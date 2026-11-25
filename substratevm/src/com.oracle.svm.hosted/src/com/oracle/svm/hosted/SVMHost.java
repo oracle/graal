@@ -628,7 +628,7 @@ public class SVMHost extends HostVM {
          * perform our own de-duplication.
          */
         String sourceFileName = stringTable.deduplicate(encoder.encodeSourceFile(type.getSourceFileName(), javaClass), true);
-        String simpleBinaryName = stringTable.deduplicate(getSimpleBinaryName(javaClass), true);
+        String simpleBinaryName = stringTable.deduplicate(getSimpleBinaryName(originalType), true);
 
         ResolvedJavaType nestHostType = GuestAccess.get().getNestHost(originalType);
         VMError.guarantee(platformSupported(nestHostType), "The NestHost %s for %s is not available in this platform.", nestHostType, originalType);
@@ -713,14 +713,10 @@ public class SVMHost extends HostVM {
         throw new UnsupportedFeatureException(message, linkageError);
     }
 
-    private final Method getSimpleBinaryName0 = ReflectionUtil.lookupMethod(Class.class, "getSimpleBinaryName0");
-
-    private String getSimpleBinaryName(Class<?> javaClass) {
-        try {
-            return (String) getSimpleBinaryName0.invoke(javaClass);
-        } catch (IllegalAccessException | InvocationTargetException e) {
-            throw VMError.shouldNotReachHere(e);
-        }
+    private static String getSimpleBinaryName(ResolvedJavaType originalType) {
+        GuestAccess access = GuestAccess.get();
+        JavaConstant classConstant = access.getProviders().getConstantReflection().asJavaClass(originalType);
+        return access.asHostString(access.invoke(access.elements.java_lang_Class_getSimpleBinaryName0, classConstant));
     }
 
     public static boolean isUnknownClass(ResolvedJavaType resolvedJavaType) {
