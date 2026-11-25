@@ -49,6 +49,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.ByteBuffer;
+import java.util.Objects;
 
 import org.graalvm.wasm.exception.Failure;
 import org.graalvm.wasm.exception.WasmException;
@@ -269,13 +270,25 @@ public final class ByteArrayWasmMemory extends WasmMemory {
         }
     }
 
+    private int validateVector128Address(Node node, long address, int length) {
+        int index = (int) address;
+        if (Integer.toUnsignedLong(index) == address) {
+            try {
+                // Match the exact Vector API range check.
+                // See VectorIntrinsics.checkFromIndexSize.
+                return Objects.checkIndex(index, length - (Vector128.BYTES - 1));
+            } catch (IndexOutOfBoundsException e) {
+                // fall through to the trap
+            }
+        }
+        throw trapOutOfBounds(node, address, Vector128.BYTES);
+    }
+
     @ExportMessage
     public Object load_i128(Node node, long address) {
-        if (ByteArraySupport.littleEndian().inBounds(buffer(), address, Vector128.BYTES)) {
-            return Vector128Ops.SINGLETON_IMPLEMENTATION.fromArray(buffer(), (int) address);
-        } else {
-            throw trapOutOfBounds(node, address, 16);
-        }
+        byte[] bytes = buffer();
+        int index = validateVector128Address(node, address, bytes.length);
+        return Vector128Ops.SINGLETON_IMPLEMENTATION.fromArray(bytes, index);
     }
 
     @ExportMessage
@@ -362,11 +375,9 @@ public final class ByteArrayWasmMemory extends WasmMemory {
 
     @ExportMessage
     public void store_i128(Node node, long address, Object value) {
-        if (ByteArraySupport.littleEndian().inBounds(buffer(), address, 16)) {
-            Vector128Ops.SINGLETON_IMPLEMENTATION.intoArray(Vector128Ops.cast(value), buffer(), (int) address);
-        } else {
-            throw trapOutOfBounds(node, address, 16);
-        }
+        byte[] bytes = buffer();
+        int index = validateVector128Address(node, address, bytes.length);
+        Vector128Ops.SINGLETON_IMPLEMENTATION.intoArray(Vector128Ops.cast(value), bytes, index);
     }
 
     @ExportMessage
