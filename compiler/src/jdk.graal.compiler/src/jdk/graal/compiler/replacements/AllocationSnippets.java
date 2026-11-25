@@ -35,6 +35,7 @@ import org.graalvm.word.LocationIdentity;
 import org.graalvm.word.UnsignedWord;
 import org.graalvm.word.impl.Word;
 
+import jdk.graal.compiler.graph.Node.ConstantNodeParameter;
 import jdk.graal.compiler.graph.Node.NodeIntrinsic;
 import jdk.graal.compiler.nodes.PrefetchAllocateNode;
 import jdk.graal.compiler.nodes.extended.MembarNode;
@@ -189,7 +190,7 @@ public abstract class AllocationSnippets implements Snippets {
         if (supportsOptimizedFilling) {
             Address address = OffsetAddressNode.address(memory, offset.rawValue());
             UnsignedWord length = remainingSize.unsignedDivide(Long.BYTES);
-            initializingWrite(address, value, length);
+            initializingWrite(address, value, length, true);
         } else if (probability(LIKELY_PROBABILITY, manualUnroll && remainingSize.unsignedDivide(8).belowOrEqual(MAX_UNROLLED_OBJECT_ZEROING_STORES))) {
             ReplacementsUtil.staticAssert(!isEndOffsetConstant, "size shouldn't be constant at instantiation time");
             fillMemoryAlignedUnrollable(value, memory, offset, endOffset, snippetCounters);
@@ -200,7 +201,7 @@ public abstract class AllocationSnippets implements Snippets {
 
     /* Declaring this intrinsic in VectorWriteNode causes the regressions tracked in GR-82218. */
     @NodeIntrinsic(VectorWriteNode.class)
-    static native void initializingWrite(Address address, long initialValue, UnsignedWord length);
+    static native void initializingWrite(Address address, long initialValue, UnsignedWord length, @ConstantNodeParameter boolean bulkZeroingAligned);
 
     private static void fillMemoryAlignedUnrollable(
                     long value,
