@@ -24,6 +24,7 @@
  */
 package jdk.graal.compiler.lir.aarch64;
 
+import static jdk.graal.compiler.lir.LIRInstruction.OperandFlag.HINT;
 import static jdk.graal.compiler.lir.LIRInstruction.OperandFlag.REG;
 import static jdk.graal.compiler.lir.aarch64.AArch64ArithmeticOp.ARMv8ConstantCategory.ADDSUBTRACT;
 import static jdk.graal.compiler.lir.aarch64.AArch64ArithmeticOp.ARMv8ConstantCategory.LOGICAL;
@@ -90,6 +91,9 @@ public enum AArch64ArithmeticOp {
     LSR(SHIFT),
     ASR(SHIFT),
     ROR(SHIFT),
+    REV16,
+    REV32,
+    REV64,
     ABS,
     FADD,
     FSUB,
@@ -786,12 +790,23 @@ public enum AArch64ArithmeticOp {
         private static final LIRInstructionClass<ASIMDUnaryOp> TYPE = LIRInstructionClass.create(ASIMDUnaryOp.class);
 
         @Opcode private final AArch64ArithmeticOp opcode;
+        private final ElementSize eSize;
+
         @Def({REG}) protected AllocatableValue result;
         @Use({REG}) protected AllocatableValue x;
 
         public ASIMDUnaryOp(AArch64ArithmeticOp opcode, AllocatableValue result, AllocatableValue x) {
+            this(opcode, ElementSize.fromKind(result.getPlatformKind()), result, x);
+        }
+
+        /**
+         * Uses {@code eSize} as the instruction element size even when the result has been
+         * reinterpreted with a different lane type.
+         */
+        public ASIMDUnaryOp(AArch64ArithmeticOp opcode, ElementSize eSize, AllocatableValue result, AllocatableValue x) {
             super(TYPE);
             this.opcode = opcode;
+            this.eSize = eSize;
             this.result = result;
             this.x = x;
         }
@@ -799,7 +814,6 @@ public enum AArch64ArithmeticOp {
         @Override
         public void emitCode(CompilationResultBuilder crb, AArch64MacroAssembler masm) {
             ASIMDSize size = ASIMDSize.fromVectorKind(result.getPlatformKind());
-            ElementSize eSize = ElementSize.fromKind(result.getPlatformKind());
 
             Register dst = asRegister(result);
             Register src = asRegister(x);
@@ -822,6 +836,16 @@ public enum AArch64ArithmeticOp {
                     break;
                 case FSQRT:
                     masm.neon.fsqrtVV(size, eSize, dst, src);
+                    break;
+                case REV16:
+                    assert eSize == ElementSize.Byte : eSize;
+                    masm.neon.rev16VV(size, dst, src);
+                    break;
+                case REV32:
+                    masm.neon.rev32VV(size, eSize, dst, src);
+                    break;
+                case REV64:
+                    masm.neon.rev64VV(size, eSize, dst, src);
                     break;
                 default:
                     throw GraalError.shouldNotReachHere("op=" + opcode.name()); // ExcludeFromJacocoGeneratedReport
@@ -1110,6 +1134,46 @@ public enum AArch64ArithmeticOp {
                 default:
                     throw GraalError.shouldNotReachHereUnexpectedValue(op); // ExcludeFromJacocoGeneratedReport
             }
+        }
+    }
+
+    /**
+     * NEON shift left and insert ({@code SLI}) preserves the low {@code shift} bits of each base
+     * lane and fills the remaining bits from {@code src << shift}.
+     */
+    @Opcode("SLI")
+    public static final class ASIMDShiftLeftInsertOp extends AArch64LIRInstruction {
+        private static final LIRInstructionClass<ASIMDShiftLeftInsertOp> TYPE = LIRInstructionClass.create(ASIMDShiftLeftInsertOp.class);
+
+        // SLI reads the base from its destination. Prefer the base register to avoid a copy.
+        @Def({REG, HINT}) protected AllocatableValue result;
+        @Use(REG) protected AllocatableValue base;
+        // Copying base into result must not overwrite src before SLI reads it.
+        @Alive(REG) protected AllocatableValue src;
+        private final int shift;
+
+        public ASIMDShiftLeftInsertOp(AllocatableValue result, AllocatableValue base, AllocatableValue src, int shift) {
+            super(TYPE);
+            this.result = result;
+            this.base = base;
+            this.src = src;
+            this.shift = shift;
+            assert checkParameters(result, base, src, shift);
+        }
+
+        private static boolean checkParameters(AllocatableValue result, AllocatableValue base, AllocatableValue src, int shift) {
+            assert base.getPlatformKind() == src.getPlatformKind() : Assertions.errorMessageContext("base", base, "src", src);
+            assert result.getPlatformKind().getSizeInBytes() == src.getPlatformKind().getSizeInBytes() : Assertions.errorMessageContext("result", result, "src", src);
+            assert shift > 0 && shift < ElementSize.fromKind(src.getPlatformKind()).bits() : Assertions.errorMessageContext("shift", shift, "src", src);
+            return true;
+        }
+
+        @Override
+        public void emitCode(CompilationResultBuilder crb, AArch64MacroAssembler masm) {
+            ASIMDSize size = ASIMDSize.fromVectorKind(src.getPlatformKind());
+            Register dst = asRegister(result);
+            masm.neon.moveVV(size, dst, asRegister(base));
+            masm.neon.sliVVI(size, ElementSize.fromKind(src.getPlatformKind()), dst, asRegister(src), shift);
         }
     }
 }

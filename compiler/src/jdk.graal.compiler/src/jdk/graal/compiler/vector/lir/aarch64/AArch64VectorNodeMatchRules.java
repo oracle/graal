@@ -50,12 +50,15 @@ import jdk.graal.compiler.nodes.calc.MulNode;
 import jdk.graal.compiler.nodes.calc.RightShiftNode;
 import jdk.graal.compiler.nodes.calc.SignExtendNode;
 import jdk.graal.compiler.nodes.calc.UnaryNode;
+import jdk.graal.compiler.nodes.calc.UnsignedRightShiftNode;
 import jdk.graal.compiler.nodes.calc.ZeroExtendNode;
 import jdk.graal.compiler.vector.lir.VectorLIRGeneratorTool;
 import jdk.graal.compiler.vector.nodes.aarch64.AArch64PermuteNode;
 import jdk.graal.compiler.vector.nodes.simd.SimdBlendWithConstantMaskNode;
 import jdk.graal.compiler.vector.nodes.simd.SimdStamp;
+import jdk.vm.ci.aarch64.AArch64Kind;
 import jdk.vm.ci.code.CodeUtil;
+import jdk.vm.ci.meta.JavaConstant;
 
 @MatchableNode(nodeClass = SimdBlendWithConstantMaskNode.class, inputs = {"x", "y"}, ignoresSideEffects = true)
 @MatchableNode(nodeClass = AArch64PermuteNode.class, inputs = {"value"}, ignoresSideEffects = true)
@@ -260,17 +263,55 @@ public class AArch64VectorNodeMatchRules extends AArch64NodeMatchRules {
         }
     }
 
-    /*
-     * Don't think there is a NEON equivalent for ROR.
-     */
+    /// Complementary shifts of the same lanes form a rotate. For lanes at least 16 bits wide,
+    /// a half-lane rotate swaps the halves in one instruction (`REV32 .8h` for four 32-bit lanes).
+    ///
+    /// Otherwise `SLI` inserts the wrapped bits into the result of `USHR`. For example, to rotate
+    /// each 64-bit lane of `v1` right by 24 bits:
+    ///
+    /// - `ushr v0.2d, v1.2d, #24` shifts the high 40 bits into the low 40 bits of `v0`.
+    /// - `sli v0.2d, v1.2d, #40` fills the high 24 bits of `v0` with the low 24 bits of `v1`.
     @Override
     public ComplexMatchResult rotationConstant(ValueNode op, ValueNode x, ValueNode y, ValueNode src) {
         assert allOrNoSimdStamps(op, x, y, src) : "All or no simd stamp failed " + stampString(op, x, y, src);
-        if (isSimdStamp(op)) {
-            return null;
-        } else {
+        if (!isSimdStamp(op)) {
             return super.rotationConstant(op, x, y, src);
         }
+        LeftShiftNode lshift = x instanceof LeftShiftNode left ? left : (LeftShiftNode) y;
+        UnsignedRightShiftNode rshift = x instanceof UnsignedRightShiftNode right ? right : (UnsignedRightShiftNode) y;
+        if (!(lshift.getY().isJavaConstant() && rshift.getY().isJavaConstant())) {
+            return null;
+        }
+        LIRKind kind = gen.getLIRKind(src.stamp(NodeView.DEFAULT));
+        AArch64Kind srcKind = (AArch64Kind) kind.getPlatformKind();
+        int bytes = srcKind.getSizeInBytes();
+        if (!((bytes == 8 || bytes == 16) && srcKind.getScalar().isInteger() && srcKind.getVectorLength() > 1)) {
+            return null;
+        }
+        int laneBits = ElementSize.fromKind(srcKind).bits();
+        int lshiftAmount = lshift.getConstantShiftAmount();
+        int rshiftAmount = rshift.getConstantShiftAmount();
+        if (!(rshiftAmount > 0 && rshiftAmount < laneBits && lshiftAmount == laneBits - rshiftAmount)) {
+            return null;
+        }
+        return builder -> {
+            var result = gen.newVariable(kind);
+            var input = gen.asAllocatable(operand(src));
+            if (rshiftAmount * 2 == laneBits && laneBits >= Short.SIZE) {
+                AArch64ArithmeticOp reverse = switch (laneBits) {
+                    case Short.SIZE -> AArch64ArithmeticOp.REV16;
+                    case Integer.SIZE -> AArch64ArithmeticOp.REV32;
+                    case Long.SIZE -> AArch64ArithmeticOp.REV64;
+                    default -> throw GraalError.shouldNotReachHereUnexpectedValue(laneBits);
+                };
+                gen.append(new AArch64ArithmeticOp.ASIMDUnaryOp(reverse, ElementSize.fromSize(rshiftAmount), result, input));
+            } else {
+                var shifted = gen.newVariable(input.getValueKind());
+                gen.append(new AArch64ArithmeticOp.ASIMDBinaryConstOp(AArch64ArithmeticOp.LSR, shifted, input, JavaConstant.forInt(rshiftAmount)));
+                gen.append(new AArch64ArithmeticOp.ASIMDShiftLeftInsertOp(result, shifted, input, lshiftAmount));
+            }
+            return result;
+        };
     }
 
     /*
