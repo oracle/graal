@@ -34,6 +34,7 @@ import org.graalvm.word.LocationIdentity;
 import org.graalvm.word.Pointer;
 
 import com.oracle.svm.core.FrameAccess;
+import com.oracle.svm.core.SkipStackOverflowCheck;
 import com.oracle.svm.shared.NeverInline;
 import com.oracle.svm.core.SubstrateOptions;
 import com.oracle.svm.core.code.CodeInfoTable;
@@ -55,7 +56,11 @@ public class DeoptimizationRuntime {
 
     public static final SubstrateForeignCallDescriptor DEOPTIMIZE = SnippetRuntime.findForeignCall(DeoptimizationRuntime.class, "deoptimize", NO_SIDE_EFFECT, LocationIdentity.any());
 
-    /** Foreign call: {@link #DEOPTIMIZE}. */
+    /**
+     * Foreign call: {@link #DEOPTIMIZE}. Its entry must be safe after a failed stack check; the
+     * first operation opens the yellow zone before calling checked Java code.
+     */
+    @SkipStackOverflowCheck
     @SubstrateForeignCallTarget(stubCallingConvention = true)
     @NeverInline("Access of caller frame")
     private static void deoptimize(long actionAndReason, SpeculationReason speculation) {
