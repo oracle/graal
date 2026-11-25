@@ -25,8 +25,6 @@
 package com.oracle.svm.hosted;
 
 import java.lang.reflect.AnnotatedElement;
-import java.lang.reflect.InvocationTargetException;
-import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.nio.file.Path;
 import java.util.Collection;
@@ -180,6 +178,7 @@ import jdk.graal.compiler.phases.OptimisticOptimizations;
 import jdk.graal.compiler.phases.common.BoxNodeIdentityPhase;
 import jdk.graal.compiler.phases.common.CanonicalizerPhase;
 import jdk.graal.compiler.virtual.phases.ea.PartialEscapePhase;
+import jdk.graal.compiler.vmaccess.InvocationException;
 import jdk.internal.loader.NativeLibraries;
 import jdk.internal.vm.annotation.DontInline;
 import jdk.internal.vm.annotation.ForceInline;
@@ -631,7 +630,6 @@ public class SVMHost extends HostVM {
     private JavaConstant createHub(AnalysisType type) {
         GuestAccess guestAccess = GuestAccess.get();
         ConstantReflectionProvider guestConstantReflection = guestAccess.getProviders().getConstantReflection();
-        var guestSnippetReflection = guestAccess.getSnippetReflection();
         JavaConstant superHub = JavaConstant.NULL_POINTER;
         if ((type.isInstanceClass() && type.getSuperclass() != null) || type.isArray()) {
             superHub = dynamicHubConstant(type.getSuperclass());
@@ -685,7 +683,7 @@ public class SVMHost extends HostVM {
                         type.hasDefaultMethods(), type.declaresDefaultMethods(), isSealed, isVMInternal, isLinked, isProxyClass);
 
         String signature = JVMCIReflectionUtil.getGenericSignature(originalType);
-        JavaConstant declaringClassConstant = guestSnippetReflection.forObject(getDeclaringClass(OriginalClassProvider.getJavaClass(type)));
+        JavaConstant declaringClassConstant = getDeclaringClass(originalType, javaClassConstant);
         JavaConstant sourceFileNameConstant = sourceFileName == null ? JavaConstant.NULL_POINTER : guestConstantReflection.forString(sourceFileName);
         JavaConstant simpleBinaryNameConstant = simpleBinaryName == null ? JavaConstant.NULL_POINTER : guestConstantReflection.forString(simpleBinaryName);
         JavaConstant signatureConstant = signature == null ? JavaConstant.NULL_POINTER : guestConstantReflection.forString(signature);
@@ -718,43 +716,28 @@ public class SVMHost extends HostVM {
                         JavaConstant.forInt(hubLayerId));
     }
 
-    private final Method getDeclaringClass0 = ReflectionUtil.lookupMethod(Class.class, "getDeclaringClass0");
-
-    private Object getDeclaringClass(Class<?> javaClass) {
+    private JavaConstant getDeclaringClass(ResolvedJavaType originalType, JavaConstant classMirror) {
+        GuestAccess access = GuestAccess.get();
+        ResolvedJavaMethod getDeclaringClass = access.elements.java_lang_Class_getDeclaringClass0;
         try {
-            return getDeclaringClass0.invoke(javaClass);
-        } catch (InvocationTargetException e) {
-            Throwable cause = e.getCause();
-            if (cause instanceof LinkageError) {
-                if (cause instanceof IncompatibleClassChangeError) {
-                    /*
-                     * While `IncompatibleClassChangeError` is a `LinkageError`, it doesn't actually
-                     * mean that the class that is supposed to declare `javaClass` cannot be linked,
-                     * but rather that there is some sort of mismatch between that class and
-                     * `javaClass`, so we just rethrow the error at run time.
-                     *
-                     * For example, there have been cases where the Kotlin compiler generates
-                     * anonymous classes that do not agree with their declaring classes on the
-                     * `InnerClasses` attribute.
-                     */
-                    return cause;
-                }
-                return handleLinkageError(javaClass, getDeclaringClass0.getName(), (LinkageError) cause);
+            return access.invoke(getDeclaringClass, classMirror);
+        } catch (InvocationException e) {
+            JavaConstant exception = e.getExceptionObject();
+            if (exception == null || !access.lookupType(LinkageError.class).isInstance(exception)) {
+                throw VMError.shouldNotReachHere(e);
             }
-            throw VMError.shouldNotReachHere(e);
-        } catch (IllegalAccessException e) {
-            throw VMError.shouldNotReachHere(e);
+            /*
+             * An IncompatibleClassChangeError can mean that the two classes disagree on the
+             * InnerClasses attribute, not that the declaring class cannot be linked. Always defer
+             * that error to run time (some Kotlin-generated classes have such a mismatch).
+             */
+            if (access.lookupType(IncompatibleClassChangeError.class).isInstance(exception) || !linkAtBuildTimeSupport.linkAtBuildTime(originalType)) {
+                return exception;
+            }
+            String message = "Discovered a type for which " + getDeclaringClass.getName() + " cannot be called: " + JVMCIReflectionUtil.getTypeName(originalType) + ". " +
+                            linkAtBuildTimeSupport.errorMessageFor(originalType);
+            throw new UnsupportedFeatureException(message, e.getCause() instanceof LinkageError ? e.getCause() : e);
         }
-    }
-
-    private LinkageError handleLinkageError(Class<?> javaClass, String methodName, LinkageError linkageError) {
-        ResolvedJavaType type = originalMetaAccess.lookupJavaType(javaClass);
-        if (!linkAtBuildTimeSupport.linkAtBuildTime(type)) {
-            return linkageError; /* It's rethrown at run time. */
-        }
-        String message = "Discovered a type for which " + methodName + " cannot be called: " + javaClass.getTypeName() + ". " +
-                        linkAtBuildTimeSupport.errorMessageFor(type);
-        throw new UnsupportedFeatureException(message, linkageError);
     }
 
     private static String getSimpleBinaryName(ResolvedJavaType originalType) {
