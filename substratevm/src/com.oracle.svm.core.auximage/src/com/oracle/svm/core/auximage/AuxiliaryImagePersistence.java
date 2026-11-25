@@ -57,7 +57,7 @@ import com.oracle.svm.guest.staging.core.heap.Heap;
 import com.oracle.svm.guest.staging.core.heap.ObjectHeader;
 import com.oracle.svm.core.heap.ReferenceAccess;
 import com.oracle.svm.core.heap.ReferenceInternals;
-import com.oracle.svm.core.heap.StoredContinuation;
+import com.oracle.svm.guest.staging.core.heap.StoredContinuation;
 import com.oracle.svm.core.heap.VMOperationInfos;
 import com.oracle.svm.guest.staging.core.graal.KnownIntrinsics;
 import com.oracle.svm.core.identityhashcode.IdentityHashCodeSupport;

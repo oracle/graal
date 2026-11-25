@@ -33,7 +33,7 @@ import java.lang.ref.SoftReference;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import com.oracle.svm.core.code.RuntimeCodeInfoMemory;
-import com.oracle.svm.core.heap.StoredContinuation;
+import com.oracle.svm.guest.staging.core.heap.StoredContinuation;
 import com.oracle.svm.core.heap.Target_java_lang_ref_Reference;
 import com.oracle.svm.core.jvmstat.PerfLong;
 import com.oracle.svm.core.jvmstat.PerfStringVariable;

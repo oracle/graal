@@ -29,7 +29,7 @@ import org.graalvm.collections.Equivalence;
 import org.graalvm.nativeimage.Platform;
 import org.graalvm.nativeimage.Platforms;
 
-import com.oracle.svm.core.heap.StoredContinuation;
+import com.oracle.svm.guest.staging.core.heap.StoredContinuation;
 import com.oracle.svm.guest.staging.core.hub.DynamicHub;
 import com.oracle.svm.guest.staging.hub.DynamicHubSupport;
 import com.oracle.svm.guest.staging.core.graal.KnownIntrinsics;

@@ -58,7 +58,7 @@ import com.oracle.svm.core.gc.shared.NativeGCStructs.CodeInfosPerThread;
 import com.oracle.svm.core.gc.shared.NativeGCStructs.StackFrame;
 import com.oracle.svm.core.gc.shared.NativeGCStructs.StackFrames;
 import com.oracle.svm.core.gc.shared.NativeGCStructs.StackFramesPerThread;
-import com.oracle.svm.core.heap.StoredContinuation;
+import com.oracle.svm.guest.staging.core.heap.StoredContinuation;
 import com.oracle.svm.core.heap.StoredContinuationAccess;
 import com.oracle.svm.core.heap.StoredContinuationAccess.ContinuationStackFrameVisitor;
 import com.oracle.svm.core.heap.StoredContinuationAccess.ContinuationStackFrameVisitorData;
