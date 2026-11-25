@@ -277,6 +277,7 @@ public class SVMHost extends HostVM {
     private final LayeredStaticFieldSupport layeredStaticFieldSupport;
     private final MetaAccessProvider originalMetaAccess;
     private final ResolvedJavaMethod dynamicHubConstructor;
+    private final ResolvedJavaMethod computeReferenceType;
 
     private final ConstantExpressionRegistry constantExpressionRegistry;
 
@@ -300,6 +301,7 @@ public class SVMHost extends HostVM {
                         originalMetaAccess.lookupJavaType(DynamicHub.class),
                         Class.class, String.class, byte.class, ReferenceType.class, DynamicHub.class, DynamicHub.class, boolean.class,
                         String.class, int.class, short.class, ClassLoader.class, Class.class, String.class, Object.class, String.class, int.class);
+        this.computeReferenceType = JVMCIReflectionUtil.getUniqueDeclaredMethod(originalMetaAccess, ReferenceType.class, "computeReferenceType", Class.class);
         this.stringTable = HostedStringDeduplication.singleton();
         this.forbiddenTypes = setupForbiddenTypes(options);
         this.automaticUnsafeTransformations = new AutomaticUnsafeTransformationSupport(options, annotationSubstitutions, loader);
@@ -670,7 +672,7 @@ public class SVMHost extends HostVM {
         JavaConstant sourceFileNameConstant = sourceFileName == null ? JavaConstant.NULL_POINTER : guestConstantReflection.forString(sourceFileName);
         JavaConstant simpleBinaryNameConstant = simpleBinaryName == null ? JavaConstant.NULL_POINTER : guestConstantReflection.forString(simpleBinaryName);
         JavaConstant signatureConstant = signature == null ? JavaConstant.NULL_POINTER : guestConstantReflection.forString(signature);
-        return invokeDynamicHubConstructor(javaClassConstant, guestConstantReflection.forString(className), computeHubType(type), guestSnippetReflection.forObject(computeReferenceType(originalType)),
+        return invokeDynamicHubConstructor(javaClassConstant, guestConstantReflection.forString(className), computeHubType(type), guestAccess.invokeStatic(computeReferenceType, javaClassConstant),
                         guestSnippetReflection.forObject(superHub), guestSnippetReflection.forObject(componentHub), type.isArray(), sourceFileNameConstant, modifiers, flags, guestClassLoader, nestHostConstant,
                         simpleBinaryNameConstant, declaringClassConstant, signatureConstant, layerId);
     }
@@ -698,24 +700,6 @@ public class SVMHost extends HostVM {
                         signatureConstant,
                         JavaConstant.forInt(hubLayerId));
         return guestAccess.asHostObject(DynamicHub.class, hub);
-    }
-
-    /**
-     * Guest-type equivalent of {@link ReferenceType#computeReferenceType(Class)}. Keep the two
-     * classifications in sync.
-     */
-    private static ReferenceType computeReferenceType(ResolvedJavaType type) {
-        if (GuestAccess.elements().java_lang_ref_Reference.isAssignableFrom(type)) {
-            if (GuestAccess.elements().java_lang_ref_PhantomReference.isAssignableFrom(type)) {
-                return ReferenceType.Phantom;
-            } else if (GuestAccess.elements().java_lang_ref_SoftReference.isAssignableFrom(type)) {
-                return ReferenceType.Soft;
-            } else {
-                /* Treat all other java.lang.Reference subclasses as weak references. */
-                return ReferenceType.Weak;
-            }
-        }
-        return ReferenceType.None;
     }
 
     private final Method getDeclaringClass0 = ReflectionUtil.lookupMethod(Class.class, "getDeclaringClass0");
