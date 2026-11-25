@@ -484,7 +484,8 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
                     DynamicHub componentHub, boolean isArray, String sourceFileName, int modifiers, short flags, ClassLoader classLoader,
                     Class<?> nestHost, String simpleBinaryName, Object declaringClass, String signature, int layerId) {
         this.hostedJavaClass = hostedJavaClass;
-        this.name = name;
+        /* Class names must be interned strings according to the Java specification. */
+        this.name = name.intern();
         this.hubType = hubType;
         this.referenceType = referenceType.getValue();
         this.componentType = componentHub;

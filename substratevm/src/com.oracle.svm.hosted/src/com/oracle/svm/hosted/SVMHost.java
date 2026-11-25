@@ -651,12 +651,10 @@ public class SVMHost extends HostVM {
 
         JavaConstant guestClassLoader = loader.getDynamicHubClassLoader(originalType, isProxyClass);
 
-        /* Class names must be interned strings according to the Java specification. */
-        String name = encoder.encodeClass(type.toClassName());
-        if (name.endsWith(BaseLayerType.BASE_LAYER_SUFFIX.substring(0, BaseLayerType.BASE_LAYER_SUFFIX.length() - 1))) {
-            name = name.substring(0, name.length() - BaseLayerType.BASE_LAYER_SUFFIX.length() + 1);
+        String className = encoder.encodeClass(type.toClassName());
+        if (className.endsWith(BaseLayerType.BASE_LAYER_SUFFIX.substring(0, BaseLayerType.BASE_LAYER_SUFFIX.length() - 1))) {
+            className = className.substring(0, className.length() - BaseLayerType.BASE_LAYER_SUFFIX.length() + 1);
         }
-        String className = name.intern();
         /*
          * There is no need to have file names and simple binary names as interned strings. So we
          * perform our own de-duplication.
