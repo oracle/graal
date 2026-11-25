@@ -600,16 +600,14 @@ public final class JVMCIReflectionUtil {
      * Returns the Java language modifiers for {@code type}, equivalent to
      * {@link Class#getModifiers()} on the underlying class.
      * <p>
-     * Unlike {@link ResolvedJavaType#getModifiers()}, this method includes member-class modifiers
-     * such as {@link java.lang.reflect.Modifier#STATIC} that are stored in the {@code InnerClasses}
-     * attribute instead of the class access flags. Use this method when migrating code that
-     * depends on the Java language modifiers returned by core reflection. Otherwise, prefer
-     * {@link ResolvedJavaType#getModifiers()} to avoid invoking guest code.
+     * Unlike {@link ResolvedJavaType#getModifiers()}, this method includes modifiers stored in the
+     * {@code InnerClasses} attribute, such as {@link java.lang.reflect.Modifier#STATIC} on member
+     * classes and local records and enums. It invokes {@code Class.getModifiers()} directly:
+     * probing {@link ResolvedJavaType#isMember()} first can resolve the declaring class and throw a
+     * linkage error. Prefer {@link ResolvedJavaType#getModifiers()} when raw class access flags
+     * suffice.
      */
     public static int getJavaLanguageModifiers(ResolvedJavaType type) {
-        if (!type.isMember() && !type.isArray()) {
-            return type.getModifiers();
-        }
         GuestAccess access = GuestAccess.get();
         ConstantReflectionProvider constantReflection = access.getProviders().getConstantReflection();
         JavaConstant classConstant = constantReflection.asJavaClass(OriginalClassProvider.getOriginalType(type));
