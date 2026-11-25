@@ -77,7 +77,7 @@ import com.oracle.svm.core.c.BoxedRelocatedPointer;
 import com.oracle.svm.guest.staging.c.function.CFunctionOptions;
 import com.oracle.svm.guest.staging.core.classinitialization.ClassInitializationInfo;
 import com.oracle.svm.shared.config.ObjectLayout;
-import com.oracle.svm.core.heap.FillerArray;
+import com.oracle.svm.guest.staging.core.heap.FillerArray;
 import com.oracle.svm.core.heap.FillerObject;
 import com.oracle.svm.guest.staging.core.heap.Heap;
 import com.oracle.svm.core.heap.InstanceReferenceMapEncoder;
