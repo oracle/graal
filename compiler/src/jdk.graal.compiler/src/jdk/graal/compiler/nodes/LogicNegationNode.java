@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2013, 2022, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2013, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -30,9 +30,12 @@ import static jdk.graal.compiler.nodeinfo.NodeSize.SIZE_0;
 
 import java.util.function.Consumer;
 
+import jdk.graal.compiler.debug.GraalError;
 import jdk.graal.compiler.graph.NodeClass;
 import jdk.graal.compiler.nodes.spi.Canonicalizable;
 import jdk.graal.compiler.nodes.spi.CanonicalizerTool;
+import jdk.graal.compiler.nodes.spi.LIRLowerable;
+import jdk.graal.compiler.nodes.spi.NodeLIRBuilderTool;
 import jdk.graal.compiler.nodeinfo.NodeInfo;
 
 import jdk.vm.ci.meta.TriState;
@@ -41,7 +44,7 @@ import jdk.vm.ci.meta.TriState;
  * Logic node that negates its argument.
  */
 @NodeInfo(cycles = CYCLES_0, size = SIZE_0)
-public final class LogicNegationNode extends LogicNode implements Canonicalizable.Unary<LogicNode> {
+public final class LogicNegationNode extends LogicNode implements Canonicalizable.Unary<LogicNode>, LIRLowerable {
 
     public static final NodeClass<LogicNegationNode> TYPE = NodeClass.create(LogicNegationNode.class);
     @Input(Condition) LogicNode value;
@@ -81,6 +84,11 @@ public final class LogicNegationNode extends LogicNode implements Canonicalizabl
             return synonym;
         }
         return this;
+    }
+
+    @Override
+    public void generate(NodeLIRBuilderTool gen) {
+        throw GraalError.shouldNotReachHere("LogicNegationNode must be eliminated before LIR generation");
     }
 
     @Override
