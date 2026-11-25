@@ -44,6 +44,7 @@ import jdk.graal.compiler.debug.GraalError;
 import jdk.graal.compiler.lir.LIRInstructionClass;
 import jdk.graal.compiler.lir.Opcode;
 import jdk.graal.compiler.lir.asm.CompilationResultBuilder;
+import jdk.vm.ci.aarch64.AArch64.CPUFeature;
 import jdk.vm.ci.code.Register;
 import jdk.vm.ci.meta.AllocatableValue;
 import jdk.vm.ci.meta.JavaConstant;
@@ -1174,6 +1175,49 @@ public enum AArch64ArithmeticOp {
             Register dst = asRegister(result);
             masm.neon.moveVV(size, dst, asRegister(base));
             masm.neon.sliVVI(size, ElementSize.fromKind(src.getPlatformKind()), dst, asRegister(src), shift);
+        }
+    }
+
+    /**
+     * Emits {@code XAR} (FEAT_SHA3): XORs two 128-bit vectors, then rotates each 64-bit lane of the
+     * XOR result right by an immediate distance. For example, {@code xar v0.2d, v1.2d, v2.2d, #24}
+     * computes {@code Long.rotateRight(x ^ y, 24)} for each pair of input lanes. The instruction
+     * does not read the old destination, so the result can use either input register.
+     */
+    @Opcode("XAR")
+    public static final class ASIMDXorRotateOp extends AArch64LIRInstruction {
+        private static final LIRInstructionClass<ASIMDXorRotateOp> TYPE = LIRInstructionClass.create(ASIMDXorRotateOp.class);
+
+        @Def(REG) protected AllocatableValue result;
+        @Use(REG) protected AllocatableValue x;
+        @Use(REG) protected AllocatableValue y;
+        private final int distance;
+
+        /**
+         * Computes {@code Long.rotateRight(x ^ y, distance)} independently for each of the two
+         * 64-bit lanes.
+         */
+        public ASIMDXorRotateOp(AllocatableValue result, AllocatableValue x, AllocatableValue y, int distance) {
+            super(TYPE);
+            this.result = result;
+            this.x = x;
+            this.y = y;
+            this.distance = distance;
+            assert checkParameters(result, x, y, distance);
+        }
+
+        private static boolean checkParameters(AllocatableValue result, AllocatableValue x, AllocatableValue y, int distance) {
+            assert ASIMDSize.fromVectorKind(result.getPlatformKind()) == ASIMDSize.FullReg : result;
+            assert ASIMDSize.fromVectorKind(x.getPlatformKind()) == ASIMDSize.FullReg : x;
+            assert x.getPlatformKind() == y.getPlatformKind() : Assertions.errorMessageContext("x", x, "y", y);
+            assert distance >= 0 && distance < Long.SIZE : distance;
+            return true;
+        }
+
+        @Override
+        protected void emitCode(CompilationResultBuilder crb, AArch64MacroAssembler masm) {
+            assert masm.supports(CPUFeature.SHA3);
+            masm.neon.xarVVVI(asRegister(result), asRegister(x), asRegister(y), distance);
         }
     }
 }

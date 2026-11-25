@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2018, 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2018, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -312,6 +312,14 @@ public final class VectorAArch64 extends VectorArchitecture {
     @Override
     public boolean supportsAES() {
         return arch.getFeatures().contains(CPUFeature.AES) && arch.getFeatures().contains(CPUFeature.ASIMD);
+    }
+
+    /**
+     * Whether the target implements FEAT_SHA3, which includes the vector XOR-and-rotate instruction
+     * {@code XAR}.
+     */
+    public boolean supportsSHA3() {
+        return arch.getFeatures().contains(CPUFeature.SHA3);
     }
 
     @Override
