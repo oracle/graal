@@ -1,0 +1,7 @@
+[[rule]]
+files = "RawMemCopyForeignCallsFeature.java"
+all = [
+    "christian.haeubl@oracle.com",
+]
+any = [
+]

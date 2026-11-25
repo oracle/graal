@@ -272,11 +272,6 @@ public class AMD64RawMemCopyOp extends AMD64LIRInstruction {
         masm.jcc(ConditionFlag.Greater, lCopy8Bytes); // Copy trailing qwords
     }
 
-    // Arguments:
-    // aligned - true => Input and output aligned on a HeapWord == 8-byte boundary
-    // ignored
-    // name - stub name string
-    //
     // Inputs:
     // cRarg0 - source array address
     // cRarg1 - destination array address
@@ -287,8 +282,7 @@ public class AMD64RawMemCopyOp extends AMD64LIRInstruction {
     // dwords or qwords that span cache line boundaries will still be loaded
     // and stored atomically.
     //
-    @SuppressWarnings("unused")
-    void generateDisjointByteCopy(CompilationResultBuilder crb, AMD64MacroAssembler masm, boolean aligned) {
+    void generateDisjointByteCopy(CompilationResultBuilder crb, AMD64MacroAssembler masm) {
         masm.align(crb.target.wordSize * 2);
 
         Label lCopyBytes = new Label();
@@ -360,11 +354,6 @@ public class AMD64RawMemCopyOp extends AMD64LIRInstruction {
         masm.bind(lExit);
     }
 
-    // Arguments:
-    // aligned - true => Input and output aligned on a HeapWord == 8-byte boundary
-    // ignored
-    // name - stub name string
-    //
     // Inputs:
     // cRarg0 - source array address
     // cRarg1 - destination array address
@@ -375,7 +364,7 @@ public class AMD64RawMemCopyOp extends AMD64LIRInstruction {
     // dwords or qwords that span cache line boundaries will still be loaded
     // and stored atomically.
     //
-    void generateConjointByteCopy(CompilationResultBuilder crb, AMD64MacroAssembler masm, boolean aligned) {
+    void generateConjointByteCopy(CompilationResultBuilder crb, AMD64MacroAssembler masm) {
         masm.align(crb.target.wordSize * 2);
 
         Label lCopyBytes = new Label();
@@ -441,16 +430,11 @@ public class AMD64RawMemCopyOp extends AMD64LIRInstruction {
 
         /* Disjoint case */
         masm.bind(nooverlapTarget);
-        generateDisjointByteCopy(crb, masm, aligned);
+        generateDisjointByteCopy(crb, masm);
 
         masm.bind(lExit);
     }
 
-    // Arguments:
-    // aligned - true => Input and output aligned on a HeapWord == 8-byte boundary
-    // ignored
-    // name - stub name string
-    //
     // Inputs:
     // cRarg0 - source array address
     // cRarg1 - destination array address
@@ -461,8 +445,7 @@ public class AMD64RawMemCopyOp extends AMD64LIRInstruction {
     // or qwords that span cache line boundaries will still be loaded
     // and stored atomically.
     //
-    @SuppressWarnings("unused")
-    void generateDisjointShortCopy(CompilationResultBuilder crb, AMD64MacroAssembler masm, boolean aligned) {
+    void generateDisjointShortCopy(CompilationResultBuilder crb, AMD64MacroAssembler masm) {
         masm.align(crb.target.wordSize * 2);
 
         Label lCopyBytes = new Label();
@@ -526,11 +509,6 @@ public class AMD64RawMemCopyOp extends AMD64LIRInstruction {
         masm.bind(lExit);
     }
 
-    // Arguments:
-    // aligned - true => Input and output aligned on a HeapWord == 8-byte boundary
-    // ignored
-    // name - stub name string
-    //
     // Inputs:
     // cRarg0 - source array address
     // cRarg1 - destination array address
@@ -541,7 +519,7 @@ public class AMD64RawMemCopyOp extends AMD64LIRInstruction {
     // or qwords that span cache line boundaries will still be loaded
     // and stored atomically.
     //
-    void generateConjointShortCopy(CompilationResultBuilder crb, AMD64MacroAssembler masm, boolean aligned) {
+    void generateConjointShortCopy(CompilationResultBuilder crb, AMD64MacroAssembler masm) {
         masm.align(crb.target.wordSize * 2);
 
         Label lCopyBytes = new Label();
@@ -593,17 +571,11 @@ public class AMD64RawMemCopyOp extends AMD64LIRInstruction {
 
         /* Disjoint case */
         masm.bind(nooverlapTarget);
-        generateDisjointShortCopy(crb, masm, aligned);
+        generateDisjointShortCopy(crb, masm);
 
         masm.bind(lExit);
     }
 
-    // Arguments:
-    // aligned - true => Input and output aligned on a HeapWord == 8-byte boundary
-    // ignored
-    // isOop - true => oop array, so generate store check code
-    // name - stub name string
-    //
     // Inputs:
     // cRarg0 - source array address
     // cRarg1 - destination array address
@@ -613,8 +585,7 @@ public class AMD64RawMemCopyOp extends AMD64LIRInstruction {
     // the hardware handle it. The two dwords within qwords that span
     // cache line boundaries will still be loaded and stored atomicly.
     //
-    @SuppressWarnings("unused")
-    void generateDisjointIntOopCopy(CompilationResultBuilder crb, AMD64MacroAssembler masm, boolean aligned, boolean isOop) {
+    void generateDisjointIntOopCopy(CompilationResultBuilder crb, AMD64MacroAssembler masm) {
         masm.align(crb.target.wordSize * 2);
 
         Label lCopyBytes = new Label();
@@ -664,12 +635,6 @@ public class AMD64RawMemCopyOp extends AMD64LIRInstruction {
         masm.bind(lExit);
     }
 
-    // Arguments:
-    // aligned - true => Input and output aligned on a HeapWord == 8-byte boundary
-    // ignored
-    // isOop - true => oop array, so generate store check code
-    // name - stub name string
-    //
     // Inputs:
     // cRarg0 - source array address
     // cRarg1 - destination array address
@@ -679,7 +644,7 @@ public class AMD64RawMemCopyOp extends AMD64LIRInstruction {
     // the hardware handle it. The two dwords within qwords that span
     // cache line boundaries will still be loaded and stored atomicly.
     //
-    void generateConjointIntOopCopy(CompilationResultBuilder crb, AMD64MacroAssembler masm, boolean aligned, boolean isOop) {
+    void generateConjointIntOopCopy(CompilationResultBuilder crb, AMD64MacroAssembler masm) {
         masm.align(crb.target.wordSize * 2);
 
         Label lCopyBytes = new Label();
@@ -723,24 +688,17 @@ public class AMD64RawMemCopyOp extends AMD64LIRInstruction {
 
         /* Disjoint case */
         masm.bind(nooverlapTarget);
-        generateDisjointIntOopCopy(crb, masm, aligned, isOop);
+        generateDisjointIntOopCopy(crb, masm);
 
         masm.bind(lExit);
     }
 
-    // Arguments:
-    // aligned - true => Input and output aligned on a HeapWord boundary == 8 bytes
-    // ignored
-    // isOop - true => oop array, so generate store check code
-    // name - stub name string
-    //
     // Inputs:
     // cRarg0 - source array address
     // cRarg1 - destination array address
     // cRarg2 - element count, treated as ssizeT, can be zero
     //
-    @SuppressWarnings("unused")
-    void generateDisjointLongOopCopy(CompilationResultBuilder crb, AMD64MacroAssembler masm, boolean aligned, boolean isOop) {
+    void generateDisjointLongOopCopy(CompilationResultBuilder crb, AMD64MacroAssembler masm) {
         masm.align(crb.target.wordSize * 2);
 
         Label lCopyBytes = new Label();
@@ -777,18 +735,12 @@ public class AMD64RawMemCopyOp extends AMD64LIRInstruction {
         masm.bind(lExit);
     }
 
-    // Arguments:
-    // aligned - true => Input and output aligned on a HeapWord boundary == 8 bytes
-    // ignored
-    // isOop - true => oop array, so generate store check code
-    // name - stub name string
-    //
     // Inputs:
     // cRarg0 - source array address
     // cRarg1 - destination array address
     // cRarg2 - element count, treated as ssizeT, can be zero
     //
-    void generateConjointLongOopCopy(CompilationResultBuilder crb, AMD64MacroAssembler masm, boolean aligned, boolean isOop) {
+    void generateConjointLongOopCopy(CompilationResultBuilder crb, AMD64MacroAssembler masm) {
         masm.align(crb.target.wordSize * 2);
 
         Label lCopyBytes = new Label();
@@ -820,7 +772,7 @@ public class AMD64RawMemCopyOp extends AMD64LIRInstruction {
 
         /* Disjoint case */
         masm.bind(nooverlapTarget);
-        generateDisjointLongOopCopy(crb, masm, aligned, isOop);
+        generateDisjointLongOopCopy(crb, masm);
 
         masm.bind(lExit);
     }
@@ -876,27 +828,22 @@ public class AMD64RawMemCopyOp extends AMD64LIRInstruction {
 
     @Override
     public void emitCode(CompilationResultBuilder crb, AMD64MacroAssembler masm) {
-        // We have no implementations that actually use the aligned flag.
-        boolean aligned = false;
-        // We don't deal with oop copies yet.
-        boolean isOop = false;
-
         if (disjoint) {
             if (Assertions.detailedAssertionsEnabled(crb.getOptions())) {
                 validateDisjoint(crb, masm);
             }
             switch (elementByteSize) {
                 case Byte.BYTES:
-                    generateDisjointByteCopy(crb, masm, aligned);
+                    generateDisjointByteCopy(crb, masm);
                     break;
                 case Short.BYTES:
-                    generateDisjointShortCopy(crb, masm, aligned);
+                    generateDisjointShortCopy(crb, masm);
                     break;
                 case Integer.BYTES:
-                    generateDisjointIntOopCopy(crb, masm, aligned, isOop);
+                    generateDisjointIntOopCopy(crb, masm);
                     break;
                 case Long.BYTES:
-                    generateDisjointLongOopCopy(crb, masm, aligned, isOop);
+                    generateDisjointLongOopCopy(crb, masm);
                     break;
                 default:
                     GraalError.shouldNotReachHere("no arraycopy stub for " + elementByteSize + " bytes, disjoint " + disjoint); // ExcludeFromJacocoGeneratedReport
@@ -904,16 +851,16 @@ public class AMD64RawMemCopyOp extends AMD64LIRInstruction {
         } else {
             switch (elementByteSize) {
                 case Byte.BYTES:
-                    generateConjointByteCopy(crb, masm, aligned);
+                    generateConjointByteCopy(crb, masm);
                     break;
                 case Short.BYTES:
-                    generateConjointShortCopy(crb, masm, aligned);
+                    generateConjointShortCopy(crb, masm);
                     break;
                 case Integer.BYTES:
-                    generateConjointIntOopCopy(crb, masm, aligned, isOop);
+                    generateConjointIntOopCopy(crb, masm);
                     break;
                 case Long.BYTES:
-                    generateConjointLongOopCopy(crb, masm, aligned, isOop);
+                    generateConjointLongOopCopy(crb, masm);
                     break;
                 default:
                     GraalError.shouldNotReachHere("no arraycopy stub for " + elementByteSize + " bytes, disjoint " + disjoint); // ExcludeFromJacocoGeneratedReport

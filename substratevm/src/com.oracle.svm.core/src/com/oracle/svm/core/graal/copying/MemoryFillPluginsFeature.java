@@ -127,7 +127,7 @@ class MemoryFillPluginsFeature implements InternalFeature {
             private static void buildLongFill(GraphBuilderContext b, ValueNode to, ValueNode size, ValueNode longValue) {
                 MemoryAnchorNode anchor = b.add(new MemoryAnchorNode(LocationIdentity.any()));
                 OffsetAddressNode start = b.add(OffsetAddressNode.create(to));
-                ValueNode length = b.add(new UnsignedDivNode(size, ConstantNode.forLong(8), null));
+                ValueNode length = b.add(UnsignedDivNode.create(size, ConstantNode.forLong(Long.BYTES), null, NodeView.DEFAULT));
                 VectorWriteNode write = b.add(new VectorWriteNode(start, LocationIdentity.any(), new FillVectorNode(longValue), length, 8, false, BarrierType.NONE));
                 write.setLastLocationAccess(anchor);
             }

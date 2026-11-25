@@ -67,12 +67,12 @@ public final class UnmanagedMemoryUtil {
         if (from.equal(to)) {
             return;
         }
-        copyNonEqual(from, to, size);
+        copy0(from, to, size);
     }
 
     @IntrinsicCandidate
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
-    private static void copyNonEqual(Pointer from, Pointer to, UnsignedWord size) {
+    private static void copy0(Pointer from, Pointer to, UnsignedWord size) {
         if (from.aboveThan(to)) {
             copyForward(from, to, size);
         } else {

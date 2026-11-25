@@ -73,13 +73,10 @@ public final class RawMemCopyCallNode extends AbstractMemoryCheckpoint implement
 
     @OptionalInput(Memory) MemoryKill lastLocationAccess;
 
-    private final LocationIdentity locationIdentity;
-    private final LocationIdentity killedLocationIdentity;
-    private boolean disjoint;
+    private final boolean disjoint;
     private final boolean isObject;
 
-    public RawMemCopyCallNode(ValueNode src, ValueNode srcOffset, ValueNode dest, ValueNode destOffset, ValueNode size,
-                    LocationIdentity locationIdentity, LocationIdentity killedLocationIdentity, boolean disjoint, boolean isObject) {
+    public RawMemCopyCallNode(ValueNode src, ValueNode srcOffset, ValueNode dest, ValueNode destOffset, ValueNode size, boolean disjoint, boolean isObject) {
         super(TYPE, StampFactory.forVoid());
         this.src = src;
         this.srcOffset = srcOffset;
@@ -87,8 +84,6 @@ public final class RawMemCopyCallNode extends AbstractMemoryCheckpoint implement
         this.destOffset = destOffset;
         this.size = size;
 
-        this.locationIdentity = locationIdentity;
-        this.killedLocationIdentity = killedLocationIdentity;
         this.disjoint = disjoint;
         this.isObject = isObject;
     }
@@ -134,17 +129,12 @@ public final class RawMemCopyCallNode extends AbstractMemoryCheckpoint implement
 
     @Override
     public LocationIdentity getLocationIdentity() {
-        return locationIdentity;
+        return LocationIdentity.any();
     }
 
     @Override
     public LocationIdentity getKilledLocationIdentity() {
-        return killedLocationIdentity;
-    }
-
-    @Override
-    public boolean hasSideEffect() {
-        return !killedLocationIdentity.isInit();
+        return LocationIdentity.any();
     }
 
     @Override
@@ -164,11 +154,11 @@ public final class RawMemCopyCallNode extends AbstractMemoryCheckpoint implement
             StructuredGraph graph = graph();
             final ForeignCallNode call;
             if (isObject()) {
-                ForeignCallDescriptor desc = RawMemCopyForeignCalls.lookupRawObjectMemCopyDescriptor(isDisjoint(), getKilledLocationIdentity());
+                ForeignCallDescriptor desc = RawMemCopyForeignCalls.lookupRawObjectMemCopyDescriptor(isDisjoint());
                 assert desc != null : "no descriptor for rawmemcopy, disjoint " + isDisjoint() + ", object";
                 call = graph.add(new ForeignCallNode(desc, getSource(), getSourceOffset(), getDestination(), getDestinationOffset(), getSize()));
             } else {
-                ForeignCallDescriptor desc = RawMemCopyForeignCalls.lookupPrimitiveRawMemCopyDescriptor(isDisjoint(), getKilledLocationIdentity());
+                ForeignCallDescriptor desc = RawMemCopyForeignCalls.lookupPrimitiveRawMemCopyDescriptor(isDisjoint());
                 assert desc != null : "no descriptor for rawmemcopy, disjoint " + isDisjoint() + ", primitive";
                 ValueNode srcAddr = computeBase(getSource(), getSourceOffset());
                 ValueNode destAddr = computeBase(getDestination(), getDestinationOffset());

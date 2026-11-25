@@ -35,8 +35,6 @@ import jdk.graal.compiler.hotspot.HotSpotGraalRuntimeProvider;
 import jdk.graal.compiler.hotspot.meta.DefaultHotSpotLoweringProvider;
 import jdk.graal.compiler.hotspot.meta.HotSpotProviders;
 import jdk.graal.compiler.hotspot.meta.HotSpotRegistersProvider;
-import jdk.graal.compiler.hotspot.replacements.HotSpotAllocationSnippets;
-import jdk.graal.compiler.hotspot.replacements.arraycopy.HotSpotArraycopySnippets;
 import jdk.graal.compiler.nodes.calc.FloatConvertNode;
 import jdk.graal.compiler.nodes.calc.IntegerDivRemNode;
 import jdk.graal.compiler.nodes.spi.LoweringTool;
@@ -59,11 +57,9 @@ public class AArch64HotSpotLoweringProvider extends DefaultHotSpotLoweringProvid
     }
 
     @Override
-    public void initialize(OptionValues options, Iterable<DebugDumpHandlersFactory> factories, HotSpotProviders providers, GraalHotSpotVMConfig config,
-                    HotSpotArraycopySnippets.Templates arraycopySnippetTemplates,
-                    HotSpotAllocationSnippets.Templates allocationSnippetTemplates) {
+    public void initialize(OptionValues options, Iterable<DebugDumpHandlersFactory> factories, HotSpotProviders providers, GraalHotSpotVMConfig config) {
         integerArithmeticSnippets = new AArch64IntegerArithmeticSnippets(options, providers);
-        super.initialize(options, factories, providers, config, arraycopySnippetTemplates, allocationSnippetTemplates);
+        super.initialize(options, factories, providers, config);
     }
 
     @Override

@@ -64,7 +64,7 @@ import jdk.vm.ci.meta.JavaKind;
  * have been created. Also, {@link RawObjectMemCopyNode} has stricter requirement regarding the
  * source and destination inputs (both must be an {@link OffsetAddressNode} with the base pointing
  * to the object start). Thus, creating a wrapper node is the cleaner and less intrusive change. See
- * also {@link #createObjectRawMemCopyNode}.
+ * also {@link #intrinsify}.
  *
  * @see RawMemCopyNode
  */
@@ -80,19 +80,8 @@ public class RawObjectMemCopyNode extends FixedAccessNode implements ArrayRangeW
     @Input private ValueNode source;
     @Input private ValueNode target;
     @Input private ValueNode length;
-    private final Enum<?> runtimeCheckedCPUFeature;
 
     public static boolean intrinsify(GraphBuilderContext b, boolean disjoint, ValueNode src, ValueNode srcOffset, ValueNode dest, ValueNode destOffset, ValueNode length) {
-        return intrinsify(b, disjoint, src, srcOffset, dest, destOffset, length, null);
-    }
-
-    public static boolean intrinsify(GraphBuilderContext b, boolean disjoint, ValueNode src, ValueNode srcOffset, ValueNode dest, ValueNode destOffset, ValueNode length,
-                    Enum<?> runtimeCheckCPUFeature) {
-        return createObjectRawMemCopyNode(b, disjoint, src, srcOffset, dest, destOffset, length, runtimeCheckCPUFeature);
-    }
-
-    private static boolean createObjectRawMemCopyNode(GraphBuilderContext b, boolean disjoint, ValueNode src, ValueNode srcOffset, ValueNode dest, ValueNode destOffset, ValueNode length,
-                    Enum<?> runtimeCheckCPUFeature) {
         var source = new OffsetAddressNode(src, srcOffset);
         var target = new OffsetAddressNode(dest, destOffset);
         int arrayIndexScale = b.getMetaAccess().getArrayIndexScale(JavaKind.Object);
@@ -108,13 +97,12 @@ public class RawObjectMemCopyNode extends FixedAccessNode implements ArrayRangeW
             var offset = MulNode.create(length, ConstantNode.forLong(arrayIndexScale), NodeView.DEFAULT);
             writeStartAddress = new OffsetAddressNode(target, offset);
         }
-        b.add(new RawObjectMemCopyNode(disjoint, arrayIndexScale, elementStride, writeStartAddress, source, target, length, NamedLocationIdentity.getArrayLocation(JavaKind.Object),
-                        runtimeCheckCPUFeature));
+        b.add(new RawObjectMemCopyNode(disjoint, arrayIndexScale, elementStride, writeStartAddress, source, target, length, NamedLocationIdentity.getArrayLocation(JavaKind.Object)));
         return true;
     }
 
     protected RawObjectMemCopyNode(boolean disjoint, int elementByteSize, int elementStride, AddressNode writeStartAddress, ValueNode source, ValueNode target, ValueNode length,
-                    LocationIdentity identity, Enum<?> runtimeCheckedCPUFeature) {
+                    LocationIdentity identity) {
         super(TYPE, writeStartAddress, identity, StampFactory.forVoid());
         this.disjoint = disjoint;
         this.elementByteSize = elementByteSize;
@@ -122,7 +110,6 @@ public class RawObjectMemCopyNode extends FixedAccessNode implements ArrayRangeW
         this.source = source;
         this.target = target;
         this.length = length;
-        this.runtimeCheckedCPUFeature = runtimeCheckedCPUFeature;
     }
 
     @Override
@@ -132,7 +119,7 @@ public class RawObjectMemCopyNode extends FixedAccessNode implements ArrayRangeW
              * Lower only after barriers have been emitted. Since the loop is implemented in
              * assembly and does not contain safepoints, we don't need any barriers in the loop.
              */
-            var rawCopy = graph().add(new RawMemCopyNode(disjoint, elementByteSize, source, target, length, getLocationIdentity(), runtimeCheckedCPUFeature));
+            var rawCopy = graph().add(new RawMemCopyNode(disjoint, elementByteSize, source, target, length, getLocationIdentity(), null));
             graph().replaceFixedWithFixed(this, rawCopy);
         }
     }

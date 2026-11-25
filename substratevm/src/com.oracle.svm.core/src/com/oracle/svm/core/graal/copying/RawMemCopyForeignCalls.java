@@ -50,13 +50,11 @@ public final class RawMemCopyForeignCalls {
         return SnippetRuntime.findForeignCall(RawMemCopyForeignCalls.class, name, HAS_SIDE_EFFECT, LocationIdentity.any());
     }
 
-    static ForeignCallDescriptor lookupPrimitiveRawMemCopyDescriptor(boolean disjoint, LocationIdentity killedLocation) {
-        assert killedLocation != null && killedLocation.isAny();
+    static ForeignCallDescriptor lookupPrimitiveRawMemCopyDescriptor(boolean disjoint) {
         return disjoint ? COPY_PRIMITIVE_DISJOINT : COPY_PRIMITIVE_CONJOINT;
     }
 
-    static ForeignCallDescriptor lookupRawObjectMemCopyDescriptor(boolean disjoint, LocationIdentity killedLocation) {
-        assert killedLocation != null && killedLocation.isAny();
+    static ForeignCallDescriptor lookupRawObjectMemCopyDescriptor(boolean disjoint) {
         return disjoint ? COPY_REFERENCES_DISJOINT : COPY_REFERENCES_CONJOINT;
     }
 

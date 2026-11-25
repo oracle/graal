@@ -39,6 +39,7 @@ import com.oracle.svm.guest.staging.core.UnmanagedMemoryUtil;
 import com.oracle.svm.shared.feature.AutomaticallyRegisteredFeature;
 
 import jdk.graal.compiler.nodes.ConstantNode;
+import jdk.graal.compiler.nodes.NodeView;
 import jdk.graal.compiler.nodes.ValueNode;
 import jdk.graal.compiler.nodes.calc.UnsignedDivNode;
 import jdk.graal.compiler.nodes.graphbuilderconf.GraphBuilderConfiguration.Plugins;
@@ -64,92 +65,35 @@ class MemoryCopyPluginsFeature implements InternalFeature {
     }
 
     private static void registerRawCopyPlugins(Registration unmanagedMemUtil, Registration javaMemUtil) {
-        unmanagedMemUtil.register(new RequiredInvocationPlugin("copyNonEqual", Pointer.class, Pointer.class, UnsignedWord.class) {
+        registerPointerCopy(unmanagedMemUtil, "copy0", JavaKind.Byte, false);
+        registerPointerCopy(unmanagedMemUtil, "copyForward", JavaKind.Byte, true);
+        registerPointerCopy(unmanagedMemUtil, "copyBackward", JavaKind.Byte, false);
+        registerPointerCopy(unmanagedMemUtil, "copyLongsForward", JavaKind.Long, true);
+        registerPointerCopy(unmanagedMemUtil, "copyWordsForward", SubstrateTarget.getWordKind(), true);
+        registerPointerCopy(unmanagedMemUtil, "copyLongsBackward", JavaKind.Long, false);
+
+        registerArrayCopy(javaMemUtil, "copyPrimitiveArrayForward", true, false);
+        registerArrayCopy(javaMemUtil, "copyPrimitiveArrayBackward", false, false);
+        registerArrayCopy(javaMemUtil, "copyReferencesForward", true, true);
+        registerArrayCopy(javaMemUtil, "copyReferencesBackward", false, true);
+    }
+
+    private static void registerPointerCopy(Registration registration, String name, JavaKind elementKind, boolean disjoint) {
+        registration.register(new RequiredInvocationPlugin(name, Pointer.class, Pointer.class, UnsignedWord.class) {
             @Override
             public boolean apply(GraphBuilderContext b, ResolvedJavaMethod targetMethod, Receiver unused, ValueNode from, ValueNode to, ValueNode size) {
-                b.add(new RawMemCopyNode(JavaKind.Byte, false, from, to, size, LocationIdentity.any()));
+                ValueNode length = b.add(UnsignedDivNode.create(size, ConstantNode.forLong(elementKind.getByteCount()), null, NodeView.DEFAULT));
+                b.add(new RawMemCopyNode(elementKind, disjoint, from, to, length, LocationIdentity.any()));
                 return true;
             }
         });
+    }
 
-        unmanagedMemUtil.register(new RequiredInvocationPlugin("copyForward", Pointer.class, Pointer.class, UnsignedWord.class) {
+    private static void registerArrayCopy(Registration registration, String name, boolean disjoint, boolean isObject) {
+        registration.register(new RequiredInvocationPlugin(name, Object.class, UnsignedWord.class, Object.class, UnsignedWord.class, UnsignedWord.class) {
             @Override
-            public boolean apply(GraphBuilderContext b, ResolvedJavaMethod targetMethod, Receiver unused, ValueNode from, ValueNode to, ValueNode size) {
-                b.add(new RawMemCopyNode(JavaKind.Byte, true, from, to, size, LocationIdentity.any()));
-                return true;
-            }
-        });
-
-        unmanagedMemUtil.register(new RequiredInvocationPlugin("copyBackward", Pointer.class, Pointer.class, UnsignedWord.class) {
-            @Override
-            public boolean apply(GraphBuilderContext b, ResolvedJavaMethod targetMethod, Receiver unused, ValueNode from, ValueNode to, ValueNode size) {
-                b.add(new RawMemCopyNode(JavaKind.Byte, false, from, to, size, LocationIdentity.any()));
-                return true;
-            }
-        });
-
-        unmanagedMemUtil.register(new RequiredInvocationPlugin("copyLongsForward", Pointer.class, Pointer.class, UnsignedWord.class) {
-            @Override
-            public boolean apply(GraphBuilderContext b, ResolvedJavaMethod targetMethod, Receiver unused, ValueNode from, ValueNode to, ValueNode size) {
-                UnsignedDivNode length = b.add(new UnsignedDivNode(size, ConstantNode.forLong(8), null));
-                b.add(new RawMemCopyNode(JavaKind.Long, true, from, to, length, LocationIdentity.any()));
-                return true;
-            }
-        });
-
-        unmanagedMemUtil.register(new RequiredInvocationPlugin("copyWordsForward", Pointer.class, Pointer.class, UnsignedWord.class) {
-            @Override
-            public boolean apply(GraphBuilderContext b, ResolvedJavaMethod targetMethod, Receiver unused, ValueNode from, ValueNode to, ValueNode size) {
-                int wordSize = SubstrateTarget.getWordSize();
-                assert wordSize == 8 || wordSize == 4;
-                JavaKind javaKind = wordSize == 8 ? JavaKind.Long : JavaKind.Int;
-                UnsignedDivNode length = b.add(new UnsignedDivNode(size, ConstantNode.forLong(wordSize), null));
-                b.add(new RawMemCopyNode(javaKind, true, from, to, length, LocationIdentity.any()));
-                return true;
-            }
-        });
-
-        unmanagedMemUtil.register(new RequiredInvocationPlugin("copyLongsBackward", Pointer.class, Pointer.class, UnsignedWord.class) {
-            @Override
-            public boolean apply(GraphBuilderContext b, ResolvedJavaMethod targetMethod, Receiver unused, ValueNode from, ValueNode to, ValueNode size) {
-                UnsignedDivNode length = b.add(new UnsignedDivNode(size, ConstantNode.forLong(8), null));
-                b.add(new RawMemCopyNode(JavaKind.Long, false, from, to, length, LocationIdentity.any()));
-                return true;
-            }
-        });
-
-        javaMemUtil.register(new RequiredInvocationPlugin("copyPrimitiveArrayForward", Object.class, UnsignedWord.class, Object.class, UnsignedWord.class, UnsignedWord.class) {
-            @Override
-            public boolean apply(GraphBuilderContext b, ResolvedJavaMethod targetMethod, Receiver unused, ValueNode fromArray, ValueNode fromOffset, ValueNode toArray, ValueNode toOffset,
-                            ValueNode size) {
-                b.add(new RawMemCopyCallNode(fromArray, fromOffset, toArray, toOffset, size, LocationIdentity.any(), LocationIdentity.any(), true, false));
-                return true;
-            }
-        });
-
-        javaMemUtil.register(new RequiredInvocationPlugin("copyPrimitiveArrayBackward", Object.class, UnsignedWord.class, Object.class, UnsignedWord.class, UnsignedWord.class) {
-            @Override
-            public boolean apply(GraphBuilderContext b, ResolvedJavaMethod targetMethod, Receiver unused, ValueNode fromArray, ValueNode fromOffset, ValueNode toArray, ValueNode toOffset,
-                            ValueNode size) {
-                b.add(new RawMemCopyCallNode(fromArray, fromOffset, toArray, toOffset, size, LocationIdentity.any(), LocationIdentity.any(), false, false));
-                return true;
-            }
-        });
-
-        javaMemUtil.register(new RequiredInvocationPlugin("copyReferencesForward", Object.class, UnsignedWord.class, Object.class, UnsignedWord.class, UnsignedWord.class) {
-            @Override
-            public boolean apply(GraphBuilderContext b, ResolvedJavaMethod targetMethod, Receiver unused, ValueNode fromArray, ValueNode fromOffset, ValueNode toArray, ValueNode toOffset,
-                            ValueNode size) {
-                b.add(new RawMemCopyCallNode(fromArray, fromOffset, toArray, toOffset, size, LocationIdentity.any(), LocationIdentity.any(), true, true));
-                return true;
-            }
-        });
-
-        javaMemUtil.register(new RequiredInvocationPlugin("copyReferencesBackward", Object.class, UnsignedWord.class, Object.class, UnsignedWord.class, UnsignedWord.class) {
-            @Override
-            public boolean apply(GraphBuilderContext b, ResolvedJavaMethod targetMethod, Receiver unused, ValueNode fromArray, ValueNode fromOffset, ValueNode toArray, ValueNode toOffset,
-                            ValueNode size) {
-                b.add(new RawMemCopyCallNode(fromArray, fromOffset, toArray, toOffset, size, LocationIdentity.any(), LocationIdentity.any(), false, true));
+            public boolean apply(GraphBuilderContext b, ResolvedJavaMethod targetMethod, Receiver unused, ValueNode from, ValueNode fromOffset, ValueNode to, ValueNode toOffset, ValueNode length) {
+                b.add(new RawMemCopyCallNode(from, fromOffset, to, toOffset, length, disjoint, isObject));
                 return true;
             }
         });

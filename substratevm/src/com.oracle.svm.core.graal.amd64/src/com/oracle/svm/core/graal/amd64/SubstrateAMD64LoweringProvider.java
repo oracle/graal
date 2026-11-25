@@ -24,13 +24,13 @@
  */
 package com.oracle.svm.core.graal.amd64;
 
+import static com.oracle.svm.core.graal.jdk.SubstrateArraycopySnippets.lowerToGenericArraycopy;
 import static jdk.graal.compiler.nodes.extended.BranchProbabilityNode.DEOPT_PROBABILITY;
 import static jdk.graal.compiler.nodes.extended.BranchProbabilityNode.probability;
 
 import org.graalvm.word.LocationIdentity;
 
 import com.oracle.svm.core.SubstrateTarget;
-import com.oracle.svm.core.graal.jdk.SubstrateArraycopySnippets.SubstrateArrayCopyLowering;
 import com.oracle.svm.core.graal.jdk.SubstrateArraycopySnippets.SubstrateGenericArrayCopyCallNode;
 import com.oracle.svm.core.graal.meta.RuntimeConfiguration;
 import com.oracle.svm.core.graal.meta.SubstrateBasicLoweringProvider;
@@ -65,7 +65,7 @@ import jdk.vm.ci.code.TargetDescription;
 import jdk.vm.ci.meta.JavaKind;
 import jdk.vm.ci.meta.MetaAccessProvider;
 
-public class SubstrateAMD64LoweringProvider extends SubstrateBasicLoweringProvider implements AMD64LoweringProviderMixin, AMD64MemoryMaskingAddressUsagePolicy {
+public class SubstrateAMD64LoweringProvider extends SubstrateBasicLoweringProvider implements AMD64LoweringProviderMixin {
     private ArrayCopySnippets.Templates arraycopySnippets;
 
     public SubstrateAMD64LoweringProvider(MetaAccessProvider metaAccess, ForeignCallsProvider foreignCalls, PlatformConfigurationProvider platformConfig,
@@ -77,11 +77,7 @@ public class SubstrateAMD64LoweringProvider extends SubstrateBasicLoweringProvid
     @Override
     public void setConfiguration(RuntimeConfiguration runtimeConfig, OptionValues options, Providers providers) {
         super.setConfiguration(runtimeConfig, options, providers);
-        arraycopySnippets = providers.getReplacements().getSnippetTemplateCache(ArrayCopySnippets.Templates.class);
-        if (arraycopySnippets == null) {
-            arraycopySnippets = new ArrayCopySnippets.Templates(new SubstrateAMD64ArrayCopySnippets(), SnippetCounter.Group.NullFactory, options, providers);
-            providers.getReplacements().registerSnippetTemplateCache(arraycopySnippets);
-        }
+        arraycopySnippets = new ArrayCopySnippets.Templates(new SubstrateAMD64ArrayCopySnippets(), SnippetCounter.Group.NullFactory, options, providers);
 
         getLowerings().put(ArrayCopyNode.class, new AMD64ArrayCopyLowering());
         NodeLoweringProvider<ArrayCopyWithDelayedLoweringNode> delayedArrayCopyLowering = arraycopySnippets::lower;
@@ -119,7 +115,7 @@ public class SubstrateAMD64LoweringProvider extends SubstrateBasicLoweringProvid
         return getVectorArchitecture().getSupportedVectorMoveLength(elementStamp, maxVectorLength) > 1;
     }
 
-    private final class AMD64ArrayCopyLowering extends SubstrateArrayCopyLowering {
+    private final class AMD64ArrayCopyLowering implements NodeLoweringProvider<ArrayCopyNode> {
         @Override
         public void lower(ArrayCopyNode arraycopy, LoweringTool tool) {
             if (arraycopy.isExact()) {
@@ -133,7 +129,7 @@ public class SubstrateAMD64LoweringProvider extends SubstrateBasicLoweringProvid
                 }
             }
 
-            super.lower(arraycopy, tool);
+            lowerToGenericArraycopy(arraycopy);
         }
     }
 

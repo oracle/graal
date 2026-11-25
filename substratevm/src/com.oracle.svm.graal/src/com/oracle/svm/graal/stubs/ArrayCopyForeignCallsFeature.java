@@ -27,12 +27,9 @@ package com.oracle.svm.graal.stubs;
 import org.graalvm.nativeimage.Platforms;
 import org.graalvm.nativeimage.impl.InternalPlatform;
 
-import com.oracle.graal.pointsto.meta.AnalysisMetaAccess;
-import com.oracle.graal.pointsto.meta.AnalysisMethod;
 import com.oracle.svm.core.SubstrateOptions;
 import com.oracle.svm.core.feature.InternalFeature;
 import com.oracle.svm.core.graal.meta.SubstrateForeignCallsProvider;
-import com.oracle.svm.core.snippets.SnippetRuntime.SubstrateForeignCallDescriptor;
 import com.oracle.svm.hosted.FeatureImpl.BeforeAnalysisAccessImpl;
 import com.oracle.svm.shared.feature.AutomaticallyRegisteredFeature;
 
@@ -47,11 +44,7 @@ class ArrayCopyForeignCallsFeature implements InternalFeature {
     @Override
     public void beforeAnalysis(BeforeAnalysisAccess access) {
         BeforeAnalysisAccessImpl impl = (BeforeAnalysisAccessImpl) access;
-        AnalysisMetaAccess metaAccess = impl.getMetaAccess();
-        for (SubstrateForeignCallDescriptor descriptor : SubstrateArrayCopyLookup.FOREIGN_CALLS) {
-            AnalysisMethod method = (AnalysisMethod) descriptor.findMethod(metaAccess);
-            impl.registerAsRoot(method, true, "Array copy foreign calls, registered in " + ArrayCopyForeignCallsFeature.class);
-        }
+        impl.registerForeignCallRoots(SubstrateArrayCopyLookup.FOREIGN_CALLS, "Array copy foreign calls, registered in " + ArrayCopyForeignCallsFeature.class);
     }
 
     @Override
