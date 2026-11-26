@@ -242,8 +242,12 @@ static char *str_vformat(const char *format, va_list args) {
         fprintf(stderr, "vsnprintf failed\n");
         exit(EXIT_FAILURE);
     }
-    char *str = (char *) xmalloc(len + 1);
-    vsnprintf(str, len + 1, format, args);
+    size_t size = (size_t) len + 1;
+    char *str = (char *) xmalloc(size);
+    if (vsnprintf(str, size, format, args) != len) {
+        fprintf(stderr, "vsnprintf failed\n");
+        exit(EXIT_FAILURE);
+    }
     return str;
 }
 
