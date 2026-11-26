@@ -182,6 +182,7 @@
   },
 
   crema:: {
+    notify_groups+:: ["crema"],
     local edition = config.graalvm_edition,
     local mx_env_path = if edition == "ce" then "ce-next" else "crema-" + edition,
     platform:: "crema-" + edition,
