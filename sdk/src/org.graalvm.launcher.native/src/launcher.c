@@ -346,27 +346,34 @@ static char *exe_path() {
         char *realPath = realpath("/proc/self/exe", NULL);
     #elif defined (__APPLE__)
         char path[PATH_MAX];
-        uint32_t path_len = PATH_MAX;
-        _NSGetExecutablePath(path, &path_len);
-        char *realPath = realpath(path, NULL);
+        uint32_t path_len = sizeof(path);
+        char *realPath = NULL;
+        if (_NSGetExecutablePath(path, &path_len) == 0) {
+            realPath = realpath(path, NULL);
+        } else {
+            char *longPath = (char *) xmalloc(path_len);
+            if (_NSGetExecutablePath(longPath, &path_len) == 0) {
+                realPath = realpath(longPath, NULL);
+            }
+            free(longPath);
+        }
     #elif defined (_WIN32)
-        char *realPath = (char *)xmalloc(_MAX_PATH);
-        GetModuleFileNameA(NULL, realPath, _MAX_PATH);
+        char *realPath = (char *) xmalloc(_MAX_PATH);
+        DWORD path_len = GetModuleFileNameA(NULL, realPath, _MAX_PATH);
+        if (path_len == 0 || path_len >= _MAX_PATH) {
+            fprintf(stderr, "Could not determine the path of the executable (Windows error %lu)\n", (unsigned long) GetLastError());
+            exit(EXIT_FAILURE);
+        }
         /* try to do a realpath equivalent */
         HANDLE handle = CreateFile(realPath, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
         if (handle != INVALID_HANDLE_VALUE) {
-            const size_t size = _MAX_PATH + 4;
-            char *resolvedPath = (char *)malloc(size);
-            DWORD ret = GetFinalPathNameByHandleA(handle, resolvedPath, size, 0);
-            /*
-             * The path returned from GetFinalPathNameByHandleA should always
-             * use "\\?\" path syntax. We strip the prefix.
-             * See: https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file
-             */
-            if (ret < size && resolvedPath[0] == '\\' && resolvedPath[1] == '\\' && resolvedPath[2] == '?' && resolvedPath[3] == '\\') {
+            char resolvedPath[_MAX_PATH + 4];
+            DWORD ret = GetFinalPathNameByHandleA(handle, resolvedPath, sizeof(resolvedPath), 0);
+            /* Strip the extended-length prefix only for drive-letter paths. */
+            if (ret > 7 && ret < sizeof(resolvedPath) && strncmp(resolvedPath, "\\\\?\\", 4) == 0 &&
+                    resolvedPath[5] == ':' && resolvedPath[6] == '\\') {
                 strcpy_s(realPath, _MAX_PATH, resolvedPath + 4);
             }
-            free(resolvedPath);
             CloseHandle(handle);
         }
     #endif
@@ -384,9 +391,12 @@ static char *exe_directory() {
         // get the directory part
         char drive[_MAX_DRIVE];
         char dir[_MAX_DIR];
-        char result[_MAX_DRIVE + _MAX_DIR];
-        _splitpath_s(path, drive, _MAX_DRIVE, dir, _MAX_DIR, NULL, 0, NULL, 0);
-        _makepath_s(result, _MAX_PATH, drive, dir, NULL, NULL);
+        char result[_MAX_PATH];
+        if (_splitpath_s(path, drive, sizeof(drive), dir, sizeof(dir), NULL, 0, NULL, 0) != 0 ||
+                _makepath_s(result, sizeof(result), drive, dir, NULL, NULL) != 0) {
+            fprintf(stderr, "Could not determine the executable directory from %s\n", path);
+            exit(EXIT_FAILURE);
+        }
     #else
         char *result = dirname(path);
     #endif
