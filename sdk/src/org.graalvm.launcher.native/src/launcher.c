@@ -1249,8 +1249,17 @@ static int jvm_main_thread(struct MainThreadArgs *parsedArgs) {
     }
 
     // Convert vmArgs to JavaVMInitArgs
-    jint nOptions = jvmMode ? vmArgs->len : 1 + vmArgs->len;
-    JavaVMOption *options = (JavaVMOption*) calloc(nOptions, sizeof(JavaVMOption));
+    size_t extra_options = jvmMode ? 0 : 1;
+    if (vmArgs->len > INT32_MAX - extra_options) {
+        fprintf(stderr, "Too many VM options.\n");
+        return -1;
+    }
+    size_t option_count = vmArgs->len + extra_options;
+    JavaVMOption *options = (JavaVMOption*) calloc(option_count, sizeof(*options));
+    if (options == NULL) {
+        fprintf(stderr, "Out of memory allocating VM options.\n");
+        return -1;
+    }
     JavaVMOption *curOpt = options;
 
     const char *svm_error = NULL;
@@ -1289,7 +1298,7 @@ static int jvm_main_thread(struct MainThreadArgs *parsedArgs) {
 
     JavaVMInitArgs vmInitArgs;
     vmInitArgs.version = JNI_VERSION_9;
-    vmInitArgs.nOptions = nOptions;
+    vmInitArgs.nOptions = (jint) option_count;
     vmInitArgs.options = options;
     /* In general we want to validate VM arguments.
      * But we must disable it for the case there is a native library and we saw a --jvm argument,
@@ -1310,7 +1319,7 @@ static int jvm_main_thread(struct MainThreadArgs *parsedArgs) {
     }
 
     /* free the allocated vm arguments */
-    for (int i = 0; i < nOptions; i++) {
+    for (size_t i = 0; i < option_count; i++) {
         free(options[i].optionString);
     }
     free(options);
