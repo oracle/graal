@@ -1146,6 +1146,51 @@ int main(int argc, char *argv[]) {
     return jvm_main_thread(&parsedArgs);
 }
 
+static void report_jni_error(JNIEnv *env, const char *operation) {
+    fprintf(stderr, "Error in %s while preparing launcher arguments.\n", operation);
+    if ((*env)->ExceptionCheck(env)) {
+        (*env)->ExceptionDescribe(env);
+    }
+}
+
+/* Leave decoding to the Java launcher so the original argument bytes are preserved. */
+static jobjectArray new_argument_array(JNIEnv *env, jclass byteArrayClass, char *const *items, size_t count) {
+    if (count > INT32_MAX) {
+        fprintf(stderr, "Too many launcher arguments.\n");
+        return NULL;
+    }
+    jsize length = (jsize) count;
+    jobjectArray args = (*env)->NewObjectArray(env, length, byteArrayClass, NULL);
+    if (args == NULL) {
+        report_jni_error(env, "NewObjectArray");
+        return NULL;
+    }
+    for (jsize i = 0; i < length; i++) {
+        size_t size = strlen(items[i]);
+        if (size > INT32_MAX) {
+            fprintf(stderr, "Launcher argument %d is too long.\n", (int) i);
+            return NULL;
+        }
+        jbyteArray arg = (*env)->NewByteArray(env, (jsize) size);
+        if (arg == NULL) {
+            report_jni_error(env, "NewByteArray");
+            return NULL;
+        }
+        (*env)->SetByteArrayRegion(env, arg, 0, (jsize) size, (const jbyte *) items[i]);
+        if ((*env)->ExceptionCheck(env)) {
+            report_jni_error(env, "SetByteArrayRegion");
+            return NULL;
+        }
+        (*env)->SetObjectArrayElement(env, args, i, arg);
+        if ((*env)->ExceptionCheck(env)) {
+            report_jni_error(env, "SetObjectArrayElement");
+            return NULL;
+        }
+        (*env)->DeleteLocalRef(env, arg);
+    }
+    return args;
+}
+
 static int jvm_main_thread(struct MainThreadArgs *parsedArgs) {
     int argc = parsedArgs->argc;
     char **argv = parsedArgs->argv;
@@ -1306,42 +1351,14 @@ static int jvm_main_thread(struct MainThreadArgs *parsedArgs) {
     argv++;
     argc--;
 
-    /* create args string array */
-    jobjectArray args = (*env)->NewObjectArray(env, argc, byteArrayClass, NULL);
-    for (int i = 0; i < argc; i++) {
-        int arraySize = strlen(argv[i]);
-        jbyteArray arg = (*env)->NewByteArray(env, arraySize);
-        (*env)->SetByteArrayRegion(env, arg, 0, arraySize, (jbyte *)(argv[i]));
-        if ((*env)->ExceptionCheck(env)) {
-            fprintf(stderr, "Error in SetByteArrayRegion:\n");
-            (*env)->ExceptionDescribe(env);
-            return -1;
-        }
-        (*env)->SetObjectArrayElement(env, args, i, arg);
-        if ((*env)->ExceptionCheck(env)) {
-            fprintf(stderr, "Error in SetObjectArrayElement:\n");
-            (*env)->ExceptionDescribe(env);
-            return -1;
-        }
+    jobjectArray args = new_argument_array(env, byteArrayClass, argv, argc);
+    if (args == NULL) {
+        return -1;
     }
 
-    /* create env var args string array */
-    jobjectArray optionVarsArgsArray = (*env)->NewObjectArray(env, optionVarsArgs->len, byteArrayClass, NULL);
-    for (int i = 0; i < optionVarsArgs->len; i++) {
-        const char *argString = optionVarsArgs->items[i];
-        jbyteArray arg = (*env)->NewByteArray(env, strlen(argString));
-        (*env)->SetByteArrayRegion(env, arg, 0, strlen(argString), (jbyte *)(argString));
-        if ((*env)->ExceptionCheck(env)) {
-            fprintf(stderr, "Error in SetByteArrayRegion:\n");
-            (*env)->ExceptionDescribe(env);
-            return -1;
-        }
-        (*env)->SetObjectArrayElement(env, optionVarsArgsArray, i, arg);
-        if ((*env)->ExceptionCheck(env)) {
-            fprintf(stderr, "Error in SetObjectArrayElement:\n");
-            (*env)->ExceptionDescribe(env);
-            return -1;
-        }
+    jobjectArray optionVarsArgsArray = new_argument_array(env, byteArrayClass, optionVarsArgs->items, optionVarsArgs->len);
+    if (optionVarsArgsArray == NULL) {
+        return -1;
     }
 
     strlist_free(optionVarsArgs);
@@ -1351,11 +1368,11 @@ static int jvm_main_thread(struct MainThreadArgs *parsedArgs) {
     (*env)->CallStaticVoidMethod(env, launcherClass, runLauncherMid, optionVarsArgsArray, args, argc_native, argv_native_long, relaunch);
     jthrowable t = (*env)->ExceptionOccurred(env);
     if (t) {
+        (*env)->ExceptionClear(env);
         if ((*env)->IsInstanceOf(env, t, relaunchExceptionClass)) {
             if (debug) {
                 printf("Relaunch exception has been thrown\n");
             }
-            (*env)->ExceptionClear(env);
             // read correct VM arguments from exception
             jobjectArray vmArgs = (jobjectArray)(*env)->GetObjectField(env, t, vmArgsFid);
             if ((*env)->ExceptionCheck(env)) {
@@ -1407,7 +1424,11 @@ static int jvm_main_thread(struct MainThreadArgs *parsedArgs) {
             perror("execv failed");
             return -1;
         }
-        (*env)->ExceptionDescribe(env);
+        if ((*env)->Throw(env, t) == JNI_OK) {
+            (*env)->ExceptionDescribe(env);
+        } else {
+            fprintf(stderr, "Could not restore the launcher exception.\n");
+        }
         return -1;
     }
 	return 0;
