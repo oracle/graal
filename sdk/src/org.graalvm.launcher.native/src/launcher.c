@@ -682,6 +682,10 @@ static void expand_vm_arg_file(const char *arg_file,
 
     while (true) {
         char *token = arg_file_next_token(input);
+        if (ferror(input)) {
+            fprintf(stderr, "Error: could not read `%s': %s\n", arg_file, strerror(errno));
+            exit(EXIT_FAILURE);
+        }
         if (token != NULL) {
             if (STARTS_WITH(token, "--class-path=")) {
                 strbuf_appendf(cp, "%s%s", CP_SEP_STR, token + sizeof("--class-path=") - 1);
