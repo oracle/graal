@@ -190,6 +190,10 @@ public abstract class AMD64VectorArithmeticLIRGenerator extends AMD64ArithmeticL
         return super.emitBinary(resultKind, op, a, b);
     }
 
+    public Variable emitVectorUnsignedMultiply(LIRKind resultKind, Value a, Value b) {
+        return emitVectorBinary(resultKind, VexRVMOp.VPMULUDQ.encoding(getSimdEncoding()), a, b);
+    }
+
     public Variable emitVectorPairwiseMultiplyAdd(LIRKind resultKind, AMD64SimdPairwiseMultiplyAddNode.OpKind opKind, Value a, Value b) {
         VexRVMOp opcode = switch (opKind) {
             case SIGNED_SHORTS_TO_INTS -> VPMADDWD.encoding(getSimdEncoding());
