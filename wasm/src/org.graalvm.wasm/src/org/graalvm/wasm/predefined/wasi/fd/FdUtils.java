@@ -41,21 +41,26 @@
 
 package org.graalvm.wasm.predefined.wasi.fd;
 
+import static org.graalvm.wasm.predefined.wasi.FlagUtils.isSet;
+
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.channels.SeekableByteChannel;
 import java.nio.file.LinkOption;
+import java.nio.file.attribute.FileTime;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 
 import org.graalvm.wasm.memory.WasmMemory;
 import org.graalvm.wasm.memory.WasmMemoryLibrary;
+import org.graalvm.wasm.predefined.wasi.WasiClockTimeGetNode;
 import org.graalvm.wasm.predefined.wasi.types.Dirent;
 import org.graalvm.wasm.predefined.wasi.types.Errno;
 import org.graalvm.wasm.predefined.wasi.types.Fdstat;
 import org.graalvm.wasm.predefined.wasi.types.Filestat;
 import org.graalvm.wasm.predefined.wasi.types.Filetype;
+import org.graalvm.wasm.predefined.wasi.types.Fstflags;
 import org.graalvm.wasm.predefined.wasi.types.Iovec;
 
 import com.oracle.truffle.api.TruffleFile;
@@ -294,4 +299,32 @@ public final class FdUtils {
         }
     }
 
+    /**
+     * Sets the timestamps selected by {@code fstFlags}. Explicit times are in nanoseconds since
+     * the Unix epoch. If both NOW flags are set, both timestamps use the same clock reading.
+     * Modification time is written before access time; the two writes are not atomic.
+     *
+     * @return {@link Errno#Inval} without writing either timestamp if an explicit time and NOW
+     *         are requested for the same timestamp; otherwise {@link Errno#Success} on completion
+     * @throws IOException if a timestamp write fails due to an I/O error
+     * @throws SecurityException if the file system denies a timestamp write
+     */
+    static Errno setTimes(TruffleFile file, long atim, long mtim, int fstFlags, LinkOption[] linkOptions) throws IOException {
+        final boolean setMtim = isSet(fstFlags, Fstflags.Mtim);
+        final boolean mtimNow = isSet(fstFlags, Fstflags.MtimNow);
+        final boolean setAtim = isSet(fstFlags, Fstflags.Atim);
+        final boolean atimNow = isSet(fstFlags, Fstflags.AtimNow);
+        if ((setMtim && mtimNow) || (setAtim && atimNow)) {
+            return Errno.Inval;
+        }
+        final FileTime now = mtimNow || atimNow ? FileTime.from(WasiClockTimeGetNode.realtimeNow(), TimeUnit.NANOSECONDS) : null;
+        if (setMtim || mtimNow) {
+            file.setLastModifiedTime(mtimNow ? now : FileTime.from(mtim, TimeUnit.NANOSECONDS), linkOptions);
+        }
+        // Set access time last so no subsequent timestamp update can disturb it.
+        if (setAtim || atimNow) {
+            file.setLastAccessTime(atimNow ? now : FileTime.from(atim, TimeUnit.NANOSECONDS), linkOptions);
+        }
+        return Errno.Success;
+    }
 }
