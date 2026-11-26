@@ -29,10 +29,12 @@ import static jdk.graal.compiler.phases.common.LockEliminationPhase.removeMonito
 import java.util.ArrayList;
 import java.util.Optional;
 
+import jdk.graal.compiler.core.common.cfg.AbstractControlFlowGraph;
 import jdk.graal.compiler.core.common.memory.MemoryOrderMode;
 import jdk.graal.compiler.debug.DebugContext;
 import jdk.graal.compiler.debug.GraalError;
 import jdk.graal.compiler.graph.Node;
+import jdk.graal.compiler.graph.NodeFlood;
 import jdk.graal.compiler.nodes.AbstractBeginNode;
 import jdk.graal.compiler.nodes.AbstractEndNode;
 import jdk.graal.compiler.nodes.AbstractMergeNode;
@@ -43,6 +45,8 @@ import jdk.graal.compiler.nodes.FixedWithNextNode;
 import jdk.graal.compiler.nodes.FrameState;
 import jdk.graal.compiler.nodes.GraphState;
 import jdk.graal.compiler.nodes.GraphState.StageFlag;
+import jdk.graal.compiler.nodes.PhiNode;
+import jdk.graal.compiler.nodes.ProxyNode;
 import jdk.graal.compiler.nodes.StructuredGraph;
 import jdk.graal.compiler.nodes.ValueNode;
 import jdk.graal.compiler.nodes.cfg.ControlFlowGraph;
@@ -313,8 +317,7 @@ public class LateLockEliminationPhase extends Phase {
                             // Lock on a different object
                             exit = null;
                         }
-                        // The block to which the monitorenter will be duplicated must dominate the
-                        // monitorenter's inputs.
+                        // A coarsened predecessor must satisfy the guards on the lock inputs.
                         HIRBlock lowestBlockForEnter = LockEliminationPhase.lowestGuardedInputBlock(enter, cfg);
                         if (lowestBlockForEnter != null) {
                             if (!lowestBlockForEnter.dominates(cfg.blockFor(predecessor))) {
@@ -341,7 +344,7 @@ public class LateLockEliminationPhase extends Phase {
                     }
                 }
 
-                if (optimizedCount > 0) {
+                if (optimizedCount > 0 && (optimizedCount == exits.size() || canCopyMonitorEnter(enter, merge, exits, cfg))) {
                     for (int i = 0; i < merge.phiPredecessorCount(); i++) {
                         AbstractEndNode predecessor = merge.phiPredecessorAt(i);
                         MonitorExitNode exit = exits.get(i);
@@ -362,6 +365,39 @@ public class LateLockEliminationPhase extends Phase {
                 }
             }
         }
+    }
+
+    /// Checks whether the monitor entry's inputs, including values in its frame states, are
+    /// available on every predecessor that needs a copy of the entry.
+    private static boolean canCopyMonitorEnter(MonitorEnterNode enter, AbstractMergeNode merge, ArrayList<MonitorExitNode> exits, ControlFlowGraph cfg) {
+        HIRBlock copyDominator = null;
+        for (int i = 0; i < exits.size(); i++) {
+            if (exits.get(i) == null) {
+                copyDominator = AbstractControlFlowGraph.commonDominatorTyped(copyDominator, cfg.blockFor(merge.phiPredecessorAt(i)));
+            }
+        }
+        assert copyDominator != null : merge;
+
+        NodeFlood inputs = enter.graph().createNodeFlood();
+        inputs.addAll(enter.inputs());
+        for (Node input : inputs) {
+            // The definition of a fixed node, phi, or proxy determines where its value is available.
+            FixedNode anchor = switch (input) {
+                case FixedNode fixed -> fixed;
+                case PhiNode phi -> phi.merge();
+                case ProxyNode proxy -> proxy.proxyPoint();
+                default -> null;
+            };
+            if (anchor == null) {
+                inputs.addAll(input.inputs());
+            } else {
+                HIRBlock block = cfg.getNodeToBlock().isNew(anchor) ? null : cfg.blockFor(anchor);
+                if (block == null || !block.dominates(copyDominator)) {
+                    return false;
+                }
+            }
+        }
+        return true;
     }
 
     private static FixedNode getNextNonReorderable(FixedNode node) {

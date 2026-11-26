@@ -267,6 +267,39 @@ public class AdvancedLockEliminationTest extends GraalCompilerTest {
         testGraph("testIfMerge3Snippet", 2, 1, 1, new Object());
     }
 
+    /// Reads a value after the merge that must be available in the second monitor entry's state.
+    public static Object testIfMergeFrameStateSnippet(int n, Object o) {
+        if (n == 0) {
+            synchronized (o) {
+                field1 = null;
+            }
+        }
+        Object value = field2;
+        synchronized (o) {
+            GraalDirectives.controlFlowAnchor();
+            field1 = null;
+        }
+        return value;
+    }
+
+    /// Checks that lock coarsening preserves the frame state's dependency on the fixed read.
+    @Test
+    public void testIfMergeFrameState() {
+        StructuredGraph graph = parseEager("testIfMergeFrameStateSnippet", AllowAssumptions.YES);
+        MidTierContext context = new MidTierContext(getProviders(), getTargetProvider(), OptimisticOptimizations.ALL, null);
+        CanonicalizerPhase canonicalizer = createCanonicalizerPhase();
+        new HighTierLoweringPhase(canonicalizer).apply(graph, context);
+        new ConditionalEliminationPhase(canonicalizer, true).apply(graph, context);
+        new GuardLoweringPhase().apply(graph, context);
+        new FrameStateAssignmentPhase().apply(graph);
+
+        // Keep the read fixed to model a frame-state value available only after the merge.
+        new LateLockEliminationPhase().apply(graph);
+        new SchedulePhase(graph.getOptions()).apply(graph, context);
+        Assert.assertEquals(2, graph.getNodes(MonitorEnterNode.TYPE).count());
+        Assert.assertEquals(2, graph.getNodes(MonitorExitNode.TYPE).count());
+    }
+
     public static void testIfMerge4Snippet(int n, Object o) {
         synchronized (o) {
             field1 = null;
