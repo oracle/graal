@@ -24,8 +24,6 @@
  */
 package jdk.graal.compiler.vector.phases.amd64;
 
-import java.util.Arrays;
-
 import jdk.graal.compiler.asm.amd64.AMD64BaseAssembler;
 import jdk.graal.compiler.asm.amd64.AVXKind.AVXSize;
 import jdk.graal.compiler.core.common.NumUtil;
@@ -130,7 +128,8 @@ public class AMD64VectorLoweringPhase extends TargetVectorLoweringPhase {
         /*
          * Match compound operations before lowering cuts and permutes. For pairwise multiply-add
          * and unsigned widening multiply, the original mappings show which lanes are selected
-         * before extension. The later cut and permute rewrites can make those patterns harder to
+         * before extension. For slices, they show whether a blend selects consecutive lanes across
+         * two inputs. The later cut and permute rewrites can make those patterns harder to
          * recognize.
          */
         lowerCompoundSimdOperations(graph, vectorArch);
@@ -163,18 +162,21 @@ public class AMD64VectorLoweringPhase extends TargetVectorLoweringPhase {
     }
 
     /**
-     * Replaces matching arithmetic expressions with AMD64 nodes for unsigned widening multiplies
-     * and pairwise multiply-adds. Shared inputs remain available to their other users.
+     * Replaces matching blends and arithmetic expressions with AMD64 nodes for contiguous slices,
+     * unsigned widening multiplies, and pairwise multiply-adds. Shared inputs remain available to
+     * their other users.
      */
     private static void lowerCompoundSimdOperations(StructuredGraph graph, VectorAMD64 vectorArch) {
         for (Node node : graph.getNodes()) {
-            if (!(node instanceof BinaryArithmeticNode<?> binary) || !(binary.stamp(NodeView.DEFAULT) instanceof SimdStamp stamp)) {
-                continue;
-            }
             ValueNode replacement;
-            if (binary instanceof MulNode mul && vectorArch.arch.getFeatures().contains(AMD64.CPUFeature.AVX)) {
+            if (node instanceof SimdBlendWithConstantMaskNode blend) {
+                replacement = AMD64SimdSliceNode.tryMatch(blend);
+            } else if (node instanceof MulNode mul && vectorArch.arch.getFeatures().contains(AMD64.CPUFeature.AVX)) {
                 replacement = AMD64SimdUnsignedMultiplyNode.tryMatch(mul);
             } else {
+                if (!(node instanceof BinaryArithmeticNode<?> binary) || !(binary.stamp(NodeView.DEFAULT) instanceof SimdStamp stamp)) {
+                    continue;
+                }
                 AMD64SimdPairwiseMultiplyAddNode.OpKind opKind = pairwiseMultiplyAddKind(binary, stamp, vectorArch);
                 if (opKind == null) {
                     continue;
@@ -182,8 +184,8 @@ public class AMD64VectorLoweringPhase extends TargetVectorLoweringPhase {
                 replacement = AMD64SimdPairwiseMultiplyAddNode.tryMatch(binary.getX(), binary.getY(), opKind);
             }
             if (replacement != null) {
-                binary.replaceAtUsages(graph.addOrUniqueWithInputs(replacement));
-                GraphUtil.killWithUnusedFloatingInputs(binary);
+                node.replaceAtUsages(graph.addOrUniqueWithInputs(replacement));
+                GraphUtil.killWithUnusedFloatingInputs(node);
             }
         }
     }
@@ -736,39 +738,21 @@ public class AMD64VectorLoweringPhase extends TargetVectorLoweringPhase {
      */
     private static void lowerSimdBlendWithConstantMask(SimdBlendWithConstantMaskNode blend) {
         boolean[] mask = blend.getSelector();
-        boolean trueValueIsSrc1 = mask[0];
-
-        // Search for an index origin such that all values before origin are the same, and all
-        // values from origin are the same and different from the values before origin
-        int origin = 0;
-        for (int i = 1; i < mask.length; i++) {
-            if (mask[i] != trueValueIsSrc1) {
-                origin = i;
-                break;
-            }
+        int origin = AMD64SimdSliceNode.getSliceOrigin(mask);
+        if (origin == -1) {
+            return;
         }
-        for (int i = origin; i < mask.length; i++) {
-            if (mask[i] == trueValueIsSrc1) {
-                return;
-            }
-        }
-
-        // The actual origin of a slice is mask.length - origin
-        origin = mask.length - origin;
-        GraalError.guarantee(origin > 0 && origin < mask.length, "unexpected origin value for %s", Arrays.toString(mask));
 
         StructuredGraph graph = blend.graph();
         ValueNode src1;
-        if (blend.getFalseValues() instanceof AMD64SimdSliceNode slice &&
-                        slice.getSrc1() == slice.getSrc2() && slice.getOrigin() == origin) {
+        if (blend.getFalseValues() instanceof AMD64SimdSliceNode slice && slice.isRotation(origin)) {
             src1 = slice.getSrc1();
         } else if (blend.getFalseValues() instanceof SimdNarrowingReinterpretNode in && in.getValue().isDefaultConstant()) {
             src1 = in;
         } else if (blend.getFalseValues().isConstant()) {
             // We want to ensure we can actually create a slice node before rotating the constant
             // below
-            if (blend.getTrueValues() instanceof AMD64SimdSliceNode slice &&
-                            slice.getSrc1() == slice.getSrc2() && slice.getOrigin() == origin) {
+            if (blend.getTrueValues() instanceof AMD64SimdSliceNode slice && slice.isRotation(origin)) {
                 src1 = rotateRightConstantVector(graph, (SimdConstant) blend.getFalseValues().asConstant(), origin);
             } else {
                 return;
@@ -779,8 +763,7 @@ public class AMD64VectorLoweringPhase extends TargetVectorLoweringPhase {
 
         // At this point we know that blend.getFalseValues() is of a suitable form
         ValueNode src2;
-        if (blend.getTrueValues() instanceof AMD64SimdSliceNode slice &&
-                        slice.getSrc1() == slice.getSrc2() && slice.getOrigin() == origin) {
+        if (blend.getTrueValues() instanceof AMD64SimdSliceNode slice && slice.isRotation(origin)) {
             src2 = slice.getSrc1();
         } else if (blend.getTrueValues() instanceof SimdNarrowingReinterpretNode in && in.getValue().isDefaultConstant()) {
             src2 = in;
@@ -790,7 +773,7 @@ public class AMD64VectorLoweringPhase extends TargetVectorLoweringPhase {
             return;
         }
 
-        if (trueValueIsSrc1) {
+        if (mask[0]) {
             ValueNode tmp = src1;
             src1 = src2;
             src2 = tmp;
