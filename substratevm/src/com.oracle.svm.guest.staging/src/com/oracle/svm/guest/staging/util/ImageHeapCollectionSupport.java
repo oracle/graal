@@ -32,7 +32,7 @@ import org.graalvm.nativeimage.ImageSingletons;
 import org.graalvm.nativeimage.Platform;
 import org.graalvm.nativeimage.Platforms;
 
-import com.oracle.svm.guest.staging.GuestImageLayerBuildingSupport;
+import com.oracle.svm.guest.staging.BuilderImageLayerBuildingSupport;
 import com.oracle.svm.guest.staging.util.ImageHeapList.HostedImageHeapList;
 import com.oracle.svm.guest.staging.util.ImageHeapMap.HostedImageHeapMap;
 import com.oracle.svm.shared.BuildPhaseProvider;
@@ -103,7 +103,7 @@ public final class ImageHeapCollectionSupport {
      */
     @BuilderInvoked
     public void updateAndRescanCollections(Consumer<Object> rescanObject, Runnable triggerAnalysisIteration) {
-        if (GuestImageLayerBuildingSupport.buildingExtensionLayer()) {
+        if (BuilderImageLayerBuildingSupport.buildingExtensionLayer()) {
             allMaps.addAll(LayeredHostedImageHeapMapCollector.singleton().getPreviousLayerReachableMaps());
         }
         Set<Object> objectsToRescan = ConcurrentHashMap.newKeySet();

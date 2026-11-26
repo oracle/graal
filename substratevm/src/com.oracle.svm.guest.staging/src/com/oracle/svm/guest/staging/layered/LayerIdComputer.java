@@ -26,7 +26,7 @@ package com.oracle.svm.guest.staging.layered;
 
 import org.graalvm.nativeimage.hosted.FieldValueTransformer;
 
-import com.oracle.svm.guest.staging.GuestImageLayerBuildingSupport;
+import com.oracle.svm.guest.staging.BuilderImageLayerBuildingSupport;
 import com.oracle.svm.guest.staging.GuestStagingDependencyBridge;
 import com.oracle.svm.shared.singletons.MultiLayeredImageSingleton;
 
@@ -34,7 +34,7 @@ import com.oracle.svm.shared.singletons.MultiLayeredImageSingleton;
 public final class LayerIdComputer implements FieldValueTransformer {
     @Override
     public Object transform(Object receiver, Object originalValue) {
-        if (GuestImageLayerBuildingSupport.buildingImageLayer()) {
+        if (BuilderImageLayerBuildingSupport.buildingImageLayer()) {
             return GuestStagingDependencyBridge.singleton().currentImageLayerNumber();
         }
         return MultiLayeredImageSingleton.UNUSED_LAYER_NUMBER;

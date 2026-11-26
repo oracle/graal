@@ -24,7 +24,7 @@
  */
 package com.oracle.svm.guest.staging.reflect.target;
 
-import com.oracle.svm.guest.staging.GuestImageLayerBuildingSupport;
+import com.oracle.svm.guest.staging.BuilderImageLayerBuildingSupport;
 import com.oracle.svm.guest.staging.GuestStagingDependencyBridge;
 import com.oracle.svm.guest.staging.reflect.ConstantPoolProvider;
 import com.oracle.svm.shared.util.SubstrateUtil;
@@ -38,7 +38,7 @@ class ReflectionHelper {
         Target_jdk_internal_reflect_ConstantPool constantPool;
         if (GuestStagingDependencyBridge.singleton().isRuntimeLoadedClass(declaringClass)) {
             constantPool = new Target_jdk_internal_reflect_ConstantPool(layerId, declaringClass);
-        } else if (GuestImageLayerBuildingSupport.buildingImageLayer()) {
+        } else if (BuilderImageLayerBuildingSupport.buildingImageLayer()) {
             constantPool = ConstantPoolProvider.singletons()[layerId].getConstantPool();
         } else {
             constantPool = null;
