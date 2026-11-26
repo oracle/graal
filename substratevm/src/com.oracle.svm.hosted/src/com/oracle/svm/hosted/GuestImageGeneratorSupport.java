@@ -234,7 +234,7 @@ final class GuestImageGeneratorSupport {
     static void registerAnnotationExtractor() {
         GuestAccess access = GuestAccess.get();
         ResolvedJavaType key = access.lookupType(AnnotationExtractor.class);
-        JavaConstant hostProxy = access.createHostProxy(new GuestAnnotationExtractorProxy(), key);
+        JavaConstant hostProxy = access.createHostProxy(new AnnotationExtractorProxyTarget(), key);
         GuestImageSingletonSupport.add(key, hostProxy);
     }
 

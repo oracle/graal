@@ -49,10 +49,10 @@ import jdk.vm.ci.meta.annotation.Annotated;
  * {@link GuestAnnotationAccess}.
  */
 @SuppressWarnings("static-method")
-final class GuestAnnotationExtractorProxy {
+final class AnnotationExtractorProxyTarget {
 
     /** Creates the host target for the guest annotation extractor proxy. */
-    GuestAnnotationExtractorProxy() {
+    AnnotationExtractorProxyTarget() {
     }
 
     public boolean hasAnnotation(JavaConstant element, ResolvedJavaType annotationType) {
