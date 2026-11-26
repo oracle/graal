@@ -266,7 +266,7 @@ struct strbuf {
     size_t capacity;
 };
 
-static struct strbuf strbuf_new() {
+static struct strbuf strbuf_new(void) {
     struct strbuf buf = { (char *) xmalloc(64), 0, 64 };
     buf.data[0] = '\0';
     return buf;
@@ -354,7 +354,7 @@ static bool exists(const char *filename) {
 }
 
 /* get the path to the current executable */
-static char *exe_path() {
+static char *exe_path(void) {
     #if defined (__linux__)
         char *realPath = realpath("/proc/self/exe", NULL);
     #elif defined (__APPLE__)
@@ -398,7 +398,7 @@ static char *exe_path() {
 }
 
 /* get the directory of the current executable */
-static char *exe_directory() {
+static char *exe_directory(void) {
     char *path = exe_path();
     #if defined (_WIN32)
         // get the directory part
@@ -986,7 +986,7 @@ static void parse_vm_options(struct MainThreadArgs *parsedArgs) {
 }
 
 static int jvm_main_thread(struct MainThreadArgs *mainArgs);
-static size_t current_thread_stack_size();
+static size_t current_thread_stack_size(void);
 #ifndef _WIN32
 static int setstacksize(pthread_attr_t* attr, size_t stack_size);
 #endif
@@ -997,7 +997,7 @@ static int setstacksize(pthread_attr_t* attr, size_t stack_size);
  */
 static void dummyTimer(CFRunLoopTimerRef timer, void *info) {}
 
-static void ParkEventLoop() {
+static void ParkEventLoop(void) {
     // RunLoop needs at least one source, and 1e20 is pretty far into the future
     CFRunLoopTimerRef t = CFRunLoopTimerCreate(kCFAllocatorDefault, 1.0e20, 0.0, 0, 0, dummyTimer, NULL);
     CFRunLoopAddTimer(CFRunLoopGetCurrent(), t, kCFRunLoopDefaultMode);
@@ -1548,7 +1548,7 @@ static int setstacksize(pthread_attr_t* attr, size_t stack_size) {
 /**
  * Returns the stack size of the current thread, or 0 if not supported.
  */
-static size_t current_thread_stack_size() {
+static size_t current_thread_stack_size(void) {
     size_t current_thread_stack_size = 0;
 #if defined(__APPLE__)
     current_thread_stack_size = pthread_get_stacksize_np(pthread_self());
