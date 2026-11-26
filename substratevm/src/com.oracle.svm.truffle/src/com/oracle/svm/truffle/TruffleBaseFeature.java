@@ -1332,7 +1332,8 @@ public final class TruffleBaseFeature implements InternalFeature {
         private static final class StaticObjectPodBasedSupport {
             static void onBuildInvocation(Class<?> storageSuperClass, Class<?> factoryInterface) {
                 if (PodSupport.isPresent()) {
-                    PodSupport.singleton().registerSuperclass(storageSuperClass, factoryInterface);
+                    GuestAccess guest = GuestAccess.get();
+                    PodSupport.singleton().registerSuperclass(guest.lookupType(storageSuperClass), guest.lookupType(factoryInterface));
                 }
             }
 

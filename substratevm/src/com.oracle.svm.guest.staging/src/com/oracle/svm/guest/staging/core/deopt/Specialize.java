@@ -22,7 +22,7 @@
  * or visit www.oracle.com if you need additional information or have any
  * questions.
  */
-package com.oracle.svm.core.deopt;
+package com.oracle.svm.guest.staging.core.deopt;
 
 import java.lang.annotation.ElementType;
 import java.lang.annotation.Retention;
@@ -33,14 +33,19 @@ import org.graalvm.nativeimage.Platform;
 import org.graalvm.nativeimage.Platforms;
 
 /**
- * Used to test deoptimization. Annotated methods are compiled in two versions: a regular version
- * and a version which is used as deoptimization target.
- * 
- * This annotation is also used in combination with {@link Specialize}.
+ * Used to test specialization and deoptimization. This annotation works in conjunction with
+ * {@link DeoptTest}. The purpose of these annotations is to test specialization and deoptimization
+ * without the need of runtime compilation (which makes things a lot faster).
+ * <p>
+ * Use {@link Specialize} on methods which call {@link DeoptTest} methods. The arguments of the
+ * calls must evaluate to constants and they define the specialization of arguments.
+ * <p>
+ * Note that there may not be more than one call from a {@link Specialize} method to a
+ * {@link DeoptTest} method.
  */
 @Retention(RetentionPolicy.RUNTIME)
 @Target(ElementType.METHOD)
 @Platforms(Platform.HOSTED_ONLY.class)
-public @interface DeoptTest {
+public @interface Specialize {
 
 }

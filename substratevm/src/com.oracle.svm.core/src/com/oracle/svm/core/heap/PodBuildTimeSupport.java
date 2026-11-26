@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2013, 2017, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2026, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -22,30 +22,21 @@
  * or visit www.oracle.com if you need additional information or have any
  * questions.
  */
-package com.oracle.svm.core.deopt;
-
-import java.lang.annotation.ElementType;
-import java.lang.annotation.Retention;
-import java.lang.annotation.RetentionPolicy;
-import java.lang.annotation.Target;
+package com.oracle.svm.core.heap;
 
 import org.graalvm.nativeimage.Platform;
 import org.graalvm.nativeimage.Platforms;
 
-/**
- * Used to test specialization and deoptimization. This annotation works in conjunction with
- * {@link DeoptTest}. The purpose of these annotations is to test specialization and deoptimization
- * without the need of runtime compilation (which makes things a lot faster).
- * <p>
- * Use {@link Specialize} on methods which call {@link DeoptTest} methods. The arguments of the
- * calls must evaluate to constants and they define the specialization of arguments.
- * <p>
- * Note that there may not be more than one call from a {@link Specialize} method to a
- * {@link DeoptTest} method.
- */
-@Retention(RetentionPolicy.RUNTIME)
-@Target(ElementType.METHOD)
-@Platforms(Platform.HOSTED_ONLY.class)
-public @interface Specialize {
+import com.oracle.svm.core.GuestImageSingletonSupport;
+import com.oracle.svm.guest.staging.core.heap.Pod;
 
+/** Lets the builder query Pod support in the guest without using a builder-side copy. */
+@Platforms(Platform.HOSTED_ONLY.class)
+public final class PodBuildTimeSupport {
+    private PodBuildTimeSupport() {
+    }
+
+    public static boolean hasRuntimeSupport() {
+        return GuestImageSingletonSupport.contains(Pod.RuntimeSupport.class);
+    }
 }

@@ -39,7 +39,7 @@ import com.oracle.svm.core.genscavenge.graal.nodes.FormatStoredContinuationNode;
 import com.oracle.svm.core.graal.snippets.NodeLoweringProvider;
 import com.oracle.svm.core.graal.snippets.SubstrateAllocationSnippets;
 import com.oracle.svm.core.graal.snippets.SubstrateTemplates;
-import com.oracle.svm.core.heap.Pod;
+import com.oracle.svm.core.heap.PodBuildTimeSupport;
 import com.oracle.svm.core.thread.ContinuationSupport;
 import com.oracle.svm.guest.staging.core.hub.DynamicHub;
 import com.oracle.svm.guest.staging.core.hub.LayoutEncoding;
@@ -131,7 +131,8 @@ public final class GenScavengeAllocationSnippets implements Snippets {
             formatObject = snippet(providers, GenScavengeAllocationSnippets.class, "formatObjectSnippet");
             formatArray = snippet(providers, GenScavengeAllocationSnippets.class, "formatArraySnippet");
             formatStoredContinuation = ContinuationSupport.isSupported() ? snippet(providers, GenScavengeAllocationSnippets.class, "formatStoredContinuation") : null;
-            formatPod = Pod.RuntimeSupport.isPresent() ? snippet(providers, GenScavengeAllocationSnippets.class, "formatPodSnippet", NamedLocationIdentity.getArrayLocation(JavaKind.Byte)) : null;
+            formatPod = PodBuildTimeSupport.hasRuntimeSupport() ? snippet(providers, GenScavengeAllocationSnippets.class, "formatPodSnippet", NamedLocationIdentity.getArrayLocation(JavaKind.Byte))
+                            : null;
         }
 
         public void registerLowering(Map<Class<? extends Node>, NodeLoweringProvider<?>> lowerings) {
@@ -140,7 +141,7 @@ public final class GenScavengeAllocationSnippets implements Snippets {
             if (ContinuationSupport.isSupported()) {
                 lowerings.put(FormatStoredContinuationNode.class, new FormatStoredContinuationLowering());
             }
-            if (Pod.RuntimeSupport.isPresent()) {
+            if (PodBuildTimeSupport.hasRuntimeSupport()) {
                 lowerings.put(FormatPodNode.class, new FormatPodLowering());
             }
         }
