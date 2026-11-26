@@ -313,8 +313,9 @@ static int launcher_setenv(const char *key, const char *value) {
         printf("Setting env variable %s=%s\n", key, value);
     }
     #if defined (_WIN32)
-        if(_putenv_s(key, value) == -1) {
-            fprintf(stderr, "_putenv_s failed\n");
+        int error = _putenv_s(key, value);
+        if (error != 0) {
+            fprintf(stderr, "Could not update environment variable %s (error %d)\n", key, error);
             return -1;
         }
     #else
@@ -731,10 +732,18 @@ static void parse_vm_options(struct MainThreadArgs *parsedArgs) {
     int vmArgCount = 0;
     char *vmArgInfo = getenv("GRAALVM_LANGUAGE_LAUNCHER_VMARGS");
     if (vmArgInfo != NULL) {
+        char *end;
+        errno = 0;
+        long count = strtol(vmArgInfo, &end, 10);
+        if (errno != 0 || end == vmArgInfo || *end != '\0' || count < 0 || count > INT_MAX) {
+            fprintf(stderr, "Invalid VM argument count in GRAALVM_LANGUAGE_LAUNCHER_VMARGS\n");
+            exit(EXIT_FAILURE);
+        }
+        if (launcher_setenv("GRAALVM_LANGUAGE_LAUNCHER_VMARGS", "") != 0) {
+            exit(EXIT_FAILURE);
+        }
+        vmArgCount = (int) count;
         relaunch = true;
-        vmArgCount = strtol(vmArgInfo, NULL, 10);
-        // clear the env variable
-        launcher_setenv("GRAALVM_LANGUAGE_LAUNCHER_VMARGS", "");
     }
 
     /* set optional vm args from LanguageLibraryConfig.option_vars */
@@ -754,7 +763,9 @@ static void parse_vm_options(struct MainThreadArgs *parsedArgs) {
     char *executablenameEnv = getenv("GRAALVM_LAUNCHER_EXECUTABLE_NAME");
     if (executablenameEnv) {
         strbuf_appendf(&executablename, "%s", executablenameEnv);
-        launcher_setenv("GRAALVM_LAUNCHER_EXECUTABLE_NAME", "");
+        if (launcher_setenv("GRAALVM_LAUNCHER_EXECUTABLE_NAME", "") != 0) {
+            exit(EXIT_FAILURE);
+        }
     } else {
         strbuf_appendf(&executablename, "%s", argv[0]);
     }
@@ -933,13 +944,14 @@ static void parse_vm_options(struct MainThreadArgs *parsedArgs) {
             char *envKey = str_format("GRAALVM_LANGUAGE_LAUNCHER_VMARGS_%d", i);
             char *cur = getenv(envKey);
             if (!cur) {
-                free(envKey);
-                fprintf(stderr, "VM arguments specified: %d but argument %dmissing\n", vmArgCount, i);
-                break;
+                fprintf(stderr, "VM arguments specified: %d but argument %d is missing\n", vmArgCount, i);
+                exit(EXIT_FAILURE);
             }
             parse_vm_option(vmArgs, &cp, &modulePath, &libraryPath, stack_size, startOnFirstThread, cur);
             /* clean up env variable */
-            launcher_setenv(envKey, "");
+            if (launcher_setenv(envKey, "") != 0) {
+                exit(EXIT_FAILURE);
+            }
             free(envKey);
         }
     }
@@ -1389,11 +1401,6 @@ static int jvm_main_thread(struct MainThreadArgs *parsedArgs) {
             if (debug) {
                 printf("Relaunch VM arguments read: %d\n", (int) vmArgCount);
             }
-            char *ss = str_format("%d", (int) vmArgCount);
-            if (launcher_setenv("GRAALVM_LANGUAGE_LAUNCHER_VMARGS", ss) == -1) {
-                return -1;
-            }
-            free(ss);
             for (int i = 0; i < vmArgCount; i++) {
                 jstring vmArgString = (jstring)(*env)->GetObjectArrayElement(env, vmArgs, i);
                 if ((*env)->ExceptionCheck(env)) {
@@ -1409,13 +1416,19 @@ static int jvm_main_thread(struct MainThreadArgs *parsedArgs) {
                 }
                 /* set environment variables for relaunch vm arguments */
                 char *key = str_format("GRAALVM_LANGUAGE_LAUNCHER_VMARGS_%d", i);
-                const char *arg = vmArg;
-                if (launcher_setenv(key, arg) == -1) {
+                if (launcher_setenv(key, vmArg) != 0) {
                     return -1;
                 }
                 free(key);
                 (*env)->ReleaseStringUTFChars(env, vmArgString, vmArg);
+                (*env)->DeleteLocalRef(env, vmArgString);
             }
+            /* Publish the count once all relaunch arguments have been set. */
+            char *count = str_format("%d", (int) vmArgCount);
+            if (launcher_setenv("GRAALVM_LANGUAGE_LAUNCHER_VMARGS", count) != 0) {
+                return -1;
+            }
+            free(count);
             /* relaunch with correct VM arguments */
             char *path = exe_path();
             /* execv() passes the current environment, including the variables set above */
