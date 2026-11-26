@@ -312,7 +312,8 @@ public final class MetadataTracer {
     }
 
     private static boolean isInternal(String typeName) {
-        return typeName.startsWith("com.oracle.svm.core");
+        // The guest package prefix also covers com.oracle.svm.guest.staging.
+        return typeName.startsWith("com.oracle.svm.core") || typeName.startsWith("com.oracle.svm.guest.") || typeName.startsWith("com.oracle.svm.shared.");
     }
 
     /**
