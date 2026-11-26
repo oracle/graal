@@ -406,18 +406,24 @@ static char *exe_directory() {
 }
 
 static char *canonicalize(const char *path) {
-    char *result;
-    #ifndef _WIN32
-    char real[PATH_MAX];
-    result = realpath(path, real);
-    #else
-    char real[_MAX_PATH];
-    result = _fullpath(real, path, _MAX_PATH);
-    #endif
-    if (result == NULL) {
-        fprintf(stderr, "Could not canonicalize %s\n", path);
+#ifndef _WIN32
+    char *result = realpath(path, NULL);
+    if (result != NULL) {
+        return result;
     }
-    return xstrdup(real);
+#else
+    char real[_MAX_PATH];
+    if (_fullpath(real, path, sizeof(real)) != NULL) {
+        return xstrdup(real);
+    }
+#endif
+    int error = errno;
+    if (error == ENOENT) {
+        /* Optional entries may be absent. Keep the full path relative to the executable. */
+        return xstrdup(path);
+    }
+    fprintf(stderr, "Could not canonicalize %s: %s\n", path, strerror(error));
+    exit(EXIT_FAILURE);
 }
 
 #if defined (__APPLE__)
