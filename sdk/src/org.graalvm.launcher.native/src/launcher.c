@@ -1103,12 +1103,14 @@ int main(int argc, char *argv[]) {
 
 #ifndef _WIN32
         pthread_attr_t attr;
-        if (pthread_attr_init(&attr) != 0) {
-            fprintf(stderr, "Could not initialize pthread attribute structure: %s\n", strerror(errno));
+        int error = pthread_attr_init(&attr);
+        if (error != 0) {
+            fprintf(stderr, "Could not initialize pthread attribute structure: %s\n", strerror(error));
             return -1;
         }
-        if (setstacksize(&attr, stack_size) != 0) {
-            fprintf(stderr, "Could not set stack size in pthread attribute structure to %zu bytes.\n", stack_size);
+        error = setstacksize(&attr, stack_size);
+        if (error != 0) {
+            fprintf(stderr, "Could not set stack size in pthread attribute structure to %zu bytes: %s\n", stack_size, strerror(error));
             return -1;
         }
 
@@ -1116,10 +1118,9 @@ int main(int argc, char *argv[]) {
         pthread_attr_setguardsize(&attr, 0); // no pthread guard page on java threads
 
         pthread_t main_thr;
-        if (pthread_create(&main_thr, &attr, &jvm_main_thread_start, threadArgs) != 0) {
-            fprintf(stderr, "Could not create main thread: %s\n", strerror(errno));
-            pthread_attr_destroy(&attr);
-            free(threadArgs);
+        error = pthread_create(&main_thr, &attr, &jvm_main_thread_start, threadArgs);
+        if (error != 0) {
+            fprintf(stderr, "Could not create main thread: %s\n", strerror(error));
             return -1;
         }
 
@@ -1127,8 +1128,9 @@ int main(int argc, char *argv[]) {
         pthread_attr_destroy(&attr);
 
 #if defined(__APPLE__)
-        if (pthread_detach(main_thr)) {
-            fprintf(stderr, "pthread_detach() failed: %s\n", strerror(errno));
+        error = pthread_detach(main_thr);
+        if (error != 0) {
+            fprintf(stderr, "pthread_detach() failed: %s\n", strerror(error));
             return -1;
         }
 
@@ -1136,26 +1138,33 @@ int main(int argc, char *argv[]) {
         return 0;
 #else
         void* retval;
-        if (pthread_join(main_thr, &retval)) {
-            fprintf(stderr, "pthread_join() failed: %s\n", strerror(errno));
+        error = pthread_join(main_thr, &retval);
+        if (error != 0) {
+            fprintf(stderr, "pthread_join() failed: %s\n", strerror(error));
             return -1;
         }
         return (int)(intptr_t)retval;
 #endif
 #else /* defined(_WIN32) */
-        uintptr_t hThread = _beginthreadex(NULL, stack_size, &jvm_main_thread_start, threadArgs, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
-        if (hThread == 0) {
-            fprintf(stderr, "_beginthreadex() failed: %lu\n", (unsigned long) GetLastError());
+        HANDLE main_thr = (HANDLE) _beginthreadex(NULL, stack_size, &jvm_main_thread_start, threadArgs, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
+        if (main_thr == NULL) {
+            fprintf(stderr, "_beginthreadex() failed: %s\n", strerror(errno));
             return -1;
         }
 
         // ownership transferred to new thread
 
         // join thread
-        DWORD exitCode = 0;
-        WaitForSingleObject((HANDLE)hThread, INFINITE);
-        GetExitCodeThread((HANDLE)hThread, &exitCode);
-        CloseHandle((HANDLE)hThread);
+        if (WaitForSingleObject(main_thr, INFINITE) == WAIT_FAILED) {
+            fprintf(stderr, "WaitForSingleObject() failed: %lu\n", (unsigned long) GetLastError());
+            return -1;
+        }
+        DWORD exitCode;
+        if (!GetExitCodeThread(main_thr, &exitCode)) {
+            fprintf(stderr, "GetExitCodeThread() failed: %lu\n", (unsigned long) GetLastError());
+            return -1;
+        }
+        CloseHandle(main_thr);
         return (int)exitCode;
 #endif
     }
