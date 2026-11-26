@@ -48,6 +48,7 @@ import static jdk.graal.compiler.asm.amd64.AMD64Assembler.VexRVMOp.VSUBSD;
 import static jdk.graal.compiler.asm.amd64.AMD64Assembler.VexRVMOp.VSUBSS;
 
 import jdk.graal.compiler.asm.amd64.AMD64Assembler.AMD64SIMDInstructionEncoding;
+import jdk.graal.compiler.asm.amd64.AMD64Assembler.VexRMIOp;
 import jdk.graal.compiler.asm.amd64.AMD64Assembler.VexRMOp;
 import jdk.graal.compiler.asm.amd64.AMD64Assembler.VexRVMOp;
 import jdk.graal.compiler.asm.amd64.AMD64BaseAssembler;
@@ -65,6 +66,8 @@ import jdk.graal.compiler.lir.ConstantValue;
 import jdk.graal.compiler.lir.Variable;
 import jdk.graal.compiler.lir.amd64.AMD64AddressValue;
 import jdk.graal.compiler.lir.amd64.vector.AMD64VectorBinary.AVXBinaryMemoryOp;
+import jdk.graal.compiler.lir.amd64.vector.AMD64VectorShuffle.ConstShuffleBytesOp;
+import jdk.graal.compiler.lir.amd64.vector.AMD64VectorShuffle.ShuffleWordOp;
 import jdk.graal.compiler.lir.amd64.vector.AMD64VectorUnary.AVXConvertMemoryOp;
 import jdk.graal.compiler.lir.amd64.vector.AMD64VectorUnary.AVXUnaryMemoryOp;
 import jdk.graal.compiler.lir.gen.LIRGeneratorTool;
@@ -463,20 +466,84 @@ public class AMD64VectorNodeMatchRules extends AMD64NodeMatchRules {
 
     @Override
     public ComplexMatchResult rotateLeftConstant(LeftShiftNode lshift, UnsignedRightShiftNode rshift) {
-        if (lshift.stamp(NodeView.DEFAULT) instanceof SimdStamp simdStamp) {
-            int lshiftAmount = lshift.getConstantShiftAmount();
-            int rshiftAmount = rshift.getConstantShiftAmount();
-            if (supportsVectorRotate() && isRotateElementSizeSupported(simdStamp) && (lshift.getShiftAmountMask() & (lshiftAmount + rshiftAmount)) == 0) {
-                return builder -> {
-                    Value input = operand(lshift.getX());
-                    Value rotateCount = new ConstantValue(LIRKind.value(AMD64Kind.DWORD), JavaConstant.forInt(lshiftAmount));
-                    return getArithmeticLIRGenerator().emitRol(input, rotateCount);
-                };
-            }
-            return null;
-        } else {
+        if (!(lshift.stamp(NodeView.DEFAULT) instanceof SimdStamp shiftStamp)) {
             return super.rotateLeftConstant(lshift, rshift);
         }
+        LIRKind resultKind = gen.getLIRKind(shiftStamp);
+        AMD64Kind shiftKind = (AMD64Kind) resultKind.getPlatformKind();
+        AMD64Kind elementKind = shiftKind.getScalar();
+        if (!(shiftKind.isXMM() && (elementKind == AMD64Kind.WORD || elementKind == AMD64Kind.DWORD || elementKind == AMD64Kind.QWORD) &&
+                        lshift.getY().isJavaConstant() && rshift.getY().isJavaConstant())) {
+            return null;
+        }
+        int elementBytes = elementKind.getSizeInBytes();
+        int elementBits = elementBytes * Byte.SIZE;
+        int lshiftAmount = lshift.getConstantShiftAmount();
+        int rshiftAmount = rshift.getConstantShiftAmount();
+        if (!(rshiftAmount > 0 && rshiftAmount < elementBits && lshiftAmount == elementBits - rshiftAmount)) {
+            return null;
+        }
+        if (supportsVectorRotate() && isRotateElementSizeSupported(shiftStamp)) {
+            return builder -> {
+                Value input = operand(lshift.getX());
+                Value rotateCount = new ConstantValue(LIRKind.value(AMD64Kind.DWORD), JavaConstant.forInt(lshiftAmount));
+                return getArithmeticLIRGenerator().emitRol(input, rotateCount);
+            };
+        }
+        return shuffleByteAlignedRotate(resultKind, lshift.getX(), elementBytes, rshiftAmount);
+    }
+
+    /**
+     * Implements a byte-aligned rotate when a native rotate is unavailable. AVX-512 provides packed
+     * rotates for dwords and qwords, but not words. For a 32-bit rotation of a qword,
+     * {@code VPSHUFD} exchanges its dwords. For other byte-aligned rotations, {@code VPSHUFB}
+     * permutes bytes within each element.
+     * <p>
+     * Both instructions shuffle within independent 128-bit regions. Each word, dword, or qword lies
+     * entirely within one region, so the same shuffle pattern applies to every region of a wider
+     * vector. The XMM forms require AVX, the YMM forms require AVX2, and the ZMM byte shuffle
+     * requires AVX-512BW.
+     *
+     * @param resultKind LIR kind of the input and result
+     * @param src vector whose elements are rotated independently
+     * @param elementBytes size of each shifted element in bytes
+     * @param distance right-rotation distance in bits, positive and less than the element width
+     * @return a match emitting a shuffle, or {@code null} for non-byte-aligned distances,
+     *         unsupported vector widths, or missing CPU features
+     */
+    private ComplexMatchResult shuffleByteAlignedRotate(LIRKind resultKind, ValueNode src, int elementBytes, int distance) {
+        if (distance % Byte.SIZE != 0) {
+            return null;
+        }
+        // A sub-XMM vector still needs a full 16-byte mask.
+        AVXSize size = AVXKind.getRegisterSize((AMD64Kind) resultKind.getPlatformKind());
+        AMD64VectorArithmeticLIRGenerator arithmetic = (AMD64VectorArithmeticLIRGenerator) getArithmeticLIRGenerator();
+        boolean supportsShuffle = switch (size) {
+            case XMM -> arithmetic.supports(AMD64.CPUFeature.AVX);
+            case YMM -> arithmetic.supports(AMD64.CPUFeature.AVX2);
+            case ZMM -> simdEncoding == AMD64SIMDInstructionEncoding.EVEX; // Includes AVX-512BW.
+            default -> false;
+        };
+        if (!supportsShuffle) {
+            return null;
+        }
+        return builder -> {
+            Variable result = gen.newVariable(resultKind);
+            AllocatableValue input = gen.asAllocatable(operand(src));
+            if (elementBytes == Long.BYTES && distance == Integer.SIZE) {
+                // Exchange dword halves without loading a shuffle mask.
+                append(new ShuffleWordOp(VexRMIOp.VPSHUFD.encoding(simdEncoding), result, input, 0xb1));
+            } else {
+                byte[] selector = new byte[size.getBytes()];
+                for (int i = 0; i < selector.length; i++) {
+                    // VPSHUFB indices are relative to the containing 128-bit lane, even for ZMM.
+                    int laneStart = (i % AVXSize.XMM.getBytes()) / elementBytes * elementBytes;
+                    selector[i] = (byte) (laneStart + (i + distance / Byte.SIZE) % elementBytes);
+                }
+                append(new ConstShuffleBytesOp(result, input, simdEncoding, selector));
+            }
+            return result;
+        };
     }
 
     @Override
