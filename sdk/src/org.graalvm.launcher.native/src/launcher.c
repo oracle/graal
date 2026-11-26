@@ -1257,6 +1257,12 @@ static int jvm_main_thread(struct MainThreadArgs *parsedArgs) {
         }
     }
 
+    CreateJavaVM_type createVM = (CreateJavaVM_type) get_function(library, "JNI_CreateJavaVM");
+    if (!createVM) {
+        fprintf(stderr, "Could not find JNI_CreateJavaVM.\n");
+        return -1;
+    }
+
     // Convert vmArgs to JavaVMInitArgs
     size_t extra_options = jvmMode ? 0 : 1;
     if (vmArgs->len > INT32_MAX - extra_options) {
@@ -1279,7 +1285,7 @@ static int jvm_main_thread(struct MainThreadArgs *parsedArgs) {
     }
 
     for (size_t i = 0; i < vmArgs->len; i++) {
-        const char *arg = vmArgs->items[i];
+        char *arg = vmArgs->items[i];
         debug_printf("Setting VM argument %s\n", arg);
         /* env variable for native memory tracking (NMT), obsolete with JDK 18 */
         const char *nmtPos = strstr(arg, NMT_ARG_NAME);
@@ -1291,17 +1297,11 @@ static int jvm_main_thread(struct MainThreadArgs *parsedArgs) {
             launcher_setenv(nmtEnv, val);
             free(nmtEnv);
         }
-        curOpt->optionString = xstrdup(arg);
+        curOpt->optionString = arg;
+        vmArgs->items[i] = NULL;
         curOpt++;
     }
-    /* the options have their own copy of the VM arguments */
     strlist_free(vmArgs);
-
-    CreateJavaVM_type createVM = (CreateJavaVM_type) get_function(library, "JNI_CreateJavaVM");
-    if (!createVM) {
-        fprintf(stderr, "Could not find JNI_CreateJavaVM.\n");
-        return -1;
-    }
 
     JavaVMInitArgs vmInitArgs;
     vmInitArgs.version = JNI_VERSION_9;
@@ -1315,17 +1315,13 @@ static int jvm_main_thread(struct MainThreadArgs *parsedArgs) {
 
     JavaVM *vm;
     JNIEnv *env;
-    if (createVM(&vm, (void**)&env, &vmInitArgs) != JNI_OK) {
+    if (createVM(&vm, (void **) &env, &vmInitArgs) != JNI_OK) {
         if (svm_error != NULL) {
             fprintf(stderr, "%s\n", svm_error);
-            free((void*) svm_error);
-            svm_error = NULL;
         }
         fprintf(stderr, "JNI_CreateJavaVM() failed.\n");
         return -1;
     }
-
-    /* free the allocated vm arguments */
     for (size_t i = 0; i < option_count; i++) {
         free(options[i].optionString);
     }
