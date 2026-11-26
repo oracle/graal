@@ -185,6 +185,16 @@ static bool debug = false;
 static bool relaunch = false;
 static bool found_switch_to_jvm_flag = false;
 
+static void debug_printf(const char *format, ...) {
+    if (debug) {
+        va_list args;
+        va_start(args, format);
+        vprintf(format, args);
+        va_end(args);
+        fflush(stdout);
+    }
+}
+
 /* The x* functions exit with an error message when out of memory, so callers do not need to check for NULL.
  * xstrdup() and xstrndup() are also needed because strdup() is a deprecated name on Windows
  * and strndup() does not exist there. */
@@ -309,9 +319,7 @@ static void strlist_free(struct strlist *list) {
 
 /* platform-independent environment setter, use empty value to clear */
 static int launcher_setenv(const char *key, const char *value) {
-    if (debug) {
-        printf("Setting env variable %s=%s\n", key, value);
-    }
+    debug_printf("Setting env variable %s=%s\n", key, value);
     #if defined (_WIN32)
         int error = _putenv_s(key, value);
         if (error != 0) {
@@ -444,9 +452,7 @@ static void *load_jli_lib(const char *exeDir) {
 /* load the language library (either native library or libjvm) and return a
  * pointer to it */
 void* load_vm_lib(const char *liblangPath, bool jvmMode) {
-    if (debug) {
-        printf("Loading library %s\n", liblangPath);
-    }
+    debug_printf("Loading library %s\n", liblangPath);
 #if defined (__linux__) || defined (__APPLE__)
         int flags = RTLD_NOW;
         if (jvmMode) {
@@ -671,9 +677,7 @@ static void expand_vm_arg_file(const char *arg_file,
                                struct strbuf *modulePath,
                                struct strbuf *libraryPath,
                                size_t* stack_size) {
-    if (debug) {
-        printf("Expanding VM arg file %s\n", arg_file);
-    }
+    debug_printf("Expanding VM arg file %s\n", arg_file);
     FILE *input = fopen(arg_file, "r");
     if (input == NULL) {
         fprintf(stderr, "Error: could not open `%s': %s\n", arg_file, strerror(errno));
@@ -774,9 +778,7 @@ static void parse_vm_options(struct MainThreadArgs *parsedArgs) {
         strbuf_appendf(&executablename, "%s", argv[0]);
     }
     strlist_push(vmArgs, executablename.data);
-    if (debug) {
-        printf("org.graalvm.launcher.executablename set to '%s'\n", executablename.data);
-    }
+    debug_printf("org.graalvm.launcher.executablename set to '%s'\n", executablename.data);
 
     /* construct classpath - only needed for jvm mode */
     struct strbuf cp = strbuf_new();
@@ -918,9 +920,7 @@ static void parse_vm_options(struct MainThreadArgs *parsedArgs) {
             if (!optionVar) {
                 continue;
             }
-            if (debug) {
-                printf("Launcher option_var found: %s=%s\n", launcherOptionVars[i], optionVar);
-            }
+            debug_printf("Launcher option_var found: %s=%s\n", launcherOptionVars[i], optionVar);
             // we split on spaces
             const char *optionLine = optionVar;
             const char *last = optionLine;
@@ -941,9 +941,7 @@ static void parse_vm_options(struct MainThreadArgs *parsedArgs) {
         /* Handle relaunch arguments. In that case GRAALVM_LANGUAGE_LAUNCHER_VMARGS_* contain all --vm.* arguments
            returned by preprocessArguments(), so we should not look at CLI args and option_vars as that would cause
            to add extra duplicate --vm.* arguments. */
-        if (debug) {
-            printf("Relaunch environment variable detected\n");
-        }
+        debug_printf("Relaunch environment variable detected\n");
         for (int i = 0; i < vmArgCount; i++) {
             char *envKey = str_format("GRAALVM_LANGUAGE_LAUNCHER_VMARGS_%d", i);
             char *cur = getenv(envKey);
@@ -1032,10 +1030,6 @@ static unsigned __stdcall jvm_main_thread_start(void *arg)
 
 int main(int argc, char *argv[]) {
     debug = (getenv("VERBOSE_GRAALVM_LAUNCHERS") != NULL);
-    if (debug) {
-        /* flush the debug output immediately */
-        setvbuf(stdout, NULL, _IONBF, 0);
-    }
     char *exeDir = exe_directory();
     char* jvmModeEnv = getenv("GRAALVM_LAUNCHER_FORCE_JVM");
     bool jvmMode = (jvmModeEnv && (strcmp(jvmModeEnv, "true") == 0));
@@ -1097,9 +1091,7 @@ int main(int argc, char *argv[]) {
     if (use_new_thread) {
         struct MainThreadArgs *threadArgs = (struct MainThreadArgs*) xmalloc(sizeof(struct MainThreadArgs));
         *threadArgs = parsedArgs;
-        if (debug) {
-            printf("Creating a new thread for the JVM with stack_size=%zu main_thread_stack_size=%zu\n", stack_size, main_thread_stack_size);
-        }
+        debug_printf("Creating a new thread for the JVM with stack_size=%zu main_thread_stack_size=%zu\n", stack_size, main_thread_stack_size);
 
 #ifndef _WIN32
         pthread_attr_t attr;
@@ -1284,9 +1276,7 @@ static int jvm_main_thread(struct MainThreadArgs *parsedArgs) {
 
     for (size_t i = 0; i < vmArgs->len; i++) {
         const char *arg = vmArgs->items[i];
-        if (debug) {
-            printf("Setting VM argument %s\n", arg);
-        }
+        debug_printf("Setting VM argument %s\n", arg);
         /* env variable for native memory tracking (NMT), obsolete with JDK 18 */
         const char *nmtPos = strstr(arg, NMT_ARG_NAME);
         if (nmtPos != NULL) {
@@ -1404,9 +1394,7 @@ static int jvm_main_thread(struct MainThreadArgs *parsedArgs) {
     if (t) {
         (*env)->ExceptionClear(env);
         if ((*env)->IsInstanceOf(env, t, relaunchExceptionClass)) {
-            if (debug) {
-                printf("Relaunch exception has been thrown\n");
-            }
+            debug_printf("Relaunch exception has been thrown\n");
             // read correct VM arguments from exception
             jobjectArray vmArgs = (jobjectArray)(*env)->GetObjectField(env, t, vmArgsFid);
             if ((*env)->ExceptionCheck(env)) {
@@ -1420,9 +1408,7 @@ static int jvm_main_thread(struct MainThreadArgs *parsedArgs) {
                 (*env)->ExceptionDescribe(env);
                 return -1;
             }
-            if (debug) {
-                printf("Relaunch VM arguments read: %d\n", (int) vmArgCount);
-            }
+            debug_printf("Relaunch VM arguments read: %d\n", (int) vmArgCount);
             for (int i = 0; i < vmArgCount; i++) {
                 jstring vmArgString = (jstring)(*env)->GetObjectArrayElement(env, vmArgs, i);
                 if ((*env)->ExceptionCheck(env)) {
