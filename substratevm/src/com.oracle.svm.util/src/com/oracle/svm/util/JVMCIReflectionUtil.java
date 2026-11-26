@@ -59,6 +59,11 @@ import jdk.vm.ci.meta.annotation.Annotated;
  */
 public final class JVMCIReflectionUtil {
 
+    /** Returns the JVM descriptor of the type, in the format used by {@link Class#descriptorString()}. */
+    public static String getTypeDescriptor(JavaType type) {
+        return type.getName();
+    }
+
     /**
      * Gets the method declared by {@code declaringClass} uniquely identified by {@code name} and
      * {@code parameterTypes}. Like {@link Class#getDeclaredMethod(String, Class...)}, this does not
