@@ -48,6 +48,7 @@ import org.junit.runners.Parameterized.Parameters;
 
 import com.oracle.truffle.api.bytecode.BytecodeConfig;
 import com.oracle.truffle.api.bytecode.BytecodeRootNode;
+import com.oracle.truffle.api.bytecode.BytecodeVersion;
 import com.oracle.truffle.api.bytecode.GenerateBytecode;
 import com.oracle.truffle.api.bytecode.Operation;
 import com.oracle.truffle.api.dsl.Specialization;
@@ -81,7 +82,7 @@ public class CallSafepointBytecodeTest extends CallSafepointTest {
         return root;
     }
 
-    @GenerateBytecode(languageClass = BytecodeDSLTestLanguage.class, enableUncachedInterpreter = true)
+    @GenerateBytecode(version = BytecodeVersion.V2, languageClass = BytecodeDSLTestLanguage.class, enableUncachedInterpreter = true)
     public abstract static class SafepointRoot extends RootNode implements BytecodeRootNode {
 
         protected SafepointRoot(BytecodeDSLTestLanguage language, FrameDescriptor frameDescriptor) {
