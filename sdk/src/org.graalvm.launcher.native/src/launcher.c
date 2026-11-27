@@ -61,7 +61,7 @@
 #define STR(macro) QUOTE(macro)
 
 #ifndef LAUNCHER_CLASS
-    #error launcher class undefined
+#error launcher class undefined
 #endif
 #define LAUNCHER_CLASS_STR STR(LAUNCHER_CLASS)
 #define LANGUAGES_DIR_STR STR(LANGUAGES_DIR)
@@ -69,20 +69,20 @@
 #define LAUNCHER_MAIN_MODULE_STR STR(LAUNCHER_MAIN_MODULE)
 
 #ifndef GRAALVM_VERSION
-    #error GRAALVM_VERSION not defined
+#error GRAALVM_VERSION not defined
 #endif
 #define GRAALVM_VERSION_STR STR(GRAALVM_VERSION)
 
 #ifndef LIBJVM_RELPATH
-    #error path to jvm library undefined
+#error path to jvm library undefined
 #endif
 
 #ifndef DIR_SEP
-    #error directory separator undefined
+#error directory separator undefined
 #endif
 
 #ifndef CP_SEP
-    #error class path separator undefined
+#error class path separator undefined
 #endif
 
 #ifdef LIBLANG_RELPATH
@@ -102,14 +102,14 @@
 #define VM_STACK_SIZE_ARG_PREFIX "--vm.Xss"
 #define VM_ARG_FILE_ARG_PREFIX "--vm.@"
 
-#define VM_ARG_OFFSET (sizeof(VM_ARG_PREFIX)-1)
-#define VM_CP_ARG_OFFSET (sizeof(VM_CP_ARG_PREFIX)-1)
-#define VM_CLASSPATH_ARG_OFFSET (sizeof(VM_CLASSPATH_ARG_PREFIX)-1)
-#define VM_P_ARG_OFFSET (sizeof(VM_P_ARG_PREFIX)-1)
-#define VM_MODULE_PATH_ARG_OFFSET (sizeof(VM_MODULE_PATH_ARG_PREFIX)-1)
-#define VM_LIBRARY_PATH_ARG_OFFSET (sizeof(VM_LIBRARY_PATH_ARG_PREFIX)-1)
-#define VM_STACK_SIZE_ARG_OFFSET (sizeof(VM_STACK_SIZE_ARG_PREFIX)-1)
-#define VM_ARG_FILE_ARG_OFFSET (sizeof(VM_ARG_FILE_ARG_PREFIX)-1)
+#define VM_ARG_OFFSET (sizeof(VM_ARG_PREFIX) - 1)
+#define VM_CP_ARG_OFFSET (sizeof(VM_CP_ARG_PREFIX) - 1)
+#define VM_CLASSPATH_ARG_OFFSET (sizeof(VM_CLASSPATH_ARG_PREFIX) - 1)
+#define VM_P_ARG_OFFSET (sizeof(VM_P_ARG_PREFIX) - 1)
+#define VM_MODULE_PATH_ARG_OFFSET (sizeof(VM_MODULE_PATH_ARG_PREFIX) - 1)
+#define VM_LIBRARY_PATH_ARG_OFFSET (sizeof(VM_LIBRARY_PATH_ARG_PREFIX) - 1)
+#define VM_STACK_SIZE_ARG_OFFSET (sizeof(VM_STACK_SIZE_ARG_PREFIX) - 1)
+#define VM_ARG_FILE_ARG_OFFSET (sizeof(VM_ARG_FILE_ARG_PREFIX) - 1)
 
 #define STARTS_WITH(ARG, PREFIX) (strncmp(ARG, PREFIX, strlen(PREFIX)) == 0)
 #define IS_VM_ARG(ARG) STARTS_WITH(ARG, VM_ARG_PREFIX)
@@ -125,61 +125,61 @@
 #define NMT_ARG_NAME "XX:NativeMemoryTracking"
 #define NMT_ENV_NAME "NMT_LEVEL_"
 
-#if defined (__linux__)
-    #include <dlfcn.h>
-    #include <stdlib.h>
-    #include <libgen.h>
-    #include <limits.h>
-    #include <unistd.h>
-    #include <errno.h>
-    #include <dirent.h>
-    #include <pthread.h>
-    #include <sys/types.h>
-    #include <sys/stat.h>
-#elif defined (__APPLE__)
-    #include <dlfcn.h>
-    #include <stdlib.h>
-    #include <libgen.h>
-    #include <unistd.h>
-    #include <errno.h>
-    #include <dirent.h>
-    #include <pthread.h>
-    #include <mach-o/dyld.h>
-    #include <sys/syslimits.h>
-    #include <sys/stat.h>
+#if defined(__linux__)
+#include <dlfcn.h>
+#include <stdlib.h>
+#include <libgen.h>
+#include <limits.h>
+#include <unistd.h>
+#include <errno.h>
+#include <dirent.h>
+#include <pthread.h>
+#include <sys/types.h>
+#include <sys/stat.h>
+#elif defined(__APPLE__)
+#include <dlfcn.h>
+#include <stdlib.h>
+#include <libgen.h>
+#include <unistd.h>
+#include <errno.h>
+#include <dirent.h>
+#include <pthread.h>
+#include <mach-o/dyld.h>
+#include <sys/syslimits.h>
+#include <sys/stat.h>
 
-    #ifndef LIBJLI_RELPATH
-        #error path to jli library undefined
-    #endif
-    #define LIBJLI_RELPATH_STR STR(LIBJLI_RELPATH)
+#ifndef LIBJLI_RELPATH
+#error path to jli library undefined
+#endif
+#define LIBJLI_RELPATH_STR STR(LIBJLI_RELPATH)
 
-    /* Support Cocoa event loop on the main thread */
-    #include <CoreFoundation/CoreFoundation.h>
+/* Support Cocoa event loop on the main thread */
+#include <CoreFoundation/CoreFoundation.h>
 
-#elif defined (_WIN32)
-    #pragma push_macro("NOMINMAX")
-    #pragma push_macro("WIN32_LEAN_AND_MEAN")
-    #define NOMINMAX
-    #define WIN32_LEAN_AND_MEAN
-    #include <windows.h>
-    #pragma pop_macro("WIN32_LEAN_AND_MEAN")
-    #pragma pop_macro("NOMINMAX")
-    #include <libloaderapi.h>
-    #include <process.h>
-    #include <errno.h>
-    #include <sys/types.h>
-    #include <sys/stat.h>
-    #define getpid _getpid
-    #define execv _execv
-    #define stat _stat
+#elif defined(_WIN32)
+#pragma push_macro("NOMINMAX")
+#pragma push_macro("WIN32_LEAN_AND_MEAN")
+#define NOMINMAX
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#pragma pop_macro("WIN32_LEAN_AND_MEAN")
+#pragma pop_macro("NOMINMAX")
+#include <libloaderapi.h>
+#include <process.h>
+#include <errno.h>
+#include <sys/types.h>
+#include <sys/stat.h>
+#define getpid _getpid
+#define execv _execv
+#define stat _stat
 #else
-    #error platform not supported or undefined
+#error platform not supported or undefined
 #endif
 
 // jint JNI_CreateJavaVM(JavaVM **p_vm, void **p_env, void *vm_args);
-typedef jint(*CreateJavaVM_type)(JavaVM **, void **, void *);
+typedef jint (*CreateJavaVM_type)(JavaVM **, void **, void *);
 // jint JNI_GetDefaultJavaVMInitArgs(void *vm_args);
-typedef jint(*GetDefaultJavaVMInitArgs_type)(void *);
+typedef jint (*GetDefaultJavaVMInitArgs_type)(void *);
 
 static bool debug = false;
 static bool relaunch = false;
@@ -324,26 +324,26 @@ static void strlist_free(struct strlist *list) {
 /* platform-independent environment setter, use empty value to clear */
 static int launcher_setenv(const char *key, const char *value) {
     debug_printf("Setting env variable %s=%s\n", key, value);
-    #if defined (_WIN32)
-        int error = _putenv_s(key, value);
-        if (error != 0) {
-            fprintf(stderr, "Could not update environment variable %s (error %d)\n", key, error);
+#if defined(_WIN32)
+    int error = _putenv_s(key, value);
+    if (error != 0) {
+        fprintf(stderr, "Could not update environment variable %s (error %d)\n", key, error);
+        return -1;
+    }
+#else
+    if (value[0] == '\0') {
+        /* on posix, unsetenv cleares the env variable */
+        if (unsetenv(key) == -1) {
+            perror("unsetenv failed");
             return -1;
         }
-    #else
-        if (value[0] == '\0') {
-            /* on posix, unsetenv cleares the env variable */
-            if (unsetenv(key) == -1) {
-                perror("unsetenv failed");
-                return -1;
-            }
-        } else {
-            if (setenv(key, value, 1) == -1) {
-                perror("setenv failed");
-                return -1;
-            }
+    } else {
+        if (setenv(key, value, 1) == -1) {
+            perror("setenv failed");
+            return -1;
         }
-    #endif
+    }
+#endif
     return 0;
 }
 
@@ -355,41 +355,40 @@ static bool exists(const char *filename) {
 
 /* get the path to the current executable */
 static char *exe_path(void) {
-    #if defined (__linux__)
-        char *realPath = realpath("/proc/self/exe", NULL);
-    #elif defined (__APPLE__)
-        char path[PATH_MAX];
-        uint32_t path_len = sizeof(path);
-        char *realPath = NULL;
-        if (_NSGetExecutablePath(path, &path_len) == 0) {
-            realPath = realpath(path, NULL);
-        } else {
-            char *longPath = (char *) xmalloc(path_len);
-            if (_NSGetExecutablePath(longPath, &path_len) == 0) {
-                realPath = realpath(longPath, NULL);
-            }
-            free(longPath);
+#if defined(__linux__)
+    char *realPath = realpath("/proc/self/exe", NULL);
+#elif defined(__APPLE__)
+    char path[PATH_MAX];
+    uint32_t path_len = sizeof(path);
+    char *realPath = NULL;
+    if (_NSGetExecutablePath(path, &path_len) == 0) {
+        realPath = realpath(path, NULL);
+    } else {
+        char *longPath = (char *) xmalloc(path_len);
+        if (_NSGetExecutablePath(longPath, &path_len) == 0) {
+            realPath = realpath(longPath, NULL);
         }
-    #elif defined (_WIN32)
-        char *realPath = (char *) xmalloc(_MAX_PATH);
-        DWORD path_len = GetModuleFileNameA(NULL, realPath, _MAX_PATH);
-        if (path_len == 0 || path_len >= _MAX_PATH) {
-            fprintf(stderr, "Could not determine the path of the executable (Windows error %lu)\n", (unsigned long) GetLastError());
-            exit(EXIT_FAILURE);
+        free(longPath);
+    }
+#elif defined(_WIN32)
+    char *realPath = (char *) xmalloc(_MAX_PATH);
+    DWORD path_len = GetModuleFileNameA(NULL, realPath, _MAX_PATH);
+    if (path_len == 0 || path_len >= _MAX_PATH) {
+        fprintf(stderr, "Could not determine the path of the executable (Windows error %lu)\n", (unsigned long) GetLastError());
+        exit(EXIT_FAILURE);
+    }
+    /* try to do a realpath equivalent */
+    HANDLE handle = CreateFile(realPath, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (handle != INVALID_HANDLE_VALUE) {
+        char resolvedPath[_MAX_PATH + 4];
+        DWORD ret = GetFinalPathNameByHandleA(handle, resolvedPath, sizeof(resolvedPath), 0);
+        /* Strip the extended-length prefix only for drive-letter paths. */
+        if (ret > 7 && ret < sizeof(resolvedPath) && strncmp(resolvedPath, "\\\\?\\", 4) == 0 && resolvedPath[5] == ':' && resolvedPath[6] == '\\') {
+            strcpy_s(realPath, _MAX_PATH, resolvedPath + 4);
         }
-        /* try to do a realpath equivalent */
-        HANDLE handle = CreateFile(realPath, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-        if (handle != INVALID_HANDLE_VALUE) {
-            char resolvedPath[_MAX_PATH + 4];
-            DWORD ret = GetFinalPathNameByHandleA(handle, resolvedPath, sizeof(resolvedPath), 0);
-            /* Strip the extended-length prefix only for drive-letter paths. */
-            if (ret > 7 && ret < sizeof(resolvedPath) && strncmp(resolvedPath, "\\\\?\\", 4) == 0 &&
-                    resolvedPath[5] == ':' && resolvedPath[6] == '\\') {
-                strcpy_s(realPath, _MAX_PATH, resolvedPath + 4);
-            }
-            CloseHandle(handle);
-        }
-    #endif
+        CloseHandle(handle);
+    }
+#endif
     if (realPath == NULL) {
         fprintf(stderr, "Could not determine the path of the executable\n");
         exit(EXIT_FAILURE);
@@ -400,19 +399,19 @@ static char *exe_path(void) {
 /* get the directory of the current executable */
 static char *exe_directory(void) {
     char *path = exe_path();
-    #if defined (_WIN32)
-        // get the directory part
-        char drive[_MAX_DRIVE];
-        char dir[_MAX_DIR];
-        char result[_MAX_PATH];
-        if (_splitpath_s(path, drive, sizeof(drive), dir, sizeof(dir), NULL, 0, NULL, 0) != 0 ||
-                _makepath_s(result, sizeof(result), drive, dir, NULL, NULL) != 0) {
-            fprintf(stderr, "Could not determine the executable directory from %s\n", path);
-            exit(EXIT_FAILURE);
-        }
-    #else
-        char *result = dirname(path);
-    #endif
+#if defined(_WIN32)
+    // get the directory part
+    char drive[_MAX_DRIVE];
+    char dir[_MAX_DIR];
+    char result[_MAX_PATH];
+    if (_splitpath_s(path, drive, sizeof(drive), dir, sizeof(dir), NULL, 0, NULL, 0) != 0 ||
+        _makepath_s(result, sizeof(result), drive, dir, NULL, NULL) != 0) {
+        fprintf(stderr, "Could not determine the executable directory from %s\n", path);
+        exit(EXIT_FAILURE);
+    }
+#else
+    char *result = dirname(path);
+#endif
     char *exeDir = xstrdup(result);
     free(path);
     return exeDir;
@@ -439,7 +438,7 @@ static char *canonicalize(const char *path) {
     exit(EXIT_FAILURE);
 }
 
-#if defined (__APPLE__)
+#if defined(__APPLE__)
 /* Load libjli - this is needed on osx for libawt, which uses JLI_* methods.
  * If the GraalVM libjli is not loaded, the osx linker will look up the symbol
  * via the JavaRuntimeSupport.framework (JRS), which will fall back to the
@@ -455,41 +454,41 @@ static void *load_jli_lib(const char *exeDir) {
 
 /* load the language library (either native library or libjvm) and return a
  * pointer to it */
-void* load_vm_lib(const char *liblangPath, bool jvmMode) {
+void *load_vm_lib(const char *liblangPath, bool jvmMode) {
     debug_printf("Loading library %s\n", liblangPath);
-#if defined (__linux__) || defined (__APPLE__)
-        int flags = RTLD_NOW;
-        if (jvmMode) {
-            flags |= RTLD_GLOBAL;
-        }
-        void* jvmHandle = dlopen(liblangPath, flags);
-        if (jvmHandle != NULL) {
-            return jvmHandle;
-        }
-        char* errorString = dlerror();
-        if (errorString != NULL) {
-            fprintf(stderr, "Error while loading %s:\n%s\n", liblangPath, errorString);
-        }
+#if defined(__linux__) || defined(__APPLE__)
+    int flags = RTLD_NOW;
+    if (jvmMode) {
+        flags |= RTLD_GLOBAL;
+    }
+    void *jvmHandle = dlopen(liblangPath, flags);
+    if (jvmHandle != NULL) {
+        return jvmHandle;
+    }
+    char *errorString = dlerror();
+    if (errorString != NULL) {
+        fprintf(stderr, "Error while loading %s:\n%s\n", liblangPath, errorString);
+    }
 #else
-        (void) jvmMode;
-        HMODULE jvmHandle = LoadLibraryA(liblangPath);
-        if (jvmHandle != NULL) {
-            return (void*) jvmHandle;
-        }
+    (void) jvmMode;
+    HMODULE jvmHandle = LoadLibraryA(liblangPath);
+    if (jvmHandle != NULL) {
+        return (void *) jvmHandle;
+    }
 #endif
     return NULL;
 }
 
-void* get_function(void* library, const char* function_name) {
+void *get_function(void *library, const char *function_name) {
     if (!library) {
         return NULL;
     }
-#if defined (__linux__) || defined (__APPLE__)
-        void* jvmHandle = library;
-        return dlsym(jvmHandle, function_name);
+#if defined(__linux__) || defined(__APPLE__)
+    void *jvmHandle = library;
+    return dlsym(jvmHandle, function_name);
 #else
-        HMODULE jvmHandle = (HMODULE) library;
-        return GetProcAddress(jvmHandle, function_name);
+    HMODULE jvmHandle = (HMODULE) library;
+    return GetProcAddress(jvmHandle, function_name);
 #endif
     return NULL;
 }
@@ -510,21 +509,11 @@ static char *vm_path(const char *exeDir, bool jvmMode) {
 }
 
 static size_t parse_size(const char *str);
-static void expand_vm_arg_file(const char *arg_file,
-                               struct strlist *vmArgs,
-                               struct strbuf *cp,
-                               struct strbuf *modulePath,
-                               struct strbuf *libraryPath,
-                               size_t* stack_size);
+static void expand_vm_arg_file(const char *arg_file, struct strlist *vmArgs, struct strbuf *cp, struct strbuf *modulePath, struct strbuf *libraryPath,
+                               size_t *stack_size);
 
-static void parse_vm_option(
-        struct strlist *vmArgs,
-        struct strbuf *cp,
-        struct strbuf *modulePath,
-        struct strbuf *libraryPath,
-        size_t *stack_size,
-        bool *startOnFirstThread,
-        const char *option) {
+static void parse_vm_option(struct strlist *vmArgs, struct strbuf *cp, struct strbuf *modulePath, struct strbuf *libraryPath, size_t *stack_size,
+                            bool *startOnFirstThread, const char *option) {
     if (IS_VM_CP_ARG(option)) {
         strbuf_appendf(cp, "%s%s", CP_SEP_STR, option + VM_CP_ARG_OFFSET);
     } else if (IS_VM_CLASSPATH_ARG(option)) {
@@ -538,7 +527,7 @@ static void parse_vm_option(
     } else if (IS_VM_ARG_FILE_ARG(option)) {
         const char *arg_file = option + VM_ARG_FILE_ARG_OFFSET;
         expand_vm_arg_file(arg_file, vmArgs, cp, modulePath, libraryPath, stack_size);
-#if defined (__APPLE__)
+#if defined(__APPLE__)
     } else if (IS_VM_START_ON_FIRST_THREAD(option)) {
         *startOnFirstThread = true;
 #endif
@@ -553,14 +542,7 @@ static void parse_vm_option(
     }
 }
 
-enum ArgFileState {
-    FIND_NEXT,
-    IN_COMMENT,
-    IN_QUOTE,
-    IN_ESCAPE,
-    SKIP_LEAD_WS,
-    IN_TOKEN
-};
+enum ArgFileState { FIND_NEXT, IN_COMMENT, IN_QUOTE, IN_ESCAPE, SKIP_LEAD_WS, IN_TOKEN };
 // Parse @arg-files as handled by libjli. See libjli/args.c.
 // Returns NULL if there are no more tokens.
 static char *arg_file_next_token(FILE *input) {
@@ -675,12 +657,8 @@ done:
     return token.data;
 }
 
-static void expand_vm_arg_file(const char *arg_file,
-                               struct strlist *vmArgs,
-                               struct strbuf *cp,
-                               struct strbuf *modulePath,
-                               struct strbuf *libraryPath,
-                               size_t* stack_size) {
+static void expand_vm_arg_file(const char *arg_file, struct strlist *vmArgs, struct strbuf *cp, struct strbuf *modulePath, struct strbuf *libraryPath,
+                               size_t *stack_size) {
     debug_printf("Expanding VM arg file %s\n", arg_file);
     FILE *input = fopen(arg_file, "r");
     if (input == NULL) {
@@ -758,10 +736,10 @@ static void parse_vm_options(struct MainThreadArgs *parsedArgs) {
         relaunch = true;
     }
 
-    /* set optional vm args from LanguageLibraryConfig.option_vars */
-    #ifdef LAUNCHER_OPTION_VARS
-        const char *launcherOptionVars[] = LAUNCHER_OPTION_VARS;
-    #endif
+/* set optional vm args from LanguageLibraryConfig.option_vars */
+#ifdef LAUNCHER_OPTION_VARS
+    const char *launcherOptionVars[] = LAUNCHER_OPTION_VARS;
+#endif
 
     /* set system properties */
     if (jvmMode) {
@@ -790,7 +768,7 @@ static void parse_vm_options(struct MainThreadArgs *parsedArgs) {
     /* construct module path - only needed for jvm mode */
     struct strbuf modulePath = strbuf_new();
     strbuf_appendf(&modulePath, "--module-path=");
-    #ifdef LAUNCHER_MODULE_PATH
+#ifdef LAUNCHER_MODULE_PATH
     if (jvmMode) {
         /* add the launcher module path */
         const char *launcherModulePathEntries[] = LAUNCHER_MODULE_PATH;
@@ -801,29 +779,28 @@ static void parse_vm_options(struct MainThreadArgs *parsedArgs) {
             strbuf_appendf(&modulePath, "%s", canonicalEntry);
             free(canonicalEntry);
             free(entry);
-            if (i < launcherModulePathCnt-1) {
+            if (i < launcherModulePathCnt - 1) {
                 strbuf_appendf(&modulePath, "%s", CP_SEP_STR);
             }
         }
     }
-    #endif
+#endif
 
-
-    #if defined(LANGUAGES_DIR) && defined(TOOLS_DIR)
+#if defined(LANGUAGES_DIR) && defined(TOOLS_DIR)
     if (jvmMode) {
         /* Add languages and tools to module path */
-        const char* dirs[] = { LANGUAGES_DIR_STR, TOOLS_DIR_STR };
+        const char *dirs[] = { LANGUAGES_DIR_STR, TOOLS_DIR_STR };
         for (int i = 0; i < 2; i++) {
-            const char* relativeDir = dirs[i];
+            const char *relativeDir = dirs[i];
             char *absoluteDir = str_format("%s%s%s", exeDir, DIR_SEP_STR, relativeDir);
 
-            #ifndef _WIN32
-            DIR* dir = opendir(absoluteDir);
+#ifndef _WIN32
+            DIR *dir = opendir(absoluteDir);
             if (dir) {
                 char *canonicalDir = canonicalize(absoluteDir);
-                struct dirent* entry;
+                struct dirent *entry;
                 while ((entry = readdir(dir))) {
-                    char* name = entry->d_name;
+                    char *name = entry->d_name;
                     if (name[0] != '.') {
                         strbuf_appendf(&modulePath, "%s%s%s%s", CP_SEP_STR, canonicalDir, DIR_SEP_STR, name);
                     }
@@ -831,7 +808,7 @@ static void parse_vm_options(struct MainThreadArgs *parsedArgs) {
                 closedir(dir);
                 free(canonicalDir);
             }
-            #else
+#else
             // From https://learn.microsoft.com/en-us/windows/win32/fileio/listing-the-files-in-a-directory
             // and https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-findfirstfilea
             WIN32_FIND_DATAA entry;
@@ -840,7 +817,7 @@ static void parse_vm_options(struct MainThreadArgs *parsedArgs) {
             if (dir != INVALID_HANDLE_VALUE) {
                 char *canonicalDir = canonicalize(absoluteDir);
                 do {
-                    char* name = entry.cFileName;
+                    char *name = entry.cFileName;
                     if (name[0] != '.') {
                         strbuf_appendf(&modulePath, "%s%s%s%s", CP_SEP_STR, canonicalDir, DIR_SEP_STR, name);
                     }
@@ -849,15 +826,15 @@ static void parse_vm_options(struct MainThreadArgs *parsedArgs) {
                 free(canonicalDir);
             }
             free(searchDir);
-            #endif
+#endif
             free(absoluteDir);
         }
     }
-    #endif
+#endif
 
     /* construct java.library.path - only needed for jvm mode */
     struct strbuf libraryPath = strbuf_new();
-    #ifdef LAUNCHER_LIBRARY_PATH
+#ifdef LAUNCHER_LIBRARY_PATH
     if (jvmMode) {
         /* add the library path */
         const char *launcherLibraryPathEntries[] = LAUNCHER_LIBRARY_PATH;
@@ -866,9 +843,9 @@ static void parse_vm_options(struct MainThreadArgs *parsedArgs) {
             strbuf_appendf(&libraryPath, "%s%s%s%s", CP_SEP_STR, exeDir, DIR_SEP_STR, launcherLibraryPathEntries[i]);
         }
     }
-    #endif
+#endif
 
-    #if defined(LAUNCHER_LANG_HOME_NAMES) && defined(LAUNCHER_LANG_HOME_PATHS)
+#if defined(LAUNCHER_LANG_HOME_NAMES) && defined(LAUNCHER_LANG_HOME_PATHS)
     const char *launcherLangHomeNames[] = LAUNCHER_LANG_HOME_NAMES;
     const char *launcherLangHomePaths[] = LAUNCHER_LANG_HOME_PATHS;
     int launcherLangHomeNamesCnt = sizeof(launcherLangHomeNames) / sizeof(*launcherLangHomeNames);
@@ -880,9 +857,9 @@ static void parse_vm_options(struct MainThreadArgs *parsedArgs) {
         free(home);
         free(relativeHome);
     }
-    #endif
+#endif
 
-    #if defined(LAUNCHER_EXTRACTED_LIB_NAMES) && defined(LAUNCHER_EXTRACTED_LIB_PATHS)
+#if defined(LAUNCHER_EXTRACTED_LIB_NAMES) && defined(LAUNCHER_EXTRACTED_LIB_PATHS)
     if (jvmMode) {
         const char *extractedLibNames[] = LAUNCHER_EXTRACTED_LIB_NAMES;
         const char *extractedLibPaths[] = LAUNCHER_EXTRACTED_LIB_PATHS;
@@ -896,20 +873,19 @@ static void parse_vm_options(struct MainThreadArgs *parsedArgs) {
             free(relativePath);
         }
     }
-    #endif
+#endif
 
-    /* Handle launcher default vm arguments. We apply these first, so they can
+/* Handle launcher default vm arguments. We apply these first, so they can
        be overridden by explicit arguments on the commandline.
        These should be added even if relaunch is true because they are not passed to preprocessArguments(). */
-    #ifdef LAUNCHER_DEFAULT_VM_ARGS
+#ifdef LAUNCHER_DEFAULT_VM_ARGS
     const char *launcherDefaultVmArgs[] = LAUNCHER_DEFAULT_VM_ARGS;
-    for (int i = 0; i < sizeof(launcherDefaultVmArgs)/sizeof(char*); i++) {
+    for (int i = 0; i < sizeof(launcherDefaultVmArgs) / sizeof(char *); i++) {
         if (IS_VM_ARG(launcherDefaultVmArgs[i])) {
             parse_vm_option(vmArgs, &cp, &modulePath, &libraryPath, stack_size, startOnFirstThread, launcherDefaultVmArgs[i]);
         }
     }
-    #endif
-
+#endif
 
     if (!relaunch) {
         /* handle CLI arguments */
@@ -917,9 +893,9 @@ static void parse_vm_options(struct MainThreadArgs *parsedArgs) {
             parse_vm_option(vmArgs, &cp, &modulePath, &libraryPath, stack_size, startOnFirstThread, argv[i]);
         }
 
-        /* handle optional vm args from LanguageLibraryConfig.option_vars */
-        #ifdef LAUNCHER_OPTION_VARS
-        for (int i = 0; i < sizeof(launcherOptionVars)/sizeof(char*); i++) {
+/* handle optional vm args from LanguageLibraryConfig.option_vars */
+#ifdef LAUNCHER_OPTION_VARS
+        for (int i = 0; i < sizeof(launcherOptionVars) / sizeof(char *); i++) {
             char *optionVar = getenv(launcherOptionVars[i]);
             if (!optionVar) {
                 continue;
@@ -931,7 +907,7 @@ static void parse_vm_options(struct MainThreadArgs *parsedArgs) {
             const char *next = NULL;
             char *option;
             while ((next = strchr(last, ' ')) != NULL) {
-                option = xstrndup(last, next-last);
+                option = xstrndup(last, next - last);
                 strlist_push(optionVarsArgs, option);
                 parse_vm_option(vmArgs, &cp, &modulePath, &libraryPath, stack_size, startOnFirstThread, option);
                 last = next + 1;
@@ -940,7 +916,7 @@ static void parse_vm_options(struct MainThreadArgs *parsedArgs) {
             strlist_push(optionVarsArgs, option);
             parse_vm_option(vmArgs, &cp, &modulePath, &libraryPath, stack_size, startOnFirstThread, option);
         }
-        #endif
+#endif
     } else {
         /* Handle relaunch arguments. In that case GRAALVM_LANGUAGE_LAUNCHER_VMARGS_* contain all --vm.* arguments
            returned by preprocessArguments(), so we should not look at CLI args and option_vars as that would cause
@@ -988,14 +964,15 @@ static void parse_vm_options(struct MainThreadArgs *parsedArgs) {
 static int jvm_main_thread(struct MainThreadArgs *mainArgs);
 static size_t current_thread_stack_size(void);
 #ifndef _WIN32
-static int setstacksize(pthread_attr_t* attr, size_t stack_size);
+static int setstacksize(pthread_attr_t *attr, size_t stack_size);
 #endif
 
-#if defined (__APPLE__)
+#if defined(__APPLE__)
 /*
  * See: https://github.com/openjdk/jdk/blob/8c1b915c7ef2b3a6e65705b91f4eb464caaec4e7/src/java.base/macosx/native/libjli/java_md_macosx.m#L277-L290
  */
-static void dummyTimer(CFRunLoopTimerRef timer, void *info) {}
+static void dummyTimer(CFRunLoopTimerRef timer, void *info) {
+}
 
 static void ParkEventLoop(void) {
     // RunLoop needs at least one source, and 1e20 is pretty far into the future
@@ -1012,30 +989,28 @@ static void ParkEventLoop(void) {
 #endif /* __APPLE__ */
 
 #ifndef _WIN32
-static void *jvm_main_thread_start(void *arg)
-{
-    struct MainThreadArgs *args = (struct MainThreadArgs*) arg;
+static void *jvm_main_thread_start(void *arg) {
+    struct MainThreadArgs *args = (struct MainThreadArgs *) arg;
     int ret = jvm_main_thread(args);
 #if defined(__APPLE__)
     exit(ret);
 #endif
     free(args);
-    return (void*)(intptr_t)ret;
+    return (void *) (intptr_t) ret;
 }
 #else /* defined(_WIN32) */
-static unsigned __stdcall jvm_main_thread_start(void *arg)
-{
-    struct MainThreadArgs *args = (struct MainThreadArgs*) arg;
+static unsigned __stdcall jvm_main_thread_start(void *arg) {
+    struct MainThreadArgs *args = (struct MainThreadArgs *) arg;
     int ret = jvm_main_thread(args);
     free(args);
-    return (unsigned)ret;
+    return (unsigned) ret;
 }
 #endif
 
 int main(int argc, char *argv[]) {
     debug = (getenv("VERBOSE_GRAALVM_LAUNCHERS") != NULL);
     char *exeDir = exe_directory();
-    char* jvmModeEnv = getenv("GRAALVM_LAUNCHER_FORCE_JVM");
+    char *jvmModeEnv = getenv("GRAALVM_LAUNCHER_FORCE_JVM");
     bool jvmMode = (jvmModeEnv && (strcmp(jvmModeEnv, "true") == 0));
 #ifndef LIBLANG_RELPATH
     if (jvmModeEnv && !jvmMode) {
@@ -1057,9 +1032,8 @@ int main(int argc, char *argv[]) {
         }
     }
 
-
     /* parse VM args */
-    struct MainThreadArgs parsedArgs = {argc, argv, exeDir, jvmMode, libPath, 0, false};
+    struct MainThreadArgs parsedArgs = { argc, argv, exeDir, jvmMode, libPath, 0, false };
     parse_vm_options(&parsedArgs);
     size_t stack_size = parsedArgs.stack_size;
 
@@ -1076,7 +1050,7 @@ int main(int argc, char *argv[]) {
      */
     size_t main_thread_stack_size = current_thread_stack_size();
     bool use_new_thread = stack_size > main_thread_stack_size;
-#if defined (__APPLE__)
+#if defined(__APPLE__)
     /* On macOS, default to creating a dedicated "main" thread for the JVM.
      * The actual main thread must run the UI event loop (needed for AWT).
      * It can be overridden with -XstartOnFirstThread, this is needed to
@@ -1093,7 +1067,7 @@ int main(int argc, char *argv[]) {
 #endif
 
     if (use_new_thread) {
-        struct MainThreadArgs *threadArgs = (struct MainThreadArgs*) xmalloc(sizeof(struct MainThreadArgs));
+        struct MainThreadArgs *threadArgs = (struct MainThreadArgs *) xmalloc(sizeof(struct MainThreadArgs));
         *threadArgs = parsedArgs;
         debug_printf("Creating a new thread for the JVM with stack_size=%zu main_thread_stack_size=%zu\n", stack_size, main_thread_stack_size);
 
@@ -1133,13 +1107,13 @@ int main(int argc, char *argv[]) {
         ParkEventLoop();
         return 0;
 #else
-        void* retval;
+        void *retval;
         error = pthread_join(main_thr, &retval);
         if (error != 0) {
             fprintf(stderr, "pthread_join() failed: %s\n", strerror(error));
             return -1;
         }
-        return (int)(intptr_t)retval;
+        return (int) (intptr_t) retval;
 #endif
 #else /* defined(_WIN32) */
         HANDLE main_thr = (HANDLE) _beginthreadex(NULL, stack_size, &jvm_main_thread_start, threadArgs, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
@@ -1161,7 +1135,7 @@ int main(int argc, char *argv[]) {
             return -1;
         }
         CloseHandle(main_thr);
-        return (int)exitCode;
+        return (int) exitCode;
 #endif
     }
     return jvm_main_thread(&parsedArgs);
@@ -1222,7 +1196,7 @@ static int jvm_main_thread(struct MainThreadArgs *parsedArgs) {
 
     /* load VM library - after parsing arguments s.t. NMT
      * tracking environment variables are already set */
-    void* library = load_vm_lib(libPath, jvmMode);
+    void *library = load_vm_lib(libPath, jvmMode);
     if (!library) {
         fprintf(stderr, "Could not load VM library from %s.\n", libPath);
         return -1;
@@ -1234,15 +1208,16 @@ static int jvm_main_thread(struct MainThreadArgs *parsedArgs) {
     parsedArgs->exeDir = NULL;
 
     if (jvmMode) {
-        GetDefaultJavaVMInitArgs_type getDefaultJavaVMInitArgs = (GetDefaultJavaVMInitArgs_type) get_function(library, "JNI_GetDefaultJavaVMInitArgs");
+        GetDefaultJavaVMInitArgs_type getDefaultJavaVMInitArgs =
+            (GetDefaultJavaVMInitArgs_type) get_function(library, "JNI_GetDefaultJavaVMInitArgs");
         if (!getDefaultJavaVMInitArgs) {
             fprintf(stderr, "Could not find JNI_GetDefaultJavaVMInitArgs.\n");
             return -1;
         }
 
-        #ifndef JNI_VERSION_24
-        #define JNI_VERSION_24 0x00180000
-        #endif
+#ifndef JNI_VERSION_24
+#define JNI_VERSION_24 0x00180000
+#endif
 
         JavaVMInitArgs defaultArgs;
         defaultArgs.version = JNI_VERSION_24;
@@ -1270,7 +1245,7 @@ static int jvm_main_thread(struct MainThreadArgs *parsedArgs) {
         return -1;
     }
     size_t option_count = vmArgs->len + extra_options;
-    JavaVMOption *options = (JavaVMOption*) calloc(option_count, sizeof(*options));
+    JavaVMOption *options = (JavaVMOption *) calloc(option_count, sizeof(*options));
     if (options == NULL) {
         fprintf(stderr, "Out of memory allocating VM options.\n");
         return -1;
@@ -1369,7 +1344,7 @@ static int jvm_main_thread(struct MainThreadArgs *parsedArgs) {
     }
 
     /* backup native args */
-    char** argv_native = argv;
+    char **argv_native = argv;
     int argc_native = argc;
 
     argv++;
@@ -1388,7 +1363,7 @@ static int jvm_main_thread(struct MainThreadArgs *parsedArgs) {
     strlist_free(optionVarsArgs);
 
     /* invoke launcher entry point */
-    jlong argv_native_long = (jlong)(uintptr_t)(void*)argv_native;
+    jlong argv_native_long = (jlong) (uintptr_t) (void *) argv_native;
     (*env)->CallStaticVoidMethod(env, launcherClass, runLauncherMid, optionVarsArgsArray, args, argc_native, argv_native_long, relaunch);
     jthrowable t = (*env)->ExceptionOccurred(env);
     if (t) {
@@ -1396,7 +1371,7 @@ static int jvm_main_thread(struct MainThreadArgs *parsedArgs) {
         if ((*env)->IsInstanceOf(env, t, relaunchExceptionClass)) {
             debug_printf("Relaunch exception has been thrown\n");
             // read correct VM arguments from exception
-            jobjectArray vmArgs = (jobjectArray)(*env)->GetObjectField(env, t, vmArgsFid);
+            jobjectArray vmArgs = (jobjectArray) (*env)->GetObjectField(env, t, vmArgsFid);
             if ((*env)->ExceptionCheck(env)) {
                 fprintf(stderr, "Error in GetObjectField:\n");
                 (*env)->ExceptionDescribe(env);
@@ -1410,7 +1385,7 @@ static int jvm_main_thread(struct MainThreadArgs *parsedArgs) {
             }
             debug_printf("Relaunch VM arguments read: %d\n", (int) vmArgCount);
             for (int i = 0; i < vmArgCount; i++) {
-                jstring vmArgString = (jstring)(*env)->GetObjectArrayElement(env, vmArgs, i);
+                jstring vmArgString = (jstring) (*env)->GetObjectArrayElement(env, vmArgs, i);
                 if ((*env)->ExceptionCheck(env)) {
                     fprintf(stderr, "Error in GetObjectArrayElement:\n");
                     (*env)->ExceptionDescribe(env);
@@ -1452,7 +1427,7 @@ static int jvm_main_thread(struct MainThreadArgs *parsedArgs) {
         }
         return -1;
     }
-	return 0;
+    return 0;
 }
 
 /**
@@ -1516,7 +1491,7 @@ static size_t round_to_pagesize(size_t stack_size) {
 /**
  * Sets the requested thread stack size (0 = default).
  */
-static int setstacksize(pthread_attr_t* attr, size_t stack_size) {
+static int setstacksize(pthread_attr_t *attr, size_t stack_size) {
     int result = 0;
     // See: https://github.com/openjdk/jdk/blob/8c1b915c7ef2b3a6e65705b91f4eb464caaec4e7/src/java.base/unix/native/libjli/java_md.c#L675-L684
     if (stack_size > 0) {
@@ -1557,11 +1532,11 @@ static size_t current_thread_stack_size(void) {
     }
 #elif defined(_WIN32)
     // Windows 8+: GetCurrentThreadStackLimits(&low, &high);
-    MEMORY_BASIC_INFORMATION mbi = {0};
+    MEMORY_BASIC_INFORMATION mbi = { 0 };
     VirtualQuery(&mbi, &mbi, sizeof(mbi));
-    NT_TIB* tib = (NT_TIB*)NtCurrentTeb();
-    uintptr_t low = (uintptr_t)mbi.AllocationBase;
-    uintptr_t high = (uintptr_t)tib->StackBase;
+    NT_TIB *tib = (NT_TIB *) NtCurrentTeb();
+    uintptr_t low = (uintptr_t) mbi.AllocationBase;
+    uintptr_t high = (uintptr_t) tib->StackBase;
     current_thread_stack_size = high - low;
 #endif
     return current_thread_stack_size;
