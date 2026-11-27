@@ -5,11 +5,29 @@ This guide is for Native Image developers migrating build-time code toward Termi
 For the broader design, see [Project Terminus](project-terminus.md).
 For context and lifecycle terms, see [Project Terminus Terminology](terminus-terminology.md).
 
-## Core Migration Rule
+## Core Migration Rules
 
 The primary API for working with the guest context is `GuestAccess`.
 
 When migrating code for Terminus, prefer JVMCI- and `VMAccess`-based APIs over Java core reflection whenever the code interacts with guest-loaded types, methods, fields, modules, or invocation paths.
+
+### Module Structure
+
+The core guest modules are as follows:
+
+| Java module | `mx` distribution | Role |
+| --- | --- | --- |
+| `org.graalvm.nativeimage.shared` | `SVM_SHARED` | APIs and utilities intended for use in both contexts. Sharing a type does not mean sharing its instances. |
+| `org.graalvm.nativeimage.guest.staging` | `SVM_GUEST_STAGING` | A transitional home for code being moved to the guest. Both contexts load this module during migration. |
+| `org.graalvm.nativeimage.guest` | `SVM_GUEST` | Guest-context components that the builder does not need to access directly. |
+
+For use cases that need `JVMCI` in the guest, the following modules may be used:
+
+| Java module | `mx` distribution | Role |
+| --- | --- | --- |
+| `org.graalvm.nativeimage.jvmci.shared` | `SVM_JVMCI_SHARED` | JVMCI contracts used by both builder and guest code. |
+| `org.graalvm.nativeimage.jvmci.guest.staging` | `SVM_JVMCI_GUEST_STAGING` | Transitional home for code that depends on JVMCI and is being moved to the guest. |
+| `org.graalvm.nativeimage.jvmci.guest` | `SVM_JVMCI_GUEST` | Guest-context components that depend on JVMCI. |
 
 ### Choose APIs by Context Ownership
 
@@ -34,6 +52,21 @@ operation. Exceptional communication in that direction must use an explicit host
 or service boundary.
 
 Do not route hosted-only or builder-owned elements through `GuestAccess` just to get JVMCI-shaped metadata. Such elements may not exist in the guest context, and the lookup can fail or report false negatives.
+
+### Naming Conventions
+
+The core rules are as follows:
+
+- Use the `Guest` prefix for builder-side facades that call into the guest, such as [`GuestOptionKey`](../src/com.oracle.svm.core/src/com/oracle/svm/core/option/GuestOptionKey.java).
+- Use the `Builder` prefix for guest-side facades that call into the builder, such as [`BuilderImageLayerBuildingSupport`](../src/com.oracle.svm.guest.staging/src/com/oracle/svm/guest/staging/BuilderImageLayerBuildingSupport.java).
+- Types from the `org.graalvm.nativeimage.shared` module typically need no prefix.
+
+A type from the shared module can serve as a singleton key in both contexts without sharing an instance.
+Use this pattern in either of the following cases:
+
+- A stateless or immutable singleton can have a separate instance in each context if the instances behave equivalently without depending on live state in the other context.
+  For example, [`setupObjectLayout()`](../src/com.oracle.svm.hosted/src/com/oracle/svm/hosted/GuestImageGeneratorSupport.java#L253-L305) constructs the guest's `ObjectLayout` from the builder-selected values.
+- One context owns the state, and the implementation in the other context delegates to it, as with [`BuildPhaseProvider`](../src/com.oracle.svm.core/src/com/oracle/svm/core/BuildPhaseProviderImpl.java).
 
 ### Choose Annotation APIs By Ownership
 

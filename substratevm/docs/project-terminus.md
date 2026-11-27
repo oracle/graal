@@ -71,7 +71,7 @@ Native Image has historically used a mixture of core reflection and JVMCI to ins
 Core reflection depends on loading types as `Class<?>` objects through standard class loading.
 That is a poor fit for a closed-world image build where application types are owned by the guest context.
 
-Project Terminus moves hosted code toward JVMCI and VMAccess-based APIs when it needs to inspect or manipulate guest-owned program elements.
+Project Terminus moves hosted code toward JVMCI and [`VMAccess`](../../compiler/src/jdk.graal.compiler.vmaccess/src/jdk/graal/compiler/vmaccess/VMAccess.java)-based APIs when it needs to inspect or manipulate guest-owned program elements.
 For example:
 
 - Use `ResolvedJavaType` instead of `Class<?>` for guest types.
