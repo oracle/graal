@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2025, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -165,7 +165,7 @@ public final class WasmStore implements TruffleObject {
     private WasmInstance lookupImportingModuleInstance(String moduleName) {
         for (WasmInstance instance : moduleInstances().values()) {
             for (ImportDescriptor importDesc : instance.module().importedSymbols()) {
-                if (moduleName.equals(importDesc.moduleName())) {
+                if (!instance.module().isImplicitImport(importDesc) && moduleName.equals(importDesc.moduleName())) {
                     return instance;
                 }
             }

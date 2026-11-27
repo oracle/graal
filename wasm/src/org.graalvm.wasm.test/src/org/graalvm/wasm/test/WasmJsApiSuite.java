@@ -2974,6 +2974,21 @@ public class WasmJsApiSuite {
     }
 
     @Test
+    public void testImportedStringConstantsDoNotInstantiateWasi() throws IOException, InterruptedException {
+        byte[] binary = compileWat("implicit-wasi-string", """
+                        (module
+                          (import "wasi_snapshot_preview1" "text" (global $text (ref extern)))
+                          (func (export "get") (result (ref extern))
+                            global.get $text))
+                        """, EnumSet.of(WasmBinaryTools.WabtOption.FUNCTION_REFERENCES));
+        Source source = Source.newBuilder(WasmLanguage.ID, ByteSequence.create(binary), "main").option("wasm.ImportedStringConstants", "wasi_snapshot_preview1").build();
+        try (Context context = Context.newBuilder(WasmLanguage.ID).allowExperimentalOptions(true).option("wasm.Builtins", "wasi_snapshot_preview1").build()) {
+            Value exports = context.eval(source).newInstance().getMember("exports");
+            Assert.assertEquals("text", exports.getMember("get").execute().asString());
+        }
+    }
+
+    @Test
     public void testImportedStringConstantsIncludingEmptyNamespace() throws IOException, InterruptedException {
         byte[] binary = compileWat("imported-string-constants", """
                         (module
