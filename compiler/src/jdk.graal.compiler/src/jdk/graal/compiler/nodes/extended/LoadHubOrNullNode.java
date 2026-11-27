@@ -35,6 +35,7 @@ import jdk.graal.compiler.graph.NodeClass;
 import jdk.graal.compiler.nodeinfo.NodeInfo;
 import jdk.graal.compiler.nodes.ConstantNode;
 import jdk.graal.compiler.nodes.NodeView;
+import jdk.graal.compiler.nodes.PiNode;
 import jdk.graal.compiler.nodes.ValueNode;
 import jdk.graal.compiler.nodes.calc.FloatingNode;
 import jdk.graal.compiler.nodes.spi.Canonicalizable;
@@ -75,13 +76,34 @@ public final class LoadHubOrNullNode extends FloatingNode implements Lowerable, 
 
     @Override
     public ValueNode canonical(CanonicalizerTool tool) {
-        NodeView view = NodeView.from(tool);
-        ValueNode curValue = getValue();
-        ValueNode newNode = findSynonym(curValue, (AbstractPointerStamp) stamp(view), tool);
-        if (newNode != null) {
-            return newNode;
+        AbstractPointerStamp hubStamp = (AbstractPointerStamp) stamp(NodeView.from(tool));
+        ValueNode synonym = findSynonym(getValue(), hubStamp, tool);
+        if (synonym != null) {
+            return synonym;
+        }
+        LoadHubOrNullNode duplicate = findExistingLookupThroughPis(hubStamp);
+        if (duplicate != null) {
+            return duplicate;
         }
         return this;
+    }
+
+    /**
+     * Finds a duplicate lookup when this node's input has one or more extra Pi nodes.
+     */
+    private LoadHubOrNullNode findExistingLookupThroughPis(Stamp hubStamp) {
+        if (graph() == null) {
+            return null;
+        }
+        ValueNode candidate = getValue();
+        while (candidate instanceof PiNode pi) {
+            candidate = pi.getOriginalNode();
+            LoadHubOrNullNode duplicate = graph().findDuplicate(new LoadHubOrNullNode(hubStamp, candidate));
+            if (duplicate != null) {
+                return duplicate;
+            }
+        }
+        return null;
     }
 
     public static ValueNode findSynonym(ValueNode curValue, AbstractPointerStamp stamp, CoreProviders providers) {
