@@ -8,10 +8,11 @@ This changelog summarizes major changes to GraalVM Native Image.
 * (GR-82232) On macOS AArch64, `-march=compatibility` now selects the same CPU features as `-march=apple-m1`.
 * (GR-82232) Added the AMD64 targets `icelake-server`, `diamondrapids`, `znver3`, and `znver4`.
 * (GR-50683) Introduced `--future-defaults=run-time-initialize-xml` that initializes most of the `java.xml` and `java.xml.crypto` modules at run time.
-  The JDK built-in XML catalog stays initialized at build time and takes its catalog settings from the image build, and so does the `XMLDSig` security provider unless `run-time-initialize-security-providers` is enabled.
+  When the JDK built-in XML catalog is reachable, Native Image parses it at build time with the builder’s catalog settings and XML parser limits.
+  The `XMLDSig` security provider also stays initialized at build time unless `run-time-initialize-security-providers` is enabled.
   JAXP configuration set at run time, such as the `java.xml.config.file` and `jdk.xml.overrideDefaultParser` system properties, then takes effect as on the JVM.
   The image reads `conf/jaxp.properties` from its `java.home` when it has one at run time, and otherwise applies the one of the JDK that built it.
-  Set `java.xml.config.file` at run time: a value given to the image builder with `-D` does not apply.
+  Set `java.xml.config.file` at run time to override the configuration in the executable.
   The value is included in `--future-defaults=run-time-initialize-jdk` and `--future-defaults=all`.
 
 ## GraalVM 25.6
