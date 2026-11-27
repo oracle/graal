@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2018, 2024, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2018, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -44,6 +44,10 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
+import org.graalvm.polyglot.Context;
+import org.graalvm.polyglot.Value;
+import org.graalvm.polyglot.impl.AbstractPolyglotImpl.AbstractValueDispatch;
+
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.interop.InteropLibrary;
 import com.oracle.truffle.api.interop.InvalidArrayIndexException;
@@ -56,12 +60,28 @@ import com.oracle.truffle.api.utilities.TriState;
 @ExportLibrary(InteropLibrary.class)
 final class PolyglotBindings implements TruffleObject {
 
+    record Entry(PolyglotLanguageContext languageContext, Object receiver, AbstractValueDispatch dispatch) {
+        Entry(PolyglotLanguageContext languageContext, Object receiver) {
+            this(languageContext, receiver, languageContext.getLanguageInstance().lookupValueCache(languageContext.context, receiver));
+        }
+
+        Value asValue(Context creatorContext) {
+            return languageContext.getAPIAccess().newValue(dispatch, languageContext, receiver, creatorContext);
+        }
+
+        Object asGuestValue() {
+            PolyglotContextImpl current = PolyglotFastThreadLocals.getContextWithNode(null);
+            Object migrated = languageContext.context == current ? receiver : current.migrateValue(receiver, languageContext.context);
+            return current.engine.host.toGuestValue(null, migrated, false);
+        }
+    }
+
     // a bindings object for engine.
     private final PolyglotContextImpl context;
     // a bindings object for each language, can be null.
     private final PolyglotLanguageContext languageContext;
     // the bindings map that shared across a bindings object for each language context
-    private volatile Map<String, Object> valueBindings;
+    private volatile Map<String, Entry> valueBindings;
 
     PolyglotBindings(PolyglotContextImpl context) {
         this(context, null);
@@ -77,8 +97,8 @@ final class PolyglotBindings implements TruffleObject {
         this.languageContext = languageContext; // Can be null
     }
 
-    public Map<String, Object> getBindings() {
-        Map<String, Object> localBindings = this.valueBindings;
+    public Map<String, Entry> getBindings() {
+        Map<String, Entry> localBindings = this.valueBindings;
         if (localBindings == null) {
             this.valueBindings = localBindings = context.getPolyglotGuestBindings();
         }
@@ -94,22 +114,22 @@ final class PolyglotBindings implements TruffleObject {
     @ExportMessage
     @TruffleBoundary
     Object readMember(String member) throws UnknownIdentifierException {
-        Object value = getBindings().get(member);
+        Entry value = getBindings().get(member);
         if (value == null) {
             throw UnknownIdentifierException.create(member);
         }
         if (languageContext != null) {
-            return PolyglotContextImpl.toGuestValue(null, value, false);
+            return value.asGuestValue();
         } else {
-            return context.getAPIAccess().getValueReceiver(value);
+            return value.receiver();
         }
     }
 
     @ExportMessage
     @TruffleBoundary
     void writeMember(String member, Object value) {
-        Object v = (languageContext != null) ? languageContext.asValue(value) : context.asValue(value);
-        getBindings().put(member, v);
+        Entry entry = languageContext != null ? new Entry(languageContext, value) : context.asBindingEntry(value);
+        getBindings().put(member, entry);
     }
 
     @ExportMessage

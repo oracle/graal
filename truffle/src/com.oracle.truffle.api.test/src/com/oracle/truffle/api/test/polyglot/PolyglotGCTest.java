@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2024, 2024, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2024, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -71,6 +71,7 @@ import org.graalvm.polyglot.Context;
 import org.graalvm.polyglot.Engine;
 import org.graalvm.polyglot.Instrument;
 import org.graalvm.polyglot.Language;
+import org.graalvm.polyglot.PolyglotAccess;
 import org.graalvm.polyglot.PolyglotException;
 import org.graalvm.polyglot.Source;
 import org.graalvm.polyglot.Value;
@@ -278,6 +279,64 @@ public class PolyglotGCTest {
             polyglotBindings = null;
             assertContextGc("Should be collected", contextRef);
         });
+    }
+
+    @Test
+    public void testContextWithPolyglotBindingsMemberCollected() throws Exception {
+        runInSubprocess(() -> {
+            Context context = newContextBuilder().build();
+            /*
+             * We need to initialize PolyglotGCLanguage to later verify that it was correctly
+             * disposed.
+             */
+            AbstractExecutableTestLanguage.execute(context, ContextGcLanguage.class);
+            context.getPolyglotBindings().putMember("value", 42);
+            Reference<Context> contextRef = new WeakReference<>(context);
+            context = null;
+            assertContextGc("Context with a member written into polyglot bindings should be collected", contextRef);
+        });
+    }
+
+    @Test
+    public void testContextWithExportedSymbolCollected() throws Exception {
+        runInSubprocess(() -> {
+            Context context = newContextBuilder().allowPolyglotAccess(PolyglotAccess.ALL).build();
+            AbstractExecutableTestLanguage.execute(context, ExportSymbolGcLanguage.class);
+            Reference<Context> contextRef = new WeakReference<>(context);
+            context = null;
+            assertContextGc("Context with a symbol exported into polyglot bindings should be collected", contextRef);
+        });
+    }
+
+    @Test
+    public void testReachablePolyglotBindingsMember() throws Exception {
+        runInSubprocess(() -> {
+            Context context = newContextBuilder().allowPolyglotAccess(PolyglotAccess.ALL).build();
+            AbstractExecutableTestLanguage.execute(context, ExportSymbolGcLanguage.class);
+            Value member = context.getPolyglotBindings().getMember("exportedValue");
+            assertNotNull(member);
+            Reference<Context> contextRef = new WeakReference<>(context);
+            context = null;
+            GCUtils.assertNotGc("A member held by the embedder must keep its context alive", contextRef);
+            Reference.reachabilityFence(member);
+            member = null;
+            assertContextGc("The stored member alone must not keep its context alive", contextRef);
+        });
+    }
+
+    @Registration
+    static final class ExportSymbolGcLanguage extends AbstractPolyglotGcLanguage {
+        @Override
+        @TruffleBoundary
+        protected Object execute(RootNode node, Env env, Object[] contextArguments, Object[] frameArguments) throws Exception {
+            InteropObject value = new InteropObject();
+            env.exportSymbol("value", value);
+            Object bindings = env.getPolyglotBindings();
+            InteropLibrary members = InteropLibrary.getUncached();
+            members.writeMember(bindings, "exportedValue", members.readMember(bindings, "value"));
+            Assert.assertSame(value, env.importSymbol("exportedValue"));
+            return true;
+        }
     }
 
     @Test
