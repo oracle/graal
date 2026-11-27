@@ -50,6 +50,7 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.io.PrintWriter;
 import java.io.StringReader;
+import java.lang.management.ManagementFactory;
 import java.lang.reflect.Field;
 import java.math.BigInteger;
 import java.time.Duration;
@@ -68,6 +69,7 @@ import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.LongSupplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -191,6 +193,46 @@ public class ResourceLimitsTest extends AbstractPolyglotTest {
     @Test
     public void testStatementLimit() {
         testStatementLimit(false, false);
+    }
+
+    @Test
+    public void testStatementLimitAcrossThreadHandoff() throws InterruptedException, ExecutionException {
+        int limit = 2;
+        Context.Builder builder = maxThreads(Context.newBuilder(), 1);
+        maxStatements(builder, String.valueOf(limit), false);
+        Source statement = statements(1);
+        Context context = builder.build();
+        try (ExecutorService worker = threadPool(1, false)) {
+            context.eval(statement);
+            worker.submit(() -> {
+                context.eval(statement);
+                PolyglotException e = Assert.assertThrows(PolyglotException.class, () -> context.eval(statement));
+                assertStatementCountLimit(context, e, limit);
+            }).get();
+        } finally {
+            context.close(true);
+        }
+    }
+
+    @Test
+    public void testStatementLimitAfterOtherContextThreadTransition() throws InterruptedException, ExecutionException {
+        int limit = 3;
+        try (Engine engine = Engine.create(); ExecutorService worker = threadPool(1, false)) {
+            Context.Builder builder = maxStatements(Context.newBuilder().engine(engine), String.valueOf(limit), false);
+            Context otherContext = builder.build();
+            try (Context triggeringContext = builder.build()) {
+                otherContext.eval(statements(2));
+                triggeringContext.eval(statements(3));
+                forceMultiThreading(worker, triggeringContext);
+
+                Source statement = statements(1);
+                otherContext.eval(statement);
+                PolyglotException e = Assert.assertThrows(PolyglotException.class, () -> otherContext.eval(statement));
+                assertStatementCountLimit(otherContext, e, limit);
+            } finally {
+                otherContext.close(true);
+            }
+        }
     }
 
     @Test
@@ -1170,6 +1212,29 @@ public class ResourceLimitsTest extends AbstractPolyglotTest {
     }
 
     @Test
+    public void testCPUTimeLimitInnerContext() {
+        String loop = "LOOP(infinity, STATEMENT)";
+        Duration limit = Duration.ofMillis(100);
+        // In an external isolate the guest runs in another process. Elapsed wall time is an
+        // upper bound on the CPU time consumed by this single-threaded guest.
+        LongSupplier clock = TruffleTestAssumptions.isExternalIsolate() ? System::nanoTime : ManagementFactory.getThreadMXBean()::getCurrentThreadCpuTime;
+        for (String program : List.of(loop, "CONTEXT(" + loop + ")")) {
+            Context context = maxCPUTime(Context.newBuilder(), limit.toMillis() + "ms", "1ms").build();
+            long start = clock.getAsLong();
+            PolyglotException e = Assert.assertThrows(PolyglotException.class, () -> {
+                try (context) {
+                    context.resetLimits();
+                    context.eval(InstrumentationTestLanguage.ID, program);
+                }
+            });
+            Duration elapsed = Duration.ofNanos(clock.getAsLong() - start);
+            assertTrue(e.toString(), e.isCancelled() && e.isResourceExhausted());
+            assertTrue(e.getMessage(), e.getMessage().startsWith("Maximum CPU time limit of"));
+            assertTrue(program + ": " + e.getMessage() + " Measured interval: " + elapsed.toMillis() + "ms.", elapsed.compareTo(limit) >= 0);
+        }
+    }
+
+    @Test
     public void testFreshPlatformThreadCPUTimeLimit() throws IOException, InterruptedException {
         Runnable test = () -> {
             try {
@@ -1187,8 +1252,17 @@ public class ResourceLimitsTest extends AbstractPolyglotTest {
 
     private static void testFreshPlatformThreadCPUTimeLimitInProcess() throws InterruptedException {
         try (Engine engine = newEngineBuilder().option("sandbox.MaxCPUTime", "1ms").option("sandbox.MaxCPUTimeCheckInterval", "1ms").build()) {
-            assertCPUTimeLimitExceeded(engine, "platform thread 1");
-            assertCPUTimeLimitExceeded(engine, "platform thread 2");
+            Source loop = Source.create(InstrumentationTestLanguage.ID, "LOOP(infinity, STATEMENT)");
+            assertCPUTimeLimitExceeded(engine, "platform thread 1", loop);
+            assertCPUTimeLimitExceeded(engine, "platform thread 2", loop);
+        }
+    }
+
+    @Test
+    public void testCPUTimeLimitAfterInnerContextCloses() throws InterruptedException {
+        try (Engine engine = newEngineBuilder().option("sandbox.MaxCPUTime", "1s").option("sandbox.MaxCPUTimeCheckInterval", "1ms").build()) {
+            Source source = Source.create(InstrumentationTestLanguage.ID, "BLOCK(CONTEXT(STATEMENT), LOOP(infinity, STATEMENT))");
+            assertCPUTimeLimitExceeded(engine, "outer context after inner close", source);
         }
     }
 
@@ -1208,18 +1282,17 @@ public class ResourceLimitsTest extends AbstractPolyglotTest {
         }
     }
 
-    private static void assertCPUTimeLimitExceeded(Engine engine, String label) throws InterruptedException {
-        PolyglotException failure = runWithCPUTimeLimit(engine, label);
+    private static void assertCPUTimeLimitExceeded(Engine engine, String label, Source source) throws InterruptedException {
+        PolyglotException failure = runWithCPUTimeLimit(engine, label, source);
         assertTrue(failure.toString(), failure.isCancelled());
         assertTrue(failure.toString(), failure.isResourceExhausted());
         assertTrue(failure.getMessage(), failure.getMessage().startsWith("Maximum CPU time limit of"));
     }
 
-    private static PolyglotException runWithCPUTimeLimit(Engine engine, String label) throws InterruptedException {
+    private static PolyglotException runWithCPUTimeLimit(Engine engine, String label, Source source) throws InterruptedException {
         AtomicReference<Throwable> failureRef = new AtomicReference<>();
         Semaphore finished = new Semaphore(0);
         try (Context context = Context.newBuilder(InstrumentationTestLanguage.ID).engine(engine).build()) {
-            Source source = Source.create(InstrumentationTestLanguage.ID, "LOOP(infinity, STATEMENT)");
             Thread thread = Thread.ofPlatform().start(() -> {
                 try {
                     context.eval(source);
@@ -1659,6 +1732,26 @@ public class ResourceLimitsTest extends AbstractPolyglotTest {
     }
 
     @Test
+    public void testTracedStackFramesInnerContext() {
+        int nestedCalls = 61;
+        String call = "CONSTANT(42)";
+        for (int i = nestedCalls; i > 0; i--) {
+            call = String.format("CONTEXT(DEFINE(f%d, %s), CALL(f%d))", i, call, i);
+        }
+        int limit = 32;
+        try (Context context = maxStackFrames(Context.newBuilder(), limit).build()) {
+            context.eval(InstrumentationTestLanguage.ID, call);
+            fail("Expected the inner context to exceed the frame limit");
+        } catch (PolyglotException e) {
+            assertTrue(e.toString(), e.isCancelled());
+            // Cancellation of the outer context is asynchronous while an inner context is entered.
+            Matcher message = Pattern.compile("Maximum frame limit of " + limit + " exceeded\\. Frames on stack: (\\d+)\\.").matcher(e.getMessage());
+            assertTrue(e.getMessage(), message.matches());
+            assertTrue(e.getMessage(), Integer.parseInt(message.group(1)) > limit);
+        }
+    }
+
+    @Test
     public void testFrameLimit() {
         Source recursion = Source.create(InstrumentationTestLanguage.ID,
                         "ROOT(DEFINE(foo1, ROOT(CALL(foo2), STATEMENT))," +
@@ -1854,6 +1947,39 @@ public class ResourceLimitsTest extends AbstractPolyglotTest {
                 throw pe;
             }
         }
+    }
+
+    @Test
+    public void testActiveThreadsLimitInnerContext() {
+        try (Context context = maxThreads(Context.newBuilder(), 1).build()) {
+            context.enter();
+            try {
+                assertEquals(1, context.eval(InstrumentationTestLanguage.ID, "CONTEXT(CONSTANT(1))").asInt());
+                assertEquals(2, context.eval(InstrumentationTestLanguage.ID, "CONSTANT(2)").asInt());
+            } finally {
+                context.leave();
+            }
+        }
+    }
+
+    @Test
+    public void testTraceLimitsAfterInnerContextCloses() {
+        Context.Builder builder = traceLimits(Context.newBuilder().allowCreateThread(true));
+        ByteArrayOutputStream log = createLogHandler(builder);
+        try (Context context = builder.build()) {
+            // The worker first enters this sandbox through the inner context.
+            context.eval(InstrumentationTestLanguage.ID, "CONTEXT(DEFINE(worker, STATEMENT), SPAWN(worker), JOIN())");
+            Assert.assertFalse(log.toString().contains("Traced Limits:"));
+            context.eval(InstrumentationTestLanguage.ID, "BLOCK(DEFINE(f, CONTEXT(DEFINE(g, CONSTANT(42)), CALL(g))), CALL(f))");
+        }
+        String trace = log.toString();
+        assertTraceValue(trace, ResourceKind.THREADS, "2");
+        assertTraceValue(trace, ResourceKind.STACKFRAMES, "3");
+    }
+
+    private static void assertTraceValue(String trace, ResourceKind resource, String expected) {
+        List<String> values = trace.lines().filter(line -> ResourceKind.find(line) == resource).map(resource::parseValue).toList();
+        assertEquals(trace, List.of(expected), values);
     }
 
     @Test

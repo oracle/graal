@@ -64,6 +64,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.locks.LockSupport;
 import java.util.stream.Collectors;
 
 import com.oracle.truffle.api.test.SubprocessTestUtils;
@@ -78,6 +79,7 @@ import org.junit.Assume;
 import org.junit.Before;
 import org.junit.Test;
 
+import com.oracle.truffle.api.TruffleLanguage;
 import com.oracle.truffle.api.instrumentation.test.InstrumentationTestLanguage;
 import com.oracle.truffle.api.test.CompileImmediatelyCheck;
 import com.oracle.truffle.api.test.GCUtils;
@@ -138,6 +140,45 @@ public class HeapMemoryLimitTest {
             if (!pe.isCancelled()) {
                 throw pe;
             }
+        }
+    }
+
+    @Test
+    public void testMemoryLimitDuringLanguageInitialization() {
+        Context context = maxHeapMemory(Context.newBuilder(), "32MB", 1.0, true, null, false).build();
+        try {
+            context.enter();
+            try {
+                context.initialize(RetainingLanguage.ID);
+                // Allow the scheduled check to finish without running guest code or allocating more.
+                long start = System.nanoTime();
+                while (System.nanoTime() - start < TimeUnit.SECONDS.toNanos(10)) {
+                    context.safepoint();
+                    LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(10));
+                }
+                fail("Expected the heap limit to cancel the context after language initialization");
+            } finally {
+                context.leave();
+            }
+        } catch (PolyglotException e) {
+            assertMemoryLimitExceeded(context, e);
+        } finally {
+            context.close(true);
+        }
+    }
+
+    @TruffleLanguage.Registration(id = RetainingLanguage.ID, name = "Retaining Language")
+    public static final class RetainingLanguage extends TruffleLanguage<List<byte[]>> {
+        static final String ID = "sandbox-retaining-language";
+
+        @Override
+        protected List<byte[]> createContext(Env env) {
+            return new ArrayList<>();
+        }
+
+        @Override
+        protected void initializeContext(List<byte[]> context) {
+            context.add(new byte[40 * 1024 * 1024]);
         }
     }
 

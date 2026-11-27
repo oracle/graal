@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2020, 2024, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2020, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -41,7 +41,10 @@
 package com.oracle.truffle.polyglot;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
@@ -59,13 +62,24 @@ import com.oracle.truffle.api.nodes.RootNode;
 
 final class PolyglotStackFramesRetriever {
 
-    static void populateHeapRoots(PolyglotContextImpl context, List<Object> heapRoots) {
+    static void populateHeapRoots(List<PolyglotContextImpl> contexts, List<Object> heapRoots) {
+        Set<Thread> visitedThreads = Collections.synchronizedSet(Collections.newSetFromMap(new IdentityHashMap<>()));
+        for (PolyglotContextImpl context : contexts) {
+            populateHeapRoots(context, heapRoots, visitedThreads);
+        }
+    }
+
+    private static void populateHeapRoots(PolyglotContextImpl context, List<Object> heapRoots, Set<Thread> visitedThreads) {
         Future<Void> future;
         synchronized (context) {
             if (!context.state.isClosed()) {
                 future = context.threadLocalActions.submit(null, PolyglotEngineImpl.ENGINE_ID, new ThreadLocalAction(false, false) {
                     @Override
                     protected void perform(Access access) {
+                        // A thread entered in several contexts has just one guest stack to walk.
+                        if (!visitedThreads.add(access.getThread())) {
+                            return;
+                        }
                         List<Object> threadHeapRoots = new ArrayList<>();
                         Truffle.getRuntime().iterateFrames(new FrameInstanceVisitor<>() {
                             @Override
@@ -109,8 +123,13 @@ final class PolyglotStackFramesRetriever {
     }
 
     static void populateHeapRootsFromFrame(PolyglotContextImpl context, FrameInstance frameInstance, List<Object> heapRoots) {
-        Frame frame = frameInstance.getFrame(FrameInstance.FrameAccess.READ_ONLY);
         RootNode rootNode = ((RootCallTarget) frameInstance.getCallTarget()).getRootNode();
+        PolyglotSharingLayer layer = (PolyglotSharingLayer) EngineAccessor.NODES.getSharingLayer(rootNode);
+        // A thread can enter another engine. Contexts on the same engine can share a root (GR-82494).
+        if (layer != null && layer.engine != context.engine) {
+            return;
+        }
+        Frame frame = frameInstance.getFrame(FrameInstance.FrameAccess.READ_ONLY);
         if (rootNode instanceof HostToGuestRootNode) {
             /*
              * HostToGuestRootNode frames are ignored. We don't care about objects referenced only

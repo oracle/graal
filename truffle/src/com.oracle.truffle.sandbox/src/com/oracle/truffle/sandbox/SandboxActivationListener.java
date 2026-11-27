@@ -90,7 +90,7 @@ final class SandboxActivationListener implements ThreadsActivationListener {
                     threadContext.lastEntered = threadContext.getTime(Thread.currentThread());
                 }
                 if (memoryTrackingNeeded) {
-                    threadContext.lastAllocatedBytesSnapshot = SandboxThreadContext.getThreadAllocatedBytes(Thread.currentThread(), 0);
+                    threadContext.startAllocationTracking();
                 }
             }
             if (threadCountNeeded) {
@@ -168,12 +168,7 @@ final class SandboxActivationListener implements ThreadsActivationListener {
                     }
                 }
                 if (memoryTrackingNeeded) {
-                    long lastBytes = threadContext.lastAllocatedBytesSnapshot;
-                    threadContext.lastAllocatedBytesSnapshot = -1;
-                    if (lastBytes >= 0) {
-                        long bytes = threadContext.bytesAllocated + SandboxThreadContext.getThreadAllocatedBytes(Thread.currentThread(), lastBytes) - lastBytes;
-                        threadContext.bytesAllocated = bytes;
-                    }
+                    threadContext.stopAllocationTracking();
                 }
             }
         }

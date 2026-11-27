@@ -48,10 +48,10 @@ import java.lang.ref.WeakReference;
 import java.math.BigInteger;
 import java.time.Duration;
 import java.time.temporal.ChronoUnit;
-import java.util.LinkedHashSet;
+import java.util.LinkedHashMap;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -65,6 +65,8 @@ import org.graalvm.options.OptionType;
 import org.graalvm.options.OptionValues;
 import org.graalvm.polyglot.SandboxPolicy;
 
+import com.oracle.truffle.api.CompilerDirectives;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.Option;
 import com.oracle.truffle.api.ThreadLocalAction;
 import com.oracle.truffle.api.TruffleContext;
@@ -218,8 +220,8 @@ public final class SandboxContext {
     final boolean tracingEnabled;
     final AtomicBoolean tracedLimitsPrinted;
 
-    final AtomicLong volatileStatementCounter = new AtomicLong();
     long statementCounter;
+    private volatile AtomicLong atomicStatementCounter;
     final AtomicInteger threadCounter = new AtomicInteger();
     /*
      * Counts the number of times this context changed its active status, either from active (at
@@ -227,8 +229,8 @@ public final class SandboxContext {
      */
     volatile long changedActiveStatusCount;
 
-    final ReferenceQueue<Thread> collectedThreads = new ReferenceQueue<>();
-    private final Set<SandboxThreadContext> threads = new LinkedHashSet<>();
+    private final ReferenceQueue<Thread> collectedThreads = new ReferenceQueue<>();
+    private final Map<SandboxThreadContext.ThreadReference, SandboxThreadContext> threads = new LinkedHashMap<>();
 
     private int threadCount;
     volatile boolean initialized;
@@ -478,28 +480,42 @@ public final class SandboxContext {
         return truffleContext.isClosed();
     }
 
-    synchronized SandboxThreadContext createThreadContext(Thread t) {
-        SandboxThreadContext threadContext = new SandboxThreadContext(this, t);
-        threads.add(threadContext);
+    synchronized SandboxThreadContext acquireThreadContext(Object owner, Thread thread) {
         removeCollectedThreads();
-        threadCount++;
-        if (threadCount > 1) {
-            instrument.singleThreadPerContext.invalidate();
+        var key = new SandboxThreadContext.ThreadReference(thread, collectedThreads);
+        SandboxThreadContext threadContext = threads.get(key);
+        if (threadContext == null) {
+            threadContext = new SandboxThreadContext(this, thread, key);
+            threads.put(key, threadContext);
+            threadCount++;
+            if (threadCount == 2) {
+                instrument.singleThreadPerContext.invalidate();
+                initializeAtomicStatementCounter();
+            }
         }
+        threadContext.contextOwners.add(owner);
         return threadContext;
     }
 
-    void removeCollectedThreads() {
+    synchronized void releaseThreadContext(Object owner, Thread thread) {
+        SandboxThreadContext threadContext = threads.get(new SandboxThreadContext.ThreadReference(thread, null));
+        if (threadContext != null && threadContext.contextOwners.remove(owner) && threadContext.contextOwners.isEmpty()) {
+            removeThreadContext(threadContext.thread);
+        }
+        removeCollectedThreads();
+    }
+
+    private void removeCollectedThreads() {
         assert Thread.holdsLock(this);
         SandboxThreadContext.ThreadReference threadRef;
         while ((threadRef = (SandboxThreadContext.ThreadReference) collectedThreads.poll()) != null) {
-            removeThreadContext(threadRef.threadContext);
+            removeThreadContext(threadRef);
         }
     }
 
     synchronized Duration getTimeActive() {
         Duration timeExecuted = timeExecutedOfRemovedThreads;
-        for (SandboxThreadContext threadInfo : threads) {
+        for (SandboxThreadContext threadInfo : threads.values()) {
             timeExecuted = timeExecuted.plus(threadInfo.getTimeExecuted());
         }
         return timeExecuted;
@@ -507,7 +523,7 @@ public final class SandboxContext {
 
     synchronized long getAllocatedBytes() {
         long allocatedBytes = allocatedBytesOfRemovedThreads;
-        for (SandboxThreadContext threadInfo : threads) {
+        for (SandboxThreadContext threadInfo : threads.values()) {
             allocatedBytes += threadInfo.getAllocatedBytes();
         }
         return allocatedBytes;
@@ -516,16 +532,14 @@ public final class SandboxContext {
     synchronized void resetLimits() {
         if (hasCPULimit()) {
             timeExecutedOfRemovedThreads = Duration.ZERO;
-            for (SandboxThreadContext threadInfo : threads) {
+            for (SandboxThreadContext threadInfo : threads.values()) {
                 threadInfo.resetTiming();
             }
         }
-        if (hasStatementLimit()) {
-            statementCounter = maxStatements;
-            volatileStatementCounter.set(maxStatements);
-        } else {
-            statementCounter = Long.MAX_VALUE - 1;
-            volatileStatementCounter.set(Long.MAX_VALUE - 1);
+        long remainingStatements = hasStatementLimit() ? maxStatements : Long.MAX_VALUE - 1;
+        statementCounter = remainingStatements;
+        if (atomicStatementCounter != null) {
+            atomicStatementCounter.set(remainingStatements);
         }
         if (hasOutputStreamLimit()) {
             volatileOutputSizeCounter.set(outputStreamLimit);
@@ -545,9 +559,12 @@ public final class SandboxContext {
         maxActiveThreadsTraced = 0;
     }
 
-    void removeThreadContext(SandboxThreadContext threadContext) {
+    private void removeThreadContext(SandboxThreadContext.ThreadReference key) {
         assert Thread.holdsLock(this);
-        threads.remove(threadContext);
+        SandboxThreadContext threadContext = threads.remove(key);
+        if (threadContext == null) {
+            return;
+        }
         if (hasCPULimit()) {
             timeExecutedOfRemovedThreads = timeExecutedOfRemovedThreads.plus(threadContext.getTimeExecuted());
         }
@@ -588,8 +605,31 @@ public final class SandboxContext {
         return outputStreamLimit >= 0;
     }
 
-    long computeStatementsLimit(long limit) {
-        return maxStatements - limit;
+    AtomicLong getAtomicStatementCounter() {
+        AtomicLong counter = atomicStatementCounter;
+        if (counter == null) {
+            // Another context on this engine invalidated singleThreadPerContext.
+            CompilerDirectives.transferToInterpreter();
+            return initializeAtomicStatementCounter();
+        }
+        return counter;
+    }
+
+    @TruffleBoundary
+    private synchronized AtomicLong initializeAtomicStatementCounter() {
+        if (atomicStatementCounter == null) {
+            /*
+             * The plain counter holds the remaining budget. Its writer may still be executing,
+             * so the value observed during this one-time transfer is best effort.
+             */
+            atomicStatementCounter = new AtomicLong(statementCounter);
+        }
+        return atomicStatementCounter;
+    }
+
+    private long computeStatementsLimit() {
+        AtomicLong counter = atomicStatementCounter;
+        return maxStatements - (counter == null ? statementCounter : counter.get());
     }
 
     int computeStackFramesLimit(int limit) {
@@ -641,7 +681,7 @@ public final class SandboxContext {
     void printLimits() {
         assert tracingEnabled;
         if (tracedLimitsPrinted.compareAndSet(false, true)) {
-            TracedLimits tracedLimits = new TracedLimits(maxHeapMemoryTraced, maxCpuTimeTraced, computeStatementsLimit(statementCounter),
+            TracedLimits tracedLimits = new TracedLimits(maxHeapMemoryTraced, maxCpuTimeTraced, computeStatementsLimit(),
                             computeStackFramesLimit(minStackFramesTraced), maxActiveThreadsTraced, maxAstDepthTraced,
                             outputStreamLimit - volatileOutputSizeCounter.get(), errorStreamLimit - volatileErrorSizeCounter.get());
             StringWriter logMessage = new StringWriter();
