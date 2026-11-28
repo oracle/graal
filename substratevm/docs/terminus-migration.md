@@ -65,7 +65,7 @@ A type from the shared module can serve as a singleton key in both contexts with
 Use this pattern in either of the following cases:
 
 - A stateless or immutable singleton can have a separate instance in each context if the instances behave equivalently without depending on live state in the other context.
-  For example, [`setupObjectLayout()`](../src/com.oracle.svm.hosted/src/com/oracle/svm/hosted/GuestImageGeneratorSupport.java#L253-L305) constructs the guest's `ObjectLayout` from the builder-selected values.
+  For example, [`setupObjectLayout()`](../src/com.oracle.svm.hosted/src/com/oracle/svm/hosted/GuestImageGeneratorSupport.java) constructs the guest's `ObjectLayout` from the builder-selected values.
 - One context owns the state, and the implementation in the other context delegates to it, as with [`BuildPhaseProvider`](../src/com.oracle.svm.core/src/com/oracle/svm/core/BuildPhaseProviderImpl.java).
 
 ### Choose Annotation APIs By Ownership
@@ -87,7 +87,7 @@ Isolation only changes the implementation behind these APIs:
 | Fully isolated | `HostAnnotationExtractor` | `GuestAnnotationBackend` | Host proxy to `GuestAnnotationAccess`, backed by `GuestAnnotationBackend` |
 
 `AnnotationExtractor` is the low-level same-VM service behind `AnnotationAccess`. It may be used
-directly only during early bootstrap, before the context-local `AnnotationAccess` singleton is
+directly only during early bootstrap, before the context-local `AnnotationExtractor` singleton is
 available. Normal annotation-query consumers must not use concrete extractor implementations.
 
 The fully isolated host backend uses core reflection for builder-owned metadata. Consequently, its
@@ -114,7 +114,7 @@ when its fully isolated implementation delegates through a host proxy.
 | `Class.getDeclaredMethod()`                                                                  | `JVMCIReflectionUtil.getDeclaredMethod(...)` or `JVMCIReflectionUtil.getUniqueDeclaredMethod(...)`        | Use `getDeclaredMethod(...)` with an explicit return type when covariant-return bridge methods can share a name and parameter types. Use `getUniqueDeclaredMethod(...)` when name and parameter types must identify exactly one method. |
 | `Class.getDeclaredConstructor()`                                                             | `JVMCIReflectionUtil.getDeclaredConstructor(...)`                                                        | Same uniqueness caveat as method lookup. |
 | `Class.getConstructors()`                                                                    | `JVMCIReflectionUtil.getConstructors(...)`                                                               | Keep lookup in JVMCI space. |
-| `Class.getDeclaredMethods()`                                                                 | `ResolvedJavaType.getAllMethods(true)`                                                                   | The `true` value for `forceLink` is important so methods with bytecodes have non-null `ResolvedJavaMethod.getCode()`. |
+| `Class.getDeclaredMethods()`                                                                 | `ResolvedJavaType.getDeclaredMethods(true)`                                                              | The `true` value for `forceLink` is important so methods with bytecodes have non-null `ResolvedJavaMethod.getCode()`. |
 | `Class.getDeclaredFields()`                                                                  | `JVMCIReflectionUtil.getAllFields(ResolvedJavaType)`                                                     | JVMCI includes internal fields (`ResolvedJavaField.isInternal()`), unlike core reflection. |
 | `Class.getTypeName()`                                                                        | `JVMCIReflectionUtil.getTypeName(ResolvedJavaType)`                                                      | Direct type-name replacement. |
 | `Class.getModifiers()`                                                                       | `JVMCIReflectionUtil.getJavaLanguageModifiers(ResolvedJavaType)`                                         | Use when member-class modifiers from the `InnerClasses` attribute, such as `static`, are required. Prefer `ResolvedJavaType.getModifiers()` when class access flags are sufficient. |
@@ -133,6 +133,15 @@ when its fully isolated implementation delegates through a host proxy.
 When moving runtime code from host/core modules into `com.oracle.svm.shared`,
 `com.oracle.svm.guest.staging`, or `com.oracle.svm.guest`, adapt APIs and comments that
 were only valid because the code previously lived with hosted or compiler dependencies.
+
+### Split Large Migrations Into Steps
+
+- **Move independent prerequisites first.** Before adding a bridge, check whether the dependency can be removed or reversed. For example, moving the reference-map format constants to the [`InstanceReferenceMapDecoder`](../src/com.oracle.svm.guest.staging/src/com/oracle/svm/guest/staging/core/heap/InstanceReferenceMapDecoder.java) lets the decoder move without the encoder. Move tightly coupled types together when splitting them would introduce a boundary with no lasting purpose.
+- **Split along an ownership boundary.** Move the runtime data or behavior that belongs in the guest; leave builder-only setup in the builder. For example, the guest needs the hub offsets, but [`DynamicHubOffsetsFeature`](../src/com.oracle.svm.hosted/src/com/oracle/svm/hosted/meta/DynamicHubOffsetsFeature.java) still discovers and initializes them during the build.
+- **Move the contract without every part of its API.** If one operation exposes a type that cannot move yet, keep that operation on a separate interface. [`ImageCodeInfoProvider`](../src/com.oracle.svm.core/src/com/oracle/svm/core/code/ImageCodeInfoProvider.java) lets `SharedMethod` move without `ImageCodeInfo`; its accessor keeps the cast in one place and documents why it is valid.
+- **Make temporary workarounds easy to remove.** If an operation cannot move yet, [bridge only that operation](#builder-to-guest-api-adaptations). If only a declaration type is inaccessible and the value already has the intended type, record it with [`@ShouldBe`](#document-temporary-declaration-types). State what will make the workaround unnecessary. When that condition is met, remove the bridge, restore the precise type, or fold the extracted code back into its owner.
+
+**Structure the PR for review.** Put dependency changes before the move, and keep import-only updates separate from changes that introduce casts, alter initialization, or change where an operation runs. In the PR description, tell reviewers what made the move possible, what remains on the other side, and which temporary adaptations the move eliminates. Validate the final tree as a whole.
 
 ### Package And Dependency Shape
 
@@ -164,10 +173,10 @@ Code must stop depending on builder-only helpers and compiler-only annotations u
 | --- | --- | --- |
 | `jdk.graal.compiler.api.replacements.Fold` | `com.oracle.svm.shared.meta.GuestFold` | Use for Fold-like constants in runtime/guest-side code without adding a `jdk.graal.compiler` dependency. Folding is performed in the guest context. |
 | `@AutomaticallyRegisteredImageSingleton` on a class moved to guest staging | Manual guest singleton installation | Do not use the annotation for guest/staging classes for now; install the guest singleton manually. GR-76880 tracks evidence for whether automatic registration support is worth implementing, so this guidance might change later. |
-| Builder singleton installed in the guest through `GuestAccess.createCallback(...)` | Shared provider interface plus builder and guest helper classes | Keep the builder-facing helper in its original module when hosted code still uses it. Register the callback under the shared provider key, such as `ImageLayerBuildingSupportProvider`, so guest code can look it up through `ImageSingletons`. |
-| Guest code must call a builder-owned service, such as `UserError.abort(...)` | Shared service interface plus a builder implementation installed in the guest as a host proxy | Register the builder implementation in the builder `ImageSingletons`; for a fully isolated guest, use `GuestAccess.createHostProxy(...)` and `GuestImageSingletonSupport.add(...)` under the shared interface key. Host proxies cannot pass a guest `Object[]` directly to a host `Object[]`; accept it as a `JavaConstant` in the host proxy target and convert it with `GuestAccess.asHostObject(...)`. |
-| Static builder helper such as `ImageLayerBuildingSupport` | Guest-side facade such as [`BuilderImageLayerBuildingSupport`](../src/com.oracle.svm.guest.staging/src/com/oracle/svm/guest/staging/BuilderImageLayerBuildingSupport.java) | Use the guest-side facade to query builder-owned state through the shared provider interface without depending on builder-only packages. |
-| Builder read of a guest-owned static `RuntimeOptionKey` field | `GuestOptionKey.forField(...)` | Every `getValue()` reads in the guest context, avoiding a stale builder-side copy. |
+| Code moved to the guest still needs builder-owned state or functionality. | Expose a shared interface and have the guest call the builder through a [host proxy](terminus-terminology.md#host-proxy). Use a guest-side helper where useful. | [`BuilderImageLayerBuildingSupport`](../src/com.oracle.svm.guest.staging/src/com/oracle/svm/guest/staging/BuilderImageLayerBuildingSupport.java) queries the builder's layer state; guest `UserError.abort(...)` asks the builder to report an error. |
+| Builder code still needs state or functionality that moved to the guest. | Use a builder-side facade that calls into the guest through `GuestAccess`. | `GuestOptionKey` reads the current value of a guest runtime option; [`GuestImageHeapCollectionSupport`](../src/com.oracle.svm.hosted/src/com/oracle/svm/hosted/heap/GuestImageHeapCollectionSupport.java) asks the guest to update or verify its collections. |
+| Both contexts need a service that is stateless or immutable by the time it is used. | Put the type in the shared module and provide equivalent context-local singletons. | [`setupObjectLayout()`](../src/com.oracle.svm.hosted/src/com/oracle/svm/hosted/GuestImageGeneratorSupport.java) constructs the guest's `ObjectLayout` from the builder-selected settings. Subsequent layout queries are local. |
+| A service needs to move to guest staging before all its dependencies can move with it. | If moving a dependency would pull in a larger set of changes, delegate the needed operation through [`GuestStagingDependencyBridge`](../src/com.oracle.svm.guest.staging/src/com/oracle/svm/guest/staging/GuestStagingDependencyBridge.java). | For example, [`HeapSizeVerifier`](../src/com.oracle.svm.guest.staging/src/com/oracle/svm/guest/staging/HeapSizeVerifier.java) uses the bridge for heap-layout queries. Document when each bridge method can be removed. |
 | `jdk.vm.ci.meta.JavaKind` | `com.oracle.svm.espresso.classfile.JavaKind` | Use the shaded `ESPRESSO_SVM` enum. Convert JVMCI kinds in the builder, as in [`ObjectLayoutCompilerSupport`](../src/com.oracle.svm.core/src/com/oracle/svm/core/config/ObjectLayoutCompilerSupport.java). |
 
 ### Document Extracted Support Classes And Bridges
@@ -206,11 +215,6 @@ Never add an `opens` edge from `SVM_GUEST` or `SVM_GUEST_STAGING` to `org.graalv
 If builder code appears to require reflective access to a guest or guest-staging package, treat that requirement as a boundary-design red flag.
 Keep the operation in the guest context and expose a narrow guest-aware API or bridge instead.
 
-For reviewability, prefer splitting broad moves into one commit for the real code movement and
-non-mechanical adaptations, followed by a second commit for mechanical import and reference
-adjustments caused by the move. The final tree should be validated as a whole; the split is meant to
-show reviewers which diff carries semantic risk and which diff is import fallout.
-
 ## Practical Guidance
 
 ### Prefer Guest-Context APIs Over Host Reflection
@@ -224,6 +228,8 @@ Use:
 - `JVMCIReflectionUtil` for reflection-like helpers
 - `ResolvedJavaType`, `ResolvedJavaMethod`, and `ResolvedJavaField` for type and member reasoning
 - `VMAccess` and constant-reflection APIs when translating guest objects into build-time metadata
+
+Do not cache references to guest values in builder static fields: those references become invalid when the guest context is discarded.
 
 ### Use JVMCI Feature Access Methods Through Access Implementations
 
@@ -267,6 +273,7 @@ If code currently reasons in terms of `Module`, `ModuleLayer`, or `Package`, mov
 ### Keep Invocation Guest-Aware
 
 If existing hosted code uses `Method.invoke(...)` or helper wrappers around core reflection, replace that with `GuestAccess.get().invoke(...)` so the invocation stays within the intended guest-context model.
+Use [`@BuilderInvoked`](../src/com.oracle.svm.shared/src/com/oracle/svm/shared/BuilderInvoked.java) to mark the guest-side entry point of a builder-to-guest callback.
 
 ## Migration Checklist
 
