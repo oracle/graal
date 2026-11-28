@@ -24,6 +24,8 @@
  */
 package com.oracle.svm.core.code;
 
+import static com.oracle.svm.core.MissingRegistrationUtils.throwMissingRegistrationErrors;
+
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Executable;
 import java.lang.reflect.Field;
@@ -428,14 +430,26 @@ public class RuntimeMetadataDecoderImpl implements RuntimeMetadataDecoder {
          */
         try (var _ = MetadataTracer.disableTracing("dynamic access metadata decoding")) {
             int length = buf.getSVInt();
-            if (length == SEPARATE_QUERY_CONDITIONS) {
-                var queryTypes = decodeArray(buf, Class.class, _ -> decodeType(buf, layerId), layerId);
-                var accessTypes = decodeArray(buf, Class.class, _ -> decodeType(buf, layerId), layerId);
-                return RuntimeDynamicAccessMetadata.createDecoded(accessTypes, preserved).withQueryConditions(RuntimeDynamicAccessMetadata.createDecoded(queryTypes, preserved));
+            if (length != SEPARATE_QUERY_CONDITIONS) {
+                return decodeConditions(buf, length, layerId, preserved);
             }
-            var conditionTypes = decodeArray(Class.class, _ -> decodeType(buf, layerId), length);
-            return RuntimeDynamicAccessMetadata.createDecoded(conditionTypes, preserved);
+            RuntimeDynamicAccessMetadata queryMetadata = decodeConditions(buf, buf.getSVInt(), layerId, preserved);
+            RuntimeDynamicAccessMetadata accessMetadata = decodeConditions(buf, buf.getSVInt(), layerId, preserved);
+            /*
+             * Query conditions are only checked when missing registrations throw. Without that
+             * option, keeping them would only make their metadata class reachable in every image.
+             */
+            return throwMissingRegistrationErrors() ? accessMetadata.withQueryConditions(queryMetadata) : accessMetadata;
         }
+    }
+
+    /**
+     * Decodes one condition array of the given length. Every condition array goes through this
+     * method, so that their decoding adds a single lambda class to the image.
+     */
+    private static RuntimeDynamicAccessMetadata decodeConditions(UnsafeArrayTypeReader buf, int length, int layerId, boolean preserved) {
+        var conditionTypes = decodeArray(Class.class, _ -> decodeType(buf, layerId), length);
+        return RuntimeDynamicAccessMetadata.createDecoded(conditionTypes, preserved);
     }
 
     /**
