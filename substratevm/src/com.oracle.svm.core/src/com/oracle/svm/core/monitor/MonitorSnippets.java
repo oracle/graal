@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2012, 2023, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2012, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -249,7 +249,7 @@ public class MonitorSnippets extends SubstrateTemplates implements Snippets {
                     }
                 }
 
-                ValueNode hub = node.graph().addOrUnique(LoadHubNode.create(node.object(), tool.getStampProvider(), tool.getMetaAccess(), tool.getConstantReflection()));
+                ValueNode hub = node.graph().addOrUnique(LoadHubNode.create(node.object(), tool));
 
                 ResolvedJavaField effectiveMonitorOffsetField = monitorOffsetFieldAccess.resolve(tool.getMetaAccess());
 

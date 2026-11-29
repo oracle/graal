@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2011, 2021, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2011, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -32,21 +32,22 @@ import jdk.graal.compiler.core.common.type.Stamp;
 import jdk.graal.compiler.core.common.type.TypeReference;
 import jdk.graal.compiler.graph.NodeClass;
 import jdk.graal.compiler.nodeinfo.NodeInfo;
-import jdk.graal.compiler.nodes.virtual.VirtualObjectNode;
 import jdk.graal.compiler.nodes.ConstantNode;
 import jdk.graal.compiler.nodes.NodeView;
 import jdk.graal.compiler.nodes.ValueNode;
 import jdk.graal.compiler.nodes.calc.FloatingNode;
 import jdk.graal.compiler.nodes.spi.Canonicalizable;
 import jdk.graal.compiler.nodes.spi.CanonicalizerTool;
+import jdk.graal.compiler.nodes.spi.CoreProviders;
 import jdk.graal.compiler.nodes.spi.Lowerable;
 import jdk.graal.compiler.nodes.spi.Virtualizable;
 import jdk.graal.compiler.nodes.spi.VirtualizerTool;
+import jdk.graal.compiler.nodes.virtual.VirtualObjectNode;
 
 import jdk.vm.ci.meta.Assumptions;
 import jdk.vm.ci.meta.Constant;
-import jdk.vm.ci.meta.ConstantReflectionProvider;
 import jdk.vm.ci.meta.MetaAccessProvider;
+import jdk.vm.ci.meta.ResolvedJavaType;
 
 /**
  * Loads an object's class (i.e., this node can be created for {@code object.getClass()}).
@@ -67,15 +68,16 @@ public final class GetClassNode extends FloatingNode implements Lowerable, Canon
         assert ((ObjectStamp) object.stamp(NodeView.DEFAULT)).nonNull();
     }
 
-    public static ValueNode tryFold(Assumptions assumptions, MetaAccessProvider metaAccess, ConstantReflectionProvider constantReflection, NodeView view, ValueNode object) {
-        if (metaAccess != null && object != null && object.stamp(view) instanceof ObjectStamp) {
-            ObjectStamp objectStamp = (ObjectStamp) object.stamp(view);
-            if (objectStamp.isExactType()) {
-                return ConstantNode.forConstant(constantReflection.asJavaClass(objectStamp.type()), metaAccess);
+    public static ValueNode tryFold(Assumptions assumptions, CoreProviders providers, NodeView view, ValueNode object) {
+        MetaAccessProvider metaAccess = providers.getMetaAccess();
+        if (metaAccess != null && object != null && object.stamp(view) instanceof ObjectStamp objectStamp) {
+            ResolvedJavaType exactType = objectStamp.type();
+            if (!objectStamp.isExactType()) {
+                TypeReference maybeExactType = TypeReference.createTrusted(assumptions, exactType);
+                exactType = maybeExactType != null && maybeExactType.isExact() ? maybeExactType.getType() : null;
             }
-            TypeReference maybeExactType = TypeReference.createTrusted(assumptions, objectStamp.type());
-            if (maybeExactType != null && maybeExactType.isExact()) {
-                return ConstantNode.forConstant(constantReflection.asJavaClass(maybeExactType.getType()), metaAccess);
+            if (exactType != null && providers.getMetaAccessExtensionProvider().canConstantFoldClass(exactType)) {
+                return ConstantNode.forConstant(providers.getConstantReflection().asJavaClass(exactType), metaAccess);
             }
         }
         return null;
@@ -84,15 +86,14 @@ public final class GetClassNode extends FloatingNode implements Lowerable, Canon
     @Override
     public ValueNode canonical(CanonicalizerTool tool) {
         NodeView view = NodeView.from(tool);
-        ValueNode folded = tryFold(tool.getAssumptions(), tool.getMetaAccess(), tool.getConstantReflection(), view, getObject());
+        ValueNode folded = tryFold(tool.getAssumptions(), tool, view, getObject());
         return folded == null ? this : folded;
     }
 
     @Override
     public void virtualize(VirtualizerTool tool) {
         ValueNode alias = tool.getAlias(getObject());
-        if (alias instanceof VirtualObjectNode) {
-            VirtualObjectNode virtual = (VirtualObjectNode) alias;
+        if (alias instanceof VirtualObjectNode virtual && tool.getMetaAccessExtensionProvider().canConstantFoldClass(virtual.type())) {
             Constant javaClass = tool.getConstantReflection().asJavaClass(virtual.type());
             tool.replaceWithValue(ConstantNode.forConstant(stamp(NodeView.DEFAULT), javaClass, tool.getMetaAccess(), graph()));
         }
