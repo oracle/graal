@@ -36,6 +36,7 @@ import jdk.graal.compiler.graph.Graph.Mark;
 import jdk.graal.compiler.graph.Graph.NodeEventScope;
 import jdk.graal.compiler.nodes.GraphState;
 import jdk.graal.compiler.nodes.GraphState.StageFlag;
+import jdk.graal.compiler.nodes.GuardNode;
 import jdk.graal.compiler.nodes.LoopBeginNode;
 import jdk.graal.compiler.nodes.StructuredGraph;
 import jdk.graal.compiler.nodes.loop.Loop;
@@ -121,13 +122,6 @@ public class LoopPeelingPhase extends LoopPhase<LoopPolicies> {
         final boolean shouldPeelAlot = LoopPolicies.Options.PeelALot.getValue(graph.getOptions());
         final int shouldPeelOnly = LoopPolicies.Options.PeelOnlyLoopWithNodeID.getValue(graph.getOptions());
         final boolean incrementalCanon = Options.IncrementalCanonDuringPeel.getValue(graph.getOptions());
-        /*
-         * When guards are floating we need to update the CFG on every peeling operation because
-         * answering the question which floating guards are inside a loop potentially need cfg
-         * blocks for anchors which can change. See
-         * "NOTE: Guard Handling: Referenced by loop phases" in LoopFragment.java .
-         */
-        final boolean floatingGuardsNeedCFGUpdates = graph.getGuardsStage().allowsFloatingGuards();
 
         /*
          * Given that we potentially have to recompute the loops data between peeling iterations we
@@ -179,7 +173,14 @@ public class LoopPeelingPhase extends LoopPhase<LoopPolicies> {
                     }
                     graph.getDebug().dump(DebugContext.VERY_DETAILED_LEVEL, graph, "Before peeling loop %s", loop);
                     LoopTransformations.peel(loop);
-                    if (floatingGuardsNeedCFGUpdates) {
+                    /*
+                     * When the graph contains floating guards, we need to update the CFG after
+                     * each peel. Determining which floating guards are inside a loop can require
+                     * looking up their anchors' blocks in the updated CFG. See
+                     * "NOTE: Guard Handling: Referenced by loop phases" in LoopFragment.java.
+                     * Check for guards here because candidate analysis can have added them.
+                     */
+                    if (graph.hasNode(GuardNode.TYPE)) {
                         data = context.getLoopsDataProvider().getLoopsData(graph);
                     } else {
                         loop.invalidateFragmentsAndIVs();
