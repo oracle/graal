@@ -44,6 +44,7 @@ import com.oracle.svm.shared.singletons.traits.SingletonTraits;
 import jdk.graal.compiler.nodes.ProfileData.ProfileSource;
 import jdk.graal.compiler.graph.NodeSourcePosition;
 import jdk.vm.ci.code.BytecodePosition;
+import jdk.vm.ci.meta.ResolvedJavaMethod;
 
 /**
  * The {@link PGOProfilesLookup} that serves a parsed iprof profile to the compiler.
@@ -82,6 +83,8 @@ public final class IprofProfilesLookup implements PGOProfilesLookup {
     private volatile Map<String, Long> callCountsByMethod;
     /** The call count of each call edge, by context: the callee first, then its callers. */
     private volatile Map<PGOContext, Long> callCountsByContext;
+    /** How often the compiled code of each method was entered, by the method's descriptor. */
+    private volatile Map<String, Long> entriesByMethod;
     /** The receiver types and counts ({@code virtualInvokeProfiles}) by indirect-invoke context. */
     private volatile Map<PGOContext, Map<AnalysisType, Long>> virtualInvokeData;
     /** What the resolver found when it matched the profile to the image. */
@@ -166,16 +169,19 @@ public final class IprofProfilesLookup implements PGOProfilesLookup {
      * @param sampleCounts the resolved stack samples and their counts
      * @param callCountsByMethod the call count of each method by its descriptor
      * @param callCountsByContext the call count of each call edge by its context
+     * @param entriesByMethod the entry count of each compiled method by its descriptor
      * @param diagnostics what the resolver found when it matched the profile to the image
      */
     IprofProfilesLookup(Map<PGOContext, long[]> conditionalData, Map<PGOContext, long[]> conditionalPrefixSums, Map<PGOContext, Map<AnalysisType, Long>> virtualInvokeData,
-                    Map<NodeSourcePosition, Long> sampleCounts, Map<String, Long> callCountsByMethod, Map<PGOContext, Long> callCountsByContext, PGODiagnostics diagnostics) {
+                    Map<NodeSourcePosition, Long> sampleCounts, Map<String, Long> callCountsByMethod, Map<PGOContext, Long> callCountsByContext, Map<String, Long> entriesByMethod,
+                    PGODiagnostics diagnostics) {
         this.conditionalData = Map.copyOf(conditionalData);
         this.conditionalPrefixSums = Map.copyOf(conditionalPrefixSums);
         this.virtualInvokeData = Map.copyOf(virtualInvokeData);
         this.sampleCounts = Map.copyOf(sampleCounts);
         this.callCountsByMethod = Map.copyOf(callCountsByMethod);
         this.callCountsByContext = Map.copyOf(callCountsByContext);
+        this.entriesByMethod = Map.copyOf(entriesByMethod);
         this.diagnostics = diagnostics;
     }
 
@@ -238,6 +244,7 @@ public final class IprofProfilesLookup implements PGOProfilesLookup {
         sampleCounts = Map.of();
         callCountsByMethod = Map.of();
         callCountsByContext = Map.of();
+        entriesByMethod = Map.of();
     }
 
     /**
@@ -250,7 +257,7 @@ public final class IprofProfilesLookup implements PGOProfilesLookup {
     @Override
     public boolean profileCategoryRecorded(String category) {
         if (IprofFormat.CALL_COUNT_PROFILES.equals(category)) {
-            return useCallCounts && !callCountsByMethod.isEmpty();
+            return useCallCounts && !(callCountsByMethod.isEmpty() && entriesByMethod.isEmpty());
         }
         if (IprofFormat.VIRTUAL_INVOKE_PROFILES.equals(category)) {
             return !virtualInvokeData.isEmpty();
@@ -486,6 +493,19 @@ public final class IprofProfilesLookup implements PGOProfilesLookup {
     @Override
     public long getCallCountOrZero(HostedMethod method) {
         return getCallCountProfile(method).map(ProfiledValue::value).orElse(0L);
+    }
+
+    /**
+     * How often the compiled code of {@code method} was entered, whichever way it was called.
+     *
+     * @param method the method
+     * @return the count, or 0 if the profile has none for the method or call counts are off
+     */
+    long getEntryCountOrZero(ResolvedJavaMethod method) {
+        if (!useCallCounts || method == null) {
+            return 0;
+        }
+        return entriesByMethod.getOrDefault(ProfilingUtilities.methodDescriptor(method), 0L);
     }
 
     @Override

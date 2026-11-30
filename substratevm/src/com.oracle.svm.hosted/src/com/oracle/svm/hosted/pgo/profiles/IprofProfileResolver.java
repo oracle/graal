@@ -196,11 +196,13 @@ public final class IprofProfileResolver {
         SamplingDiagnostics samplingDiagnostics = resolveSamplingProfiles(profile, descriptorByMethodId, methodsBySampledName, sampleCounts, droppedEntries);
         Map<PGOContext, Long> callCountsByContext = new HashMap<>();
         Map<String, Long> callCountsByMethod = new HashMap<>();
+        Map<String, Long> entriesByMethod = new HashMap<>();
         CallCountDiagnostics callCountDiagnostics = resolveCallCountProfiles(profile, descriptorByMethodId, presentDescriptors, callCountsByContext, callCountsByMethod,
-                        droppedEntries);
+                        entriesByMethod, droppedEntries);
         PGODiagnostics diagnostics = new PGODiagnostics(profile.version(), conditionalDiagnostics, virtualInvokeDiagnostics, samplingDiagnostics, callCountDiagnostics,
                         ambiguousMethodCount, ambiguousTypeCount, droppedEntries == null ? List.of() : droppedEntries);
-        return new IprofProfilesLookup(conditionalTable, conditionalPrefixSums, virtualInvokeTable, sampleCounts, callCountsByMethod, callCountsByContext, diagnostics);
+        return new IprofProfilesLookup(conditionalTable, conditionalPrefixSums, virtualInvokeTable, sampleCounts, callCountsByMethod, callCountsByContext, entriesByMethod,
+                        diagnostics);
     }
 
     /**
@@ -298,27 +300,41 @@ public final class IprofProfileResolver {
     }
 
     /**
-     * Resolves {@code callCountProfiles}. A context counts calls of its innermost method made from
-     * that chain of callers. The count is added to the context only if every frame is in the image,
-     * as for the other kinds. It is added to the method's total whenever the method itself is in the
-     * image, so a caller that the image lacks does not lower the method's count.
+     * Resolves {@code callCountProfiles}. A context of two or more frames counts calls of its
+     * innermost method made from that chain of callers. The count is added to the context only if
+     * every frame is in the image, as for the other kinds. It is added to the method's total
+     * whenever the method itself is in the image, so a caller that the image lacks does not lower
+     * the method's count. A context of one frame counts the entries of the method's compiled code
+     * instead, whichever way the method was called.
      *
      * @param profile the parsed profile
      * @param descriptorByMethodId the descriptor of each method of the profile by its id
      * @param presentDescriptors the descriptors of the image's methods
      * @param byContext receives the call count of each resolved context
      * @param byMethod receives the call count of each method, summed over its contexts
+     * @param entriesByMethod receives the entry count of each method
      * @param droppedEntries if not {@code null}, receives a readable context of every dropped entry
      * @return what the resolution found
      */
     private static CallCountDiagnostics resolveCallCountProfiles(ParsedIprofProfile profile, Map<Integer, String> descriptorByMethodId, Set<String> presentDescriptors,
-                    Map<PGOContext, Long> byContext, Map<String, Long> byMethod, List<String> droppedEntries) {
+                    Map<PGOContext, Long> byContext, Map<String, Long> byMethod, Map<String, Long> entriesByMethod, List<String> droppedEntries) {
         int resolved = 0;
         int unresolved = 0;
         long resolvedCalls = 0;
         for (CallCountEntry entry : profile.callCountEntries()) {
             String calleeDescriptor = descriptorByMethodId.get(entry.context().getFirst().methodId());
-            if (calleeDescriptor != null && presentDescriptors.contains(calleeDescriptor)) {
+            boolean present = calleeDescriptor != null && presentDescriptors.contains(calleeDescriptor);
+            if (entry.context().size() == 1) {
+                if (present) {
+                    entriesByMethod.merge(calleeDescriptor, entry.count(), Long::sum);
+                    resolved++;
+                } else {
+                    unresolved++;
+                    addDropped(droppedEntries, "call count", entry.context(), descriptorByMethodId, presentDescriptors);
+                }
+                continue;
+            }
+            if (present) {
                 /* Method totals remain useful even when an outer caller frame is absent. */
                 byMethod.merge(calleeDescriptor, entry.count(), Long::sum);
             }

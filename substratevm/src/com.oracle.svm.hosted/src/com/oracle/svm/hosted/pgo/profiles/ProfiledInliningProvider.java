@@ -90,23 +90,35 @@ public final class ProfiledInliningProvider extends SubstrateInliningProvider {
     }
 
     /**
-     * The sampled hotness, or, if larger, the share of the root's calls that went through this call
-     * edge according to {@code callCountProfiles}, capped at 1.
+     * The sampled hotness, or, if larger, the calls through this call edge per entry of the root
+     * according to {@code callCountProfiles}, capped at 1. The root's entries, not the calls into
+     * it, are the measure: only they count how often the root's compiled code ran.
      */
     @Override
     public double compilationRootRelativeHotness(HostedMethod compilationRoot, NodeSourcePosition callPosition, ResolvedJavaMethod dispatchedMethod) {
         double sampled = super.compilationRootRelativeHotness(compilationRoot, callPosition, dispatchedMethod);
-        long rootCalls = profilesLookup.getCallCountOrZero(compilationRoot);
-        if (rootCalls <= 0) {
-            return sampled;
+        return Math.max(sampled, callCountHotness(profilesLookup, compilationRoot, callPosition, dispatchedMethod));
+    }
+
+    /**
+     * The calls through one call edge per entry of the compilation root, capped at 1.
+     *
+     * @param lookup the resolved profile
+     * @param compilationRoot the root whose entries are counted
+     * @param callPosition the position of the call, with its callers up to {@code compilationRoot}
+     * @param dispatchedMethod the method that the call reaches
+     * @return the ratio, or 0 if the profile counts no entries of the root or no calls on the edge
+     */
+    static double callCountHotness(IprofProfilesLookup lookup, ResolvedJavaMethod compilationRoot, NodeSourcePosition callPosition, ResolvedJavaMethod dispatchedMethod) {
+        long rootEntries = lookup.getEntryCountOrZero(compilationRoot);
+        if (rootEntries <= 0) {
+            return 0.0;
         }
-        NodeSourcePosition edgeContext = new NodeSourcePosition(callPosition, dispatchedMethod, 0);
-        long edgeCalls = profilesLookup.getContextCallCount(edgeContext).orElse(0L);
+        long edgeCalls = lookup.getContextCallCount(new NodeSourcePosition(callPosition, dispatchedMethod, 0)).orElse(0L);
         if (edgeCalls <= 0) {
-            return sampled;
+            return 0.0;
         }
-        double callRatio = Math.min(1.0, (double) edgeCalls / rootCalls);
-        return Math.max(sampled, callRatio);
+        return Math.min(1.0, (double) edgeCalls / rootEntries);
     }
 
     /** The sampled callee profile, or {@code null} if {@code PGOSamplingMethodProfiles} is off. */

@@ -42,7 +42,8 @@ import jdk.vm.ci.meta.ResolvedJavaMethod;
 
 /**
  * Counts every exact call edge before priority inlining; the inliner instruments the graphs it
- * expands the same way (see {@link PGOInstrumentationFeature#instrumentExpandedGraph}).
+ * expands the same way (see {@link PGOInstrumentationFeature#instrumentExpandedGraph}). It also
+ * counts how often each compilation root is entered.
  */
 final class CallCountProfileInstrumentationPhase extends BasePhase<HighTierContext> {
     private static final AtomicLong INSTRUMENTED = new AtomicLong();
@@ -51,6 +52,24 @@ final class CallCountProfileInstrumentationPhase extends BasePhase<HighTierConte
     @Override
     protected void run(StructuredGraph graph, HighTierContext context) {
         instrumentGraph(graph, null);
+        countEntries(graph);
+    }
+
+    /**
+     * Counts the entries of the compilation root {@code graph}, under the context of the root alone
+     * ({@code root:0}). The call edges into a method do not tell how often its compiled code runs: they
+     * count only exact calls, which leaves out virtual and method handle calls and calls from Native
+     * Image code, and they count the calls that were inlined, which never enter it.
+     */
+    private static void countEntries(StructuredGraph graph) {
+        if (graph.method() == null || ProfilingUtilities.isNativeImageRuntimeCode(graph.method())) {
+            return;
+        }
+        NodeSourcePosition position = new NodeSourcePosition(null, graph.method(), 0);
+        CallCountProfileKey key = CallCountProfileRecorder.createUnnumbered(ProfilingUtilities.context(position));
+        CallCountProfileCounterNode counterNode = graph.add(new CallCountProfileCounterNode(key));
+        counterNode.setNodeSourcePosition(position);
+        graph.addAfterFixed(graph.start(), counterNode);
     }
 
     /**
