@@ -243,6 +243,7 @@ public class InformationLeak {
         return management.GetLongAttribute(StaticObject.NULL, att);
     }
 
+    @TruffleBoundary
     public static int pageSize() {
         return UnsafeAccess.get().pageSize();
     }
