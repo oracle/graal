@@ -172,12 +172,13 @@ public final class PGOInstrumentationFeature implements InternalFeature {
 
     /**
      * Called for every decoded priority-inliner cutoff graph under its exact caller context. Like a
-     * root, an expansion inside a Native Image runtime root gets no sites: that code may exist only
-     * in the instrumented image (the recorders), and counting inside it would also count while the
-     * recorders run.
+     * root, an expansion that only Native Image runtime code calls gets no sites: that code may exist
+     * only in the instrumented image (the recorders), and counting inside it would also count while
+     * the recorders run. Application code that a runtime root inlines, such as the {@code main}
+     * method that {@code JavaMainWrapper} calls, is instrumented like any other code.
      */
     public static void instrumentExpandedGraph(StructuredGraph graph, NodeSourcePosition inliningContext) {
-        if (enabled() && !inRuntimeRoot(inliningContext)) {
+        if (enabled() && !onlyRuntimeCodeCalls(graph, inliningContext)) {
             if (Options.PGOProfileBranches.getValue() || Options.PGOProfileSwitches.getValue()) {
                 BranchProfileInstrumentationPhase.instrumentGraph(graph, inliningContext);
             }
@@ -193,8 +194,24 @@ public final class PGOInstrumentationFeature implements InternalFeature {
         }
     }
 
-    private static boolean inRuntimeRoot(NodeSourcePosition inliningContext) {
-        return inliningContext != null && ProfilingUtilities.isNativeImageRuntimeCode(inliningContext.getRootMethod());
+    /**
+     * Whether {@code graph}, expanded under {@code inliningContext}, runs only on behalf of Native
+     * Image runtime code: its compilation root is runtime code, and neither the expanded method nor
+     * any caller between it and the root is application code.
+     */
+    private static boolean onlyRuntimeCodeCalls(StructuredGraph graph, NodeSourcePosition inliningContext) {
+        if (inliningContext == null || !ProfilingUtilities.isNativeImageRuntimeCode(inliningContext.getRootMethod())) {
+            return false;
+        }
+        if (graph.method() != null && ProfilingUtilities.isApplicationCode(graph.method())) {
+            return false;
+        }
+        for (NodeSourcePosition frame = inliningContext; frame != null; frame = frame.getCaller()) {
+            if (ProfilingUtilities.isApplicationCode(frame.getMethod())) {
+                return false;
+            }
+        }
+        return true;
     }
 
     @Override

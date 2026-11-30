@@ -294,6 +294,20 @@ public class ProfilingUtilities {
     }
 
     /**
+     * Whether {@code method} is application code: neither Native Image runtime code (see
+     * {@link #isNativeImageRuntimeCode}) nor a JDK method, by package ({@code java}, {@code javax},
+     * {@code jdk}, {@code sun} and {@code com.sun}).
+     */
+    public static boolean isApplicationCode(ResolvedJavaMethod method) {
+        if (isNativeImageRuntimeCode(method)) {
+            return false;
+        }
+        String declaringClass = method.getDeclaringClass().getName();
+        return !(declaringClass.startsWith("Ljava/") || declaringClass.startsWith("Ljavax/") || declaringClass.startsWith("Ljdk/") || declaringClass.startsWith("Lsun/") ||
+                        declaringClass.startsWith("Lcom/sun/"));
+    }
+
+    /**
      * The calling context of a source position, innermost frame first, as stored by every
      * instrumented site: for {@code String.charAt} at bci 12 inlined into {@code Foo.bar} at bci 5,
      * the frames {@code Ljava/lang/String;.charAt(I)C:12} and {@code Lcom/example/Foo;.bar()V:5}.
