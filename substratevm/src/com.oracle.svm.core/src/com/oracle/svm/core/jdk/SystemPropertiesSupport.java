@@ -284,24 +284,16 @@ public abstract class SystemPropertiesSupport implements RuntimeSystemProperties
         }
 
         String expectedEncoding = LocaleSupport.getNativeEncoding();
-        String canonicalExpectedEncoding = LocalizationSupport.canonicalizeCharsetName(expectedEncoding);
         Charset selectedCharset = LocalizationSupport.lookupCharset(expectedEncoding);
         boolean useDetectedEncoding = selectedCharset != null;
         if (!useDetectedEncoding) {
             selectedCharset = DefaultCharsetSingleton.singleton().getDefaultCharset();
             if (expectedEncoding != null) {
                 // Checkstyle: Allow raw info or warning printing - begin
-                if (canonicalExpectedEncoding == null) {
-                    Log.log().string("Warning: The expected native.encoding '").string(expectedEncoding)
-                                    .string("' is not supported by this JDK. Using '").string(selectedCharset.name())
-                                    .string("' instead.").newline();
-                } else {
-                    Log log = Log.log().string("Warning: The expected native.encoding '").string(canonicalExpectedEncoding)
-                                    .string("' is not available in this image. Using '").string(selectedCharset.name())
-                                    .string("' instead. Rebuild the image with ");
-                    log.string("-H:DefaultCharset=").string(canonicalExpectedEncoding).string(" or ");
-                    log.string("-H:+AddAllCharsets.").newline();
-                }
+                Log log = Log.log().string("Warning: The expected native.encoding '").string(expectedEncoding)
+                                .string("' is unavailable in this image. Using '").string(selectedCharset.name()).string("' instead.").newline();
+                log.string("If this encoding is supported by the JDK, rebuild with -H:DefaultCharset=").string(expectedEncoding)
+                                .string(" or -H:+AddAllCharsets.").newline();
                 // Checkstyle: Allow raw info or warning printing - end
             }
         }
