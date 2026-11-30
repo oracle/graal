@@ -1522,11 +1522,8 @@ public final class ResidentJDWP implements JDWP {
     }
 
     private static Class<?> getElementalClass(Class<?> clazz) {
-        Class<?> elemental = clazz;
-        while (elemental.isArray()) {
-            elemental = elemental.getComponentType();
-        }
-        return elemental;
+        DynamicHub hub = DynamicHub.fromClass(clazz);
+        return hub.getArrayDimensions() == 0 ? clazz : DynamicHub.toClass(hub.getArrayElementalHub());
     }
 
     /**

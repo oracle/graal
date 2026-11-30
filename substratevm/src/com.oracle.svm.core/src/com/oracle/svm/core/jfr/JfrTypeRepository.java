@@ -755,10 +755,8 @@ public class JfrTypeRepository implements JfrRepository {
      */
     private void setPackageNameAndLength(Class<?> clazz, PackageEntry target) {
         DynamicHub hub = DynamicHub.fromClass(clazz);
-        if (!LayoutEncoding.isHybrid(hub.getLayoutEncoding())) {
-            while (hub.hubIsArray()) {
-                hub = hub.getComponentType();
-            }
+        if (!LayoutEncoding.isHybrid(hub.getLayoutEncoding()) && hub.getArrayDimensions() != 0) {
+            hub = hub.getArrayElementalHub();
         }
 
         if (hub.isPrimitive()) {

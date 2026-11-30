@@ -808,11 +808,11 @@ public class HeapDumpWriter {
     }
 
     private static ClassLoader getClassLoader(Class<?> clazz) {
-        Class<?> c = clazz;
-        while (c.isArray()) {
-            c = c.getComponentType();
+        DynamicHub hub = DynamicHub.fromClass(clazz);
+        if (hub.getArrayDimensions() != 0) {
+            hub = hub.getArrayElementalHub();
         }
-        return c.getClassLoader();
+        return DynamicHub.toClass(hub).getClassLoader();
     }
 
     private static int getObjectSizeInHeap(Class<?> cls) {

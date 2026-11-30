@@ -34,7 +34,6 @@ import com.oracle.svm.guest.staging.core.hub.LayoutEncoding;
 import com.oracle.svm.shared.config.ObjectLayout;
 import org.graalvm.word.UnsignedWord;
 
-import com.oracle.svm.shared.util.SubstrateUtil;
 import com.oracle.svm.core.annotate.Substitute;
 import com.oracle.svm.core.annotate.TargetClass;
 import com.oracle.svm.guest.staging.configure.RuntimeDynamicAccessMetadata;
@@ -392,7 +391,7 @@ final class Target_java_lang_reflect_Array {
             throw new NullPointerException();
         } else if (length < 0) {
             throw new NegativeArraySizeException(String.valueOf(length));
-        } else if (componentType == void.class || (componentType.isArray() && SubstrateUtil.arrayTypeDimension(componentType) >= 255)) {
+        } else if (componentType == void.class || DynamicHub.fromClass(componentType).getArrayDimensions() >= 255) {
             throw new IllegalArgumentException();
         }
         if (MetadataTracer.enabled() && Util_java_lang_reflect_Array.shouldTraceReflectionArrayType(componentType, 1)) {
@@ -408,10 +407,7 @@ final class Target_java_lang_reflect_Array {
         } else if (dimensions.length == 0 || componentType == void.class) {
             throw new IllegalArgumentException();
         }
-        int requestedDimension = dimensions.length;
-        if (componentType.isArray()) {
-            requestedDimension += SubstrateUtil.arrayTypeDimension(componentType);
-        }
+        int requestedDimension = dimensions.length + DynamicHub.fromClass(componentType).getArrayDimensions();
         if (requestedDimension > 255) {
             throw new IllegalArgumentException();
         }
