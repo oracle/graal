@@ -93,14 +93,20 @@ public final class ProfileDumper {
          * instrumented code; taking the type snapshot fills a HashMap, so it comes last.
          */
         StackSampleRecorder.stopSampling();
-        if (BranchProfileRecorder.isEnabled()) {
-            BranchProfileRecorder.prepareSnapshot();
-        }
-        if (CallCountProfileRecorder.isEnabled()) {
-            CallCountProfileRecorder.prepareSnapshot();
-        }
-        if (TypeProfileRecorder.isEnabled()) {
-            TypeProfileRecorder.prepareSnapshot();
+        try {
+            if (BranchProfileRecorder.isEnabled()) {
+                BranchProfileRecorder.prepareSnapshot();
+            }
+            if (CallCountProfileRecorder.isEnabled()) {
+                CallCountProfileRecorder.prepareSnapshot();
+            }
+            if (TypeProfileRecorder.isEnabled()) {
+                TypeProfileRecorder.prepareSnapshot();
+            }
+        } catch (Throwable exception) {
+            /* Out of memory, for example; the isolate still tears down, without a profile. */
+            Log.log().string("[PGO] could not take the profile snapshot: ").exception(exception).newline();
+            return;
         }
 
         String fileName = Options.ProfilesDumpFile.getValue();
