@@ -179,7 +179,8 @@ public class RecurringCallbackSupport {
         }
         timerTL.set(thread, background);
         if (background != null) {
-            SafepointCheckCounter.setVolatile(thread, background.requestedChecks);
+            /* The other timer drove the counter meanwhile, so the background timer starts over. */
+            background.restart(thread, System.nanoTime());
         }
     }
 
@@ -466,7 +467,14 @@ public class RecurringCallbackSupport {
             } finally {
                 long afterNanos = System.nanoTime();
                 lastCallbackExecutionNanos = afterNanos;
-                updateCounter(afterNanos);
+                /*
+                 * The callback can reach a safepoint check, where another timer can take this
+                 * thread's slot (a background callback gives way to it). The counter then belongs
+                 * to that timer, which set it when it was installed.
+                 */
+                if (timerTL.get() == this) {
+                    updateCounter(afterNanos);
+                }
             }
         }
 
@@ -492,10 +500,27 @@ public class RecurringCallbackSupport {
                  */
                 setCounter(SafepointCheckCounter.MAX_VALUE);
             } else {
-                double checks = ewmaChecksPerNano * remainingNanos;
-                int value = checks > SafepointCheckCounter.MAX_VALUE ? SafepointCheckCounter.MAX_VALUE : ((checks < 1) ? 1 : (int) checks);
-                setCounter(value);
+                setCounter(checksFor(remainingNanos));
             }
+        }
+
+        /** The safepoint checks that this thread performs in {@code nanos}, at its measured rate. */
+        @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
+        private int checksFor(long nanos) {
+            double checks = ewmaChecksPerNano * nanos;
+            return checks > SafepointCheckCounter.MAX_VALUE ? SafepointCheckCounter.MAX_VALUE : ((checks < 1) ? 1 : (int) checks);
+        }
+
+        /**
+         * Starts this timer over on {@code thread} after another timer drove its
+         * {@link SafepointCheckCounter}: the statistics count the checks from now on, and the
+         * counter runs out at this timer's next deadline.
+         */
+        @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
+        void restart(IsolateThread thread, long nowNanos) {
+            lastCaptureNanos = nowNanos;
+            requestedChecks = checksFor(lastCallbackExecutionNanos + targetIntervalNanos - nowNanos);
+            SafepointCheckCounter.setVolatile(thread, requestedChecks);
         }
 
         @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
