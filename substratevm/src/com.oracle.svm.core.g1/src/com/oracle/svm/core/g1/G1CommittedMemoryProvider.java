@@ -75,11 +75,11 @@ import jdk.graal.compiler.core.common.CompressEncoding;
  * placed. The layout of this block of memory is as follows:
  *
  * <pre>
- * | null regions | metaspace |  image heap   |     collected Java heap      |
- * |              |           | closed | open | size determined by -Xms/-Xmx |
- * |                             G1 managed heap                             |
- * ^
- * heapBase
+ * | pre-heap region | null regions | metaspace | image heap    | collected Java heap          |
+ * | (optional)      |              |           | closed | open | size determined by -Xms/-Xmx |
+ * |                 |                    G1 managed heap                                      |
+ * ^                 ^
+ * reservedBegin      heapBase
  * </pre>
  *
  * <ul>
@@ -147,22 +147,24 @@ public class G1CommittedMemoryProvider extends AbstractCommittedMemoryProvider {
             return CEntryPointErrors.INSUFFICIENT_ADDRESS_SPACE;
         }
 
-        Pointer reservedMemory = G1Support.singleton().reserveHeapSpace(heapAddressSpaceSize, heapBaseAlignment);
+        /* The image heap provider advances the heap base past this aligned pre-heap region. */
+        UnsignedWord reservedAddressSpaceSize = heapAddressSpaceSize.add(AbstractImageHeapProvider.getPreHeapAlignedSizeForDynamicMethodAddressResolver());
+        Pointer reservedMemory = G1Support.singleton().reserveHeapSpace(reservedAddressSpaceSize, heapBaseAlignment);
         if (reservedMemory.isNull()) {
             return CEntryPointErrors.RESERVE_ADDRESS_SPACE_FAILED;
         }
 
         WordPointer imageHeapEndOut = StackValue.get(WordPointer.class);
-        int result = ImageHeapProvider.get().initialize(reservedMemory, heapAddressSpaceSize, heapBaseOut, imageHeapEndOut);
+        int result = ImageHeapProvider.get().initialize(reservedMemory, reservedAddressSpaceSize, heapBaseOut, imageHeapEndOut);
         if (result != CEntryPointErrors.NO_ERROR) {
-            VirtualMemoryProvider.get().free(reservedMemory, heapAddressSpaceSize);
+            VirtualMemoryProvider.get().free(reservedMemory, reservedAddressSpaceSize);
             return result;
         }
 
         CEntryPointSnippets.initBaseRegisters(heapBaseOut.read());
 
         Pointer collectedHeapBegin = PointerUtils.roundUp(imageHeapEndOut.read(), Word.unsigned(getRegionSize()));
-        return initialize0(reservedMemory, heapAddressSpaceSize, collectedHeapBegin, newMaxHeapSize, heapOptions);
+        return initialize0(reservedMemory, reservedAddressSpaceSize, collectedHeapBegin, newMaxHeapSize, heapOptions);
     }
 
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE)
@@ -262,7 +264,7 @@ public class G1CommittedMemoryProvider extends AbstractCommittedMemoryProvider {
 
     @Uninterruptible(reason = "Tear-down in progress.")
     private int unmapAddressSpace(Pointer heapBase) {
-        assert heapBase.aboveOrEqual(reservedBegin) && heapBase.belowOrEqual(reservedBegin.add(getRegionSize()));
+        assert heapBase.equal(reservedBegin.add(AbstractImageHeapProvider.getPreHeapAlignedSizeForDynamicMethodAddressResolver()));
         if (VirtualMemoryProvider.get().free(reservedBegin, reservedSize) != 0) {
             return CEntryPointErrors.FREE_ADDRESS_SPACE_FAILED;
         }
