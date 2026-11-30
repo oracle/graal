@@ -7061,13 +7061,10 @@ public final class TruffleString extends AbstractTruffleString {
                         @Cached InlinedConditionProfile managedProfileA,
                         @Cached InlinedConditionProfile nativeProfileA,
                         @Cached InlinedConditionProfile managedProfileB,
-                        @Cached InlinedConditionProfile nativeProfileB,
-                        @Cached InlinedConditionProfile lengthAndCodeRangeCheckProfile,
-                        @Cached InlinedBranchProfile compareHashProfile,
-                        @Cached InlinedConditionProfile checkFirstByteProfile) {
+                        @Cached InlinedConditionProfile nativeProfileB) {
             a.looseCheckEncoding(expectedEncoding, a.codeRange());
             b.looseCheckEncoding(expectedEncoding, b.codeRange());
-            return checkContentEquals(node, a, b, managedProfileA, nativeProfileA, managedProfileB, nativeProfileB, lengthAndCodeRangeCheckProfile, compareHashProfile, checkFirstByteProfile);
+            return checkContentEquals(node, a, b, managedProfileA, nativeProfileA, managedProfileB, nativeProfileB);
         }
 
         static boolean checkContentEquals(
@@ -7077,22 +7074,13 @@ public final class TruffleString extends AbstractTruffleString {
                         InlinedConditionProfile managedProfileA,
                         InlinedConditionProfile nativeProfileA,
                         InlinedConditionProfile managedProfileB,
-                        InlinedConditionProfile nativeProfileB,
-                        InlinedConditionProfile lengthAndCodeRangeCheckProfile,
-                        InlinedBranchProfile compareHashProfile,
-                        InlinedConditionProfile checkFirstByteProfile) {
+                        InlinedConditionProfile nativeProfileB) {
             int codeRangeA = a.codeRange();
             int codeRangeB = b.codeRange();
             int lengthCMP = a.length();
-            if (lengthAndCodeRangeCheckProfile.profile(node, lengthCMP != b.length() ||
-                            TSCodeRange.isPrecise(codeRangeA, codeRangeB) && codeRangeA != codeRangeB)) {
+            if (lengthCMP != b.length() || TSCodeRange.isPrecise(codeRangeA, codeRangeB) && codeRangeA != codeRangeB ||
+                            shouldCheckHashCodes(a, b) && a.isHashCodeCalculated() && b.isHashCodeCalculated() && a.getHashCodeUnsafe() != b.getHashCodeUnsafe()) {
                 return false;
-            }
-            if (a.isHashCodeCalculated() && b.isHashCodeCalculated()) {
-                compareHashProfile.enter(node);
-                if (a.getHashCodeUnsafe() != b.getHashCodeUnsafe()) {
-                    return false;
-                }
             }
             if (lengthCMP == 0) {
                 return true;
@@ -7135,7 +7123,7 @@ public final class TruffleString extends AbstractTruffleString {
 
                 final int strideA = a.stride();
                 final int strideB = b.stride();
-                if (checkFirstByteProfile.profile(node, (strideA | strideB) == 0)) {
+                if ((strideA | strideB) == 0) {
                     // fast path: check first byte
                     if (TStringOps.readS0(arrayA, offsetA, lengthA, 0) != TStringOps.readS0(arrayB, offsetB, lengthB, 0)) {
                         return false;
@@ -7152,6 +7140,14 @@ public final class TruffleString extends AbstractTruffleString {
             }
         }
 
+        private static boolean shouldCheckHashCodes(AbstractTruffleString a, AbstractTruffleString b) {
+            // Skip this optional precheck for PE-constant strings. Hash codes are mutable caches, so
+            // loading them would keep the equality result from constant-folding.
+            return !CompilerDirectives.inCompiledCode() ||
+                            !CompilerDirectives.isPartialEvaluationConstant(a) ||
+                            !CompilerDirectives.isPartialEvaluationConstant(b);
+        }
+
         /**
          * A copy of {@link #checkContentEquals} but without profiles. Keep in sync.
          */
@@ -7160,14 +7156,9 @@ public final class TruffleString extends AbstractTruffleString {
             int codeRangeA = a.codeRange();
             int codeRangeB = b.codeRange();
             int lengthCMP = a.length();
-            if (lengthCMP != b.length() ||
-                            (TSCodeRange.isPrecise(codeRangeA, codeRangeB) && codeRangeA != codeRangeB)) {
+            if (lengthCMP != b.length() || TSCodeRange.isPrecise(codeRangeA, codeRangeB) && codeRangeA != codeRangeB ||
+                            shouldCheckHashCodes(a, b) && a.isHashCodeCalculated() && b.isHashCodeCalculated() && a.getHashCodeUnsafe() != b.getHashCodeUnsafe()) {
                 return false;
-            }
-            if (a.isHashCodeCalculated() && b.isHashCodeCalculated()) {
-                if (a.getHashCodeUnsafe() != b.getHashCodeUnsafe()) {
-                    return false;
-                }
             }
             if (lengthCMP == 0) {
                 return true;
