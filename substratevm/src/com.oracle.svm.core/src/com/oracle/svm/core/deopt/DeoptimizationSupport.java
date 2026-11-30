@@ -70,6 +70,12 @@ public class DeoptimizationSupport {
         return ImageSingletons.contains(DeoptimizationCanaryFeature.class);
     }
 
+    /** Returns whether the image supports deoptimization and uses lazy deoptimization. */
+    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
+    public static boolean lazyDeoptimizationEnabled() {
+        return enabled() && Deoptimizer.Options.LazyDeoptimization.getValue();
+    }
+
     @Fold(resolver = LayeredFoldResolver.InitialLayer.class)
     static DeoptimizationSupport get() {
         return ImageSingletons.lookup(DeoptimizationSupport.class);
