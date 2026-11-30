@@ -30,7 +30,10 @@ import org.junit.Test;
 import jdk.graal.compiler.api.directives.GraalDirectives;
 import jdk.graal.compiler.core.common.GraalOptions;
 import jdk.graal.compiler.core.common.type.StampFactory;
+import jdk.graal.compiler.nodes.CompressionNode;
+import jdk.graal.compiler.nodes.FrameState;
 import jdk.graal.compiler.nodes.PiNode;
+import jdk.graal.compiler.nodes.ReturnNode;
 import jdk.graal.compiler.nodes.StructuredGraph;
 import jdk.graal.compiler.nodes.StructuredGraph.AllowAssumptions;
 import jdk.graal.compiler.nodes.ValueNode;
@@ -40,6 +43,7 @@ import jdk.graal.compiler.nodes.graphbuilderconf.GraphBuilderContext;
 import jdk.graal.compiler.nodes.graphbuilderconf.InvocationPlugin;
 import jdk.graal.compiler.nodes.java.MonitorEnterNode;
 import jdk.graal.compiler.nodes.java.MonitorExitNode;
+import jdk.graal.compiler.nodes.memory.ReadNode;
 import jdk.graal.compiler.options.OptionValues;
 import jdk.graal.compiler.phases.OptimisticOptimizations;
 import jdk.graal.compiler.phases.common.CanonicalizerPhase;
@@ -293,7 +297,11 @@ public class AdvancedLockEliminationTest extends GraalCompilerTest {
         new GuardLoweringPhase().apply(graph, context);
         new FrameStateAssignmentPhase().apply(graph);
 
-        // Keep the read fixed to model a frame-state value available only after the merge.
+        ValueNode value = graph.getNodes(ReturnNode.TYPE).first().result();
+        ValueNode read = value instanceof CompressionNode compression ? compression.getValue() : value;
+        Assert.assertTrue("Expected a fixed read for the returned value: " + read, read instanceof ReadNode);
+        Assert.assertTrue("Expected the fixed read in a monitor entry's frame state: " + value,
+                        value.usages().filter(FrameState.class).stream().anyMatch(state -> state.usages().filter(MonitorEnterNode.class).isNotEmpty()));
         new LateLockEliminationPhase().apply(graph);
         new SchedulePhase(graph.getOptions()).apply(graph, context);
         Assert.assertEquals(2, graph.getNodes(MonitorEnterNode.TYPE).count());
