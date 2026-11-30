@@ -221,4 +221,43 @@ public class OptimizeExactMathTest extends GraalCompilerTest {
         Assert.assertEquals(0, code.executeVarargs(500009, 1));
         Assert.assertThrows(ArithmeticException.class, () -> code.executeVarargs(Integer.MIN_VALUE + 3, Integer.MIN_VALUE));
     }
+
+    public static long snippet05(int start, int end) {
+        long result = 0;
+        int i = start;
+        while (GraalDirectives.injectIterationCount(1000D, (i = Math.addExact(i, 1)) < end)) {
+            result += i;
+        }
+        return result;
+    }
+
+    @Test
+    public void test5() {
+        StructuredGraph g = getAfterMidTier("snippet05");
+        // The first addition precedes the limit test and is not protected by the loop limit.
+        Assert.assertFalse(g.getNodes().filter(IntegerAddExactSplitNode.class).isEmpty());
+        test("snippet05", 0, 10);
+        test("snippet05", 10, 0);
+        test("snippet05", Integer.MAX_VALUE - 1, Integer.MAX_VALUE);
+        test("snippet05", Integer.MAX_VALUE, Integer.MIN_VALUE);
+    }
+
+    public static long snippet06(long start, long end) {
+        long result = 0;
+        long i = start;
+        while (GraalDirectives.injectIterationCount(1000D, (i = Math.addExact(i, -1L)) > end)) {
+            result += i;
+        }
+        return result;
+    }
+
+    @Test
+    public void test6() {
+        StructuredGraph g = getAfterMidTier("snippet06");
+        Assert.assertFalse(g.getNodes().filter(IntegerAddExactSplitNode.class).isEmpty());
+        test("snippet06", 10L, 0L);
+        test("snippet06", 0L, 10L);
+        test("snippet06", Long.MIN_VALUE + 1, Long.MIN_VALUE);
+        test("snippet06", Long.MIN_VALUE, Long.MAX_VALUE);
+    }
 }

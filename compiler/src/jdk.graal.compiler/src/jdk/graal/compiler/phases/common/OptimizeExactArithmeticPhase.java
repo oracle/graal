@@ -79,7 +79,7 @@ public class OptimizeExactArithmeticPhase extends BasePhase<CoreProviders> imple
             LoopsData loops = providers.getLoopsDataProvider().getLoopsData(graph);
             loops.detectCountedLoops();
             for (Loop loop : loops.innerFirst()) {
-                if (loop.isCounted()) {
+                if (isLikelyOptimizable(loop)) {
                     IntegerAddExactOverflowNode overFlowAddExactNode = getOverFlowAddExactNode(loop);
                     if (overFlowAddExactNode != null) {
                         GuardingNode overFlowGuard = loop.counted().getOverFlowGuard();
@@ -141,6 +141,14 @@ public class OptimizeExactArithmeticPhase extends BasePhase<CoreProviders> imple
     }
 
     public static boolean isLikelyOptimizable(Loop loop) {
-        return loop.isCounted() && getOverFlowAddExactNode(loop) != null;
+        if (!loop.isCounted()) {
+            return false;
+        }
+        // A head-counted loop evaluates the first exact addition before the first limit test.
+        // The loop's overflow protection does not cover this initial addition.
+        if (loop.counted().getLimitCheckedIV().valueNode() instanceof IntegerAddExactNode && !loop.counted().isInverted()) {
+            return false;
+        }
+        return getOverFlowAddExactNode(loop) != null;
     }
 }
