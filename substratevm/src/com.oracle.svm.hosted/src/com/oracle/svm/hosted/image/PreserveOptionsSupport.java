@@ -247,7 +247,7 @@ public class PreserveOptionsSupport extends IncludeOptionsSupport {
                 registerPreservedClass(bb, reflection, resources, proxy, always, reachedClass);
                 registerPreservedClassHierarchyMetadata(reflection, serialization, always, reachedClass);
                 if (Serializable.class.isAssignableFrom(reachedClass)) {
-                    serialization.registerIncludingAssociatedClasses(always, reachedClass);
+                    serialization.registerIncludingAssociatedClasses(always, true, reachedClass);
                     serialization.register(always, true, SerializedLambda.class);
                     serialization.registerLambdaCapturingClass(always, capturingClass);
                 }
