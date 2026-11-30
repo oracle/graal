@@ -97,8 +97,9 @@ import jdk.graal.compiler.options.Option;
 
 /**
  * Decodes metadata from a {@link CodeInfo} after its encoded tables have been installed into the
- * nonmovable arrays exposed by {@link CodeInfoAccess}. The entry layouts and field interpretation
- * are defined by {@link CodeInfoFormat}.
+ * nonmovable arrays exposed by {@link CodeInfoAccess}. Use {@link EncodedCodeInfoVerifier} to verify
+ * heap-backed encoded runtime metadata ({@link CodeInfoEncoder.EncodedCodeInfo}) before installation.
+ * The entry layouts and field interpretation are defined by {@link CodeInfoFormat}.
  */
 public final class CodeInfoDecoder {
     public static class Options {
