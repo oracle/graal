@@ -1842,7 +1842,7 @@ class NativeImageVM(StageAwareGraalVm):
                     f" Multiple files found: {nil_archives}"
                 )
             app_layer_build_args.append(f"-H:LayerUse={nil_archives[0]}")
-            layer_aware_build_args += app_layer_build_args
+            layer_aware_build_args += svm_experimental_options(app_layer_build_args)
 
         return layer_aware_build_args
 
@@ -3606,6 +3606,43 @@ _baristaConfig = {
     "supported_trackers": [mx_benchmark.EnergyConsumptionTracker, mx_benchmark.PagefaultsTracker],
 }
 
+class BaristaPssRule(mx_benchmark.Rule):
+    """Read one PSS sample per poll and application instance from a Barista memory run."""
+
+    def __init__(self, json_file_pattern, json_file_group_name, benchmark):
+        self.result_files = re.compile(json_file_pattern, re.MULTILINE)
+        self.file_group = json_file_group_name
+        self.benchmark = benchmark
+
+    def parse(self, text):
+        for match in self.result_files.finditer(text):
+            with open(self._prepend_working_dir(match[self.file_group]), encoding="utf-8") as fp:
+                result = json.load(fp)
+            usage = result.get("resource_usage") or {}
+            samples = usage.get("pss_samples_mb")
+            if not samples:
+                continue
+
+            app_count = usage["app_count"]
+            if app_count < 1 or any(len(poll) != app_count for poll in samples):
+                raise ValueError(f"Incomplete Barista PSS sample for {app_count} applications")
+
+            for app_index, readings in enumerate(zip(*samples)):
+                dimensions = {
+                    "benchmark": self.benchmark,
+                    "app.index": app_index,
+                    "scenario.app-count": app_count,
+                    "load-tester.id": result["startup"]["id"],
+                    "metric.type": "numeric",
+                    "metric.unit": "MB",
+                    "metric.better": "lower",
+                }
+                yield {**dimensions, "metric.name": "max-pss", "metric.value": max(readings)}
+                for iteration, value in enumerate(readings):
+                    yield {**dimensions, "metric.name": "pss-sample", "metric.object": "pss",
+                           "metric.iteration": iteration, "metric.value": value}
+
+
 class BaristaBenchmarkSuite(mx_benchmark.CustomHarnessBenchmarkSuite):
     """Barista benchmark suite implementation. A collection of microservice workloads running on the Barista harness.
 
@@ -3895,6 +3932,8 @@ class BaristaBenchmarkSuite(mx_benchmark.CustomHarnessBenchmarkSuite):
         }, [
             f"resource_usage__rss__p{float(percentile)}"
         ], indexer_str="__") for percentile in _baristaConfig["rss_percentiles"]]
+
+        all_rules.append(BaristaPssRule(json_file_pattern, json_file_group_name, self.benchmarkName()))
 
         return all_rules
 
