@@ -47,6 +47,7 @@ import static jdk.graal.compiler.nodes.loop.DefaultLoopPolicies.Options.LoopUnsw
 import static jdk.graal.compiler.nodes.loop.DefaultLoopPolicies.Options.UnrollMaxIterations;
 
 import java.util.List;
+import java.util.function.Supplier;
 
 import org.graalvm.collections.EconomicMap;
 
@@ -150,7 +151,7 @@ public class DefaultLoopPolicies implements LoopPolicies {
     }
 
     @Override
-    public boolean shouldPeel(Loop loop, ControlFlowGraph cfg, CoreProviders providers, int peelingIteration) {
+    public boolean shouldPeel(Loop loop, ControlFlowGraph cfg, CoreProviders providers, int peelingIteration, Supplier<Integer> graphSize) {
         if (peelingIteration > 0) {
             // Do not do iterative peeling by default.
             return false;

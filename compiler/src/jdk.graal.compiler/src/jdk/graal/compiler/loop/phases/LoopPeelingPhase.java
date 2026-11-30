@@ -28,7 +28,10 @@ import java.util.ArrayList;
 import java.util.Optional;
 
 import jdk.graal.compiler.debug.Assertions;
+import jdk.graal.compiler.debug.CounterKey;
+import jdk.graal.compiler.debug.DebugCloseable;
 import jdk.graal.compiler.debug.DebugContext;
+import jdk.graal.compiler.debug.TimerKey;
 import jdk.graal.compiler.graph.Graph.Mark;
 import jdk.graal.compiler.graph.Graph.NodeEventScope;
 import jdk.graal.compiler.nodes.GraphState;
@@ -43,8 +46,10 @@ import jdk.graal.compiler.options.Option;
 import jdk.graal.compiler.options.OptionKey;
 import jdk.graal.compiler.options.OptionType;
 import jdk.graal.compiler.phases.common.CanonicalizerPhase;
+import jdk.graal.compiler.phases.common.LazyValue;
 import jdk.graal.compiler.phases.common.util.EconomicSetNodeEventListener;
 import jdk.graal.compiler.phases.common.util.LoopUtility;
+import jdk.graal.compiler.phases.contract.NodeCostUtil;
 import jdk.graal.compiler.phases.util.GraphOrder;
 
 public class LoopPeelingPhase extends LoopPhase<LoopPolicies> {
@@ -57,6 +62,16 @@ public class LoopPeelingPhase extends LoopPhase<LoopPolicies> {
         public static final OptionKey<Boolean> IncrementalCanonDuringPeel = new OptionKey<>(true);
         // @formatter:on
     }
+
+    /**
+     * Counts full graph-size computations.
+     */
+    public static final CounterKey GraphSizeChecks = DebugContext.counter("PeelingGraphSizeChecks");
+
+    /**
+     * Measures the time of the full graph-size computations.
+     */
+    private static final TimerKey graphSizeCheckTime = DebugContext.timer("Time_Peeling_GraphSizeCheck");
 
     public LoopPeelingPhase(LoopPolicies policies, CanonicalizerPhase canonicalizer) {
         super(policies, canonicalizer);
@@ -89,6 +104,17 @@ public class LoopPeelingPhase extends LoopPhase<LoopPolicies> {
                         graphState.isBeforeStage(StageFlag.VALUE_PROXY_REMOVAL);
     }
 
+    /**
+     * Samples the graph size for one round of candidate selection.
+     */
+    @SuppressWarnings("try")
+    private static int computeGraphSize(StructuredGraph graph) {
+        GraphSizeChecks.increment(graph.getDebug());
+        try (DebugCloseable timer = graphSizeCheckTime.start(graph.getDebug())) {
+            return NodeCostUtil.computeGraphSize(graph);
+        }
+    }
+
     @Override
     @SuppressWarnings({"try", "deprecation"})
     protected void run(StructuredGraph graph, CoreProviders context) {
@@ -118,6 +144,11 @@ public class LoopPeelingPhase extends LoopPhase<LoopPolicies> {
                 LoopsData data = context.getLoopsDataProvider().getLoopsData(graph);
                 // record the shape of the graph before peeling
                 Mark before = graph.getMark();
+                /*
+                 * Reuse the graph-size estimate in this round to save time, even though the counted
+                 * loop analysis can add guards.
+                 */
+                LazyValue<Integer> graphSize = new LazyValue<>(() -> computeGraphSize(graph));
                 toPeel.clear();
                 for (Loop loop : data.outerFirst()) {
                     if (!canPeel(loop)) {
@@ -127,7 +158,7 @@ public class LoopPeelingPhase extends LoopPhase<LoopPolicies> {
                     if (!peelOnlyIDDisabledOrMatches) {
                         continue;
                     }
-                    if (shouldPeelAlot || getPolicies().shouldPeel(loop, data.getCFG(), context, iteration)) {
+                    if (shouldPeelAlot || getPolicies().shouldPeel(loop, data.getCFG(), context, iteration, graphSize)) {
                         toPeel.add(loop.loopBegin());
                     }
                 }
@@ -142,21 +173,21 @@ public class LoopPeelingPhase extends LoopPhase<LoopPolicies> {
                     }
                 }
                 for (LoopBeginNode marked : toPeel) {
-                    for (Loop loop : data.loops()) {
-                        if (loop.loopBegin() == marked) {
-                            graph.getDebug().dump(DebugContext.VERY_DETAILED_LEVEL, graph, "Before peeling loop %s", loop);
-                            LoopTransformations.peel(loop);
-                            if (floatingGuardsNeedCFGUpdates) {
-                                data = context.getLoopsDataProvider().getLoopsData(graph);
-                            } else {
-                                loop.invalidateFragmentsAndIVs();
-                                data.getCFG().updateCachedLocalLoopFrequency(loop.loopBegin(), f -> f.decrementFrequency(1.0));
-                            }
-                            graph.getDebug().dump(DebugContext.VERY_DETAILED_LEVEL, graph, "After peeling loop %s", loop);
-                            if (Assertions.detailedAssertionsEnabled(graph.getOptions())) {
-                                assert GraphOrder.assertSchedulableGraph(graph);
-                            }
-                        }
+                    Loop loop = data.loop(marked);
+                    if (loop == null) {
+                        continue;
+                    }
+                    graph.getDebug().dump(DebugContext.VERY_DETAILED_LEVEL, graph, "Before peeling loop %s", loop);
+                    LoopTransformations.peel(loop);
+                    if (floatingGuardsNeedCFGUpdates) {
+                        data = context.getLoopsDataProvider().getLoopsData(graph);
+                    } else {
+                        loop.invalidateFragmentsAndIVs();
+                        data.getCFG().updateCachedLocalLoopFrequency(loop.loopBegin(), f -> f.decrementFrequency(1.0));
+                    }
+                    graph.getDebug().dump(DebugContext.VERY_DETAILED_LEVEL, graph, "After peeling loop %s", loop);
+                    if (Assertions.detailedAssertionsEnabled(graph.getOptions())) {
+                        assert GraphOrder.assertSchedulableGraph(graph) : "graph must remain schedulable after peeling";
                     }
                 }
                 data.deleteUnusedNodes();

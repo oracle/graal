@@ -25,6 +25,7 @@
 package jdk.graal.compiler.nodes.loop;
 
 import java.util.List;
+import java.util.function.Supplier;
 
 import jdk.graal.compiler.nodes.ControlSplitNode;
 import jdk.graal.compiler.nodes.IfNode;
@@ -44,7 +45,11 @@ public interface LoopPolicies {
                         -1);
     }
 
-    boolean shouldPeel(Loop loop, ControlFlowGraph cfg, CoreProviders providers, int peelingIteration);
+    /**
+     * Decides whether to peel a loop. The graph size is sampled on first request and shared by all
+     * candidates in the current peeling iteration.
+     */
+    boolean shouldPeel(Loop loop, ControlFlowGraph cfg, CoreProviders providers, int peelingIteration, Supplier<Integer> graphSize);
 
     boolean shouldFullUnroll(Loop loop);
 
