@@ -255,14 +255,27 @@ final class PGOProfileUseFeature implements InternalFeature {
             LogUtils.warning("%s names no .iprof file, so the image is built without a profile.", profileOption());
             return null;
         }
-        if (profiles.size() > 1) {
-            reportOverlaps(profiles, names);
-        }
         try {
-            return IprofProfileMerger.merge(profiles);
+            return mergeProfiles(profiles, names);
         } catch (IprofFormatException e) {
             throw UserError.abort("The iprof files in %s cannot be merged: %s", profileOption(), e.getMessage());
         }
+    }
+
+    /**
+     * Reports how alike {@code profiles} are and merges them. The overlap report reads the methods
+     * tables too, so a malformed one fails there as it would in the merge.
+     *
+     * @param profiles the parsed profiles with their weights
+     * @param names the names of the profiles, for the overlap report
+     * @return the merged profile
+     * @throws IprofFormatException if the profiles cannot be merged
+     */
+    static ParsedIprofProfile mergeProfiles(List<IprofProfileMerger.WeightedProfile> profiles, List<String> names) {
+        if (profiles.size() > 1) {
+            reportOverlaps(profiles, names);
+        }
+        return IprofProfileMerger.merge(profiles);
     }
 
     /**
