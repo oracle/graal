@@ -75,11 +75,18 @@ public final class BranchProfileRecorder {
 
     /**
      * Shared totals: zero-initialized global data sized after compilation. Exited threads fold their
-     * private counts into it, and a thread whose private block could not be allocated counts here
-     * directly.
+     * private counts into it with atomic adds.
      */
     private static final CGlobalData<Pointer> SHARED_COUNTS = CGlobalDataFactory.createBytes(
                     BranchProfileRecorder::sharedCountsBytes, "__svm_pgo_branch_counters");
+
+    /**
+     * Counters of the threads whose private block could not be allocated. Their increments are not
+     * atomic, so these threads can lose some of their own counts; they count apart from
+     * {@link #SHARED_COUNTS} so that they cannot overwrite what exiting threads add there.
+     */
+    private static final CGlobalData<Pointer> SPILL_COUNTS = CGlobalDataFactory.createBytes(
+                    BranchProfileRecorder::sharedCountsBytes, "__svm_pgo_branch_spill_counters");
 
     /** Number of long slots per counter block; final once compilation has registered all sites. */
     @UnknownPrimitiveField(availability = AfterCompilation.class) //
@@ -200,6 +207,12 @@ public final class BranchProfileRecorder {
     @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
     static Pointer sharedCounts() {
         return SHARED_COUNTS.get();
+    }
+
+    /** Address of spill slot 0; a link-time constant. */
+    @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
+    static Pointer spillCounts() {
+        return SPILL_COUNTS.get();
     }
 
     /** Evaluated during image layout, after {@link #sealRegistry()}. */

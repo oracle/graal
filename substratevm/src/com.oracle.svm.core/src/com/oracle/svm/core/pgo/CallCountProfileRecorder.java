@@ -443,9 +443,15 @@ public final class CallCountProfileRecorder implements ThreadListener {
         TABLE.set(table);
     }
 
-    /** Spill for a thread without a private table; grows the shared table as needed. */
+    /**
+     * Spill for a thread without a private table; grows the shared table as needed. An isolate that
+     * does not record drops the event.
+     */
     @Uninterruptible(reason = "Shared fallback must not be stopped while holding the native merge lock.")
     private static void addDirectlyToShared(long key, long count) {
+        if (!ProfileRecordingIsolate.records()) {
+            return;
+        }
         lockShared();
         Pointer shared = sharedTableForInsert();
         if (shared.isNonNull() && addUnbounded(shared, key, count)) {
@@ -456,9 +462,18 @@ public final class CallCountProfileRecorder implements ThreadListener {
         unlockShared();
     }
 
-    /** Folds a private table into the shared table and optionally clears it. Takes the shared lock. */
+    /**
+     * Folds a private table into the shared table and optionally clears it. Takes the shared lock.
+     * In an isolate that does not record, the counts are dropped instead.
+     */
     @Uninterruptible(reason = "Called after Thread.exit, at a safepoint, or from the uninterruptible slow path.")
     private static void mergeIntoShared(Pointer source, boolean clear) {
+        if (!ProfileRecordingIsolate.records()) {
+            if (clear) {
+                clearTable(source);
+            }
+            return;
+        }
         lockShared();
         Pointer shared = sharedTableForInsert();
         if (shared.isNonNull()) {

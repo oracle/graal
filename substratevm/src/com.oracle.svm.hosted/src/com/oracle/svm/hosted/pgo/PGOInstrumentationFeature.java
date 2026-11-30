@@ -31,8 +31,10 @@ import java.util.Map;
 
 import org.graalvm.collections.EconomicMap;
 
+import com.oracle.svm.core.IsolateListenerSupport;
 import com.oracle.svm.core.SubstrateOptions;
 import com.oracle.svm.core.feature.InternalFeature;
+import com.oracle.svm.core.imagelayer.ImageLayerBuildingSupport;
 import com.oracle.graal.pointsto.meta.AnalysisMethod;
 import com.oracle.svm.core.graal.meta.RuntimeConfiguration;
 import com.oracle.svm.core.graal.meta.SubstrateForeignCallsProvider;
@@ -41,6 +43,7 @@ import com.oracle.svm.core.pgo.BranchProfileRecorder;
 import com.oracle.svm.core.pgo.BranchProfileThreadCounters;
 import com.oracle.svm.core.pgo.CallCountProfileRecorder;
 import com.oracle.svm.core.pgo.ProfileDumper;
+import com.oracle.svm.core.pgo.ProfileRecordingIsolate;
 import com.oracle.svm.core.pgo.StackSampleRecorder;
 import com.oracle.svm.core.pgo.SwitchProfileRecorder;
 import com.oracle.svm.core.pgo.TypeProfileRecorder;
@@ -211,7 +214,14 @@ public final class PGOInstrumentationFeature implements InternalFeature {
         if (PGOProfileUseFeature.enabled()) {
             throw UserError.abort("Profile instrumentation and profile consumption cannot be used in the same image build");
         }
+        if (ImageLayerBuildingSupport.buildingImageLayer()) {
+            /* The instrumentation changes values that every layer folds into its code. */
+            throw UserError.abort("--pgo-instrument cannot be used to build a layered image");
+        }
         RuntimeSupport.getRuntimeSupport().addTearDownHook(ProfileDumper.getTeardownHook());
+        /* Only the first isolate of a process records; a later one says that it is not profiled. */
+        IsolateListenerSupport.singleton().register(new ProfileRecordingIsolate());
+        RuntimeSupport.getRuntimeSupport().addInitializationHook(ProfileRecordingIsolate.getInitializationHook());
         if (Options.PGOProfileBranches.getValue()) {
             BranchProfileRecorder.enable();
             ThreadListenerSupport.get().register(BranchProfileThreadCounters.create());

@@ -45,9 +45,8 @@ import jdk.graal.compiler.options.Option;
  * contains and what each recorder saw. It stops sampling in every thread and takes the snapshots
  * before it runs any instrumented code, so the file holds none of the dump's own work.
  * <p>
- * An instrumented image supports one isolate per process: the recorders keep their shared counters
- * and tables in global data of the process, while each isolate runs this hook when it tears down.
- * With several isolates, each dump would hold the counts of all of them.
+ * The recorders keep their shared counters and tables in global data of the process, so only the
+ * first isolate of a process records and dumps a profile (see {@link ProfileRecordingIsolate}).
  */
 public final class ProfileDumper {
 
@@ -84,6 +83,9 @@ public final class ProfileDumper {
     }
 
     private static void dump() {
+        if (!ProfileRecordingIsolate.records()) {
+            return;
+        }
         /*
          * The dump runs instrumented JDK code (collections, sorting, string building), which the
          * recorders count like application code. So before any of it runs, sampling stops in every

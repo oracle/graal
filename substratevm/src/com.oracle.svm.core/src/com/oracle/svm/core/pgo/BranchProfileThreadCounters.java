@@ -51,13 +51,20 @@ import jdk.internal.misc.Unsafe;
  * (including constructing a foreign thread's {@code Thread} object), folded into the shared totals
  * when the thread exits, and read in place for still-running threads when a profile snapshot is
  * taken. Generated code therefore dereferences the thread-local without a null check. If the
- * allocation fails the thread-local points at the shared counters instead.
+ * allocation fails the thread-local points at the spill counters instead (see
+ * {@link BranchProfileRecorder#spillCounts}). An isolate that does not record (see
+ * {@link ProfileRecordingIsolate}) frees its blocks without folding them in.
  */
 public final class BranchProfileThreadCounters implements ThreadListener {
 
-    /** The thread's private block, or the shared counters if none could be allocated. */
+    /** The thread's private block, or the spill counters if none could be allocated. */
     static final FastThreadLocalWord<Pointer> BLOCK = FastThreadLocalFactory.createWord("BranchProfileThreadCounters.block");
     private static final CGlobalData<Pointer> THREADS_WITHOUT_BLOCK = CGlobalDataFactory.createWord();
+    /**
+     * Non-zero once a thread of an isolate that does not record counts into the spill counters. The
+     * profile then leaves them out, since they hold counts of that isolate.
+     */
+    private static final CGlobalData<Pointer> SPILL_FROM_OTHER_ISOLATE = CGlobalDataFactory.createWord();
     private static final Unsafe UNSAFE = Unsafe.getUnsafe();
 
     /** Location of the per-thread block pointer; a snippet that reads it must declare it private. */
@@ -83,17 +90,19 @@ public final class BranchProfileThreadCounters implements ThreadListener {
     public void afterThreadExit(IsolateThread isolateThread, Thread javaThread) {
         Pointer block = blockOf(isolateThread);
         if (block.isNonNull()) {
-            BranchProfileRecorder.mergeIntoShared(block);
-            BLOCK.set(isolateThread, BranchProfileRecorder.sharedCounts());
+            if (ProfileRecordingIsolate.records()) {
+                BranchProfileRecorder.mergeIntoShared(block);
+            }
+            BLOCK.set(isolateThread, BranchProfileRecorder.spillCounts());
             UntrackedNullableNativeMemory.free(block);
         }
     }
 
-    /** The thread's private block, or null if it counts into the shared memory. */
+    /** The thread's private block, or null if it counts into the spill counters. */
     @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
     private static Pointer blockOf(IsolateThread isolateThread) {
         Pointer block = BLOCK.get(isolateThread);
-        if (block.equal(BranchProfileRecorder.sharedCounts())) {
+        if (block.equal(BranchProfileRecorder.spillCounts())) {
             return Word.nullPointer();
         }
         return block;
@@ -108,17 +117,18 @@ public final class BranchProfileThreadCounters implements ThreadListener {
         /* calloc keeps untouched pages unmapped, so sparse counter use costs little memory. */
         Pointer block = UntrackedNullableNativeMemory.calloc(Word.unsigned(slots).multiply(Long.BYTES));
         if (block.isNull()) {
-            /*
-             * Degrade to the shared counters rather than crash. Their increments are not atomic, so
-             * such threads can lose counts; the dump reports how many threads did this.
-             */
-            block = BranchProfileRecorder.sharedCounts();
-            UNSAFE.getAndAddLong(null, THREADS_WITHOUT_BLOCK.get().rawValue(), 1);
+            /* Degrade to the spill counters rather than crash; the dump reports such threads. */
+            block = BranchProfileRecorder.spillCounts();
+            if (ProfileRecordingIsolate.records()) {
+                UNSAFE.getAndAddLong(null, THREADS_WITHOUT_BLOCK.get().rawValue(), 1);
+            } else {
+                SPILL_FROM_OTHER_ISOLATE.get().writeLong(0, 1);
+            }
         }
         BLOCK.set(isolateThread, block);
     }
 
-    /** Threads that count into the shared counters because their block could not be allocated. */
+    /** Threads that count into the spill counters because their block could not be allocated. */
     public static long threadsWithoutBlock() {
         return THREADS_WITHOUT_BLOCK.get().readLong(0);
     }
@@ -148,6 +158,12 @@ public final class BranchProfileThreadCounters implements ThreadListener {
             Pointer shared = BranchProfileRecorder.sharedCounts();
             for (int slot = 0; slot < slots; slot++) {
                 target[slot] += shared.readLong(slot * Long.BYTES);
+            }
+            if (SPILL_FROM_OTHER_ISOLATE.get().readLong(0) == 0) {
+                Pointer spill = BranchProfileRecorder.spillCounts();
+                for (int slot = 0; slot < slots; slot++) {
+                    target[slot] += spill.readLong(slot * Long.BYTES);
+                }
             }
             for (IsolateThread thread = VMThreads.firstThread(); thread.isNonNull(); thread = VMThreads.nextThread(thread)) {
                 Pointer block = blockOf(thread);

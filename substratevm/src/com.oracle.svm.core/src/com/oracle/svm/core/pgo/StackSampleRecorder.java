@@ -159,7 +159,7 @@ public final class StackSampleRecorder implements ThreadListener {
     @Override
     public void beforeThreadRun() {
         long interval = Options.PGOSamplingIntervalMillis.getValue();
-        if (interval <= 0 || TABLE.get().isNonNull()) {
+        if (interval <= 0 || TABLE.get().isNonNull() || !ProfileRecordingIsolate.records()) {
             return;
         }
         Pointer table = takeFreeTable();
