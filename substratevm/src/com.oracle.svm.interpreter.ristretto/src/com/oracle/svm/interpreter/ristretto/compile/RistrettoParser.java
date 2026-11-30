@@ -24,20 +24,25 @@
  */
 package com.oracle.svm.interpreter.ristretto.compile;
 
+import com.oracle.svm.interpreter.metadata.InterpreterResolvedJavaField;
+import com.oracle.svm.interpreter.ristretto.meta.RistrettoField;
 import com.oracle.svm.interpreter.ristretto.meta.RistrettoMetaAccess;
 
 import jdk.graal.compiler.core.common.PermanentBailoutException;
 import jdk.graal.compiler.java.BytecodeParser;
 import jdk.graal.compiler.java.GraphBuilderPhase;
 import jdk.graal.compiler.nodes.CallTargetNode.InvokeKind;
+import jdk.graal.compiler.nodes.ConstantNode;
 import jdk.graal.compiler.nodes.StructuredGraph;
 import jdk.graal.compiler.nodes.ValueNode;
 import jdk.graal.compiler.nodes.graphbuilderconf.IntrinsicContext;
 import jdk.graal.compiler.nodes.graphbuilderconf.InvocationPlugin;
 import jdk.graal.compiler.nodes.graphbuilderconf.InvocationPlugins;
 import jdk.vm.ci.meta.ExceptionHandler;
+import jdk.vm.ci.meta.JavaConstant;
 import jdk.vm.ci.meta.JavaKind;
 import jdk.vm.ci.meta.MetaAccessProvider;
+import jdk.vm.ci.meta.ResolvedJavaField;
 import jdk.vm.ci.meta.ResolvedJavaMethod;
 
 /**
@@ -60,6 +65,22 @@ public class RistrettoParser extends BytecodeParser {
         assert original != null;
         cachedMetaAccess = new RistrettoMetaAccess(original);
         return cachedMetaAccess;
+    }
+
+    @Override
+    protected ValueNode genLoadField(ValueNode receiver, ResolvedJavaField field) {
+        if (field instanceof RistrettoField rField && field.isStatic() && field.isFinal() &&
+                        field.isSynthetic() && field.getName().equals("$assertionsDisabled")) {
+            InterpreterResolvedJavaField interpreterField = rField.getInterpreterField();
+            if (interpreterField.isUnmaterializedConstant()) {
+                JavaConstant constant = interpreterField.getUnmaterializedConstant();
+                if (constant != null && constant.getJavaKind() == JavaKind.Boolean) {
+                    // A preserved substitution can have an assertion flag with no image storage.
+                    return ConstantNode.forBoolean(constant.asBoolean(), graph);
+                }
+            }
+        }
+        return super.genLoadField(receiver, field);
     }
 
     /// Keeps the symbolic interface receiver check before a call is devirtualized or inlined.
