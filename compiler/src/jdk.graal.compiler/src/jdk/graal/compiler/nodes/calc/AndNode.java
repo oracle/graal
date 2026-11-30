@@ -39,6 +39,7 @@ import jdk.graal.compiler.nodes.spi.Canonicalizable;
 import jdk.graal.compiler.nodes.spi.CanonicalizerTool;
 import jdk.graal.compiler.nodes.spi.NodeLIRBuilderTool;
 import jdk.graal.compiler.nodes.util.GraphUtil;
+import jdk.vm.ci.code.CodeUtil;
 import jdk.vm.ci.meta.Constant;
 import jdk.vm.ci.meta.PrimitiveConstant;
 
@@ -184,6 +185,19 @@ public final class AndNode extends BinaryArithmeticNode<And> implements Narrowab
                     SignExtendNode ext = (SignExtendNode) forX;
                     if (rawY == ((1L << ext.getInputBits()) - 1)) {
                         return new ZeroExtendNode(ext.getValue(), ext.getResultBits());
+                    }
+                }
+                if (forX instanceof RightShiftNode) {
+                    // (x >> c) & mask => (x >>> c) & mask if mask has no bits in the top c bits
+                    RightShiftNode shift = (RightShiftNode) forX;
+                    Stamp stamp = forX.stamp(view);
+                    if (shift.getY().isConstant() && stamp instanceof IntegerStamp) {
+                        int shiftAmount = shift.getConstantShiftAmount();
+                        int bits = ((IntegerStamp) stamp).getBits();
+                        if ((rawY & CodeUtil.mask(bits) & ~CodeUtil.mask(bits - shiftAmount)) == 0) {
+                            ValueNode newShift = UnsignedRightShiftNode.create(shift.getX(), shift.getY(), view);
+                            return AndNode.create(newShift, forY, view);
+                        }
                     }
                 }
             }
