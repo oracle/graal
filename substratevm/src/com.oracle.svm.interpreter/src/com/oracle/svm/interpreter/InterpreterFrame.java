@@ -119,7 +119,8 @@ public final class InterpreterFrame {
     // region Frame lifecycle and arguments
 
     private InterpreterFrame(InterpreterResolvedJavaMethod method, Object[] arguments) {
-        int slotCount = method.getMaxLocals() + method.getMaxStackSize();
+        // Rethrow deoptimization needs an exception slot even when the bytecode stack is empty.
+        int slotCount = method.getMaxLocals() + Math.max(method.getMaxStackSize(), 1);
         this.method = method;
         this.code = method.getInterpretedCode();
         InterpreterConstantPool constantPool = method.getConstantPool();

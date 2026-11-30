@@ -313,11 +313,13 @@ public class RistrettoDeoptimizedInterpreterFrame extends DeoptimizedFrame {
         CodePointer returnAddressOfDeoptedMethod = FrameAccess.singleton().readReturnAddress(targetThread, revertSp);
         Pointer basePointerOfDeoptedMethod = revertSp.readWord(-(FrameAccess.returnAddressSize() + Deoptimizer.savedBasePointerSize()));
 
-        if (hasException) {
+        // Eager deoptimization shares one stub for normal and exceptional returns. Its
+        // exceptional entry is recorded by ExceptionUnwind through takeException(); only the
+        // lazy stubs also carry an explicit hasException argument.
+        if (hasException || hasPendingException) {
             assert hasPendingException;
             setPendingExceptionObject(gpResultObject != null ? gpResultObject : (Deoptimizer.isNonNullObjectValue(gpResult) ? ((Pointer) gpResult).toObject() : null));
         } else {
-            assert !hasPendingException;
             /*
              * Inlined callees produce their results by executing their reconstructed child frames
              * in Java. For a call to a non-inlined callee on the physical top frame, deoptimization
