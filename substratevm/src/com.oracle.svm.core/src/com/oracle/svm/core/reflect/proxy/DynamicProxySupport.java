@@ -198,24 +198,28 @@ public class DynamicProxySupport implements DynamicProxyRegistry {
 
     @Platforms(Platform.HOSTED_ONLY.class)
     public ClassLoader getProxyClassClassloader(Class<?> clazz, Function<Class<?>, ClassLoader> defaultSupplier) {
+        Class<?> elementalType = clazz;
+        while (elementalType.isArray()) {
+            elementalType = elementalType.getComponentType();
+        }
         /*
          * Using synchronized on proxyClassClassloaders, since it is very rare that it gets written
          * to in createProxyClass.
          */
         synchronized (proxyClassClassloaders) {
-            if (proxyClassClassloaders.containsKey(clazz)) {
+            if (proxyClassClassloaders.containsKey(elementalType)) {
                 /*
                  * If this is a proxy class we generated with createProxyClass, make sure it gets
                  * the correct runtime-classloader (based on what runtime-classloader the interfaces
                  * have that it was created for). Note that `null` is a valid classloader as well.
                  */
-                return proxyClassClassloaders.get(clazz);
+                return proxyClassClassloaders.get(elementalType);
             }
         }
-        if (Proxy.isProxyClass(clazz)) {
-            return getCommonClassLoaderOrFail(null, defaultSupplier, clazz.getInterfaces());
+        if (Proxy.isProxyClass(elementalType)) {
+            return getCommonClassLoaderOrFail(null, defaultSupplier, elementalType.getInterfaces());
         }
-        return defaultSupplier.apply(clazz);
+        return defaultSupplier.apply(elementalType);
     }
 
     @Override
