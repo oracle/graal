@@ -28,8 +28,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
 import com.oracle.graal.pointsto.flow.AnalysisParsedGraph;
-import com.oracle.svm.core.deopt.DeoptTest;
-import com.oracle.svm.core.deopt.Specialize;
+import com.oracle.svm.guest.staging.core.deopt.DeoptTest;
+import com.oracle.svm.guest.staging.core.deopt.Specialize;
 import com.oracle.svm.hosted.code.CompileQueue.CompileFunction;
 import com.oracle.svm.hosted.code.CompileQueue.ParseFunction;
 import com.oracle.svm.hosted.code.CompileQueue.ParseHooks;
