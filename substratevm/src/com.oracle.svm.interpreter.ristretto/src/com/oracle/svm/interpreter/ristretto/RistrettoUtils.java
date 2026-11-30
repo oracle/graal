@@ -355,7 +355,7 @@ public class RistrettoUtils {
             StructuredGraph graph = new StructuredGraph.Builder(options, debug, allowAssumptions).method(method).speculationLog(speculationLog)
                             .profileProvider(profileProvider).compilationId(compilationId).build();
             assert graph != null;
-            PhaseSuite<HighTierContext> ristrettoGraphBuilderSuite = ristrettoGraphBuilderSuite(INVOCATION_ENTRY_BCI, false);
+            PhaseSuite<HighTierContext> ristrettoGraphBuilderSuite = ristrettoGraphBuilderSuite(INVOCATION_ENTRY_BCI, false, createRistrettoGraphBuilderConfiguration());
             HighTierContext hc = new HighTierContext(runtimeConfig.getProviders(), null, OptimisticOptimizations.ALL);
             parseFromBytecode(graph, ristrettoGraphBuilderSuite, hc);
             return graph;
@@ -741,7 +741,6 @@ public class RistrettoUtils {
                 try (CompilationWatchDog _ = watchCompilation(compilationId, debug.getOptions())) {
                     StructuredGraph graph;
                     Suites suites;
-                    PhaseSuite<HighTierContext> graphBuilderSuite;
 
                     final OptionValues options = debug.getOptions();
                     // final int entryBCI = 0;
@@ -759,12 +758,13 @@ public class RistrettoUtils {
                         graph.getGraphState().configureExplicitExceptionsNoDeopt();
                     }
                     assert graph != null;
-                    PhaseSuite<HighTierContext> ristrettoGraphBuilderSuite = ristrettoGraphBuilderSuite(entryBCI, profiles != null);
+                    boolean replay = profiles != null;
+                    GraphBuilderConfiguration configuration = RistrettoCompilationManager.getGraphBuilderConfiguration(options);
+                    PhaseSuite<HighTierContext> graphBuilderSuite = ristrettoGraphBuilderSuite(entryBCI, replay, configuration);
                     suites = preparePrivateSuitesForRistretto(RuntimeCompilationSupport.getMatchingSuitesForGraph(graph), options);
                     if (TestingBackdoor.shouldRememberGraph()) {
                         TestingBackdoor.installLastGraphThieves(suites, graph);
                     }
-                    graphBuilderSuite = ristrettoGraphBuilderSuite;
                     graph.getDebug().dump(DebugContext.VERY_DETAILED_LEVEL, graph, "After parsing ");
                     OptimisticOptimizations optimisticOpts = getOptimisticOptimizations(ristrettoMethod, graph.getProfileProvider(), debug.getOptions());
                     if (!RistrettoOptions.useDeoptimization()) {
@@ -778,7 +778,7 @@ public class RistrettoUtils {
                     // use our ristretto meta access
                     providers = providers.copyWith(new RistrettoMetaAccess(providers.getMetaAccess()));
 
-                    providers = RistrettoProfileReplaySupport.configureProviders(providers, profiles != null);
+                    providers = RistrettoProfileReplaySupport.configureProviders(providers, replay);
 
                     SubstrateReplacements substrateReplacements = (SubstrateReplacements) providers.getReplacements();
 
@@ -929,9 +929,8 @@ public class RistrettoUtils {
         return new OptimisticOptimizations(effectiveProfileProvider.getProfilingInfo(null, method, true, false), options);
     }
 
-    private static PhaseSuite<HighTierContext> ristrettoGraphBuilderSuite(int entryBCI, boolean replay) {
+    private static PhaseSuite<HighTierContext> ristrettoGraphBuilderSuite(int entryBCI, boolean replay, GraphBuilderConfiguration configuration) {
         PhaseSuite<HighTierContext> suite = new PhaseSuite<>();
-        GraphBuilderConfiguration configuration = createRistrettoGraphBuilderConfiguration();
         RistrettoProfileReplaySupport.configureGraphBuilder(configuration, replay);
         suite.appendPhase(createRistrettoGraphBuilder(configuration));
         if (entryBCI != INVOCATION_ENTRY_BCI) {
@@ -945,6 +944,10 @@ public class RistrettoUtils {
     }
 
     public static GraphBuilderConfiguration createRistrettoGraphBuilderConfiguration() {
+        return createRistrettoGraphBuilderConfiguration(RuntimeOptionValues.singleton().get());
+    }
+
+    public static GraphBuilderConfiguration createRistrettoGraphBuilderConfiguration(OptionValues runtimeOptions) {
         // init fresh graph builder plugins
         GraphBuilderConfiguration.Plugins runtimeParseGraphBuilderPlugins = new GraphBuilderConfiguration.Plugins(new InvocationPlugins());
         SnippetReflectionProvider srp = RuntimeCompilationSupport.getRuntimeConfig().getProviders().getSnippetReflection();
@@ -955,9 +958,9 @@ public class RistrettoUtils {
         runtimeParseGraphBuilderPlugins.appendNodePlugin(new RistrettoMethodHandleWithExceptionPlugin(new RistrettoMethodHandleAccessProvider(srp), true));
         RistrettoGraphBuilderPlugins.setRuntimeGraphBuilderPlugins(runtimeParseGraphBuilderPlugins);
         StandardGraphBuilderPlugins.registerInvocationPlugins(srp, runtimeParseGraphBuilderPlugins.getInvocationPlugins(), true, true, false, false);
-        VectorIntrinsics.registerPlugins(runtimeParseGraphBuilderPlugins.getInvocationPlugins(), RuntimeOptionValues.singleton().get(), !RistrettoOptions.useDeoptimization());
+        VectorIntrinsics.registerPlugins(runtimeParseGraphBuilderPlugins.getInvocationPlugins(), runtimeOptions, !RistrettoOptions.useDeoptimization());
         if (ImageSingletons.contains(TargetGraphBuilderPlugins.class)) {
-            ImageSingletons.lookup(TargetGraphBuilderPlugins.class).registerPlugins(runtimeParseGraphBuilderPlugins, RuntimeOptionValues.singleton().get());
+            ImageSingletons.lookup(TargetGraphBuilderPlugins.class).registerPlugins(runtimeParseGraphBuilderPlugins, runtimeOptions);
         }
         if (ImageSingletons.contains(RistrettoSuitesAdapter.class)) {
             ImageSingletons.lookup(RistrettoSuitesAdapter.class).adaptGraphBuilderPlugins(runtimeParseGraphBuilderPlugins.getInvocationPlugins());
