@@ -169,7 +169,6 @@ import jdk.graal.compiler.phases.util.Providers;
 import jdk.graal.compiler.replacements.PEGraphDecoder;
 import jdk.graal.compiler.replacements.nodes.MacroInvokable;
 import jdk.graal.compiler.serviceprovider.GraalServices;
-import jdk.graal.compiler.vector.phases.LoopVectorizationPhase;
 import jdk.graal.compiler.vector.phases.VectorLoweringPhaseSuite;
 import jdk.graal.compiler.vector.replacements.VectorIntrinsics;
 import jdk.graal.compiler.virtual.phases.ea.FieldLoadRefreshPhase;
@@ -577,9 +576,6 @@ public class CompileQueue {
         boolean aggressivePartialUnrollEnabledExplicitly = aggressivePartialUnrollSet && AggressivePartialUnrollPhase.Options.AggressivePartialUnroll.getValue(hostedOptions);
         if (!partialUnrollSet && !aggressivePartialUnrollEnabledExplicitly) {
             midTier.removeSubTypePhases(SimpleLoopPartialUnrollPhase.class);
-        }
-        if (!LoopVectorizationPhase.Options.VectorizeLoops.hasBeenSet(hostedOptions)) {
-            midTier.removeSubTypePhases(LoopVectorizationPhase.class);
         }
         if (!MidTier.Options.StripMineNonCountedLoops.hasBeenSet(hostedOptions)) {
             midTier.removeSubTypePhases(NonCountedStripMiningPhase.class);

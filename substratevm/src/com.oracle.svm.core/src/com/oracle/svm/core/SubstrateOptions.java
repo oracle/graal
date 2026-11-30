@@ -54,6 +54,7 @@ import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 import org.graalvm.collections.EconomicMap;
+import org.graalvm.collections.UnmodifiableEconomicMap;
 import org.graalvm.nativeimage.ImageInfo;
 import org.graalvm.nativeimage.ImageSingletons;
 import org.graalvm.nativeimage.Platform;
@@ -530,7 +531,12 @@ public class SubstrateOptions {
 
     @Fold
     public static boolean isMaximumOptimizationLevel() {
-        return optimizationLevel() == OptimizationLevel.O3;
+        return optimizationLevel() == O3;
+    }
+
+    public static boolean isMaximumOptimizationLevel(UnmodifiableEconomicMap<OptionKey<?>, Object> values) {
+        String level = (String) values.get(Optimize, Optimize.getDefaultValue());
+        return parseOptimizationLevel(level) == O3;
     }
 
     public interface ValueUpdateHandler<T> {
