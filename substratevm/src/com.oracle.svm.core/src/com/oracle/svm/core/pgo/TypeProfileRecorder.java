@@ -47,6 +47,7 @@ import org.graalvm.word.impl.Word;
 import com.oracle.svm.core.heap.VMOperationInfos;
 import com.oracle.svm.core.hub.DynamicHubIntrinsics;
 import com.oracle.svm.core.snippets.SnippetRuntime.SubstrateForeignCallDescriptor;
+import com.oracle.svm.core.thread.JavaSpinLockUtils;
 import com.oracle.svm.core.thread.JavaVMOperation;
 import com.oracle.svm.core.thread.VMThreads;
 import com.oracle.svm.guest.staging.c.CGlobalData;
@@ -565,10 +566,8 @@ public final class TypeProfileRecorder implements ThreadListener {
 
     @Uninterruptible(reason = "Native spin lock for rare fallback, exit, and snapshot merges.")
     private static void lockShared() {
-        Pointer lock = SHARED_LOCK.get();
-        while (!UNSAFE.compareAndSetInt(null, lock.rawValue(), 0, 1)) {
-            // Recording into a thread's own table never takes this lock.
-        }
+        /* Recording into a thread's own table never takes this lock; waiters pause and yield. */
+        JavaSpinLockUtils.lockNoTransition(null, SHARED_LOCK.get().rawValue());
     }
 
     @Uninterruptible(reason = "Native spin lock for rare fallback, exit, and snapshot merges.")

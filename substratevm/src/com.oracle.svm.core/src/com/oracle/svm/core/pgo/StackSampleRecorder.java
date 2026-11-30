@@ -46,6 +46,7 @@ import com.oracle.svm.core.deopt.DeoptimizedFrame;
 import com.oracle.svm.core.heap.VMOperationInfos;
 import com.oracle.svm.core.stack.JavaStackWalker;
 import com.oracle.svm.core.stack.ParameterizedStackFrameVisitor;
+import com.oracle.svm.core.thread.JavaSpinLockUtils;
 import com.oracle.svm.core.thread.JavaVMOperation;
 import com.oracle.svm.core.thread.RecurringCallbackSupport;
 import com.oracle.svm.guest.staging.c.CGlobalData;
@@ -228,10 +229,8 @@ public final class StackSampleRecorder implements ThreadListener {
      */
     @Uninterruptible(reason = "Native spin lock of the free list.")
     private static void lockFreeTables() {
-        Pointer lock = FREE_LOCK.get();
-        while (!UNSAFE.compareAndSetInt(null, lock.rawValue(), 0, 1)) {
-            // Held for a few instructions only.
-        }
+        /* Held for a few instructions only; waiters pause and yield. */
+        JavaSpinLockUtils.lockNoTransition(null, FREE_LOCK.get().rawValue());
     }
 
     @Uninterruptible(reason = "Native spin lock of the free list.")
