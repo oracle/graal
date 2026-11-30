@@ -231,7 +231,8 @@ final class PolyglotHostAccess extends AbstractHostAccess {
              * Throwables may still require their source context for interop. Migrate them to preserve
              * that context association when rethrowing in another context.
              */
-            throw OtherContextGuestObject.migrateException(context, original, exceptionImpl.context);
+            Throwable migrated = OtherContextGuestObject.migrateTruffleException(context, original, exceptionImpl.context);
+            throw PolyglotLanguageContext.silenceException(RuntimeException.class, migrated);
         }
         // fall-through and treat it as any other host exception
 

@@ -180,14 +180,23 @@ final class OtherContextGuestObject implements TruffleObject {
     @SuppressWarnings("unchecked")
     @TruffleBoundary
     static <T extends Throwable> RuntimeException migrateException(PolyglotContextImpl receiverContext, Throwable e, PolyglotContextImpl valueContext) throws T {
-        throw (T) migrateExceptionImpl(receiverContext, e, valueContext);
+        if (!(e instanceof OtherContextException) && !InteropLibrary.getUncached().isException(e)) {
+            throw (T) e;
+        }
+        throw (T) migrateTruffleException(receiverContext, e, valueContext);
     }
 
+    /**
+     * Migrates {@code e} without requiring its source context to be entered. The caller must
+     * already know that {@code e} is an {@linkplain InteropLibrary#isException(Object) exception}.
+     */
     @TruffleBoundary
-    static Throwable migrateExceptionImpl(PolyglotContextImpl receiverContext, Throwable e, PolyglotContextImpl valueContext) {
-        if (e instanceof OtherContextException) {
+    static Throwable migrateTruffleException(PolyglotContextImpl receiverContext, Throwable e, PolyglotContextImpl valueContext) {
+        if (!receiverContext.config.allowValueSharing) {
+            return receiverContext.createValueSharingError();
+        }
+        if (e instanceof OtherContextException other) {
             // Same logic as in migrateValue()
-            OtherContextException other = (OtherContextException) e;
             if (other.receiverContext == receiverContext && other.delegateContext == valueContext) {
                 // reuse wrapper it is already wrapped
                 return other;
@@ -198,14 +207,10 @@ final class OtherContextGuestObject implements TruffleObject {
                 // Preserve original context of the delegate when forwarding through third context
                 return new OtherContextException(receiverContext, other.delegate, other.delegateContext);
             }
-        } else if (InteropLibrary.getUncached().isException(e)) {
-            if (e instanceof AbstractTruffleException) {
-                return new OtherContextException(receiverContext, (AbstractTruffleException) e, valueContext);
-            } else {
-                return new OtherContextException(receiverContext, (Exception) e, valueContext);
-            }
+        } else if (e instanceof AbstractTruffleException truffleException) {
+            return new OtherContextException(receiverContext, truffleException, valueContext);
         } else {
-            return e;
+            return new OtherContextException(receiverContext, (Exception) e, valueContext);
         }
     }
 

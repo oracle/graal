@@ -1340,6 +1340,38 @@ public class PolyglotIsolateTest {
         }
     }
 
+    @Test
+    public void testExceptionFromOtherIsolateWithoutValueSharing() {
+        try (Context receiver = Context.newBuilder("triste").allowHostAccess(HostAccess.ALL).allowValueSharing(false).allowExperimentalOptions(true).option("engine.SpawnIsolate", "true").build();
+                        Context source = newOtherContextTestContext(true)) {
+            assertExceptionSharingDisabled(receiver, source);
+        }
+    }
+
+    @Test
+    public void testExceptionFromOtherContextInSameIsolateWithoutValueSharing() {
+        try (Engine engine = Engine.newBuilder("triste").allowExperimentalOptions(true).option("engine.SpawnIsolate", "true").build();
+                        Context receiver = Context.newBuilder("triste").engine(engine).allowHostAccess(HostAccess.ALL).allowValueSharing(false).build();
+                        Context source = Context.newBuilder("triste").engine(engine).allowHostAccess(HostAccess.ALL).build()) {
+            assertExceptionSharingDisabled(receiver, source);
+        }
+    }
+
+    private static void assertExceptionSharingDisabled(Context receiver, Context source) {
+        String expectedMessage = "A value was tried to be migrated from one context to a different context. " +
+                        "Value migration for the current context was disabled and is therefore disallowed.";
+        source.getBindings("triste").putMember("hostObject", new OtherContextCall(null, null));
+        Value bindings = receiver.getBindings("triste");
+
+        // Rethrowing a host exception represented by an isolate proxy must not expose that proxy.
+        bindings.putMember("hostObject", new OtherContextCall(source, THROW_HOST_EXCEPTION));
+        assertEquals(expectedMessage, receiver.eval("triste", "hostToGuestCatch(callCatch(ExceptionMessage),1)").asString());
+
+        // Unboxing the host PolyglotException must not expose its original guest exception either.
+        bindings.putMember("hostObject", new OtherContextCall(source, THROW_GUEST_EXCEPTION));
+        assertEquals(expectedMessage, receiver.eval("triste", "hostToGuestCatch(callCatch(HostExceptionGuestObjectMessage),1)").asString());
+    }
+
     private static Context newOtherContextTestContext(boolean isolated) {
         return Context.newBuilder("triste").allowHostAccess(HostAccess.ALL).allowExperimentalOptions(true).option("engine.SpawnIsolate", String.valueOf(isolated)).build();
     }

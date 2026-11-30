@@ -248,7 +248,7 @@ public class PolyglotExceptionTest extends AbstractPolyglotTest {
 
     @ExportLibrary(InteropLibrary.class)
     @SuppressWarnings("serial")
-    static final class TestGuestErrorWithHostObject extends TestGuestError {
+    static class TestGuestErrorWithHostObject extends TestGuestError {
 
         private final Object hostObject;
 
@@ -294,6 +294,46 @@ public class PolyglotExceptionTest extends AbstractPolyglotTest {
             PolyglotException exception = Assert.assertThrows(PolyglotException.class, () -> testContext.asValue(throwError).execute());
             assertTrue(exception.isHostException());
             assertSame(hostException, exception.asHostException());
+        }
+    }
+
+    @ExportLibrary(InteropLibrary.class)
+    @SuppressWarnings("serial")
+    static final class ContextBoundHostError extends TestGuestErrorWithHostObject {
+        private final Context owner;
+
+        ContextBoundHostError(Context owner, Throwable hostException) {
+            super(hostException);
+            this.owner = owner;
+        }
+
+        @ExportMessage
+        @TruffleBoundary
+        boolean isException() {
+            assertEquals(owner, Context.getCurrent());
+            return true;
+        }
+
+        @ExportMessage
+        RuntimeException throwException() {
+            throw this;
+        }
+    }
+
+    @Test
+    public void testRethrowContextBoundHostError() {
+        try (Context source = Context.create(); Context receiver = Context.create()) {
+            RuntimeException hostException = new RuntimeException("host cause");
+            CauseErrorTruffleObject thrower = new CauseErrorTruffleObject();
+            thrower.thrownError = new ContextBoundHostError(source, hostException);
+            PolyglotException original = Assert.assertThrows(PolyglotException.class, () -> source.asValue(thrower).execute());
+            assertSame(hostException, original.asHostException());
+
+            Value callback = receiver.asValue((ProxyExecutable) args -> {
+                throw original;
+            });
+            PolyglotException propagated = Assert.assertThrows(PolyglotException.class, () -> callback.execute());
+            assertSame(hostException, propagated.asHostException());
         }
     }
 

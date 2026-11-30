@@ -1708,14 +1708,14 @@ final class PolyglotContextImpl implements com.oracle.truffle.polyglot.PolyglotI
     }
 
     @TruffleBoundary
-    private RuntimeException failValueSharing() {
-        throw new ValueMigrationException("A value was tried to be migrated from one context to a different context. " +
+    RuntimeException createValueSharingError() {
+        return new ValueMigrationException("A value was tried to be migrated from one context to a different context. " +
                         "Value migration for the current context was disabled and is therefore disallowed.", this.uncachedLocation);
     }
 
     Object migrateValue(Object value, PolyglotContextImpl valueContext) {
         if (!config.allowValueSharing) {
-            throw failValueSharing();
+            throw createValueSharingError();
         }
         Object result = engine.host.migrateValue(this, value, valueContext);
         if (result != null) {
