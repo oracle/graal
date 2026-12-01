@@ -3126,10 +3126,14 @@ final class PolyglotContextImpl implements com.oracle.truffle.polyglot.PolyglotI
                      * pre-initialization completes and its reference to the pre-initialization
                      * thread is removed separately by leaveThreadChanged(prev, entered=true,
                      * finalizeAndDispose=true) called from the preinitialize method.
+                     *
+                     * Also reset the single-thread profile because it weakly references the removed thread info
+                     * until the next garbage collection.
                      */
                     PolyglotThreadInfo threadInfo = threads.get(Thread.currentThread());
                     if (threadInfo != null) {
                         finishThreadDispose(Thread.currentThread(), threadInfo, null);
+                        singleThreadValue.reset();
                     }
                 }
             }
