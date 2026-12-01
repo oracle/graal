@@ -51,23 +51,34 @@ import javax.lang.model.element.Modifier;
 import javax.lang.model.element.PackageElement;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.type.DeclaredType;
+import javax.lang.model.type.TypeMirror;
+import javax.lang.model.util.Types;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Objects;
 
 abstract class AbstractBridgeGenerator {
-
+    /**
+     * The marshalled length of a {@code null} array result.
+     */
+    static final String NULL_ARRAY_LENGTH = "-1";
     static final String FACTORY_METHOD_NAME = "create";
 
     private final AbstractBridgeParser parser;
     private final DefinitionData definitionData;
     private final BaseTypeCache typeCache;
+    final Types types;
 
     AbstractBridgeGenerator(AbstractBridgeParser parser, DefinitionData definitionData, BaseTypeCache typeCache) {
         this.parser = Objects.requireNonNull(parser, "Parser must be non-null");
         this.definitionData = Objects.requireNonNull(definitionData, "DefinitionData must be non-null.");
         this.typeCache = Objects.requireNonNull(typeCache, "TypeCache must be non-null.");
+        this.types = parser.types;
+    }
+
+    List<AbstractBridgeGenerator> unwrap() {
+        return List.of(this);
     }
 
     AbstractBridgeParser getParser() {
@@ -107,14 +118,14 @@ abstract class AbstractBridgeGenerator {
         };
     }
 
-    static CharSequence createCustomObject(CodeBuilder builder, DeclaredType customObject) {
+    static CharSequence createCustomObject(CodeBuilder builder, Types types, DeclaredType customObject, List<TypeMirror> parameterTypes, List<CharSequence> parameters) {
         CodeBuilder object;
-        ExecutableElement element = Utilities.findCustomObjectFactory(customObject);
+        ExecutableElement element = Utilities.findCustomObjectFactory(customObject, parameterTypes, types);
         if (element.getKind() == ElementKind.CONSTRUCTOR) {
-            object = new CodeBuilder(builder).newInstance(customObject);
+            object = new CodeBuilder(builder).newInstance(customObject, parameters.toArray(new CharSequence[0]));
         } else {
             assert element.getKind() == ElementKind.METHOD;
-            object = new CodeBuilder(builder).invokeStatic(customObject, "getInstance");
+            object = new CodeBuilder(builder).invokeStatic(customObject, "getInstance", parameters.toArray(new CharSequence[0]));
         }
         return object.build();
     }

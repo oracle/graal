@@ -62,7 +62,9 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
@@ -103,14 +105,14 @@ abstract class AbstractServiceGenerator extends AbstractBridgeGenerator {
 
     abstract void generateCommonCustomDispatchFactoryReturn(CodeBuilder builder);
 
-    final FactoryMethodInfo resolveFactoryMethod(CharSequence factoryMethodName, CharSequence startPointSimpleName, CharSequence endPointSimpleName,
+    static FactoryMethodInfo resolveFactoryMethod(ServiceDefinitionData definition, Types types, CharSequence factoryMethodName, CharSequence startPointSimpleName, CharSequence endPointSimpleName,
                     CodeBuilder.Parameter... additionalRequiredParameters) {
-        List<CodeBuilder.Parameter> superParameters = new ArrayList<>(getDefinition().annotatedTypeConstructorParams.size());
-        List<CodeBuilder.Parameter> constructorParameters = new ArrayList<>(getDefinition().annotatedTypeConstructorParams.size() + 1 + additionalRequiredParameters.length);
-        List<CodeBuilder.Parameter> factoryMethodParameters = new ArrayList<>(getDefinition().annotatedTypeConstructorParams.size() + 1 + additionalRequiredParameters.length);
+        List<CodeBuilder.Parameter> superParameters = new ArrayList<>(definition.annotatedTypeConstructorParams.size());
+        List<CodeBuilder.Parameter> constructorParameters = new ArrayList<>(definition.annotatedTypeConstructorParams.size() + 1 + additionalRequiredParameters.length);
+        List<CodeBuilder.Parameter> factoryMethodParameters = new ArrayList<>(definition.annotatedTypeConstructorParams.size() + 1 + additionalRequiredParameters.length);
         List<CodeBuilder.Parameter> requiredList = new ArrayList<>();
         Collections.addAll(requiredList, additionalRequiredParameters);
-        for (VariableElement ve : getDefinition().annotatedTypeConstructorParams) {
+        for (VariableElement ve : definition.annotatedTypeConstructorParams) {
             TypeMirror parameterType = ve.asType();
             CodeBuilder.Parameter parameter = CodeBuilder.newParameter(parameterType, ve.getSimpleName());
             requiredList.removeIf((required) -> types.isSameType(required.type, parameterType));
@@ -118,11 +120,11 @@ abstract class AbstractServiceGenerator extends AbstractBridgeGenerator {
             constructorParameters.add(parameter);
             superParameters.add(parameter);
         }
-        if (!getDefinition().hasCustomDispatch()) {
-            CodeBuilder.Parameter peer = CodeBuilder.newParameter(getDefinition().peerType, PEER_FIELD);
+        if (!definition.hasCustomDispatch()) {
+            CodeBuilder.Parameter peer = CodeBuilder.newParameter(definition.peerType, PEER_FIELD);
             factoryMethodParameters.add(peer);
             constructorParameters.add(peer);
-            requiredList.removeIf((required) -> types.isSameType(required.type, getDefinition().peerType));
+            requiredList.removeIf((required) -> types.isSameType(required.type, definition.peerType));
         }
         factoryMethodParameters.addAll(requiredList);
         constructorParameters.addAll(requiredList);
@@ -192,7 +194,7 @@ abstract class AbstractServiceGenerator extends AbstractBridgeGenerator {
             CharSequence parameter = setPeer.getParameters().get(0).getSimpleName();
             builder.lineStart("if (").write(parameter).write(" == null || ").write(parameter).write(" instanceof ").write(type).lineEnd(") {");
             builder.indent();
-            builder.lineStart(fieldName).write(" = ").cast(type, parameter).lineEnd(";");
+            generateSetPeerBody(builder, type, fieldName, parameter);
             builder.dedent();
             builder.line("} else {");
             builder.indent();
@@ -210,6 +212,10 @@ abstract class AbstractServiceGenerator extends AbstractBridgeGenerator {
         }
         builder.dedent();
         builder.line("}");
+    }
+
+    void generateSetPeerBody(CodeBuilder builder, DeclaredType type, CharSequence fieldName, CharSequence parameter) {
+        builder.lineStart(fieldName).write(" = ").cast(type, parameter).lineEnd(";");
     }
 
     boolean generateCacheFields(CodeBuilder builder, CacheSnippet cacheSnippets) {
@@ -284,7 +290,7 @@ abstract class AbstractServiceGenerator extends AbstractBridgeGenerator {
     final void generateSizeEstimate(CodeBuilder builder, CharSequence targetVar, List<MarshalledParameter> marshalledParameters, boolean addReferenceArrayLength, boolean isOutParametersUpdate) {
         builder.lineStart().write(types.getPrimitiveType(TypeKind.INT)).space().write(targetVar).write(" = ");
         boolean first = true;
-        for (AbstractNativeServiceGenerator.MarshalledParameter e : marshalledParameters) {
+        for (AbstractJNIServiceGenerator.MarshalledParameter e : marshalledParameters) {
             if (!first) {
                 builder.spaceIfNeeded().write("+").space();
             }
@@ -371,11 +377,32 @@ abstract class AbstractServiceGenerator extends AbstractBridgeGenerator {
             builder.dedent();
             builder.lineStart("} catch (").write(getTypeCache().isolateDeathException).space().write(isolateDeathExceptionVar).lineEnd(") {");
             builder.indent();
-            builder.lineStart().invokeStatic(methodData.isolateDeathHandler.handlerType(), "handleIsolateDeath", receiverVar, isolateDeathExceptionVar).lineEnd(";");
-            builder.lineStart("throw ").newInstance(getTypeCache().assertionError, "\"Should not reach here.\"").lineEnd(";");
+            builder.lineStart("throw ").invokeStatic(methodData.isolateDeathHandler.handlerType(), "handleIsolateDeath", receiverVar, isolateDeathExceptionVar).lineEnd(";");
             builder.dedent();
             builder.line("}");
         }
+    }
+
+    /**
+     * Returns the offset parameters of the array parameters passed with an explicit range, mapped to
+     * {@code 0}. A start point passes only the range of such an array, so the end point receives an
+     * array holding just the range and the receiver must see offset {@code 0}.
+     */
+    static Map<String, CharSequence> rangedArrayOffsetOverrides(MethodData methodData) {
+        Map<String, CharSequence> result = new HashMap<>();
+        List<? extends TypeMirror> parameterTypes = methodData.type.getParameterTypes();
+        for (int i = 0; i < parameterTypes.size(); i++) {
+            if (parameterTypes.get(i).getKind() == TypeKind.ARRAY) {
+                MarshallerData marshallerData = methodData.getParameterMarshaller(i);
+                for (AbstractServiceParser.DirectionData direction : new AbstractServiceParser.DirectionData[]{marshallerData.in, marshallerData.out}) {
+                    CharSequence offset = direction != null ? resolveOffset(direction) : null;
+                    if (offset != null) {
+                        result.put(offset.toString(), "0");
+                    }
+                }
+            }
+        }
+        return result;
     }
 
     static CharSequence resolveLength(AbstractServiceParser.DirectionData directionData) {
@@ -628,6 +655,10 @@ abstract class AbstractServiceGenerator extends AbstractBridgeGenerator {
             this.cache = cache;
         }
 
+        final boolean isArrayWithDirectionModifiers(TypeMirror parameterType) {
+            return parameterType.getKind() == TypeKind.ARRAY && (marshallerData.in != null || marshallerData.out != null);
+        }
+
         final CharSequence lookupDirectSnippetWriteMethod(TypeMirror type) {
             if (types.isSameType(cache.string, type)) {
                 return "writeString";
@@ -691,12 +722,40 @@ abstract class AbstractServiceGenerator extends AbstractBridgeGenerator {
                 currentBuilder.dedent();
                 currentBuilder.line("} else {");
                 currentBuilder.indent();
-                currentBuilder.lineStart().invoke(marshalledParametersOutput, "writeInt", "-1").lineEnd(";");
+                currentBuilder.lineStart().invoke(marshalledParametersOutput, "writeInt", NULL_ARRAY_LENGTH).lineEnd(";");
                 currentBuilder.dedent();
                 currentBuilder.line("}");
             } else {
                 currentBuilder.lineStart().invoke(marshallerData.name, "write", marshalledParametersOutput, parameterName).lineEnd(";");
             }
+        }
+
+        /**
+         * Writes a parameter. An array parameter with an explicit range is written as an array
+         * holding only the range, the end point passes it to the receiver with offset {@code 0}
+         * (see {@link #rangedArrayOffsetOverrides(MethodData)}).
+         */
+        final void writeCustomObjectParameter(CodeBuilder currentBuilder, TypeMirror parameterType, CharSequence parameterName, CharSequence marshalledParametersOutput) {
+            AbstractServiceParser.DirectionData direction = marshallerData.in != null ? marshallerData.in : marshallerData.out;
+            CharSequence offset = direction != null ? resolveOffset(direction) : null;
+            CharSequence length = direction != null ? resolveLength(direction) : null;
+            if (parameterType.getKind() != TypeKind.ARRAY || (offset == null && length == null)) {
+                writeCustomObject(currentBuilder, parameterType, parameterName, marshalledParametersOutput);
+                return;
+            }
+            currentBuilder.lineStart().write("if (").write(parameterName).write(" != null)").lineEnd(" {");
+            currentBuilder.indent();
+            if (length == null) {
+                length = new CodeBuilder(currentBuilder).memberSelect(parameterName, "length", false).write(" - ").write(offset).build();
+            }
+            currentBuilder.lineStart().invoke(marshalledParametersOutput, "writeInt", length).lineEnd(";");
+            writeCustomObjectArrayRange(currentBuilder, (ArrayType) parameterType, parameterName, offset, length, marshalledParametersOutput);
+            currentBuilder.dedent();
+            currentBuilder.line("} else {");
+            currentBuilder.indent();
+            currentBuilder.lineStart().invoke(marshalledParametersOutput, "writeInt", NULL_ARRAY_LENGTH).lineEnd(";");
+            currentBuilder.dedent();
+            currentBuilder.line("}");
         }
 
         final void readCustomObject(CodeBuilder currentBuilder, TypeMirror parameterType, CharSequence parameterName, CharSequence isolateVar, CharSequence marshalledParametersInput,
@@ -712,14 +771,20 @@ abstract class AbstractServiceGenerator extends AbstractBridgeGenerator {
             }
         }
 
-        final void writeCustomObjectUpdate(CodeBuilder currentBuilder, TypeMirror parameterType, CharSequence parameterName, CharSequence marshalledParametersOutput) {
+        /**
+         * Writes the update of an out parameter. For an array, writes exactly the elements read
+         * back by {@link #readCustomObjectUpdate}, the end point array holds only the passed range.
+         */
+        final void writeCustomObjectUpdate(CodeBuilder currentBuilder, TypeMirror parameterType, CharSequence parameterName, CharSequence marshalledParametersOutput,
+                        CharSequence resultVar) {
             if (parameterType.getKind() == TypeKind.ARRAY) {
                 // For an array element, we cannot use BinaryInput#writeUpdatepdate, but we need to
                 // re-read the whole element. Java array is a covariant type and the array
                 // element may change its type.
                 currentBuilder.lineStart("if (").write(parameterName).write(" != null) ").lineEnd("{");
                 currentBuilder.indent();
-                writeCustomObjectArray(currentBuilder, (ArrayType) parameterType, parameterName, marshalledParametersOutput);
+                CharSequence length = updateLengthSnippet(currentBuilder, parameterName, resultVar);
+                writeCustomObjectArrayRange(currentBuilder, (ArrayType) parameterType, parameterName, null, length, marshalledParametersOutput);
                 currentBuilder.dedent();
                 currentBuilder.line("}");
 
@@ -814,6 +879,23 @@ abstract class AbstractServiceGenerator extends AbstractBridgeGenerator {
             currentBuilder.line("}");
         }
 
+        private void writeCustomObjectArrayRange(CodeBuilder currentBuilder, ArrayType parameterType, CharSequence parameterName, CharSequence offset, CharSequence length,
+                        CharSequence marshalledParametersOutput) {
+            CharSequence index = parameterName + "Index";
+            List<CharSequence> init = List.of(new CodeBuilder(currentBuilder).write(types.getPrimitiveType(TypeKind.INT)).space().write(index).write(" = 0").build());
+            CharSequence test = new CodeBuilder(currentBuilder).write(index).write(" < ").write(length).build();
+            List<CharSequence> increment = List.of(new CodeBuilder(currentBuilder).write(index).write("++").build());
+            currentBuilder.lineStart().forLoop(init, test, increment).lineEnd(" {");
+            currentBuilder.indent();
+            CharSequence select = offset != null ? new CodeBuilder(currentBuilder).write(offset).write(" + ").write(index).build() : index;
+            TypeMirror componentType = parameterType.getComponentType();
+            CharSequence componentVariable = parameterName + "Element";
+            currentBuilder.lineStart().write(componentType).space().write(componentVariable).write(" = ").arrayElement(parameterName, select).lineEnd(";");
+            writeCustomObject(currentBuilder, componentType, componentVariable, marshalledParametersOutput);
+            currentBuilder.dedent();
+            currentBuilder.line("}");
+        }
+
         private void readCustomObjectArray(CodeBuilder currentBuilder, ArrayType parameterType, CharSequence parameterName, CharSequence isolateVar, CharSequence marshalledParametersInput,
                         boolean needsDeclaration) {
             CharSequence len = parameterName + "Length";
@@ -821,7 +903,7 @@ abstract class AbstractServiceGenerator extends AbstractBridgeGenerator {
             if (needsDeclaration) {
                 currentBuilder.lineStart().write(parameterType).space().write(parameterName).lineEnd(";");
             }
-            currentBuilder.lineStart().write("if (").write(len).write(" != -1)").lineEnd(" {");
+            currentBuilder.lineStart().write("if (").write(len).write(" != ").write(NULL_ARRAY_LENGTH).lineEnd(") {");
             currentBuilder.indent();
             TypeMirror componentType = parameterType.getComponentType();
             currentBuilder.lineStart(parameterName).write(" = ").newArray(componentType, len).lineEnd(";");

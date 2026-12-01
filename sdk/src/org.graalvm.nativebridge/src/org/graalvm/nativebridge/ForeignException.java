@@ -80,7 +80,7 @@ public final class ForeignException extends RuntimeException {
     /**
      * Pre-allocated {@code ForeignException} for double failure.
      */
-    private static final ForeignException MARSHALLING_FAILED = new ForeignException(null, UNDEFINED, false);
+    static final ForeignException MARSHALLING_FAILED = new ForeignException(null, UNDEFINED, false);
     private static volatile JNICalls jniCalls;
     private static volatile JThrowable hostOutOfMemory;
 
@@ -398,6 +398,10 @@ public final class ForeignException extends RuntimeException {
         static StackMerger forIsolate(Isolate<?> isolate) {
             if (isolate instanceof ProcessIsolate) {
                 return ProcessIsolateStack::mergeStackTraces;
+            } else if (isolate instanceof PanamaNativeIsolate) {
+                return PanamaIsolateStack::mergeStackTraces;
+            } else if (isolate instanceof PanamaHSIsolate) {
+                return PanamaIsolateStack::mergeStackTraces;
             } else if (isolate instanceof NativeIsolate) {
                 return (hostStack, isolateStack, kind, fromHost) -> JNIExceptionWrapper.mergeStackTraces(hostStack, isolateStack, kind.translateToJNIExceptionKind(), fromHost);
             } else if (isolate instanceof HSIsolate) {

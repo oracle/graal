@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023, 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2023, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -51,8 +51,8 @@ import org.graalvm.nativebridge.processor.test.Service;
 
 import java.time.Duration;
 
-@ExpectError("Invalid service registration: The service definition `ForeignCollidingOverload` is not listed in `@GenerateProcessToProcessFactory.services` of `ForeignServiceFactory`.%n" +
-                "To resolve this, include `ForeignCollidingOverload` in the `services` attribute of `@GenerateProcessToProcessFactory` in `ForeignServiceFactory`.")
+@ExpectError("Invalid service registration: The service definition `ForeignCollidingOverload` is not listed in `@Services` of `ForeignServiceFactory`.%n" +
+                "To resolve this, include `ForeignCollidingOverload` in the `Services` annotation in `ForeignServiceFactory`.")
 @GenerateProcessToProcessBridge(factory = ForeignServiceFactory.class)
 @GenerateHotSpotToNativeBridge(factory = ForeignServiceFactory.class)
 @GenerateNativeToNativeBridge(factory = ForeignServiceFactory.class)

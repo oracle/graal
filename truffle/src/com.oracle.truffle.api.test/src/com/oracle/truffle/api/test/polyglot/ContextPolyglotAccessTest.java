@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2019, 2022, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2019, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -74,6 +74,7 @@ import com.oracle.truffle.api.interop.TruffleObject;
 import com.oracle.truffle.api.nodes.LanguageInfo;
 import com.oracle.truffle.api.nodes.RootNode;
 import com.oracle.truffle.api.source.Source;
+import com.oracle.truffle.api.test.TestAPIAccessor;
 import com.oracle.truffle.api.test.common.AbstractExecutableTestLanguage;
 import com.oracle.truffle.api.test.common.TestUtils;
 
@@ -198,9 +199,11 @@ public class ContextPolyglotAccessTest extends AbstractPolyglotTest {
 
     @Test
     public void testNoAutoIsolateMissingPermittedLanguages() {
+        Assume.assumeTrue(Runtime.version().feature() >= 22);
         // MockPolyglotIsolateResource is supported only on Linux AMD64.
         Assume.assumeTrue(isLinuxAMD64());
         TruffleTestAssumptions.assumeNoIsolateEncapsulation();
+        assertTrue("Isolate support must be installed on JDK 22+", TestAPIAccessor.ISOLATE.isSupported());
         setupEnv(Context.newBuilder().allowPolyglotAccess(PolyglotAccess.ALL).build());
         try {
             context.initialize(POLYGLOT_ISOLATE_LANGUAGE);
@@ -216,9 +219,11 @@ public class ContextPolyglotAccessTest extends AbstractPolyglotTest {
 
     @Test
     public void testNoAutoIsolateIsolateDisabled() {
+        Assume.assumeTrue(Runtime.version().feature() >= 22);
         // MockPolyglotIsolateResource is supported only on Linux AMD64.
         Assume.assumeTrue(isLinuxAMD64());
         TruffleTestAssumptions.assumeNoIsolateEncapsulation();
+        assertTrue("Isolate support must be installed on JDK 22+", TestAPIAccessor.ISOLATE.isSupported());
         setupEnv(Context.newBuilder(ProxyLanguage.ID, POLYGLOT_ISOLATE_LANGUAGE).spawnIsolate(false).allowPolyglotAccess(PolyglotAccess.ALL).build());
         try {
             context.initialize(POLYGLOT_ISOLATE_LANGUAGE);
@@ -230,9 +235,11 @@ public class ContextPolyglotAccessTest extends AbstractPolyglotTest {
 
     @Test
     public void testNoAutoIsolateLanguageNotInPermittedLanguages() {
+        Assume.assumeTrue(Runtime.version().feature() >= 22);
         // MockPolyglotIsolateResource is supported only on Linux AMD64.
         Assume.assumeTrue(isLinuxAMD64());
         TruffleTestAssumptions.assumeNoIsolateEncapsulation();
+        assertTrue("Isolate support must be installed on JDK 22+", TestAPIAccessor.ISOLATE.isSupported());
         setupEnv(Context.newBuilder(ProxyLanguage.ID).allowPolyglotAccess(PolyglotAccess.ALL).build());
         try {
             context.initialize(POLYGLOT_ISOLATE_LANGUAGE);

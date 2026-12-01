@@ -415,7 +415,7 @@ Runtime optimization support depends on both the Java runtime and the Polyglot v
 | Oracle GraalVM 25 | Supported with additional compiler optimizations. No extra configuration is required. | Supported |
 | GraalVM Community Edition 25 | Supported. No extra configuration is required. | Supported |
 | Oracle JDK 25 or OpenJDK 25 | [Polyglot isolate](#polyglot-isolates) only. | Supported |
-| JDK 21 runtimes | [Polyglot isolate](#polyglot-isolates) only. | Supported |
+| JDK 21 runtimes | Unsupported | Supported |
 
 ### Explanations
 

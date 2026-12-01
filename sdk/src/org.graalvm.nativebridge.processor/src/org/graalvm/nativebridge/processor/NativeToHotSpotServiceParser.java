@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2021, 2026, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -42,156 +42,33 @@ package org.graalvm.nativebridge.processor;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Set;
 
-import javax.lang.model.type.DeclaredType;
-import javax.lang.model.type.TypeKind;
-import javax.lang.model.type.TypeMirror;
-import javax.lang.model.util.Types;
+import org.graalvm.nativebridge.processor.AbstractServiceParser.ServiceDefinitionData;
 
-public final class NativeToHotSpotServiceParser extends AbstractNativeServiceParser {
+final class NativeToHotSpotServiceParser extends CompositeParser {
 
     static final String GENERATE_NATIVE_TO_HOTSPOT_ANNOTATION = "org.graalvm.nativebridge.GenerateNativeToHotSpotBridge";
 
-    private NativeToHotSpotServiceParser(NativeBridgeProcessor processor, TypeCache typeCache) {
-        super(processor, typeCache, new NativeToHotSpotEndPointMethodProvider(processor.typeUtils(), typeCache),
-                        createConfiguration(typeCache),
-                        HotSpotToNativeServiceParser.createConfiguration(processor.typeUtils(), typeCache));
+    private NativeToHotSpotServiceParser(NativeBridgeProcessor processor,
+                    NativeBridgeTypeCache types,
+                    List<? extends AbstractNativeServiceParser> delegates) {
+        super(processor, types, ((NativeTypeCache) types).generateNativeToHSBridge, delegates);
     }
 
     @Override
-    TypeCache getTypeCache() {
-        return (TypeCache) super.getTypeCache();
-    }
-
-    @Override
-    AbstractBridgeGenerator createGenerator(DefinitionData definitionData) {
-        return new NativeToHotSpotServiceGenerator(this, getTypeCache(), (ServiceDefinitionData) definitionData);
+    @SuppressWarnings("unchecked")
+    DefinitionData createCompositeDefinition(List<DefinitionData> results) {
+        List<ServiceDefinitionData> factoryDefinitions = (List<ServiceDefinitionData>) (List<?>) results;
+        return CompositeServiceDefinition.create(factoryDefinitions);
     }
 
     static NativeToHotSpotServiceParser create(NativeBridgeProcessor processor) {
-        return new NativeToHotSpotServiceParser(processor, new TypeCache(processor));
-    }
-
-    static Configuration createConfiguration(NativeTypeCache typeCache) {
-        return new Configuration(typeCache.generateNativeToHSBridge, Set.of(typeCache.generateHSToNativeFactory, typeCache.generateNativeToNativeFactory),
-                        typeCache.hSPeer,
-                        List.of(CodeBuilder.newParameter(typeCache.jniEnv, "env"), CodeBuilder.newParameter(typeCache.jObject, "handle")));
-    }
-
-    static final class TypeCache extends NativeTypeCache {
-
-        final DeclaredType alwaysIncluded;
-        final DeclaredType booleanSupplier;
-        final DeclaredType currentIsolate;
-        final DeclaredType jNIEntryPoint;
-        final DeclaredType jNIExceptionHandler;
-        final DeclaredType jNIExceptionHandlerContext;
-        final DeclaredType hotSpotCalls;
-        final DeclaredType jNIClassCache;
-        final DeclaredType jNIMethod;
-        final DeclaredType jValue;
-        final DeclaredType notIncludedAutomatically;
-        final DeclaredType outOfMemoryError;
-        final DeclaredType runtimeException;
-
-        TypeCache(NativeBridgeProcessor processor) {
-            super(processor);
-            this.alwaysIncluded = (DeclaredType) processor.getType("org.graalvm.nativeimage.c.function.CEntryPoint.AlwaysIncluded");
-            this.booleanSupplier = (DeclaredType) processor.getType("java.util.function.BooleanSupplier");
-            this.currentIsolate = (DeclaredType) processor.getType("org.graalvm.nativeimage.CurrentIsolate");
-            this.jNIEntryPoint = (DeclaredType) processor.getType("org.graalvm.jniutils.JNIEntryPoint");
-            this.jNIExceptionHandler = (DeclaredType) processor.getType("org.graalvm.jniutils.JNIExceptionWrapper.ExceptionHandler");
-            this.jNIExceptionHandlerContext = (DeclaredType) processor.getType("org.graalvm.jniutils.JNIExceptionWrapper.ExceptionHandlerContext");
-            this.hotSpotCalls = (DeclaredType) processor.getType("org.graalvm.jniutils.JNICalls");
-            this.jNIClassCache = (DeclaredType) processor.getType("org.graalvm.nativebridge.JNIClassCache");
-            this.jNIMethod = (DeclaredType) processor.getType("org.graalvm.jniutils.JNICalls.JNIMethod");
-            this.jValue = (DeclaredType) processor.getType("org.graalvm.jniutils.JNI.JValue");
-            this.notIncludedAutomatically = (DeclaredType) processor.getType("org.graalvm.nativeimage.c.function.CEntryPoint.NotIncludedAutomatically");
-            this.outOfMemoryError = (DeclaredType) processor.getType("java.lang.OutOfMemoryError");
-            this.runtimeException = (DeclaredType) processor.getType("java.lang.RuntimeException");
+        List<AbstractNativeServiceParser> delegates = new ArrayList<>();
+        NativeTypeCache typeCache = new NativeTypeCache(processor);
+        delegates.add(new NativeToHotSpotJNIServiceParser(processor, typeCache));
+        if (processor.supportsPanama()) {
+            delegates.add(new NativeToHotSpotPanamaServiceParser(processor, new PanamaTypeCache(processor)));
         }
-    }
-
-    private static final class NativeToHotSpotEndPointMethodProvider extends AbstractEndPointMethodProvider {
-
-        private final Types types;
-        private final TypeCache typeCache;
-
-        NativeToHotSpotEndPointMethodProvider(Types types, TypeCache typeCache) {
-            this.types = types;
-            this.typeCache = typeCache;
-        }
-
-        @Override
-        TypeMirror getEntryPointMethodParameterType(MarshallerData marshaller, TypeMirror type) {
-            throw new UnsupportedOperationException("Native to HotSpot has no entry point method.");
-        }
-
-        @Override
-        TypeMirror getEndPointMethodParameterType(MarshallerData marshaller, TypeMirror type) {
-            return switch (marshaller.kind) {
-                case CUSTOM -> types.getArrayType(types.getPrimitiveType(TypeKind.BYTE));
-                case PEER_REFERENCE -> {
-                    if (marshaller.sameDirection) {
-                        yield typeCache.object;
-                    } else {
-                        yield types.getPrimitiveType(TypeKind.LONG);
-                    }
-                }
-                case VALUE -> type;
-                case REFERENCE -> {
-                    if (marshaller.sameDirection) {
-                        yield type;
-                    } else {
-                        TypeMirror longType = types.getPrimitiveType(TypeKind.LONG);
-                        yield type.getKind() == TypeKind.ARRAY ? types.getArrayType(longType) : longType;
-                    }
-                }
-            };
-        }
-
-        @Override
-        String getEntryPointMethodName(MethodData methodData) {
-            // No entry point method
-            return null;
-        }
-
-        @Override
-        String getEndPointMethodName(MethodData methodData) {
-            return methodData.element.getSimpleName().toString();
-        }
-
-        @Override
-        List<TypeMirror> getEntryPointSignature(MethodData methodData, boolean hasCustomDispatch) {
-            // No entry point method
-            return null;
-        }
-
-        @Override
-        List<TypeMirror> getEndPointSignature(MethodData methodData, TypeMirror serviceType, boolean hasCustomDispatch) {
-            List<? extends TypeMirror> parameterTypes = methodData.type.getParameterTypes();
-            List<TypeMirror> signature = new ArrayList<>(1 + parameterTypes.size());
-            if (!hasCustomDispatch) {
-                signature.add(serviceType);
-            }
-            if (NativeToHotSpotServiceGenerator.needsExplicitIsolateParameter(methodData)) {
-                signature.add(types.getPrimitiveType(TypeKind.LONG));
-            }
-            int marshalledParametersCount = 0;
-            for (int i = 0; i < parameterTypes.size(); i++) {
-                MarshallerData marshallerData = methodData.getParameterMarshaller(i);
-                TypeMirror parameterType = parameterTypes.get(i);
-                if (AbstractNativeServiceGenerator.isBinaryMarshallable(marshallerData, parameterType, false)) {
-                    marshalledParametersCount++;
-                } else {
-                    signature.add(getEndPointMethodParameterType(marshallerData, parameterType));
-                }
-            }
-            if (marshalledParametersCount > 0) {
-                signature.add(types.getArrayType(types.getPrimitiveType(TypeKind.BYTE)));
-            }
-            return signature;
-        }
+        return new NativeToHotSpotServiceParser(processor, typeCache, delegates);
     }
 }

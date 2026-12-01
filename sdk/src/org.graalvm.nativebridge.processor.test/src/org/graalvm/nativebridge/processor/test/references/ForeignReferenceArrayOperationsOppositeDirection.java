@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2021, 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2021, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -135,4 +135,11 @@ abstract class ForeignReferenceArrayOperationsOppositeDirection implements Refer
 
     @Override
     public abstract void fillHostWithMarshalledInOutParameter(@Out @ByRemoteReference(ForeignHandler.class) Handler[] handlers, @In @Out List<String> list);
+
+    @Override
+    public abstract @ByRemoteReference(ForeignHandler.class) Handler[] getHostObjectsWithMarshalledParameter(List<String> list);
+
+    @Override
+    @ByLocalReference(ForeignRecord.class)
+    public abstract Record[] getGuestObjectsWithMarshalledParameter(List<String> list);
 }

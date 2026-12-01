@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2025, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -43,9 +43,11 @@ package org.graalvm.nativebridge;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Function;
 
 /**
  * Represents a generic isolate abstraction used to execute code in a separate isolated heap.
@@ -69,16 +71,18 @@ import java.util.concurrent.atomic.AtomicInteger;
  * @see ProcessIsolate
  * @see HSIsolate
  */
-public abstract sealed class Isolate<T extends IsolateThread> permits AbstractIsolate, HSIsolate {
+public abstract sealed class Isolate<T extends IsolateThread> permits AbstractIsolate, HSIsolate, PanamaHSIsolate {
 
     private static final AtomicInteger UUIDS = new AtomicInteger(0);
 
+    private final Map<Class<?>, Object> singletons;
     final long uuid;
     final Set<ForeignObjectCleaner<?>> cleaners;
 
     Isolate() {
         this.uuid = UUIDS.incrementAndGet();
         this.cleaners = Collections.newSetFromMap(new ConcurrentHashMap<>());
+        this.singletons = new ConcurrentHashMap<>();
     }
 
     /**
@@ -160,5 +164,25 @@ public abstract sealed class Isolate<T extends IsolateThread> permits AbstractIs
             }
         }
         return peers;
+    }
+
+    /**
+     * Gets the value corresponding to {@code key} from a key-value store of singleton objects. If
+     * no value corresponding to {@code key} currently exists, then it is computed with
+     * {@code factory} and inserted in the store.
+     *
+     * This is used to obtain objects whose lifetime is bound to the isolate represented by this
+     * object.
+     */
+    public <R> R getSingleton(Class<R> type, Function<Isolate<T>, R> factory) {
+        Object result = singletons.get(type);
+        if (result == null) {
+            result = factory.apply(this);
+            Object prev = singletons.putIfAbsent(type, result);
+            if (prev != null) {
+                result = prev;
+            }
+        }
+        return type.cast(result);
     }
 }

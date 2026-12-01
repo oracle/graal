@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2025, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -57,7 +57,7 @@ import org.graalvm.word.WordFactory;
  *
  * @since 25.0
  */
-public abstract sealed class Peer permits NativePeer, ProcessPeer, HSPeer {
+public abstract sealed class Peer permits NativePeer, PanamaNativePeer, ProcessPeer, HSPeer, PanamaHSPeer {
 
     Peer() {
     }
@@ -95,13 +95,27 @@ public abstract sealed class Peer permits NativePeer, ProcessPeer, HSPeer {
     }
 
     /**
-     * Creates a peer for a foreign object in a native-image isolate.
+     * Creates a peer for a foreign object in a native-image isolate accessed through JNI.
      *
-     * @param nativeIsolate an isolate in which an object referenced by the handle exists.
-     * @param objectHandle a handle to an object in a native image heap.
+     * @param nativeIsolate an isolate in which an object referenced by the handle exists
+     * @param objectHandle a handle to an object in a native image heap
+     * @return the JNI peer
+     * @throws IllegalArgumentException if {@code nativeIsolate} uses Panama; use
+     *             {@link #create(PanamaNativeIsolate, long)} or {@link #create(Isolate, long)} instead
      */
     public static NativePeer create(NativeIsolate nativeIsolate, long objectHandle) {
         return new NativePeer(nativeIsolate, objectHandle);
+    }
+
+    /**
+     * Creates a peer for a foreign object in a native-image isolate accessed through Panama.
+     *
+     * @param nativeIsolate the isolate containing the referenced object
+     * @param objectHandle a handle to an object in the isolate's heap
+     * @return the Panama peer
+     */
+    public static PanamaNativePeer create(PanamaNativeIsolate nativeIsolate, long objectHandle) {
+        return new PanamaNativePeer(nativeIsolate, objectHandle);
     }
 
     /**
@@ -125,13 +139,25 @@ public abstract sealed class Peer permits NativePeer, ProcessPeer, HSPeer {
     }
 
     /**
+     * Creates a peer for a foreign object in the host VM using Java foreign API.
+     *
+     * @param panamaHSIsolate an isolate representing the host VM.
+     * @param objectHandle a handle to an object in the host VM heap.
+     */
+    public static PanamaHSPeer create(PanamaHSIsolate panamaHSIsolate, long objectHandle) {
+        return new PanamaHSPeer(panamaHSIsolate, objectHandle);
+    }
+
+    /**
      * Creates a peer for a foreign object within the given {@code isolate}, based on the runtime
      * type of the {@code isolate}.
      *
      * <p>
-     * If the provided isolate is an instance of {@link NativeIsolate}, this method returns a
+     * If the provided isolate is an instance of {@link PanamaNativeIsolate}, this method returns a
+     * {@link PanamaNativePeer}. For other instances of {@link NativeIsolate}, it returns a
      * {@link NativePeer}. If it is an instance of {@link ProcessIsolate}, it returns a
      * {@link ProcessPeer}. If it is an instance of {@link HSIsolate}, it returns a {@link HSPeer}.
+     * If it is an instance of {@link PanamaHSIsolate}, it returns a {@link PanamaHSPeer}.
      * </p>
      *
      * @param isolate the isolate in which the referenced object exists
@@ -140,10 +166,18 @@ public abstract sealed class Peer permits NativePeer, ProcessPeer, HSPeer {
      * @throws IllegalArgumentException if {@code isolate} is {@code null} or of an unsupported type
      */
     public static Peer create(Isolate<?> isolate, long objectHandle) {
-        if (isolate instanceof NativeIsolate nativeIsolate) {
+        if (isolate instanceof PanamaNativeIsolate panamaIsolate) {
+            return create(panamaIsolate, objectHandle);
+        } else if (isolate instanceof NativeIsolate nativeIsolate) {
             return create(nativeIsolate, objectHandle);
         } else if (isolate instanceof ProcessIsolate processIsolate) {
             return create(processIsolate, objectHandle);
+        } else if (isolate instanceof PanamaHSIsolate panamaHSIsolate) {
+            if (ImageSingletons.contains(NativeBridgeSupport.class)) {
+                return create(panamaHSIsolate, objectHandle);
+            } else {
+                throw new IllegalArgumentException("Naive bridge native-image support is not enabled. To enable it register NativeBridgeSupport implementation to ImageSingletons");
+            }
         } else if (isolate instanceof HSIsolate hsIsolate) {
             if (ImageSingletons.contains(NativeBridgeSupport.class)) {
                 HSIsolateThread isolateThread = hsIsolate.enter();
@@ -153,7 +187,7 @@ public abstract sealed class Peer permits NativePeer, ProcessPeer, HSPeer {
                     isolateThread.leave();
                 }
             } else {
-                throw new IllegalArgumentException("JNI support is not enabled.");
+                throw new IllegalArgumentException("Naive bridge native-image support is not enabled. To enable it register NativeBridgeSupport implementation to ImageSingletons");
             }
         } else {
             throw new IllegalArgumentException("Unsupported isolate type " + isolate);

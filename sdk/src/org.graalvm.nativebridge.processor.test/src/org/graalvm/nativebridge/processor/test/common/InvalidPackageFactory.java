@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2025, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -51,8 +51,6 @@ import org.graalvm.nativebridge.processor.test.common.invalid.InvalidPackageServ
                 "To resolve this issue, move `InvalidPackageService` to the package `org.graalvm.nativebridge.processor.test.common`.")
 @GenerateHotSpotToNativeFactory(marshallers = TestMarshallerConfig.class, initialService = InvalidPackageService.class)
 @GenerateNativeToNativeFactory(marshallers = TestMarshallerConfig.class, initialService = InvalidPackageService.class)
-@GenerateProcessToProcessFactory(marshallers = TestMarshallerConfig.class, initialService = InvalidPackageService.class, services = {
-                InvalidPackageService.class
-})
+@GenerateProcessToProcessFactory(marshallers = TestMarshallerConfig.class, initialService = InvalidPackageService.class)
 public final class InvalidPackageFactory {
 }

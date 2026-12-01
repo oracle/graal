@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2022, 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2022, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -43,6 +43,10 @@ package org.graalvm.nativebridge;
 import org.graalvm.nativeimage.c.type.CCharPointer;
 import org.graalvm.nativeimage.c.type.CTypeConversion;
 
+import org.graalvm.nativebridge.BinaryOutput.MemorySegmentBinaryOutput;
+
+import java.lang.foreign.MemorySegment;
+import java.lang.foreign.ValueLayout;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
@@ -70,7 +74,7 @@ import static org.graalvm.nativebridge.BinaryOutput.bufferSize;
  */
 public abstract class BinaryInput {
 
-    private static final int EOF = -1;
+    static final int EOF = -1;
 
     private byte[] tempEncodingByteBuffer;
     private char[] tempEncodingCharBuffer;
@@ -237,7 +241,7 @@ public abstract class BinaryInput {
     /**
      * Reads {@code len} bytes into a byte array starting at offset {@code off}.
      *
-     * @throws IndexOutOfBoundsException if there are not enough bytes to read
+     * @throws IndexOutOfBoundsException if {@code len} is negative or exceeds the remaining bytes
      */
     public abstract void read(byte[] b, int off, int len) throws IndexOutOfBoundsException;
 
@@ -539,9 +543,15 @@ public abstract class BinaryInput {
      * successful call, the {@link BinaryInput}'s current position is incremented by the
      * {@code len}.
      *
-     * @throws IndexOutOfBoundsException if the BinaryInput has not enough remaining bytes.
+     * @throws IndexOutOfBoundsException if {@code len} is negative or exceeds the remaining bytes
      */
     public abstract ByteBuffer asByteBuffer(int len);
+
+    final void checkRemaining(int len) {
+        if (len < 0 || len > length - pos) {
+            throw new IndexOutOfBoundsException("Cannot read " + len + " bytes with " + (length - pos) + " bytes remaining");
+        }
+    }
 
     /**
      * Creates a new buffer backed by a byte array.
@@ -563,6 +573,23 @@ public abstract class BinaryInput {
      */
     public static BinaryInput create(CCharPointer address, int length) {
         return new CCharPointerInput(address, length);
+    }
+
+    /**
+     * Creates an input over the entire segment without copying its contents. To read only part of
+     * a segment, pass a {@linkplain MemorySegment#asSlice(long, long) slice} of it.
+     *
+     * @param segment the segment containing the marshalled data
+     * @return an input positioned at the first byte of the segment
+     * @throws IndexOutOfBoundsException if the segment size does not fit into an {@code int}
+     */
+    public static MemorySegmentBinaryInput create(MemorySegment segment) {
+        long len = segment.byteSize();
+        int intLen = (int) len;
+        if (len != intLen) {
+            throw new IndexOutOfBoundsException("Memory segment size must fit into int but was " + len);
+        }
+        return new MemorySegmentBinaryInput(segment, intLen);
     }
 
     private void ensureBufferSize(int len) {
@@ -595,18 +622,14 @@ public abstract class BinaryInput {
 
         @Override
         public void read(byte[] b, int off, int len) {
-            if (len < 0) {
-                throw new IllegalArgumentException(String.format("Len must be non negative but was %d", len));
-            }
-            if (pos + len > length) {
-                throw new IndexOutOfBoundsException();
-            }
+            checkRemaining(len);
             System.arraycopy(buffer, pos, b, off, len);
             pos += len;
         }
 
         @Override
         public ByteBuffer asByteBuffer(int len) {
+            checkRemaining(len);
             ByteBuffer result = ByteBuffer.wrap(buffer, pos, len).slice().asReadOnlyBuffer();
             pos += len;
             return result;
@@ -648,12 +671,7 @@ public abstract class BinaryInput {
 
         @Override
         public void read(byte[] b, int off, int len) {
-            if (len < 0) {
-                throw new IllegalArgumentException(String.format("Len must be non negative but was %d", len));
-            }
-            if (pos + len > length) {
-                throw new IndexOutOfBoundsException();
-            }
+            checkRemaining(len);
             if (len > BYTEBUFFER_COPY_TO_ARRAY_THRESHOLD) {
                 if (byteBufferView == null) {
                     byteBufferView = CTypeConversion.asByteBuffer(address, length);
@@ -670,6 +688,7 @@ public abstract class BinaryInput {
 
         @Override
         public ByteBuffer asByteBuffer(int len) {
+            checkRemaining(len);
             ByteBuffer result = CTypeConversion.asByteBuffer(address.addressOf(pos), len).order(ByteOrder.BIG_ENDIAN).asReadOnlyBuffer();
             pos += len;
             return result;
@@ -677,6 +696,72 @@ public abstract class BinaryInput {
 
         public CCharPointer getAddress() {
             return address;
+        }
+    }
+
+    /**
+     * Reads directly from a caller-owned memory segment. The caller must keep the backing memory
+     * accessible while using the input or any view obtained from it. A segment returned by
+     * {@link MemorySegmentBinaryOutput#getMemorySegment()} already covers exactly the written bytes.
+     *
+     * @see BinaryInput#create(MemorySegment)
+     */
+    public static final class MemorySegmentBinaryInput extends BinaryInput {
+
+        private final MemorySegment segment;
+
+        MemorySegmentBinaryInput(MemorySegment segment, int length) {
+            super(length);
+            this.segment = segment;
+        }
+
+        @Override
+        public int read() {
+            if (pos >= length) {
+                return EOF;
+            }
+            return segment.get(ValueLayout.JAVA_BYTE, pos++) & 0xff;
+        }
+
+        @Override
+        public void read(byte[] b, int off, int len) {
+            checkRemaining(len);
+            MemorySegment.copy(segment, ValueLayout.JAVA_BYTE, pos, b, off, len);
+            pos += len;
+        }
+
+        @Override
+        public ByteBuffer asByteBuffer(int len) {
+            checkRemaining(len);
+            ByteBuffer result = segment.asSlice(pos, len).asByteBuffer().order(ByteOrder.BIG_ENDIAN).asReadOnlyBuffer();
+            pos += len;
+            return result;
+        }
+
+        /**
+         * Returns a read-only view of the next {@code len} bytes and advances the position by that
+         * many bytes on success.
+         *
+         * @param len the number of bytes to consume
+         * @return a slice sharing the input's backing memory
+         * @throws IndexOutOfBoundsException if {@code len} is negative or exceeds the remaining bytes
+         */
+        public MemorySegment asSlice(int len) {
+            MemorySegment res = segment.asSlice(pos, len);
+            if (!segment.isReadOnly()) {
+                res = res.asReadOnly();
+            }
+            pos += len;
+            return res;
+        }
+
+        /**
+         * Returns a read-only view of the entire input, independent of the current read position.
+         *
+         * @return the full backing segment as a read-only view
+         */
+        public MemorySegment getMemorySegment() {
+            return segment.isReadOnly() ? segment : segment.asReadOnly();
         }
     }
 }

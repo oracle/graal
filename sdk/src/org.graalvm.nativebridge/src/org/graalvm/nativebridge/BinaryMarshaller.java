@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2022, 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2022, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -46,6 +46,15 @@ import java.util.Objects;
  * A marshaller used by the native bridge processor to read or write method parameters and results
  * of a custom type. Marshallers are used to support types that are not directly implemented by the
  * native bridge processor.
+ * <p>
+ * Implementations must not make calls across an isolate boundary through a native bridge, either
+ * directly or indirectly. This restriction applies to marshalling, unmarshalling, updates, and size
+ * estimation. Such calls could overwrite reusable per-thread marshalling storage while it is still
+ * in use.
+ * <p>
+ * The bridges themselves support reentrant calls from bridged method bodies. All parameters are
+ * unmarshalled before the bridged method is invoked, and its result and out parameters are marshalled
+ * only after it returns, so nested bridge calls from that method may safely reuse the storage.
  *
  * @see MarshallerConfig.Builder
  */
@@ -92,7 +101,6 @@ public interface BinaryMarshaller<T> {
      * <li>The state of the {@link Out} parameter is updated using
      * {@link #readUpdate(Isolate, BinaryInput, Object)}.</li>
      * </ol>
-     * <p>
      *
      * @see BinaryMarshaller#readUpdate(Isolate, BinaryInput, Object)
      * @see BinaryMarshaller#inferUpdateSize(Object)

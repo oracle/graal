@@ -63,7 +63,6 @@ import com.oracle.truffle.api.test.common.AbstractExecutableTestLanguage;
 import com.oracle.truffle.api.test.common.TestUtils;
 import com.oracle.truffle.tck.tests.TruffleTestAssumptions;
 import org.graalvm.collections.Pair;
-import org.graalvm.nativebridge.Isolate;
 import org.graalvm.nativeimage.ImageInfo;
 import org.graalvm.options.OptionCategory;
 import org.graalvm.options.OptionDescriptors;
@@ -86,6 +85,7 @@ import org.junit.Test;
 import java.io.IOException;
 import java.lang.ref.Reference;
 import java.lang.ref.WeakReference;
+import java.lang.reflect.Method;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -116,6 +116,7 @@ public class PolyglotGCTest {
 
     private static final AtomicBoolean languageInnerContextDisposed = new AtomicBoolean();
     private static final boolean CONCURRENT_GC_LOAD = Boolean.getBoolean(PolyglotGCTest.class.getSimpleName() + ".ConcurrentGCLoad");
+    private static final Method ISOLATE_IS_DISPOSED = findIsolateIsDisposed();
 
     private static volatile Thread gcLoadThread;
 
@@ -185,7 +186,7 @@ public class PolyglotGCTest {
         runInSubprocess(() -> {
             Context context = newContextBuilder().build();
             AbstractExecutableTestLanguage.execute(context, ContextGcLanguage.class);
-            Isolate<?> isolate = getEnginesIsolate(context.getEngine());
+            Object isolate = getEnginesIsolate(context.getEngine());
             Reference<Engine> engineRef = new WeakReference<>(context.getEngine());
             context = null;
             assertEngineGc("Engine without running threads should be collected", engineRef, isolate);
@@ -196,7 +197,7 @@ public class PolyglotGCTest {
     public void testEngineCollected() throws Exception {
         runInSubprocess(() -> {
             Engine engine = newEngineBuilder().build();
-            Isolate<?> isolate = getEnginesIsolate(engine);
+            Object isolate = getEnginesIsolate(engine);
             Reference<Engine> engineRef = new WeakReference<>(engine);
             engine = null;
             assertEngineGc("Engine without running threads should be collected", engineRef, isolate);
@@ -507,7 +508,7 @@ public class PolyglotGCTest {
     public void testEngineWithSystemThreadCollected() throws Exception {
         runInSubprocess(() -> {
             Engine engine = newEngineBuilder().build();
-            Isolate<?> isolate = getEnginesIsolate(engine);
+            Object isolate = getEnginesIsolate(engine);
             WeakReference<Engine> engineRef = new WeakReference<>(engine);
             engine = null;
             assertEngineGc("Engine with active system thread should be collected", engineRef, isolate);
@@ -606,7 +607,7 @@ public class PolyglotGCTest {
             }
             context = null;
             GCUtils.assertNotGc("Engine with existing API context should not be collected", engineReference);
-            Isolate<?> isolate = getEnginesIsolate(apiEngine);
+            Object isolate = getEnginesIsolate(apiEngine);
             apiEngine = null;
             assertEngineGc("Should be collected", engineReference, isolate);
         });
@@ -947,7 +948,7 @@ public class PolyglotGCTest {
     }
 
     @SuppressWarnings("try")
-    private static void assertEngineGc(String message, Reference<Engine> engineRef, Isolate<?> isolate) {
+    private static void assertEngineGc(String message, Reference<Engine> engineRef, Object isolate) {
         GCUtils.assertGc(message, engineRef);
         // Process reference queue by creating a new Engine
         try (Engine engine = Engine.create()) {
@@ -955,15 +956,40 @@ public class PolyglotGCTest {
         }
         if (TruffleTestAssumptions.isIsolateEncapsulation()) {
             // Verify that the isolate has been disposed.
-            assertTrue("Isolated must be disposed in garbage collected Engine.", isolate.isDisposed());
+            assertTrue("Isolated must be disposed in garbage collected Engine.", isIsolateDisposed(isolate));
         }
     }
 
-    static Isolate<?> getEnginesIsolate(Engine engine) {
+    private static Method findIsolateIsDisposed() {
+        Class<?> isolateClass;
+        try {
+            isolateClass = Class.forName("org.graalvm.nativebridge.Isolate", false, PolyglotGCTest.class.getClassLoader());
+        } catch (ClassNotFoundException e) {
+            return null;
+        }
+        try {
+            return isolateClass.getDeclaredMethod("isDisposed");
+        } catch (NoSuchMethodException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    private static Object getEnginesIsolate(Engine engine) {
         if (TruffleTestAssumptions.isIsolateEncapsulation()) {
-            return (Isolate<?>) TestAPIAccessor.ISOLATE.getIsolate(engine);
+            return TestAPIAccessor.ISOLATE.getIsolate(engine);
         }
         return null;
+    }
+
+    private static boolean isIsolateDisposed(Object isolate) {
+        if (ISOLATE_IS_DISPOSED == null) {
+            throw new IllegalStateException("Nativebridge is not on the classpath/module-path");
+        }
+        try {
+            return (boolean) ISOLATE_IS_DISPOSED.invoke(isolate);
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        }
     }
 
     @SuppressWarnings("try")

@@ -267,7 +267,7 @@ public final class PolyglotImpl extends AbstractPolyglotImpl {
 
         Map<String, String> useOptions = applyPresetOptions(options, systemPropertiesOptions, useSystemProperties, hostLanguageOnly);
         if (EngineAccessor.ISOLATE.isIsolateHost()) {
-            ValidatedOptions validatedOptions = validateOptions(sandboxPolicy, useIsolatedEngine, new HashSet<>(Arrays.asList(permittedLanguages)), useOptions, systemPropertiesOptions,
+            ValidatedOptions validatedOptions = validateIsolateOptions(sandboxPolicy, useIsolatedEngine, new HashSet<>(Arrays.asList(permittedLanguages)), useOptions, systemPropertiesOptions,
                             useSystemProperties);
             useOptions = validatedOptions.options();
             String[] spawnIsolateValue = resolveIsolatedLanguages(validatedOptions, systemPropertiesOptions, useSystemProperties);
@@ -302,11 +302,12 @@ public final class PolyglotImpl extends AbstractPolyglotImpl {
             }
             if (cause != null) {
                 throw new IllegalArgumentException(String.format("Polyglot isolate execution was requested by %s, but polyglot isolate support is not available on the class path or module path. " +
-                                "To enable polyglot isolates, add the matching isolate artifact for the requested language, for example " +
+                                "Polyglot isolates require JDK 22 or later. To enable polyglot isolates, add the matching isolate artifact for the requested language, for example " +
                                 "org.graalvm.polyglot:<language>-isolate (or <language>-isolate-community for GraalVM Community Edition). " +
                                 "If isolate execution is not required, %s.",
                                 cause, disableAction));
             }
+            rejectIsolateSpecificOptions(options, systemPropertiesOptions, useSystemProperties);
         }
 
         if (useOptions == options) {
@@ -434,7 +435,7 @@ public final class PolyglotImpl extends AbstractPolyglotImpl {
         }
     }
 
-    private static ValidatedOptions validateOptions(SandboxPolicy sandboxPolicy, Boolean spawnIsolate, Set<String> permittedLanguages, Map<String, String> options,
+    private static ValidatedOptions validateIsolateOptions(SandboxPolicy sandboxPolicy, Boolean spawnIsolate, Set<String> permittedLanguages, Map<String, String> options,
                     Map<String, String> systemPropertiesOptions, boolean useSystemProperties) {
         String[] spawnIsolateOptionValue = parseOption(PolyglotEngineOptions.SpawnIsolate, "engine.SpawnIsolate", options, systemPropertiesOptions, useSystemProperties);
         IsolatePolicy isolatePolicy = parseOption(PolyglotEngineOptions.IsolateMode, "engine.IsolateMode", options, systemPropertiesOptions, useSystemProperties);
@@ -543,31 +544,7 @@ public final class PolyglotImpl extends AbstractPolyglotImpl {
             spawnIsolatePreset = true;
         }
         if (!spawnIsolatePreset) {
-            // If engine.SpawnIsolate is disabled, none of the isolation-specific options must be
-            // set.
-            String invalidOption = null;
-            for (String isolateSpecificOption : PolyglotEngineOptions.ISOLATE_SPECIFIC_OPTIONS) {
-                if (hasBeenSet(isolateSpecificOption, optionsWithPresets, systemPropertiesOptions, useSystemProperties)) {
-                    invalidOption = isolateSpecificOption;
-                    break;
-                }
-            }
-            if (invalidOption == null) {
-                out: for (String key : optionsWithPresets.keySet()) {
-                    for (String isolateMapOption : PolyglotEngineOptions.ISOLATE_SPECIFIC_MAP_OPTIONS) {
-                        if (key.startsWith(isolateMapOption)) {
-                            invalidOption = key;
-                            break out;
-                        }
-                    }
-                }
-            }
-            if (invalidOption != null) {
-                throw new IllegalArgumentException(String.format("The isolated heap is not enabled, but isolate specific option %s is set. " +
-                                "In order to resolve this enable heap isolation by setting Builder.sandbox(SandboxPolicy.ISOLATED) or " +
-                                "by setting the Builder.option(\"engine.SpawnIsolate\", \"true\") or remove the isolate specific option.",
-                                invalidOption));
-            }
+            rejectIsolateSpecificOptions(optionsWithPresets, systemPropertiesOptions, useSystemProperties);
         }
         UntrustedCodeMitigationPolicy policy = parseOption(PolyglotEngineOptions.UntrustedCodeMitigation, "engine.UntrustedCodeMitigation", optionsWithPresets, systemPropertiesOptions,
                         useSystemProperties);
@@ -593,6 +570,34 @@ public final class PolyglotImpl extends AbstractPolyglotImpl {
             optionsWithPresets.remove("engine.IsolateMemoryProtection");
         }
         return new ValidatedOptions(spawnIsolatePreset, optionsWithPresets);
+    }
+
+    private static void rejectIsolateSpecificOptions(Map<String, String> options, Map<String, String> systemPropertiesOptions, boolean useSystemProperties) {
+        // If engine.SpawnIsolate is disabled, none of the isolation-specific options must be
+        // set.
+        String invalidOption = null;
+        for (String isolateSpecificOption : PolyglotEngineOptions.ISOLATE_SPECIFIC_OPTIONS) {
+            if (hasBeenSet(isolateSpecificOption, options, systemPropertiesOptions, useSystemProperties)) {
+                invalidOption = isolateSpecificOption;
+                break;
+            }
+        }
+        if (invalidOption == null) {
+            out: for (String key : options.keySet()) {
+                for (String isolateMapOption : PolyglotEngineOptions.ISOLATE_SPECIFIC_MAP_OPTIONS) {
+                    if (key.startsWith(isolateMapOption)) {
+                        invalidOption = key;
+                        break out;
+                    }
+                }
+            }
+        }
+        if (invalidOption != null) {
+            throw new IllegalArgumentException(String.format("The isolated heap is not enabled, but isolate specific option %s is set. " +
+                            "In order to resolve this enable heap isolation by setting Builder.sandbox(SandboxPolicy.ISOLATED) or " +
+                            "by setting the Builder.spawnIsolate(true) or remove the isolate specific option.",
+                            invalidOption));
+        }
     }
 
     private record ValidatedOptions(boolean spawnIsolate, Map<String, String> options) {

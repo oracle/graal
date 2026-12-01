@@ -1686,7 +1686,7 @@ final class PolyglotEngineImpl implements com.oracle.truffle.polyglot.PolyglotIm
         }
     }
 
-    record FinalizationResult(DispatchOutputStream out, DispatchOutputStream err, InputStream in) {
+    record FinalizationResult(DispatchOutputStream out, DispatchOutputStream err, InputStream in, AbstractPolyglotHostService polyglotHostService) {
     }
 
     /**
@@ -1694,10 +1694,11 @@ final class PolyglotEngineImpl implements com.oracle.truffle.polyglot.PolyglotIm
      */
     FinalizationResult finalizeStore() {
         assert Thread.holdsLock(this.lock);
-        FinalizationResult result = new FinalizationResult(out, err, in);
+        FinalizationResult result = new FinalizationResult(out, err, in, polyglotHostService);
         this.out = null;
         this.err = null;
         this.in = null;
+        polyglotHostService = null;
         /*
          * Note: The 'logHandler' field must not be cleaned until the image persists to facilitate
          * the detection and cleanup of all references to the 'logHandler' instance in the image
@@ -1715,6 +1716,7 @@ final class PolyglotEngineImpl implements com.oracle.truffle.polyglot.PolyglotIm
         this.out = result.out;
         this.err = result.err;
         this.in = result.in;
+        this.polyglotHostService = result.polyglotHostService;
     }
 
     @TruffleBoundary

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2021, 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2021, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -69,8 +69,6 @@ import javax.lang.model.type.UnionType;
 import javax.lang.model.util.ElementFilter;
 import javax.lang.model.util.Elements;
 import javax.lang.model.util.Types;
-
-import org.graalvm.nativebridge.processor.AbstractNativeServiceParser.NativeTypeCache;
 
 public final class Utilities {
 
@@ -385,22 +383,40 @@ public final class Utilities {
         return result.toString();
     }
 
+    public static CharSequence javaConstantName(CharSequence name) {
+        StringBuilder upperCaseName = new StringBuilder();
+        for (int i = 0; i < name.length(); i++) {
+            char c = name.charAt(i);
+            if (i != 0 && Character.isUpperCase(c)) {
+                upperCaseName.append("_");
+            } else {
+                c = Character.toUpperCase(c);
+            }
+            upperCaseName.append(c);
+        }
+        return upperCaseName;
+    }
+
     public static Comparator<ExecutableElement> executableElementComparator(Elements elements, Types types) {
         return new ExecutableElementComparator(elements, types);
     }
 
-    static ExecutableElement findCustomObjectFactory(DeclaredType customObject) {
+    static ExecutableElement findCustomObjectFactory(DeclaredType customObject, List<TypeMirror> parameterTypes, Types types) {
         TypeElement clazz = (TypeElement) customObject.asElement();
         for (ExecutableElement method : ElementFilter.methodsIn(clazz.getEnclosedElements())) {
             Set<Modifier> modifiers = method.getModifiers();
-            if ("getInstance".contentEquals(method.getSimpleName()) && modifiers.contains(Modifier.STATIC) && !modifiers.contains(Modifier.PRIVATE) && method.getParameters().isEmpty()) {
-                return method;
+            if ("getInstance".contentEquals(method.getSimpleName()) && modifiers.contains(Modifier.STATIC) && !modifiers.contains(Modifier.PRIVATE)) {
+                if (equals(parameterTypes, method.getParameters().stream().map(VariableElement::asType).toList(), types)) {
+                    return method;
+                }
             }
         }
         for (ExecutableElement constructor : ElementFilter.constructorsIn(clazz.getEnclosedElements())) {
             Set<Modifier> modifiers = constructor.getModifiers();
-            if (!modifiers.contains(Modifier.PRIVATE) && constructor.getParameters().isEmpty()) {
-                return constructor;
+            if (!modifiers.contains(Modifier.PRIVATE)) {
+                if (equals(parameterTypes, constructor.getParameters().stream().map(VariableElement::asType).toList(), types)) {
+                    return constructor;
+                }
             }
         }
         return null;
@@ -432,6 +448,15 @@ public final class Utilities {
             default:
                 return false;
         }
+    }
+
+    static Element elementIn(DeclaredType type, CharSequence name) {
+        for (Element enclosed : type.asElement().getEnclosedElements()) {
+            if (enclosed.getSimpleName().contentEquals(name)) {
+                return enclosed;
+            }
+        }
+        return null;
     }
 
     private static final class ExecutableElementComparator implements Comparator<ExecutableElement> {

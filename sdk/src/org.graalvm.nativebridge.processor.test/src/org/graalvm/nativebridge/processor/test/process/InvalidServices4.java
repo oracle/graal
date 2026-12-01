@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2025, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -43,15 +43,16 @@ package org.graalvm.nativebridge.processor.test.process;
 import org.graalvm.nativebridge.ForeignObject;
 import org.graalvm.nativebridge.GenerateProcessToProcessBridge;
 import org.graalvm.nativebridge.GenerateProcessToProcessFactory;
+import org.graalvm.nativebridge.Services;
 import org.graalvm.nativebridge.processor.test.ExpectError;
 import org.graalvm.nativebridge.processor.test.LocalService;
 import org.graalvm.nativebridge.processor.test.Service;
 import org.graalvm.nativebridge.processor.test.TestMarshallerConfig;
 
-@ExpectError("Duplicate entry `org.graalvm.nativebridge.processor.test.process.InvalidServices4Service2` found in `@GenerateProcessToProcessFactory.services` for `InvalidServices4` registration.%n" +
+@ExpectError("Duplicate entry `org.graalvm.nativebridge.processor.test.process.InvalidServices4Service2` found in `@Services` for `InvalidServices4` registration.%n" +
                 "To resolve this, remove the duplicate.")
-@GenerateProcessToProcessFactory(marshallers = TestMarshallerConfig.class, initialService = InvalidServices4Service1.class, services = {
-                InvalidServices4Service2.class,
+@GenerateProcessToProcessFactory(marshallers = TestMarshallerConfig.class, initialService = InvalidServices4Service1.class)
+@Services({InvalidServices4Service2.class,
                 InvalidServices4Service1.class,
                 InvalidServices4Service2.class,
 })

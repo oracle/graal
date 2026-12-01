@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2025, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -50,7 +50,9 @@ import org.graalvm.nativebridge.processor.test.Service;
 @ExpectError({"The class specified in `@GenerateHotSpotToNativeBridge.implementation` for `InvalidImplementation` registration must be assignable to `Service`.%n" +
                 "To resolve this, fix the implementation class.",
                 "The class specified in `@GenerateNativeToNativeBridge.implementation` for `InvalidImplementation` registration must be assignable to `Service`.%n" +
-                                "To resolve this, fix the implementation class."
+                                "To resolve this, fix the implementation class.",
+                "Invalid service registration: The service definition `InvalidImplementation` is not listed in `@Services` of `ForeignServiceFactory`.%n" +
+                                "To resolve this, include `InvalidImplementation` in the `Services` annotation in `ForeignServiceFactory`."
 })
 @GenerateHotSpotToNativeBridge(factory = ForeignServiceFactory.class, implementation = Object.class)
 @GenerateNativeToNativeBridge(factory = ForeignServiceFactory.class, implementation = Object.class)

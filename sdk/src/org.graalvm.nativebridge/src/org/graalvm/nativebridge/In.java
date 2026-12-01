@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2021, 2023, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2021, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -48,7 +48,8 @@ import java.lang.annotation.Target;
 /**
  * Configures an array parameter as an in-parameter. For an in-parameter, the array value is copied
  * over the boundary into a called method. The {@link In} is the default behavior. It's needed only
- * in combination with {@link Out} for in-out parameters.
+ * in combination with {@link Out} for in-out parameters. On a Panama bridge, both annotations on
+ * an array must specify the same offset and length parameters (or omit them on both).
  */
 @Retention(RetentionPolicy.CLASS)
 @Target(ElementType.PARAMETER)

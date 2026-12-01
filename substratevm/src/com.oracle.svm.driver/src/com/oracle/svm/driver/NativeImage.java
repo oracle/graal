@@ -638,7 +638,7 @@ public class NativeImage {
                  * Truffle to the builder module path. This is legacy support and should in the
                  * future no longer be needed.
                  */
-                jars.addAll(getJars(libTruffleDir, "truffle-compiler", "jniutils", "nativebridge"));
+                jars.addAll(getJars(libTruffleDir, "truffle-compiler", "truffle-isolate", "jniutils", "nativebridge"));
                 Path builderPath = rootDir.resolve(Paths.get("lib", "truffle", "builder"));
                 if (Files.exists(builderPath)) {
                     List<Path> truffleRuntimeSVMJars = getJars(builderPath, "truffle-runtime-svm", "truffle-enterprise-svm");

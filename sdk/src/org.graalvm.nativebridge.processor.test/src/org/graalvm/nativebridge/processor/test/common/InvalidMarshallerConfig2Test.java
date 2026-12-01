@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2021, 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2021, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -57,9 +57,7 @@ import org.graalvm.nativebridge.processor.test.Service;
                 "To fix this add `static MarshallerConfig getInstance() { return INSTANCE;}` into `MarshallerConfigProvider`.")
 @GenerateHotSpotToNativeFactory(marshallers = InvalidMarshallerConfig2Test.MarshallerConfigProvider.class, initialService = InvalidMarshallerConfig2Service.class)
 @GenerateNativeToNativeFactory(marshallers = InvalidMarshallerConfig2Test.MarshallerConfigProvider.class, initialService = InvalidMarshallerConfig2Service.class)
-@GenerateProcessToProcessFactory(marshallers = InvalidMarshallerConfig2Test.MarshallerConfigProvider.class, initialService = InvalidMarshallerConfig2Service.class, services = {
-                InvalidMarshallerConfig2Service.class
-})
+@GenerateProcessToProcessFactory(marshallers = InvalidMarshallerConfig2Test.MarshallerConfigProvider.class, initialService = InvalidMarshallerConfig2Service.class)
 abstract class InvalidMarshallerConfig2Test implements Service, ForeignObject {
 
     static final class MarshallerConfigProvider {

@@ -64,6 +64,7 @@ class NativeBridgeTypeCache extends BaseTypeCache {
 
     final DeclaredType foreignException;
     final DeclaredType foreignObject;
+    final DeclaredType hashMap;
     final DeclaredType idempotent;
     final DeclaredType in;
     final DeclaredType isolate;
@@ -74,13 +75,14 @@ class NativeBridgeTypeCache extends BaseTypeCache {
     final DeclaredType marshallerConfig;
     final DeclaredType mutablePeer;
     final DeclaredType noImplementation;
+    final DeclaredType noSuchElementException;
 
     final DeclaredType out;
 
     final DeclaredType peer;
     final DeclaredType receiverMethod;
     final DeclaredType referenceHandles;
-
+    final DeclaredType services;
     final DeclaredType typeLiteral;
 
     NativeBridgeTypeCache(AbstractProcessor processor) {
@@ -100,6 +102,7 @@ class NativeBridgeTypeCache extends BaseTypeCache {
         this.customDispatchFactory = processor.getDeclaredType("org.graalvm.nativebridge.CustomDispatchFactory");
         this.foreignException = processor.getDeclaredType("org.graalvm.nativebridge.ForeignException");
         this.foreignObject = processor.getDeclaredType("org.graalvm.nativebridge.ForeignObject");
+        this.hashMap = processor.getDeclaredType("java.util.HashMap");
         this.idempotent = processor.getDeclaredType("org.graalvm.nativebridge.Idempotent");
         this.in = processor.getDeclaredType("org.graalvm.nativebridge.In");
         this.isolate = processor.getDeclaredType("org.graalvm.nativebridge.Isolate");
@@ -110,10 +113,12 @@ class NativeBridgeTypeCache extends BaseTypeCache {
         this.marshallerConfig = processor.getDeclaredType("org.graalvm.nativebridge.MarshallerConfig");
         this.mutablePeer = processor.getDeclaredType("org.graalvm.nativebridge.MutablePeer");
         this.noImplementation = processor.getDeclaredType("org.graalvm.nativebridge.NoImplementation");
+        this.noSuchElementException = processor.getDeclaredType("java.util.NoSuchElementException");
         this.out = processor.getDeclaredType("org.graalvm.nativebridge.Out");
         this.peer = processor.getDeclaredType("org.graalvm.nativebridge.Peer");
         this.receiverMethod = processor.getDeclaredType("org.graalvm.nativebridge.ReceiverMethod");
         this.referenceHandles = processor.getDeclaredType("org.graalvm.nativebridge.ReferenceHandles");
+        this.services = processor.getDeclaredType("org.graalvm.nativebridge.Services");
         this.typeLiteral = processor.getDeclaredType("org.graalvm.nativebridge.TypeLiteral");
     }
 }

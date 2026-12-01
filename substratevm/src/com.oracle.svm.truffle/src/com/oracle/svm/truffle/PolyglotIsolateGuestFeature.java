@@ -70,9 +70,8 @@ public final class PolyglotIsolateGuestFeature implements Feature {
     @Override
     public void afterRegistration(AfterRegistrationAccess access) {
         UserError.guarantee(OptionalTrufflePolyglotGuestFeatureEnabled.isAvailable(),
-                        "The %s feature requires the truffle.jar, accessible via the maven coordinates org.graalvm.truffle:truffle-api, to be included on the module-path. " +
-                                        "To resolve this, either remove the %s from the --features command line option or ensure the truffle.jar is added to the module-path " +
-                                        "by including the language or tool maven artifact as a dependency.",
+                        "The %s feature requires truffle-isolate.jar, accessible via the Maven coordinates org.graalvm.truffle:truffle-isolate, on the module path. " +
+                                        "To resolve this, either remove %s from the --features command line option or add the matching truffle-isolate artifact to the module path.",
                         PolyglotIsolateGuestFeature.class.getSimpleName(), PolyglotIsolateGuestFeature.class.getName());
         UserError.guarantee(SubstrateOptions.ParseRuntimeOptions.getValue(),
                         "The %s feature requires runtime option parsing. The 'engine.IsolateOption', 'engine.MaxIsolateMemory' and 'engine.UntrustedCodeMitigation' options " +

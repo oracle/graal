@@ -248,7 +248,19 @@ final class CodeBuilder {
     }
 
     CodeBuilder newArray(TypeMirror componentType, CharSequence length) {
-        return write("new ").write(componentType).write("[").write(length).write("]");
+        write("new ");
+        newArrayImpl(componentType, length);
+        return this;
+    }
+
+    private void newArrayImpl(TypeMirror componentType, CharSequence length) {
+        if (componentType.getKind() != TypeKind.ARRAY) {
+            write(componentType);
+            write("[").write(length).write("]");
+        } else {
+            newArrayImpl(((ArrayType) componentType).getComponentType(), length);
+            write("[]");
+        }
     }
 
     CodeBuilder newInstance(DeclaredType type, CharSequence... args) {
@@ -519,7 +531,17 @@ final class CodeBuilder {
     }
 
     CodeBuilder lineEnd(CharSequence text) {
-        return write(text).write("\n");
+        write(text);
+        int end = body.length();
+        while (end > 0 && body.charAt(end - 1) == ' ') {
+            end--;
+        }
+        body.setLength(end);
+        if (body.length() < 2 || body.charAt(end - 1) != '\n' || body.charAt(end - 2) != '\n') {
+            return write("\n");
+        } else {
+            return this;
+        }
     }
 
     CodeBuilder line(CharSequence line) {

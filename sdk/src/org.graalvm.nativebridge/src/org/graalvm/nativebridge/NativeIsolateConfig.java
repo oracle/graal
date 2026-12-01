@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2021, 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2021, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -55,14 +55,14 @@ import java.util.function.Supplier;
  * @see GenerateHotSpotToNativeBridge
  * @see GenerateNativeToNativeBridge
  */
-public final class NativeIsolateConfig {
+public sealed class NativeIsolateConfig permits PanamaNativeIsolateConfig {
 
     private final Path isolateLibrary;
     private final Map<String, Object> nativeIsolateHandlerOptions;
     private final Supplier<ThreadLocal<NativeIsolateThread>> threadLocalFactory;
     private final Consumer<? super NativeIsolate> onIsolateTearDown;
 
-    private NativeIsolateConfig(Path isolateLibrary,
+    NativeIsolateConfig(Path isolateLibrary,
                     Map<String, Object> nativeIsolateHandlerOptions,
                     Supplier<ThreadLocal<NativeIsolateThread>> threadLocalFactory,
                     Consumer<? super NativeIsolate> onIsolateTearDown) {
@@ -120,14 +120,14 @@ public final class NativeIsolateConfig {
     /**
      * A builder class to construct {@link NativeIsolateConfig} instances.
      */
-    public static final class Builder {
+    public static sealed class Builder permits PanamaNativeIsolateConfig.Builder {
 
-        private final Path isolateLibrary;
-        private final Map<String, Object> nativeIsolateHandlerOptions;
-        private Supplier<ThreadLocal<NativeIsolateThread>> threadLocalFactory = ThreadLocal::new;
-        private Consumer<? super NativeIsolate> isolateTearDownHandler;
+        final Path isolateLibrary;
+        final Map<String, Object> nativeIsolateHandlerOptions;
+        Supplier<ThreadLocal<NativeIsolateThread>> threadLocalFactory = ThreadLocal::new;
+        Consumer<? super NativeIsolate> isolateTearDownHandler;
 
-        private Builder(Path isolateLibrary) {
+        Builder(Path isolateLibrary) {
             this.isolateLibrary = Objects.requireNonNull(isolateLibrary, "IsolateLibrary must be non-null.");
             this.nativeIsolateHandlerOptions = new HashMap<>();
         }

@@ -1,5 +1,5 @@
 #
-# Copyright (c) 2018, 2023, Oracle and/or its affiliates. All rights reserved.
+# Copyright (c) 2018, 2026, Oracle and/or its affiliates. All rights reserved.
 # DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
 #
 # This code is free software; you can redistribute it and/or modify it
@@ -1016,7 +1016,7 @@ def _build_polyglot_isolate_library(target_folder, dist_names, native_image_opti
                 image_build_options,
                 add_tests,
                 additional_deps=[
-                    'sdk:NATIVEBRIDGE',
+                    'truffle:TRUFFLE_ISOLATE',
                     *mx_truffle.resolve_truffle_dist_names(True),
                     *dist_names,
                 ],

@@ -1713,6 +1713,7 @@ suite = {
                 "com.oracle.svm.core.auximage",
                 "com.oracle.svm.graal",
                 "truffle:TRUFFLE_API",
+                "truffle:TRUFFLE_ISOLATE",
                 "truffle:TRUFFLE_RUNTIME",
             ],
             "requiresConcealed" : {
@@ -2655,6 +2656,10 @@ suite = {
                 "OBJECTFILE",
                 "POINTSTO",
                 "truffle:TRUFFLE_RUNTIME",
+                "truffle:TRUFFLE_ISOLATE",
+            ],
+            "optionalDependencies": [
+                "truffle:TRUFFLE_ISOLATE",
             ],
             "moduleInfo" : {
                 "name" : "org.graalvm.truffle.runtime.svm",
@@ -2676,6 +2681,7 @@ suite = {
                     # the runtime might not be available at runtime
                     # the module can still be used with the TruffleBaseFeature
                     "static org.graalvm.truffle.runtime",
+                    "static org.graalvm.truffle.isolate",
                     "static org.graalvm.jniutils",
                     "static org.graalvm.nativebridge",
                     "jdk.graal.compiler",

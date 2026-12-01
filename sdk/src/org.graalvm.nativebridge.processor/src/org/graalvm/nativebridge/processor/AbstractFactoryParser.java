@@ -48,14 +48,18 @@ import javax.lang.model.element.PackageElement;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.type.DeclaredType;
 import javax.lang.model.util.ElementFilter;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 
+import static org.graalvm.nativebridge.processor.AbstractProcessor.getAnnotationValueList;
+
 abstract class AbstractFactoryParser extends AbstractBridgeParser {
 
-    private final DeclaredType factoryAnnotationType;
-    private final DeclaredType serviceAnnotationType;
+    final DeclaredType factoryAnnotationType;
+    final DeclaredType serviceAnnotationType;
 
     AbstractFactoryParser(NativeBridgeProcessor processor, NativeBridgeTypeCache typeCache, DeclaredType factoryAnnotationType, DeclaredType serviceAnnotationType) {
         super(processor, typeCache, factoryAnnotationType);
@@ -78,9 +82,15 @@ abstract class AbstractFactoryParser extends AbstractBridgeParser {
         AnnotationMirror handledAnnotation = processor.getAnnotation(element, factoryAnnotationType);
         DeclaredType marshallers = findMarshallerConfigClass(annotatedElement, handledAnnotation);
         DeclaredType initialService = findInitialService(annotatedElement, handledAnnotation);
+        verifyInitialServiceFactory(annotatedElement, handledAnnotation, initialService);
         DeclaredType implementation = findImplementation(annotatedElement, handledAnnotation, initialService);
-        MarshallerData throwableMarshaller = MarshallerData.marshalled(getTypeCache().throwable, null, null, Collections.emptyList());
+        MarshallerData throwableMarshaller = MarshallerData.marshalled(getTypeCache().throwable, null, null, Collections.emptyList(), types);
         return createDefinition(annotatedType, handledAnnotation, initialService, implementation, marshallers, throwableMarshaller);
+    }
+
+    @SuppressWarnings("unused")
+    boolean isHandWritten(Element service) {
+        return false;
     }
 
     static class FactoryDefinitionData extends DefinitionData {
@@ -96,6 +106,36 @@ abstract class AbstractFactoryParser extends AbstractBridgeParser {
             this.implementation = implementation;
             this.marshallerConfig = Objects.requireNonNull(marshallerConfig, "MarshallerConfig must be non-null.");
         }
+
+        boolean shouldGenerateServiceIds() {
+            return false;
+        }
+    }
+
+    /**
+     * Returns the services registered in the factory, the services listed in the {@code @Services}
+     * annotation followed by the {@code initialService} if it is not listed. The service id is the
+     * index in the returned list plus one. The registration is verified once by the
+     * {@link ServicesParser}.
+     */
+    List<DeclaredType> getServices(DeclaredType annotatedType, DeclaredType initialService) {
+        List<DeclaredType> services;
+        AnnotationMirror servicesAnnotation = processor.getAnnotation(annotatedType.asElement(), getTypeCache().services);
+        if (servicesAnnotation == null) {
+            services = new ArrayList<>();
+        } else {
+            services = getAnnotationValueList(servicesAnnotation, "value", DeclaredType.class);
+        }
+        boolean containsInitialService = false;
+        for (DeclaredType service : services) {
+            if (types.isSameType(initialService, service)) {
+                containsInitialService = true;
+            }
+        }
+        if (!containsInitialService) {
+            services.add(initialService);
+        }
+        return services;
     }
 
     private DeclaredType findMarshallerConfigClass(Element element, AnnotationMirror handledAnnotation) {
@@ -146,6 +186,19 @@ abstract class AbstractFactoryParser extends AbstractBridgeParser {
         return initialService;
     }
 
+    private void verifyInitialServiceFactory(TypeElement element, AnnotationMirror handledAnnotation, DeclaredType initialService) {
+        Element initialServiceElement = initialService.asElement();
+        DeclaredType factory = (DeclaredType) element.asType();
+        // A missing annotation is reported by findInitialService
+        if (processor.getAnnotation(initialServiceElement, serviceAnnotationType) != null && !hasBridgeAnnotation(initialServiceElement, serviceAnnotationType, factory)) {
+            CharSequence initialServiceName = Utilities.getTypeName(initialService);
+            CharSequence generateName = Utilities.getTypeName(serviceAnnotationType);
+            CharSequence factoryName = Utilities.getTypeName(factory);
+            emitError(element, handledAnnotation, "Invalid initial service registration: The `@%s.factory` of initial service `%s` does not refer to `%s`.%n" +
+                            "To resolve this, set `@%s.factory = %s` on `%s`.", generateName, initialServiceName, factoryName, generateName, factoryName, initialServiceName);
+        }
+    }
+
     private DeclaredType findImplementation(Element element, AnnotationMirror handledAnnotation, DeclaredType initialService) {
         AnnotationMirror serviceRegistration = processor.getAnnotation(initialService.asElement(), serviceAnnotationType);
         if (serviceRegistration == null) {
@@ -158,7 +211,7 @@ abstract class AbstractFactoryParser extends AbstractBridgeParser {
                             "To resolve this, specify an `implementation` attribute in the definition of `%s`.",
                             initialServiceName, initialServiceName);
         } else {
-            if (Utilities.findCustomObjectFactory(implementation) == null) {
+            if (Utilities.findCustomObjectFactory(implementation, List.of(), types) == null) {
                 CharSequence implementationName = Utilities.getTypeName(implementation);
                 emitError(element, handledAnnotation,
                                 "The initial service implementation `%s` must have either an accessible no-argument static method `getInstance()` or a no-argument constructor.%n" +

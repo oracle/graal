@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2021, 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2021, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -95,4 +95,7 @@ abstract class ForeignOutParameterService implements OutParameterService, Foreig
 
     @Override
     public abstract void exchangeArrayWithMarshalledParameter(@In @Out int[] arr, List<String> list);
+
+    @Override
+    public abstract long[] arrayResultWithMarshalledParameter(List<String> list);
 }

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2025, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -60,7 +60,7 @@ abstract class ForeignServiceWithIsolateDeathHandler1 implements ForeignObject, 
 final class ForeignService1Handler {
 
     @SuppressWarnings("unused")
-    static void handleIsolateDeath(Object receiver, IsolateDeathException exception) {
+    static RuntimeException handleIsolateDeath(Object receiver, IsolateDeathException exception) {
         throw new InternalError(exception);
     }
 }

@@ -57,6 +57,7 @@ They are useful to users and language and tool implementers.
 - `--engine.InterpreterCallStackHeadRoom=[0, inf)<B>|<KB>|<MB>|<GB>` : Stack space headroom for any interpreter call. Supported only in the AOT mode.
 - `--engine.IsolateMemoryProtection=true|false` : Enable memory protection for the isolate.
 - `--engine.IsolateOption.<key>=<value>` : Isolate VM options.
+- `--engine.IsolateUsePanama=true|false` : Use Panama (the Java Foreign Function and Memory API) for calls between the host and internal polyglot isolates.
 - `--engine.PreinitializeContexts` : Preinitialize language contexts for given languages.
 - `--engine.RelaxStaticObjectSafetyChecks=true|false` : On property accesses, the Static Object Model does not perform shape checks and uses unsafe casts
 - `--engine.SourceCacheStatisticDetails` : Print source cache statistics for an engine when the engine is closed. With the details enabled, statistics for all individual sources are printed.

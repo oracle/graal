@@ -301,6 +301,10 @@ final class PolyglotEngineOptions {
                     "'internal' runs the isolate within the current VM, using native-image isolation, 'external' runs the isolate in a separate external process.", usageSyntax = "internal|external", sandbox = SandboxPolicy.UNTRUSTED)//
     static final OptionKey<IsolatePolicy> IsolateMode = new OptionKey<>(IsolatePolicy.INTERNAL);
 
+    @Option(category = OptionCategory.EXPERT, stability = OptionStability.EXPERIMENTAL, help = "Use Panama (the Java Foreign Function and Memory API) for calls between the host and internal polyglot isolates.", //
+                    usageSyntax = "true|false", sandbox = SandboxPolicy.UNTRUSTED)//
+    static final OptionKey<Boolean> IsolateUsePanama = new OptionKey<>(true);
+
     /**
      * Isolate-specific options that are invalid unless polyglot isolation is enabled
      * ({@code engine.SpawnIsolate=true}).
@@ -315,6 +319,7 @@ final class PolyglotEngineOptions {
                     "engine.IsolateMemoryProtection",
                     "engine.UntrustedCodeMitigation",
                     "engine.MaxIsolateMemory",
+                    "engine.IsolateUsePanama",
     };
 
     static final String[] ISOLATE_SPECIFIC_MAP_OPTIONS = new String[]{
@@ -338,6 +343,10 @@ final class PolyglotEngineOptions {
      */
     static boolean isIsolateMemoryProtection(OptionValues optionValues) {
         return IsolateMemoryProtection.getValue(optionValues) || UntrustedCodeMitigation.getValue(optionValues) == UntrustedCodeMitigationPolicy.HARDWARE;
+    }
+
+    static boolean isPanamaIsolateNativeAccess(OptionValues optionValues) {
+        return IsolateUsePanama.getValue(optionValues);
     }
 
     static long getMinInterpreterCallStackHeadRoom(int maxASTDepth) {

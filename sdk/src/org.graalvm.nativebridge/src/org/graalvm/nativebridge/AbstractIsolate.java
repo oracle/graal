@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2024, 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2024, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -42,6 +42,7 @@ package org.graalvm.nativebridge;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.List;
 import java.util.Objects;
 
 /**
@@ -73,7 +74,11 @@ abstract sealed class AbstractIsolate<T extends AbstractIsolateThread> extends I
     abstract boolean doIsolateShutdown(T shutdownThread);
 
     @Override
-    public final T enter() {
+    public T enter() {
+        return enterImpl();
+    }
+
+    final T enterImpl() {
         T isolateThread = getOrCreateIsolateThread();
         if (isolateThread != null && isolateThread.enter()) {
             return isolateThread;
@@ -83,7 +88,11 @@ abstract sealed class AbstractIsolate<T extends AbstractIsolateThread> extends I
     }
 
     @Override
-    public final T tryEnter() {
+    public T tryEnter() {
+        return tryEnterImpl();
+    }
+
+    final T tryEnterImpl() {
         try {
             T isolateThread = getOrCreateIsolateThread();
             if (isolateThread != null && isolateThread.enter()) {
@@ -165,7 +174,6 @@ abstract sealed class AbstractIsolate<T extends AbstractIsolateThread> extends I
             state = State.DISPOSED;
         }
         cleaners.clear();
-        boolean success;
 
         T isolateThread = attachedIsolateThread.get();
         if (isolateThread == null) {
@@ -176,19 +184,31 @@ abstract sealed class AbstractIsolate<T extends AbstractIsolateThread> extends I
                  * The isolate has crashed. Invoke at least the tear down hook to allow the host
                  * code to perform cleanup.
                  */
-                callTearDownHook();
+                Throwable failure = null;
+                try {
+                    callTearDownHook();
+                } catch (Throwable t) {
+                    failure = t;
+                }
+                throwIfFailed(releaseIsolateThreadResources(null, failure));
                 return false;
             }
             isolateThread.invalidate();
             attachedIsolateThread.set(isolateThread);
         }
+        boolean success = false;
+        Throwable failure = null;
         isolateThread.setShutDownRequest(true);
         try {
             callTearDownHook();
             success = doIsolateShutdown(isolateThread);
+        } catch (Throwable t) {
+            failure = t;
         } finally {
             isolateThread.setShutDownRequest(false);
+            failure = releaseIsolateThreadResources(isolateThread, failure);
         }
+        throwIfFailed(failure);
         return success;
     }
 
@@ -207,17 +227,83 @@ abstract sealed class AbstractIsolate<T extends AbstractIsolateThread> extends I
         return isolateThread;
     }
 
+    /**
+     * Returns the {@link IsolateThread} for the current thread.
+     * The returned {@link IsolateThread} is valid only after the
+     * thread {@link #enter() entered} the {@link Isolate} and
+     * before it {@link IsolateThread#leave() left} it.
+     */
+    final T getIsolateThread() {
+        T isolateThread = attachedIsolateThread.get();
+        if (isolateThread == null) {
+            throw new IllegalStateException("Must be called only in enter/leave region");
+        }
+        return isolateThread;
+    }
+
     @Override
     public final void detachCurrentThread() {
+        T isolateThread;
+        Throwable failure = null;
         synchronized (this) {
-            T isolateThread = attachedIsolateThread.get();
-            if (state.isValid() && isolateThread != null) {
-                if (!isolateThread.isForeignThread()) {
+            isolateThread = attachedIsolateThread.get();
+            if (isolateThread == null) {
+                return;
+            }
+            try {
+                if (state.isValid() && !isolateThread.isForeignThread()) {
                     detachCurrentThread(isolateThread);
                 }
-                attachedIsolateThread.set(null);
-                threads.remove(isolateThread);
+            } catch (Throwable t) {
+                failure = t;
             }
+            attachedIsolateThread.set(null);
+            threads.remove(isolateThread);
+        }
+        throwIfFailed(releaseResources(isolateThread, failure));
+    }
+
+    private Throwable releaseIsolateThreadResources(T shutdownThread, Throwable previousFailure) {
+        List<T> isolateThreads;
+        synchronized (this) {
+            isolateThreads = new ArrayList<>(threads);
+            threads.clear();
+            attachedIsolateThread.set(null);
+        }
+        Throwable failure = previousFailure;
+        boolean shutdownThreadReleased = false;
+        for (T isolateThread : isolateThreads) {
+            failure = releaseResources(isolateThread, failure);
+            shutdownThreadReleased |= isolateThread == shutdownThread;
+        }
+        if (shutdownThread != null && !shutdownThreadReleased) {
+            failure = releaseResources(shutdownThread, failure);
+        }
+        return failure;
+    }
+
+    private static Throwable releaseResources(AbstractIsolateThread isolateThread, Throwable previousFailure) {
+        try {
+            isolateThread.releaseResources();
+        } catch (RuntimeException | Error e) {
+            if (previousFailure == null) {
+                return e;
+            }
+            previousFailure.addSuppressed(e);
+        }
+        return previousFailure;
+    }
+
+    private static void throwIfFailed(Throwable failure) {
+        if (failure == null) {
+            return;
+        }
+        if (failure instanceof RuntimeException runtimeException) {
+            throw runtimeException;
+        } else if (failure instanceof Error error) {
+            throw error;
+        } else {
+            throw new RuntimeException(failure);
         }
     }
 

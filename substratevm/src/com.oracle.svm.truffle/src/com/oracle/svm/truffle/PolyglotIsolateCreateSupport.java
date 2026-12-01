@@ -115,7 +115,7 @@ final class PolyglotIsolateCreateSupport {
     }
 
     @Uninterruptible(reason = "Unsafe state in case of failure")
-    @CEntryPoint(name = "Java_com_oracle_truffle_polyglot_isolate_PolyglotNativeIsolateHandler_createIsolate", include = OptionalTrufflePolyglotGuestFeatureEnabled.class)
+    @CEntryPoint(name = "Java_com_oracle_truffle_polyglot_isolate_JNIPolyglotNativeIsolateHandler_createIsolate", include = OptionalTrufflePolyglotGuestFeatureEnabled.class)
     @CEntryPointOptions(prologue = CEntryPointOptions.NoPrologue.class, epilogue = CEntryPointOptions.NoEpilogue.class)
     public static IsolateThread createIsolate(JNIEnv jniEnv, @SuppressWarnings("unused") JClass clazz, int protectionKey, JObjectArray options) {
         // Unpack arguments
@@ -192,6 +192,57 @@ final class PolyglotIsolateCreateSupport {
         IsolateThread result = CurrentIsolate.getCurrentThread();
         CEntryPointActions.leave();
         return result;
+    }
+
+    /**
+     * Creates an isolate for the Panama transport. The options are passed using the native-image C
+     * API as an array of null-terminated UTF-8 strings. Returns a {@link CEntryPointErrors} status,
+     * writing the isolate thread on success or a pointer to the static error description on failure.
+     */
+    @Uninterruptible(reason = "Unsafe state in case of failure")
+    @CEntryPoint(name = "Panama_com_oracle_truffle_polyglot_isolate_PanamaPolyglotNativeIsolateHandler_createIsolate", include = OptionalTrufflePolyglotGuestFeatureEnabled.class)
+    @CEntryPointOptions(prologue = CEntryPointOptions.NoPrologue.class, epilogue = CEntryPointOptions.NoEpilogue.class)
+    public static int createIsolate(int protectionKey, CCharPointerPointer options, int optionsCount, WordPointer isolateThread, CCharPointerPointer errorDescription) {
+        // executable + arguments, but keep argc = 0, argv = null when there are no arguments
+        int argc = optionsCount == 0 ? 0 : 1 + optionsCount;
+        CCharPointerPointer argv = Word.nullPointer();
+        try {
+            if (optionsCount > 0) {
+                argv = UntrackedNullableNativeMemory.malloc(argc * SizeOf.get(CCharPointerPointer.class));
+                if (argv.isNull()) {
+                    errorDescription.write(getErrorDescription(CEntryPointErrors.ALLOCATION_FAILED));
+                    return CEntryPointErrors.ALLOCATION_FAILED;
+                }
+                // application name
+                argv.write(0, Word.nullPointer());
+                for (int i = 0; i < optionsCount; i++) {
+                    argv.write(1 + i, options.read(i));
+                }
+            }
+            CEntryPointCreateIsolateParameters params = StackValue.get(CEntryPointCreateIsolateParameters.class);
+            // set defaults (see EnterpriseAddressRangeCommittedMemoryProvider.initialize())
+            params.setReservedSpaceSize(Word.zero());
+            params.setAuxiliaryImageReservedSpaceSize(Word.zero());
+            params.setAuxiliaryImagePath(Word.nullPointer());
+            params.setArgc(argc);
+            params.setArgv(argv);
+
+            params.setProtectionKey(protectionKey);
+            params.setVersion(3);
+
+            int status = CEntryPointActions.enterCreateIsolate(params);
+            if (status != CEntryPointErrors.NO_ERROR) {
+                errorDescription.write(getErrorDescription(status));
+                return status;
+            }
+        } finally {
+            if (argv.isNonNull()) {
+                UntrackedNullableNativeMemory.free(argv);
+            }
+        }
+        isolateThread.write(CurrentIsolate.getCurrentThread());
+        CEntryPointActions.leave();
+        return CEntryPointErrors.NO_ERROR;
     }
 
     @CEntryPoint(name = "truffle_isolate_isMemoryProtected", include = OptionalTrufflePolyglotGuestFeatureEnabled.class)

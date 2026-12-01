@@ -338,6 +338,8 @@ class TruffleUnittestConfig(mx_unittest.MxUnittestConfig):
 
     def processDeps(self, deps):
         dist_names = resolve_truffle_dist_names(TruffleUnittestConfig._use_optimized_runtime)
+        if mx.get_jdk(tag=mx.DEFAULT_JDK_TAG).javaCompliance >= "22":
+            dist_names.append("truffle:TRUFFLE_ISOLATE")
         mx.logv(f'Adding Truffle runtime distributions {", ".join(dist_names)} to unittest dependencies.')
         for dist_name in dist_names:
             deps.add(mx.distribution(dist_name))
@@ -350,6 +352,8 @@ class TruffleUnittestConfig(mx_unittest.MxUnittestConfig):
         vmArgs = [*vmArgs, "--add-exports=java.base/jdk.internal.module=ALL-UNNAMED"]
 
         mainClassArgs.extend(["-JUnitOpenPackages", "org.graalvm.truffle/*=ALL-UNNAMED"])
+        if mx.get_jdk(tag=mx.DEFAULT_JDK_TAG).javaCompliance >= "22":
+            mainClassArgs.extend(["-JUnitOpenPackages", "org.graalvm.truffle.isolate/*=ALL-UNNAMED"])
         mainClassArgs.extend(["-JUnitOpenPackages", "org.graalvm.truffle.compiler/*=ALL-UNNAMED"])
         mainClassArgs.extend(["-JUnitOpenPackages", "org.graalvm.truffle.runtime/*=ALL-UNNAMED"])
         mainClassArgs.extend(["-JUnitOpenPackages", "org.graalvm.polyglot/*=ALL-UNNAMED"])
@@ -878,6 +882,8 @@ def native_truffle_unittest(args):
     try:
         jdk = mx.get_jdk(tag="graalvm")
         unittest_distributions = ["mx:JUNIT-PLATFORM-NATIVE"]
+        if jdk.javaCompliance >= "22":
+            unittest_distributions.append("truffle:TRUFFLE_ISOLATE")
         truffle_runtime_distributions = resolve_truffle_dist_names(True)
         test_classes_file = os.path.join(tmp, "test_classes.txt")
 
@@ -1362,12 +1368,12 @@ def _collect_distributions_by_service(required_services, entries_collector):
 
 class _TCKUnittestConfig(mx_unittest.MxUnittestConfig):
     lookupTCKProviders = False
-    # Include NativeBridge when the TCK runs with engine.SpawnIsolate=true.
+    # Include TRUFFLE_ISOLATE when the TCK runs with engine.SpawnIsolate=true.
     # This dependency is normally supplied by the standard <language>-isolate JAR.
     # However, TCK tests use a custom library that bundles the tested language and
     # SimpleLanguage instead of the standard language library, and provide it via
     # the engine.IsolateLibrary option.
-    includeNativeBridge = False
+    includeIsolateSupport = False
 
     def __init__(self):
         super().__init__(name="truffle-tck")
@@ -1382,10 +1388,10 @@ class _TCKUnittestConfig(mx_unittest.MxUnittestConfig):
             mx.logv(f'Truffle runtime used by the TCK {",".join([d.name for d in truffle_runtime])}')
             deps.update(tck_providers)
             deps.update(truffle_runtime)
-            if _TCKUnittestConfig.includeNativeBridge:
-                native_bridge = mx.distribution("sdk:NATIVEBRIDGE")
-                mx.logv(f'NativeBridge distribution to add for polyglot isolate TCK {native_bridge.name}')
-                deps.add(native_bridge)
+            if _TCKUnittestConfig.includeIsolateSupport:
+                isolate_support = mx.distribution("truffle:TRUFFLE_ISOLATE")
+                mx.logv(f'Isolate support distribution to add for polyglot isolate TCK {isolate_support.name}')
+                deps.add(isolate_support)
             mx.logv(f'Merged unittest distributions {",".join([d.name for d in deps])}')
         else:
             mx.logv("Truffle TCK unnittest config is ignored because _shouldRunTCKUnittestConfig is False.")
@@ -1404,8 +1410,8 @@ class _TCKUnittestConfig(mx_unittest.MxUnittestConfig):
         if not _TCKUnittestConfig._has_disable_assertions_option(vmArgs):
             # Assert for enter/return parity of ProbeNode
             vmArgs = [*vmArgs, "-Dpolyglot.engine.AssertProbes=true", "-Dpolyglot.engine.AllowExperimentalOptions=true"]
-        if _TCKUnittestConfig.includeNativeBridge:
-            vmArgs = [*vmArgs, "--add-modules=org.graalvm.nativebridge"]
+        if _TCKUnittestConfig.includeIsolateSupport:
+            vmArgs = [*vmArgs, "--add-modules=org.graalvm.truffle.isolate"]
         return (vmArgs, mainClass, mainClassArgs)
 
 
@@ -1556,9 +1562,9 @@ def tck(args):
     unitTestOptions.append("--lookup-truffle-tck-providers")
     jvmOptions = args_no_tests[index : len(args_no_tests)]
     spawn_isolate = any(arg.startswith("-Dpolyglot.engine.SpawnIsolate=") and not arg.endswith("=false") for arg in jvmOptions)
-    previous_include_native_bridge = _TCKUnittestConfig.includeNativeBridge
+    previous_include_isolate_support = _TCKUnittestConfig.includeIsolateSupport
     try:
-        _TCKUnittestConfig.includeNativeBridge = spawn_isolate
+        _TCKUnittestConfig.includeIsolateSupport = spawn_isolate
         if tckConfiguration == "default":
             unittest([*unitTestOptions, "--", *jvmOptions, *tests])
         elif tckConfiguration == "debugger":
@@ -1581,7 +1587,7 @@ def tck(args):
             ]
             unittest([*unitTestOptions, "--", *jvmOptions, *compileOptions, *tests])
     finally:
-        _TCKUnittestConfig.includeNativeBridge = previous_include_native_bridge
+        _TCKUnittestConfig.includeIsolateSupport = previous_include_isolate_support
 
 
 mx.update_commands(
@@ -1764,7 +1770,7 @@ class _PolyglotIsolateResourceProject(mx.JavaProject):
     def __init__(
         self, language_suite, subDir, language_id, all_language_ids, resource_id, os_name, cpu_architecture, placeholder):
         name = f"com.oracle.truffle.isolate.resource.{language_id}.{os_name}.{cpu_architecture}"
-        javaCompliance = str(mx.distribution("truffle:TRUFFLE_API").javaCompliance) + "+"
+        javaCompliance = str(mx.distribution("truffle:TRUFFLE_ISOLATE").javaCompliance) + "+"
         project_dir = os.path.join(language_suite.dir, subDir, name)
         all_deps = ["truffle:TRUFFLE_API"]
         if placeholder:
@@ -1991,6 +1997,7 @@ def register_polyglot_isolate_distributions(
         if build_for_current_platform:
             # 2. Register a project building the isolate library
             isolate_deps = [
+                "truffle:TRUFFLE_ISOLATE",
                 language_pom_distribution,
                 *additional_image_path_artifacts,
             ]
@@ -2068,7 +2075,7 @@ def register_polyglot_isolate_distributions(
             deps=resources_dist_dependencies,
             mainClass=None,
             excludedLibs=[],
-            distDependencies=["sdk:NATIVEBRIDGE","truffle:TRUFFLE_API"],
+            distDependencies=["truffle:TRUFFLE_ISOLATE"],
             javaCompliance=str(build_internal_resource.javaCompliance) + "+",
             platformDependent=True,
             theLicense=licenses,
@@ -2547,7 +2554,7 @@ mx_sdk_vm.register_graalvm_component(
         jar_distributions=[],
         jvmci_parent_jars=[
             "sdk:JNIUTILS",
-            'sdk:NATIVEBRIDGE',
+            *(["sdk:NATIVEBRIDGE", "truffle:TRUFFLE_ISOLATE"] if mx_sdk_vm.base_jdk_version() >= 22 else []),
             "truffle:TRUFFLE_API",
             "truffle:TRUFFLE_RUNTIME",
         ],

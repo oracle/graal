@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2025, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -46,27 +46,35 @@ import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
 
 /**
- * Allows generated code to map an {@link IsolateDeathException} to a domain-specific exception by
- * invoking custom exception-handling logic.
+ * Specifies how generated bridge code maps an {@link IsolateDeathException} to a domain-specific
+ * exception.
  * <p>
- * By default, when an isolate encounters a fatal error, any attempt to call into it will result in
- * an {@link IsolateDeathException}. This annotation enables the installation of custom logic that
- * throws a more meaningful, domain-specific exception instead.
+ * Without a handler, generated bridge code propagates the {@link IsolateDeathException}. An
+ * annotation on a bridge type supplies the default handler for its generated methods; an annotation
+ * on a method overrides that default.
  * <p>
- * The provided class must define a static {@code void} method named {@code handleIsolateDeath},
- * which throws the appropriate domain-specific exception. The method must accept the following two
- * parameters:
+ * The specified class must declare a static method named {@code handleIsolateDeath} that is
+ * accessible from the generated bridge code. Its declared return type must be
+ * {@link RuntimeException}. The method must accept the following two parameters, in
+ * order:
  * <ul>
- * <li>The receiver of the failed operation (the {@link ForeignObject} instance).</li>
- * <li>The {@link IsolateDeathException} that was thrown.</li>
+ * <li>The receiver of the failed operation (the {@link ForeignObject} instance). The parameter type
+ * must accept the annotated bridge type, for example {@link Object}.</li>
+ * <li>The {@link IsolateDeathException} that was caught.</li>
  * </ul>
- *
+ * <p>
+ * On normal return, the handler must return a non-null exception, which the generated bridge code
+ * throws using {@code throw Handler.handleIsolateDeath(receiver, exception)}. Alternatively, the
+ * handler may throw an unchecked exception or an {@link Error} directly. It may also declare and
+ * throw checked exceptions, but each such exception must appear in the {@code throws} clause of
+ * every bridged method that uses the handler. The return type enables generated code to express
+ * this unconditional throw even when the handler always throws rather than returns.
  * <p>
  * Example:
  *
  * <pre>{@code
  * final class CancelOnIsolateDeath {
- *     static void handleIsolateDeath(Object receiver, IsolateDeathException ex) {
+ *     static RuntimeException handleIsolateDeath(Object receiver, IsolateDeathException ex) {
  *         throw new CancelExecutionException();
  *     }
  * }
@@ -77,5 +85,9 @@ import java.lang.annotation.Target;
 @Target({ElementType.TYPE, ElementType.METHOD})
 @Retention(RetentionPolicy.SOURCE)
 public @interface IsolateDeathHandler {
+
+    /**
+     * Returns the class declaring the isolate death handler method.
+     */
     Class<?> value();
 }
