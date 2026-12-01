@@ -106,6 +106,9 @@ public final class GraalOptions {
     @Option(help = "", type = OptionType.Debug)
     public static final OptionKey<Integer> EscapeAnalysisLoopCutoff = new OptionKey<>(20);
 
+    @Option(help = "Reuse virtual-object IDs across repeated analysis of nested-loop allocation sites. Disable this option to diagnose regressions with fresh IDs.", type = OptionType.Debug)
+    public static final OptionKey<Boolean> EscapeAnalysisReuseVirtualObjectIds = new OptionKey<>(true);
+
     @Option(help = "", type = OptionType.Debug)
     public static final OptionKey<String> EscapeAnalyzeOnly = new OptionKey<>(null);
 
