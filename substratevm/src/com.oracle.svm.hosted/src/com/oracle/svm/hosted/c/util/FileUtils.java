@@ -101,7 +101,11 @@ public class FileUtils {
     }
 
     public static int executeCommand(List<String> args) throws IOException, InterruptedException {
-        ProcessBuilder command = prepareCommand(args, null).redirectErrorStream(true);
+        return executeCommand(args, null);
+    }
+
+    public static int executeCommand(List<String> args, Path commandDir) throws IOException, InterruptedException {
+        ProcessBuilder command = prepareCommand(args, commandDir).redirectErrorStream(true);
 
         traceCommand(command);
 

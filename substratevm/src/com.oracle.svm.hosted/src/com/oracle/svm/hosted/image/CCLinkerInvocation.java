@@ -51,11 +51,13 @@ import com.oracle.svm.core.c.libc.BionicLibC;
 import com.oracle.svm.core.c.libc.LibCBase;
 import com.oracle.svm.core.hub.registry.ClassRegistries;
 import com.oracle.svm.core.imagelayer.ImageLayerBuildingSupport;
+import com.oracle.svm.core.util.InterruptImageBuilding;
 import com.oracle.svm.core.util.UserError;
 import com.oracle.svm.hosted.c.CGlobalDataFeature;
 import com.oracle.svm.hosted.c.NativeLibraries;
 import com.oracle.svm.hosted.c.codegen.CCompilerInvoker;
 import com.oracle.svm.hosted.c.libc.HostedLibCBase;
+import com.oracle.svm.hosted.c.util.FileUtils;
 import com.oracle.svm.hosted.imagelayer.HostedDynamicLayerInfo;
 import com.oracle.svm.hosted.jni.JNILibraryLinkagePlan;
 import com.oracle.svm.shared.option.HostedOptionKey;
@@ -372,6 +374,32 @@ public abstract class CCLinkerInvocation implements LinkerInvocation {
         @Override
         String getSymbolName(ObjectFile.Symbol symbol) {
             return symbol.getName();
+        }
+
+        @Override
+        public List<String> getCommand() {
+            List<String> cmd = super.getCommand();
+            String stubGroupSize = "-Wl,--stub-group-size=-1";
+            if (Platform.includedIn(Platform.LINUX_AARCH64.class) && supportsLinkerOption(stubGroupSize)) {
+                // Keep veneers in reach across large text sections. Explicit linker options take precedence.
+                cmd.add(1, stubGroupSize);
+            }
+            return cmd;
+        }
+
+        private boolean supportsLinkerOption(String option) {
+            // Use the same driver and linker options as the image link, including linker selection.
+            List<String> options = getNativeLinkerOptions();
+            options.add(option);
+            options.add("-Wl,--version");
+            List<String> probe = ImageSingletons.lookup(CCompilerInvoker.class).createCompilerCommand(options, null);
+            try {
+                return FileUtils.executeCommand(probe, tempDirectory) == 0;
+            } catch (IOException e) {
+                return false;
+            } catch (InterruptedException e) {
+                throw new InterruptImageBuilding("Interrupted while checking linker support for " + option);
+            }
         }
 
         @Override
