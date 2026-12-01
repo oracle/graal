@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2020, 2023, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2020, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -55,15 +55,10 @@ public interface MemoryKill extends ValueNodeInterface, MemoryKillMarker {
             return !killedLocation.equals(NO_LOCATION);
         } else if (isMultiMemoryKill(n)) {
             LocationIdentity[] killedLocations = asMultiMemoryKill(n).getKilledLocationIdentities();
-            if (killedLocations.length == 0) {
-                // no memory kill
-                return false;
-            } else if (killedLocations.length == 1) {
-                // no memory kill
-                return !killedLocations[0].equals(NO_LOCATION);
-            } else {
-                // definitely a memory kill killing multiple locations
-                return true;
+            for (LocationIdentity killedLocation : killedLocations) {
+                if (!killedLocation.equals(NO_LOCATION)) {
+                    return true;
+                }
             }
         }
 
