@@ -22,16 +22,16 @@
  * or visit www.oracle.com if you need additional information or have any
  * questions.
  */
-package com.oracle.svm.core.c.libc;
+package com.oracle.svm.shared.c.libc;
 
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.BuildtimeAccessOnly;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.NoLayeredCallbacks;
 import com.oracle.svm.shared.singletons.traits.SingletonTraits;
 
 @SingletonTraits(access = BuildtimeAccessOnly.class, layeredCallbacks = NoLayeredCallbacks.class)
-public class BionicLibC implements LibCBase {
+public class GLibC implements LibCBase {
 
-    public static final String NAME = "bionic";
+    public static final String NAME = "glibc";
 
     @Override
     public String getName() {
@@ -40,6 +40,6 @@ public class BionicLibC implements LibCBase {
 
     @Override
     public boolean hasIsolatedNamespaces() {
-        return false;
+        return true;
     }
 }

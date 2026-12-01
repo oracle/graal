@@ -22,24 +22,24 @@
  * or visit www.oracle.com if you need additional information or have any
  * questions.
  */
-package com.oracle.svm.core.c.libc;
+package com.oracle.svm.shared.c.libc;
 
-import com.oracle.svm.shared.singletons.traits.BuiltinTraits.BuildtimeAccessOnly;
-import com.oracle.svm.shared.singletons.traits.BuiltinTraits.NoLayeredCallbacks;
-import com.oracle.svm.shared.singletons.traits.SingletonTraits;
+import org.graalvm.nativeimage.ImageSingletons;
 
-@SingletonTraits(access = BuildtimeAccessOnly.class, layeredCallbacks = NoLayeredCallbacks.class)
-public class GLibC implements LibCBase {
+import com.oracle.svm.shared.meta.GuestFold;
 
-    public static final String NAME = "glibc";
-
-    @Override
-    public String getName() {
-        return NAME;
+public interface LibCBase {
+    @GuestFold
+    static boolean targetLibCIs(Class<? extends LibCBase> libCBase) {
+        LibCBase currentLibC = ImageSingletons.lookup(LibCBase.class);
+        return libCBase.isAssignableFrom(currentLibC.getClass());
     }
 
-    @Override
-    public boolean hasIsolatedNamespaces() {
-        return true;
+    String getName();
+
+    static LibCBase singleton() {
+        return ImageSingletons.lookup(LibCBase.class);
     }
+
+    boolean hasIsolatedNamespaces();
 }

@@ -22,24 +22,25 @@
  * or visit www.oracle.com if you need additional information or have any
  * questions.
  */
-package com.oracle.svm.core.c.libc;
+package com.oracle.svm.shared.c.libc;
 
-import org.graalvm.nativeimage.ImageSingletons;
+import com.oracle.svm.shared.singletons.traits.BuiltinTraits.BuildtimeAccessOnly;
+import com.oracle.svm.shared.singletons.traits.BuiltinTraits.NoLayeredCallbacks;
+import com.oracle.svm.shared.singletons.traits.SingletonTraits;
+import com.oracle.svm.shared.util.VMError;
 
-import com.oracle.svm.shared.meta.GuestFold;
+@SingletonTraits(access = BuildtimeAccessOnly.class, layeredCallbacks = NoLayeredCallbacks.class)
+public class NoLibC implements LibCBase {
 
-public interface LibCBase {
-    @GuestFold
-    static boolean targetLibCIs(Class<? extends LibCBase> libCBase) {
-        LibCBase currentLibC = ImageSingletons.lookup(LibCBase.class);
-        return libCBase.isAssignableFrom(currentLibC.getClass());
+    public static final String NO_LIBC_ERROR = "Should not call this method when not running on Linux.";
+
+    @Override
+    public String getName() {
+        throw VMError.shouldNotReachHere(NO_LIBC_ERROR);
     }
 
-    String getName();
-
-    static LibCBase singleton() {
-        return ImageSingletons.lookup(LibCBase.class);
+    @Override
+    public boolean hasIsolatedNamespaces() {
+        throw VMError.shouldNotReachHere(NO_LIBC_ERROR);
     }
-
-    boolean hasIsolatedNamespaces();
 }
