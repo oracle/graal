@@ -242,6 +242,7 @@ final class BuilderElement extends AbstractElement {
         this.add(createVerifyOperation());
         this.add(createValidateRootOperationBegin());
         this.add(createGetCurrentRootOperationData());
+        this.add(createCheckReparsedConstantsLength());
         this.add(createBeforeChild());
         this.add(createAfterChild());
         this.add(createValidateSourceSection());
@@ -748,6 +749,14 @@ final class BuilderElement extends AbstractElement {
         return method;
     }
 
+    private void emitValidateDeserializedConstant(CodeTreeBuilder b) {
+        b.startAssert();
+        if (!model.additionalAssertions) {
+            b.string("!").staticReference(types.TruffleOptions, "DetailedAssertions").string(" || ");
+        }
+        b.string("context.validateConstant()").end();
+    }
+
     private CodeExecutableElement createDeserialize() {
         CodeExecutableElement method = new CodeExecutableElement(Set.of(PRIVATE),
                         type(void.class), "deserialize");
@@ -797,6 +806,7 @@ final class BuilderElement extends AbstractElement {
         b.string("null");
         b.end();
         b.end();
+        emitValidateDeserializedConstant(b);
         b.statement("break");
         b.end(); // create object
 
@@ -808,12 +818,14 @@ final class BuilderElement extends AbstractElement {
         b.end();
         b.end();
         b.end();
+        emitValidateDeserializedConstant(b);
         b.statement("break");
         b.end(); // create object
 
         b.startCase().staticReference(serializationElements.codeCreateOuterObject).end().startBlock();
         b.startDeclaration(deserializationElement.asType(), "objectContext").string("context.getContext(buffer.readShort())").end();
         b.statement("context.consts.add(objectContext.consts.get(buffer.readInt()))");
+        emitValidateDeserializedConstant(b);
         b.statement("break");
         b.end(); // create outer object
 
@@ -2869,6 +2881,26 @@ final class BuilderElement extends AbstractElement {
         b.tree(operationStack.write(operation, operationFields.valid, "false"));
     }
 
+    private CodeExecutableElement createCheckReparsedConstantsLength() {
+        CodeExecutableElement method = new CodeExecutableElement(Set.of(PRIVATE, STATIC), type(boolean.class), "checkReparsedConstantsLength");
+        method.addParameter(new CodeVariableElement(type(int.class), "oldLength"));
+        method.addParameter(new CodeVariableElement(type(int.class), "newLength"));
+        CodeTreeBuilder b = method.createBuilder();
+        b.startIf().string("oldLength != newLength").end().startBlock();
+        b.startThrow().startNew(type(AssertionError.class)).startGroup();
+        b.doubleQuote("Constant pool size changed from ").string(" + oldLength + ");
+        b.doubleQuote(" to ").string(" + newLength + ");
+        String message = " after reparsing. This can happen if the builder is not idempotent.";
+        if (model.enableSerialization) {
+            message += " It can also happen if deserialization returns equal values for constants that were previously distinct. " +
+                            "Enable -ea -Dtruffle.DetailedAssertions=true to identify which constants became equal when loading serialized bytecode, before a later reparse fails.";
+        }
+        b.doubleQuote(message).end(3);
+        b.end();
+        b.statement("return true");
+        return method;
+    }
+
     private CodeExecutableElement createEndRoot(OperationModel rootOperation) {
         CodeExecutableElement ex = new CodeExecutableElement(Set.of(PUBLIC), model.templateType.asType(), "endRoot");
         String javadoc = """
@@ -3054,18 +3086,19 @@ final class BuilderElement extends AbstractElement {
         b.tree(frameSizeTree);
         b.end();
 
+        String oldConstantCount = "oldBytecodeNode.constants.length";
+        String newConstantCount = "constants_.length";
+        if (model.enableInstructionTracing) {
+            b.declaration(type(int.class), "oldConstantOffset", "oldBytecodeNode.isInstructionTracingEnabled() ? 1 : 0");
+            b.startDeclaration(type(int.class), "newConstantOffset");
+            b.string(parent.configEncoder.checkInstructionTracingEnabled("this.instrumentations")).string(" ? 1 : 0");
+            b.end(); // declaration
+            oldConstantCount = "oldBytecodeNode.constants.length - oldConstantOffset";
+            newConstantCount = "constants_.length - newConstantOffset";
+        }
+        b.startAssert().startCall("checkReparsedConstantsLength").string(oldConstantCount).string(newConstantCount).end(2);
+
         if (model.hasYieldOperation()) {
-
-            if (model.enableInstructionTracing) {
-                b.declaration(type(int.class), "oldConstantOffset", "oldBytecodeNode.isInstructionTracingEnabled() ? 1 : 0");
-                b.startDeclaration(type(int.class), "newConstantOffset");
-                b.string(parent.configEncoder.checkInstructionTracingEnabled("this.instrumentations")).string(" ? 1 : 0");
-                b.end(); // declaration
-                b.statement("assert constants_.length - newConstantOffset == oldBytecodeNode.constants.length - oldConstantOffset");
-            } else {
-                b.statement("assert constants_.length == oldBytecodeNode.constants.length");
-            }
-
             /*
              * Copy ContinuationRootNodes into new constant array *before* we update the new
              * bytecode, otherwise a racy thread may read it as null
@@ -9572,6 +9605,7 @@ final class BuilderElement extends AbstractElement {
             this.depth = this.add(new CodeVariableElement(Set.of(PRIVATE, FINAL), type(int.class), "depth"));
             this.add(new CodeVariableElement(Set.of(PRIVATE, FINAL), generic(ArrayList.class, Object.class), "consts")).//
                             createInitBuilder().startNew("ArrayList<>").end();
+            this.add(new CodeVariableElement(Set.of(PRIVATE), types.BytecodeSupport_ConstantsBuffer, "validatedConstants"));
             this.add(new CodeVariableElement(Set.of(PRIVATE, FINAL), generic(ArrayList.class, model.getTemplateType().asType()), "builtNodes")).//
                             createInitBuilder().startNew("ArrayList<>").end();
             this.add(new CodeVariableElement(Set.of(PRIVATE, FINAL), generic(context.getDeclaredType(ArrayList.class), types.BytecodeLabel), "labels")).//
@@ -9583,6 +9617,7 @@ final class BuilderElement extends AbstractElement {
             this.add(new CodeVariableElement(Set.of(PRIVATE, FINAL), generic(ArrayList.class, Runnable.class), "finallyGenerators")).//
                             createInitBuilder().startNew("ArrayList<>").end();
             this.add(createConstructor());
+            this.add(createValidateConstant());
             this.add(createReadBytecodeNode());
             this.add(createGetContext());
         }
@@ -9596,6 +9631,28 @@ final class BuilderElement extends AbstractElement {
             b.statement("this.depth = (outer == null) ? 0 : outer.depth + 1");
 
             return constructor;
+        }
+
+        private CodeExecutableElement createValidateConstant() {
+            CodeExecutableElement method = new CodeExecutableElement(Set.of(PRIVATE), type(boolean.class), "validateConstant");
+            CodeTreeBuilder b = method.createBuilder();
+            b.startIf().string("validatedConstants == null").end().startBlock();
+            b.startAssign("validatedConstants").startNew(types.BytecodeSupport_ConstantsBuffer).end(2);
+            b.end();
+            b.declaration(type(int.class), "index", "consts.size() - 1");
+            b.declaration(type(Object.class), "constant", "consts.get(index)");
+            b.startIf().string("constant == null").end().startBlock();
+            b.statement("validatedConstants.addNull()");
+            b.statement("return true");
+            b.end();
+            b.declaration(type(int.class), "previousIndex", "validatedConstants.add(constant)");
+            b.startAssert().string("previousIndex == index : ");
+            b.doubleQuote("Distinct constants at serialized object table indices ").string(" + previousIndex + ");
+            b.doubleQuote(" and ").string(" + index + ").doubleQuote(" deserialized to an equal object ").string(" + constant + ");
+            b.doubleQuote(". The objects were distinct during parsing but equal after deserialization. " +
+                            "The deserializer must preserve distinctions between constants, or the parser must canonicalize them to match deserialization.").end();
+            b.statement("return true");
+            return method;
         }
 
         private CodeExecutableElement createReadBytecodeNode() {

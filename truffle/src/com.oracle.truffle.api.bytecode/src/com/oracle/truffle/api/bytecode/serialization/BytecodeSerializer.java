@@ -136,6 +136,13 @@ public interface BytecodeSerializer {
      * {@link BytecodeDescriptor#serializeBuilderBytecode builder bytecode} and
      * {@link BytecodeDescriptor#serializeExecutionBytecode execution bytecode} it should be careful
      * to reuse the same serializer instance to ensure cache IDs are consistent.
+     * <p>
+     * <strong>Constant equality</strong>: The builder and deserializer must agree on which
+     * constants are equal. Constants that are distinct during parsing must remain distinct after
+     * deserialization; otherwise reparsing can change the constant pool layout. For example, a
+     * deserializer must not replace distinct empty arrays with one shared array unless the parser
+     * also canonicalizes them the same way. To diagnose problems with constant equality on
+     * deserialization, enable {@link com.oracle.truffle.api.TruffleOptions#DetailedAssertions}.
      *
      * @since 24.2
      */
