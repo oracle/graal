@@ -149,6 +149,14 @@
         "linux:amd64:jdk-latest": tier2 + partial(2) + gdb("14.2") + t("40:00"),
       },
     }),
+    "aarch64-far-branch": mxgate("build,aarch64_far_branch") + task_spec({
+      // One-time CI control: build the regression test with the two linker files from the parent.
+      setup+: [["git", "-C", "..", "checkout", "a177f1481fc3e3d4fef2d9d8c79d60bafef36e47", "--",
+                "substratevm/src/com.oracle.svm.hosted/src/com/oracle/svm/hosted/image/CCLinkerInvocation.java",
+                "substratevm/src/com.oracle.svm.hosted/src/com/oracle/svm/hosted/c/util/FileUtils.java"]],
+    }) + platform_spec(no_jobs) + platform_spec({
+      "linux:aarch64:jdk-latest": tier2 + t("30:00"),
+    }),
     "standalone-pointsto-unittests": mxgate("build,standalone_pointsto_unittests") + standalone_pointsto_deps + platform_spec(no_jobs) + platform_spec({
       "linux:amd64:jdk-latest": tier2 + t("20:00"),
     }),
