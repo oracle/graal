@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2017, 2018, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2017, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -75,6 +75,34 @@ public class NodeBitMapTest extends GraphTest {
         for (Node n : map) {
             Assert.fail("no elements expected: " + n);
         }
+    }
+
+    @Test
+    public void clearAllAndGrowWithinCapacity() {
+        checkClearAllAndGrow(1);
+    }
+
+    @Test
+    public void clearAllAndGrowBeyondCapacity() {
+        checkClearAllAndGrow(100);
+    }
+
+    private void checkClearAllAndGrow(int additionalNodes) {
+        map.mark(nodes[0]);
+        map.mark(nodes[nodes.length - 1]);
+        for (int i = 0; i < additionalNodes; i++) {
+            graph.add(new TestNode());
+        }
+
+        map.clearAllAndGrow();
+        Assert.assertFalse(map.iterator().hasNext());
+        for (Node node : graph.getNodes()) {
+            Assert.assertFalse(map.isMarked(node));
+            map.mark(node);
+            Assert.assertTrue(map.isMarked(node));
+        }
+        map.clearAllAndGrow();
+        Assert.assertFalse(map.iterator().hasNext());
     }
 
     @Test
