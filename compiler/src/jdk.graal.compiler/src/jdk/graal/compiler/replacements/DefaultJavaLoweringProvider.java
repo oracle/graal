@@ -693,7 +693,7 @@ public abstract class DefaultJavaLoweringProvider implements LoweringProvider, V
              * Special case: insufficient canonicalization was run since the last lowering, if we
              * are loading the hub from a constant we want to still fold it.
              */
-            ValueNode synonym = LoadHubNode.findSynonym(object, loadHubOrNullNode.stamp(NodeView.DEFAULT), tool.getMetaAccess(), tool.getConstantReflection());
+            ValueNode synonym = LoadHubNode.findSynonym(object, loadHubOrNullNode.stamp(NodeView.DEFAULT), tool);
             if (synonym != null) {
                 loadHubOrNullNode.replaceAtUsagesAndDelete(graph.addOrUnique(synonym));
                 return;

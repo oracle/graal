@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2011, 2021, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2011, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -40,13 +40,12 @@ import jdk.graal.compiler.nodes.ValueNode;
 import jdk.graal.compiler.nodes.calc.FloatingNode;
 import jdk.graal.compiler.nodes.spi.Canonicalizable;
 import jdk.graal.compiler.nodes.spi.CanonicalizerTool;
+import jdk.graal.compiler.nodes.spi.CoreProviders;
 import jdk.graal.compiler.nodes.spi.Lowerable;
 import jdk.graal.compiler.nodes.spi.StampProvider;
 import jdk.graal.compiler.nodes.spi.Virtualizable;
 import jdk.graal.compiler.nodes.spi.VirtualizerTool;
 import jdk.graal.compiler.nodes.type.StampTool;
-import jdk.vm.ci.meta.ConstantReflectionProvider;
-import jdk.vm.ci.meta.MetaAccessProvider;
 
 /**
  * Loads an object's hub. The object is not null-checked by this operation.
@@ -66,13 +65,13 @@ public final class LoadHubNode extends FloatingNode implements Lowerable, Canoni
         return stampProvider.createHubStamp(((ObjectStamp) value.stamp(NodeView.DEFAULT)));
     }
 
-    public static ValueNode create(ValueNode value, StampProvider stampProvider, MetaAccessProvider metaAccess, ConstantReflectionProvider constantReflection) {
-        final AbstractPointerStamp stamp = hubStamp(stampProvider, value);
-        return create(value, stamp, metaAccess, constantReflection);
+    public static ValueNode create(ValueNode value, CoreProviders providers) {
+        final AbstractPointerStamp stamp = hubStamp(providers.getStampProvider(), value);
+        return create(value, stamp, providers);
     }
 
-    public static ValueNode create(ValueNode value, AbstractPointerStamp stamp, MetaAccessProvider metaAccess, ConstantReflectionProvider constantReflection) {
-        ValueNode synonym = findSynonym(value, stamp, metaAccess, constantReflection);
+    public static ValueNode create(ValueNode value, AbstractPointerStamp stamp, CoreProviders providers) {
+        ValueNode synonym = findSynonym(value, stamp, providers);
         if (synonym != null) {
             return synonym;
         }
@@ -91,29 +90,27 @@ public final class LoadHubNode extends FloatingNode implements Lowerable, Canoni
     @Override
     public ValueNode canonical(CanonicalizerTool tool) {
         NodeView view = NodeView.from(tool);
-        MetaAccessProvider metaAccess = tool.getMetaAccess();
         ValueNode curValue = getValue();
-        ValueNode newNode = findSynonym(curValue, stamp(view), metaAccess, tool.getConstantReflection());
+        ValueNode newNode = findSynonym(curValue, stamp(view), tool);
         if (newNode != null) {
             return newNode;
         }
         return this;
     }
 
-    public static ValueNode findSynonym(ValueNode curValue, Stamp stamp, MetaAccessProvider metaAccess, ConstantReflectionProvider constantReflection) {
+    public static ConstantNode findSynonym(ValueNode curValue, Stamp stamp, CoreProviders providers) {
         TypeReference type = StampTool.typeReferenceOrNull(curValue);
-        if (type != null && type.isExact()) {
-            return ConstantNode.forConstant(stamp, constantReflection.asObjectHub(type.getType()), metaAccess);
+        if (type != null && type.isExact() && providers.getMetaAccessExtensionProvider().canConstantFoldClass(type.getType())) {
+            return ConstantNode.forConstant(stamp, providers.getConstantReflection().asObjectHub(type.getType()), providers.getMetaAccess());
         }
         return null;
     }
 
     @Override
     public void virtualize(VirtualizerTool tool) {
-        ValueNode alias = tool.getAlias(getValue());
-        TypeReference type = StampTool.typeReferenceOrNull(alias);
-        if (type != null && type.isExact()) {
-            tool.replaceWithValue(ConstantNode.forConstant(stamp(NodeView.DEFAULT), tool.getConstantReflection().asObjectHub(type.getType()), tool.getMetaAccess(), graph()));
+        ConstantNode synonym = findSynonym(tool.getAlias(getValue()), stamp(NodeView.DEFAULT), tool);
+        if (synonym != null) {
+            tool.replaceWithValue(graph().unique(synonym));
         }
     }
 }

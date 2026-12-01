@@ -150,7 +150,7 @@ public class SpeculativeStoreChecksPhase extends BasePhase<HighTierContext> impl
                         graph.addBeforeFixed(storeIndexed, nullCheck);
                         nonNullArray = graph.unique(new PiNode(array, objectStamp.join(StampFactory.objectNonNull()), nullCheck));
                     }
-                    ValueNode arrayClass = LoadHubNode.create(nonNullArray, stampProvider, metaAccess, context.getConstantReflection());
+                    ValueNode arrayClass = LoadHubNode.create(nonNullArray, context);
                     if (arrayClass.graph() == null) {
                         arrayClass = graph.addOrUniqueWithInputs(arrayClass);
                     }

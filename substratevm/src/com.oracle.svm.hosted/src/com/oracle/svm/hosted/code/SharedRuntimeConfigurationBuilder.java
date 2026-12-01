@@ -105,7 +105,7 @@ public abstract class SharedRuntimeConfigurationBuilder {
 
         ForeignCallsProvider foreignCalls = createForeignCallsProvider(registerConfigs.get(ConfigKind.NORMAL));
 
-        MetaAccessExtensionProvider metaAccessExtensionProvider = HostedConfiguration.instance().createCompilationMetaAccessExtensionProvider(metaAccess);
+        MetaAccessExtensionProvider metaAccessExtensionProvider = createMetaAccessExtensionProvider();
 
         StampProvider stampProvider = createStampProvider();
 
@@ -153,6 +153,10 @@ public abstract class SharedRuntimeConfigurationBuilder {
     protected abstract ConstantReflectionProvider createConstantReflectionProvider();
 
     protected abstract ConstantFieldProvider createConstantFieldProvider();
+
+    protected MetaAccessExtensionProvider createMetaAccessExtensionProvider() {
+        return HostedConfiguration.instance().createCompilationMetaAccessExtensionProvider(metaAccess);
+    }
 
     private ForeignCallsProvider createForeignCallsProvider(RegisterConfig registerConfig) {
         return new SubstrateForeignCallsProvider(metaAccess, registerConfig);

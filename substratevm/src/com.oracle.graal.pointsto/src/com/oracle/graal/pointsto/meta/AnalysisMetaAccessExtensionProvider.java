@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2020, 2020, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2020, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -68,6 +68,24 @@ public class AnalysisMetaAccessExtensionProvider implements MetaAccessExtensionP
             /* Static analysis is still running, so it will mark the type as instantiated. */
             return true;
         }
+    }
+
+    @Override
+    public boolean canConstantFoldClass(ResolvedJavaType type) {
+        /*
+         * Before sealing, scanning a folded constant can make the type reachable. Graph
+         * strengthening also uses this provider after sealing, when the shared rule applies.
+         */
+        return !aUniverse.sealed() || canConstantFoldClassAfterAnalysis((AnalysisType) type);
+    }
+
+    public static boolean canConstantFoldClassAfterAnalysis(AnalysisType type) {
+        /*
+         * Closed-world strengthening removes impossible receiver types, so it can fold without a
+         * reachability check. An open-world compilation requires the type to be reachable already.
+         * This query leaves reachability unchanged.
+         */
+        return type.getUniverse().hostVM().isClosedTypeWorld() || type.isReachable();
     }
 
     @Override

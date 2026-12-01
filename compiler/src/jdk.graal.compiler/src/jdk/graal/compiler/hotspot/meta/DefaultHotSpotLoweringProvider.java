@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2011, 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2011, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -787,7 +787,7 @@ public abstract class DefaultHotSpotLoweringProvider extends DefaultJavaLowering
         if (monitor.getObjectData() == null) {
             ValueNode objectNonNull = createNullCheckedValue(monitor.object(), monitor, tool);
             monitor.setObject(objectNonNull);
-            monitor.setObjectData(graph.addOrUnique(LoadHubNode.create(objectNonNull, tool.getStampProvider(), tool.getMetaAccess(), tool.getConstantReflection())));
+            monitor.setObjectData(graph.addOrUnique(LoadHubNode.create(objectNonNull, tool)));
         }
     }
 

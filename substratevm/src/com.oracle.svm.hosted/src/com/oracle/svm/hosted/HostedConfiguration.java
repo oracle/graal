@@ -75,6 +75,7 @@ import com.oracle.svm.hosted.imagelayer.SVMImageLayerSnapshotUtil;
 import com.oracle.svm.hosted.meta.HostedField;
 import com.oracle.svm.hosted.meta.HostedInstanceClass;
 import com.oracle.svm.hosted.meta.HostedMetaAccess;
+import com.oracle.svm.hosted.meta.HostedMetaAccessExtensionProvider;
 import com.oracle.svm.hosted.meta.HostedMethod;
 import com.oracle.svm.hosted.meta.HostedType;
 import com.oracle.svm.hosted.meta.HostedUniverse;
@@ -417,6 +418,10 @@ public class HostedConfiguration {
 
     public MetaAccessExtensionProvider createAnalysisMetaAccessExtensionProvider(AnalysisUniverse aUniverse) {
         return new AnalysisMetaAccessExtensionProvider(aUniverse);
+    }
+
+    public MetaAccessExtensionProvider createHostedCompilationMetaAccessExtensionProvider() {
+        return new HostedMetaAccessExtensionProvider();
     }
 
     public MetaAccessExtensionProvider createCompilationMetaAccessExtensionProvider(@SuppressWarnings("unused") MetaAccessProvider metaAccess) {

@@ -71,6 +71,22 @@ public interface MetaAccessExtensionProvider {
     }
 
     /**
+     * Checks whether the compiler can replace a class or hub load from a receiver of exact type
+     * {@code type} with a constant. For a class load, the constant represents the {@link Class}
+     * object for that type. For a hub load, it represents that type's hub. If this query returns
+     * {@code false}, retain the load on the receiver. The query itself leaves reachability unchanged.
+     * <p>
+     * Before Native Image seals analysis, scanning the resulting constant can make the type
+     * reachable. After sealing, open-world compilation can fold only if the type is already
+     * reachable.
+     *
+     * @implSpec The default implementation returns {@code true}.
+     */
+    default boolean canConstantFoldClass(@SuppressWarnings("unused") ResolvedJavaType type) {
+        return true;
+    }
+
+    /**
      * Checks if the invocation of the provided method is guaranteed to include a safepoint.
      *
      * @param isDirect Whether the method is being directly invoked. For indirect calls, a method is
