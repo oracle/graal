@@ -43,7 +43,7 @@ import org.graalvm.word.WordBase;
 import org.graalvm.word.impl.Word;
 
 import com.oracle.svm.guest.staging.c.function.CEntryPointErrors;
-import com.oracle.svm.core.headers.LibC;
+import com.oracle.svm.guest.staging.core.headers.LibC;
 import com.oracle.svm.core.os.VirtualMemoryProvider;
 import com.oracle.svm.core.os.VirtualMemoryProvider.Access;
 import com.oracle.svm.core.pltgot.GOTHeapSupport;

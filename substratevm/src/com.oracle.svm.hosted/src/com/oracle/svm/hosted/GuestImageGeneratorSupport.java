@@ -44,7 +44,7 @@ import com.oracle.svm.guest.staging.ArgsSupport;
 import com.oracle.svm.guest.staging.IsolateArgumentParser;
 import com.oracle.svm.guest.staging.JavaMainSupport;
 import com.oracle.svm.guest.staging.config.SubstrateGuestTarget;
-import com.oracle.svm.core.headers.LibCSupport;
+import com.oracle.svm.guest.staging.core.headers.LibCSupport;
 import com.oracle.svm.guest.staging.core.heap.GCCauseSupport;
 import com.oracle.svm.hosted.classinitialization.ClassInitializationSupport;
 import com.oracle.svm.hosted.imagelayer.HostedImageLayerBuildingSupport;
@@ -70,10 +70,10 @@ import jdk.vm.ci.meta.ResolvedJavaType;
  * Creates and registers guest-context state needed while setting up an image build.
  */
 final class GuestImageGeneratorSupport {
-    private static final String LINUX_LIBC_SUPPORT_CLASS_NAME = "com.oracle.svm.core.posix.linux.LinuxLibCSupport";
-    private static final String BIONIC_LIBC_SUPPORT_CLASS_NAME = "com.oracle.svm.core.posix.linux.BionicLibCSupport";
-    private static final String DARWIN_LIBC_SUPPORT_CLASS_NAME = "com.oracle.svm.core.posix.darwin.DarwinLibCSupport";
-    private static final String WINDOWS_LIBC_SUPPORT_CLASS_NAME = "com.oracle.svm.core.windows.WindowsLibCSupport";
+    private static final String LINUX_LIBC_SUPPORT_CLASS_NAME = "com.oracle.svm.guest.staging.core.posix.linux.LinuxLibCSupport";
+    private static final String BIONIC_LIBC_SUPPORT_CLASS_NAME = "com.oracle.svm.guest.staging.core.posix.linux.BionicLibCSupport";
+    private static final String DARWIN_LIBC_SUPPORT_CLASS_NAME = "com.oracle.svm.guest.staging.core.posix.darwin.DarwinLibCSupport";
+    private static final String WINDOWS_LIBC_SUPPORT_CLASS_NAME = "com.oracle.svm.guest.staging.core.windows.WindowsLibCSupport";
     private static final String WINDOWS_ARGS_SUPPORT_CLASS_NAME = "com.oracle.svm.core.windows.WindowsJavaMainWrapperArgsSupport";
 
     /** Prevents instantiation. */

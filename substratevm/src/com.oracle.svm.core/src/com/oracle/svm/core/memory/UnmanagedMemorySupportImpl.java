@@ -32,7 +32,7 @@ import org.graalvm.word.impl.Word;
 
 import com.oracle.svm.core.feature.InternalFeature;
 import com.oracle.svm.core.imagelayer.ImageLayerBuildingSupport;
-import com.oracle.svm.core.headers.LibCSupport;
+import com.oracle.svm.guest.staging.core.headers.LibCSupport;
 import com.oracle.svm.shared.Uninterruptible;
 import com.oracle.svm.shared.feature.AutomaticallyRegisteredFeature;
 import com.oracle.svm.shared.imagelayer.LayeredGuestFoldResolver;

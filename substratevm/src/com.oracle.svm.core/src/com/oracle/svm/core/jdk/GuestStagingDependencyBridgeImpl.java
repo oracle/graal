@@ -64,7 +64,7 @@ import com.oracle.svm.guest.staging.core.c.NonmovableArray;
 import com.oracle.svm.guest.staging.core.heap.Heap;
 import com.oracle.svm.core.heap.ReferenceAccess;
 import com.oracle.svm.core.heap.InstanceReferenceMapEncoder;
-import com.oracle.svm.core.headers.LibC;
+import com.oracle.svm.guest.staging.core.headers.LibC;
 import com.oracle.svm.core.hub.DynamicHubUtils;
 import com.oracle.svm.core.hub.ImageReflectionMetadata;
 import com.oracle.svm.core.hub.PredefinedClassesSupport;

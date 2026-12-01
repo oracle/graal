@@ -25,8 +25,8 @@
 package com.oracle.svm.guest.staging.core.posix.darwin;
 
 import com.oracle.svm.shared.Uninterruptible;
-import com.oracle.svm.core.posix.PosixLibCSupport;
-import com.oracle.svm.core.posix.headers.darwin.DarwinErrno;
+import com.oracle.svm.guest.staging.core.posix.PosixLibCSupport;
+import com.oracle.svm.guest.staging.core.posix.headers.darwin.DarwinErrno;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.AllAccess;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.SingleLayer;
 import com.oracle.svm.shared.singletons.traits.SingletonLayeredInstallationKind.InitialLayerOnly;

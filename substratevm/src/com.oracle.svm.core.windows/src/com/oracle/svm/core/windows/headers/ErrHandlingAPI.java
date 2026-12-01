@@ -24,6 +24,8 @@
  */
 package com.oracle.svm.core.windows.headers;
 
+import com.oracle.svm.guest.staging.core.windows.headers.WindowsDirectives;
+
 import static org.graalvm.nativeimage.c.function.CFunction.Transition.NO_TRANSITION;
 
 import org.graalvm.nativeimage.c.CContext;

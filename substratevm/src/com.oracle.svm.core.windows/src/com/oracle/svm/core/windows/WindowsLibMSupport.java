@@ -26,7 +26,7 @@ package com.oracle.svm.core.windows;
 
 import com.oracle.svm.shared.singletons.AutomaticallyRegisteredImageSingleton;
 import com.oracle.svm.core.headers.LibMSupport;
-import com.oracle.svm.core.windows.headers.WindowsLibC;
+import com.oracle.svm.guest.staging.core.windows.headers.WindowsLibC;
 import com.oracle.svm.shared.Uninterruptible;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.AllAccess;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.SingleLayer;

@@ -33,8 +33,8 @@ import org.graalvm.word.SignedWord;
 import org.graalvm.word.UnsignedWord;
 
 import com.oracle.svm.shared.Uninterruptible;
-import com.oracle.svm.core.headers.LibCSupport;
-import com.oracle.svm.core.posix.headers.PosixLibC;
+import com.oracle.svm.guest.staging.core.headers.LibCSupport;
+import com.oracle.svm.guest.staging.core.posix.headers.PosixLibC;
 
 public abstract class PosixLibCSupport implements LibCSupport {
     @Override
