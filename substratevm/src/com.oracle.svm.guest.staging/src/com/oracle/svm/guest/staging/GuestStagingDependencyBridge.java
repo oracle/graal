@@ -41,8 +41,6 @@ import org.graalvm.nativeimage.MissingReflectionRegistrationError;
 import org.graalvm.nativeimage.Platform;
 import org.graalvm.nativeimage.Platforms;
 import org.graalvm.nativeimage.impl.RuntimeStateTrimConfig;
-import org.graalvm.nativeimage.c.type.CCharPointer;
-import org.graalvm.nativeimage.c.type.CCharPointerPointer;
 import org.graalvm.word.LocationIdentity;
 import org.graalvm.word.Pointer;
 import org.graalvm.word.UnsignedWord;
@@ -208,54 +206,6 @@ public interface GuestStagingDependencyBridge {
      */
     @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
     boolean shouldParseRuntimeOptions(boolean isCompilationIsolate);
-
-    /**
-     * Returns whether libc support is available in the image.
-     * <p>
-     * Remove this method when libc support moves to guest/staging (GR-79128).
-     */
-    @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
-    boolean isLibCSupported();
-
-    /**
-     * Returns the current libc errno value.
-     * <p>
-     * Remove this method when libc support moves to guest/staging (GR-79128).
-     */
-    @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
-    int libcErrno();
-
-    /**
-     * Sets the libc errno value.
-     * <p>
-     * Remove this method when libc support moves to guest/staging (GR-79128).
-     */
-    @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
-    void libcSetErrno(int value);
-
-    /**
-     * Checks whether a character is a decimal digit according to libc.
-     * <p>
-     * Remove this method when libc support moves to guest/staging (GR-79128).
-     */
-    @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
-    int libcIsDigit(int value);
-
-    /**
-     * Returns the length of a libc string.
-     * <p>
-     * Remove this method when libc support moves to guest/staging (GR-79128).
-     */
-    @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
-    UnsignedWord libcStrlen(CCharPointer string);
-
-    /**
-     * Parses an unsigned long integer using libc.
-     * <p>
-     * Remove this method when libc support moves to guest/staging (GR-79128).
-     */
-    @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
-    UnsignedWord libcStrtoull(CCharPointer string, CCharPointerPointer endPtr, int base);
 
     /// Returns whether strict runtime Java option handling is enabled.
     ///

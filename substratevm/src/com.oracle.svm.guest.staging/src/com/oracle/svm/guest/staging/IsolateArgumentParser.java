@@ -56,6 +56,7 @@ import com.oracle.svm.guest.staging.c.CGlobalData;
 import com.oracle.svm.guest.staging.c.CGlobalDataFactory;
 import com.oracle.svm.guest.staging.c.function.CEntryPointCreateIsolateParameters;
 import com.oracle.svm.guest.staging.core.UnmanagedMemoryUtil;
+import com.oracle.svm.guest.staging.core.headers.LibC;
 import com.oracle.svm.guest.staging.core.memory.UntrackedNullableNativeMemory;
 import com.oracle.svm.guest.staging.option.RuntimeOptionKey;
 import com.oracle.svm.guest.staging.option.RuntimeOptionParser;
@@ -295,7 +296,7 @@ public final class IsolateArgumentParser {
     public static void parse(CEntryPointCreateIsolateParameters parameters, IsolateArguments arguments) {
         initialize(arguments, parameters);
 
-        boolean parseArguments = GuestStagingDependencyBridge.singleton().isLibCSupported() && shouldParseArguments(arguments);
+        boolean parseArguments = LibC.isSupported() && shouldParseArguments(arguments);
         arguments.setOwnsStringArguments(parseArguments);
 
         if (parseArguments) {
@@ -705,15 +706,15 @@ public final class IsolateArgumentParser {
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
     private static boolean atojulong(CCharPointer s, CLongPointer result) {
         /* First char must be a digit. Don't allow negative numbers or leading spaces. */
-        if (GuestStagingDependencyBridge.singleton().libcIsDigit(s.read()) == 0) {
+        if (LibC.isdigit(s.read()) == 0) {
             return false;
         }
 
         CCharPointerPointer tailPtr = (CCharPointerPointer) StackValue.get(CCharPointer.class);
 
-        GuestStagingDependencyBridge.singleton().libcSetErrno(0);
-        UnsignedWord n = GuestStagingDependencyBridge.singleton().libcStrtoull(s, tailPtr, 10);
-        if (GuestStagingDependencyBridge.singleton().libcErrno() != 0) {
+        LibC.setErrno(0);
+        UnsignedWord n = LibC.strtoull(s, tailPtr, 10);
+        if (LibC.errno() != 0) {
             return false;
         }
 
@@ -722,7 +723,7 @@ public final class IsolateArgumentParser {
          * Fail if no number was read at all or if the tail contains more than a single non-digit
          * character.
          */
-        if (tail == s || GuestStagingDependencyBridge.singleton().libcStrlen(tail).aboveThan(1)) {
+        if (tail == s || LibC.strlen(tail).aboveThan(1)) {
             return false;
         }
 
