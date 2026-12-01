@@ -1018,23 +1018,45 @@ final class EconomicMapImpl<K, V> implements EconomicMap<K, V>, EconomicSet<K> {
         return builder.toString();
     }
 
-    @SuppressWarnings({"rawtypes", "unchecked"})
+    private final class KeyIterator extends SparseMapIterator<K> {
+        @SuppressWarnings("unchecked")
+        @Override
+        public K next() {
+            if (current >= totalEntries) {
+                throw new NoSuchElementException();
+            }
+            Object result;
+            while ((result = getKey(current++)) == null) {
+                // skip null entries
+            }
+            return (K) result;
+        }
+
+        private boolean traverses(EconomicMapImpl<?, ?> map) {
+            return EconomicMapImpl.this == map;
+        }
+    }
+
     @Override
     public Iterator<K> iterator() {
-        return new SparseMapIterator<>() {
-            @SuppressWarnings("unchecked")
-            @Override
-            public K next() {
-                if (current >= totalEntries) {
-                    throw new NoSuchElementException();
-                }
-                Object result;
-                while ((result = getKey(current++)) == null) {
-                    // skip null entries
-                }
-                return (K) result;
+        return new KeyIterator();
+    }
+
+    @Override
+    public void removeAll(Iterator<K> iterator) {
+        /*
+         * An iterator returned by this set's own iterator() is drained through its remove(), which
+         * keeps it valid across compaction. Any other iterator, including one of another set, is
+         * consumed element by element as before.
+         */
+        if (iterator instanceof EconomicMapImpl<?, ?>.KeyIterator keys && keys.traverses(this)) {
+            while (keys.hasNext()) {
+                keys.next();
+                keys.remove();
             }
-        };
+        } else {
+            EconomicSet.super.removeAll(iterator);
+        }
     }
 
     @Override

@@ -42,6 +42,7 @@ package org.graalvm.collections.test;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Date;
 import java.util.Iterator;
 
 import org.graalvm.collections.EconomicSet;
@@ -291,6 +292,101 @@ public class EconomicSetTest {
         Assert.assertTrue(set.contains(2));
         Assert.assertFalse(set.contains(1));
         Assert.assertFalse(set.contains(3));
+    }
+
+    @Test
+    public void testRemoveAllSelfIterator() {
+        EconomicSet<Integer> set = EconomicSet.create();
+        set.addAll(Arrays.asList(1, 2, 3, 4));
+        set.removeAll(set.iterator());
+        Assert.assertTrue(set.isEmpty());
+        Assert.assertEquals(0, set.size());
+
+        set.addAll(Arrays.asList(1, 2, 3, 4));
+        Iterator<Integer> iterator = set.iterator();
+        Assert.assertEquals(Integer.valueOf(1), iterator.next());
+        set.removeAll(iterator);
+        Assert.assertEquals(1, set.size());
+        Assert.assertTrue(set.contains(1));
+        Assert.assertFalse(set.contains(2));
+        Assert.assertFalse(set.contains(3));
+        Assert.assertFalse(set.contains(4));
+    }
+
+    @Test
+    public void testRemoveAllSelfIteratorAcrossCompaction() {
+        // Eight keys give the set a hash table; removing most of them compacts its storage.
+        EconomicSet<Integer> set = EconomicSet.create();
+        set.addAll(Arrays.asList(1, 2, 3, 4, 5, 6, 7, 8));
+        Iterator<Integer> iterator = set.iterator();
+        Assert.assertEquals(Integer.valueOf(1), iterator.next());
+        set.removeAll(iterator);
+        Assert.assertFalse(iterator.hasNext());
+        Assert.assertEquals(1, set.size());
+        Assert.assertTrue(set.contains(1));
+    }
+
+    @Test
+    public void testRemoveAllStreamsDistinctIterator() {
+        EconomicSet<Integer> set = EconomicSet.create();
+        set.addAll(Arrays.asList(1, 2, 3, 4));
+        Iterator<Integer> source = Arrays.asList(4, 4, 7, 2, 1).iterator();
+        set.removeAll(new Iterator<>() {
+            private Integer last;
+
+            @Override
+            public boolean hasNext() {
+                return source.hasNext();
+            }
+
+            @Override
+            public Integer next() {
+                // Each element must be removed before the next one is requested.
+                if (last != null) {
+                    Assert.assertFalse(set.contains(last));
+                }
+                last = source.next();
+                return last;
+            }
+        });
+        Assert.assertEquals(1, set.size());
+        Assert.assertTrue(set.contains(3));
+    }
+
+    @Test
+    public void testRemoveAllOtherSetIterator() {
+        EconomicSet<Integer> destination = EconomicSet.create();
+        destination.addAll(Arrays.asList(1, 2));
+        EconomicSet<Integer> source = EconomicSet.create();
+        source.addAll(Arrays.asList(2, 3));
+        destination.removeAll(source.iterator());
+        Assert.assertEquals(1, destination.size());
+        Assert.assertTrue(destination.contains(1));
+        Assert.assertEquals(2, source.size());
+        Assert.assertTrue(source.contains(2));
+        Assert.assertTrue(source.contains(3));
+    }
+
+    @Test
+    public void testRemoveAllMutableLookupKey() {
+        EconomicSet<Date> set = EconomicSet.create();
+        set.add(new Date(1));
+        set.add(new Date(2));
+        Date key = new Date(0);
+        Iterator<Long> times = Arrays.asList(1L, 2L).iterator();
+        set.removeAll(new Iterator<>() {
+            @Override
+            public boolean hasNext() {
+                return times.hasNext();
+            }
+
+            @Override
+            public Date next() {
+                key.setTime(times.next());
+                return key;
+            }
+        });
+        Assert.assertTrue(set.isEmpty());
     }
 
     @Test
