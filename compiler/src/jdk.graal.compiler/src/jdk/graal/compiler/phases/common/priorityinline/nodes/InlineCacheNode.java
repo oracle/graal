@@ -148,7 +148,12 @@ public class InlineCacheNode extends ParentNode {
      */
     private boolean directCallSpecialization;
 
-    /** Inlining rounds this cache has waited for the call that produces its receiver. */
+    /**
+     * Inlining rounds this cache has waited for its receiver producer: the call whose result is the
+     * receiver of this cache's call, such as {@code create()} in {@code create().run()}. Once the
+     * producer is inlined, the receiver is often an allocation of a known type, and the cache can
+     * drop its other cases.
+     */
     private int receiverProducerWaits;
     private static final int MAX_RECEIVER_PRODUCER_WAITS = 2;
 

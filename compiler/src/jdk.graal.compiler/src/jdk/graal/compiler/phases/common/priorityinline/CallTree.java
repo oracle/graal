@@ -505,7 +505,9 @@ public class CallTree extends Graph {
     /**
      * Lets a subclass drop inline-cache cases that the receiver can no longer have, for example
      * after inlining replaced the receiver by a merge of allocations and constants. Called from
-     * {@link InlineCacheNode#enhanceParameters()} before the children are enhanced.
+     * {@link InlineCacheNode#enhanceParameters()} before the children are enhanced. Does nothing
+     * here, which keeps every case; the Native Image call tree overrides it, under the option
+     * {@code PGOExactReceiverSets}.
      */
     public void refineInlineCacheChildren(@SuppressWarnings("unused") InlineCacheNode node) {
     }

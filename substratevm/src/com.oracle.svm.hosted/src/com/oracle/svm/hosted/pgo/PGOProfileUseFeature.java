@@ -251,6 +251,11 @@ public final class PGOProfileUseFeature implements InternalFeature {
         return Options.PGOUseMonitorProfiles.hasBeenSet() && Options.PGOUseMonitorProfiles.getValue();
     }
 
+    /** The {@code --pgo-monitor-fields} option as the user writes it, for messages. */
+    private static String monitorFieldsOption() {
+        return SubstrateOptionsParser.commandArgument(Options.PGOUseMonitorProfiles, "+");
+    }
+
     /**
      * Whether to print the detailed statistics; the {@code pgo end-to-end} gate task reads them.
      *
@@ -269,7 +274,7 @@ public final class PGOProfileUseFeature implements InternalFeature {
     @Override
     public void afterRegistration(AfterRegistrationAccess access) {
         if (monitorFieldsRequested() && !enabled()) {
-            throw UserError.abort("--pgo-monitor-fields requires --pgo");
+            throw UserError.abort("%s requires %s", monitorFieldsOption(), SubstrateOptionsParser.commandArgument(Options.PGOProfileUse, "<profile>"));
         }
         /* The feature runs only with --pgo or --pgo-monitor-fields, so --pgo is set from here on. */
         parsedProfile = parseProfile(profilePath());
@@ -278,7 +283,7 @@ public final class PGOProfileUseFeature implements InternalFeature {
             if (!profile.monitorProfilesRecorded()) {
                 /* Without monitor data no field is omitted; only an explicit request warns. */
                 if (monitorFieldsRequested()) {
-                    LogUtils.warning("--pgo-monitor-fields requested but the profile contains no monitorProfiles; retaining statically required monitor fields");
+                    LogUtils.warning("%s requested but the profile contains no monitorProfiles; retaining statically required monitor fields", monitorFieldsOption());
                 }
             } else {
                 Set<String> observedTypes = new HashSet<>();

@@ -209,6 +209,10 @@ public class SubstrateInliningProvider extends DefaultInliningProvider {
         return 0;
     }
 
+    // The hooks from here on serve a build with a profile. Without one, no call-site context or
+    // root is hot, so they return values that change nothing. ProfiledInliningProvider, the
+    // provider of a --pgo build, overrides them, as it overrides the hot bonuses above.
+
     /// Gets the extra multiplier for a call-site context whose sample share and sample count pass
     /// the hot-context thresholds (`ProfiledInliningProvider.isHotContext`); 0 otherwise.
     protected int selectedContextBonusWhileInlining(@SuppressWarnings("unused") OptionValues options, @SuppressWarnings("unused") double hotness,
