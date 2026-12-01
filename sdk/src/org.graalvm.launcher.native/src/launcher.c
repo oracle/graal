@@ -445,7 +445,7 @@ static char *canonicalize(const char *path) {
  * system JRE and fail if none is installed
  */
 static void *load_jli_lib(const char *exeDir) {
-    char *libjliPath = str_format("%s%s%s", exeDir, DIR_SEP_STR, LIBJLI_RELPATH_STR);
+    char *libjliPath = str_format("%s" DIR_SEP_STR "%s", exeDir, LIBJLI_RELPATH_STR);
     void *handle = dlopen(libjliPath, RTLD_NOW);
     free(libjliPath);
     return handle;
@@ -496,10 +496,10 @@ void *get_function(void *library, const char *function_name) {
 static char *vm_path(const char *exeDir, bool jvmMode) {
     char *liblangPath = NULL;
     if (jvmMode) {
-        liblangPath = str_format("%s%s%s", exeDir, DIR_SEP_STR, LIBJVM_RELPATH_STR);
+        liblangPath = str_format("%s" DIR_SEP_STR "%s", exeDir, LIBJVM_RELPATH_STR);
     } else {
 #ifdef LIBLANG_RELPATH
-        liblangPath = str_format("%s%s%s", exeDir, DIR_SEP_STR, LIBLANG_RELPATH_STR);
+        liblangPath = str_format("%s" DIR_SEP_STR "%s", exeDir, LIBLANG_RELPATH_STR);
 #else
         fprintf(stderr, "Should not reach here: native mode with no LIBLANG defined\n");
         exit(EXIT_FAILURE);
@@ -515,15 +515,15 @@ static void expand_vm_arg_file(const char *arg_file, struct strlist *vmArgs, str
 static void parse_vm_option(struct strlist *vmArgs, struct strbuf *cp, struct strbuf *modulePath, struct strbuf *libraryPath, size_t *stack_size,
                             bool *startOnFirstThread, const char *option) {
     if (IS_VM_CP_ARG(option)) {
-        strbuf_appendf(cp, "%s%s", CP_SEP_STR, option + VM_CP_ARG_OFFSET);
+        strbuf_appendf(cp, CP_SEP_STR "%s", option + VM_CP_ARG_OFFSET);
     } else if (IS_VM_CLASSPATH_ARG(option)) {
-        strbuf_appendf(cp, "%s%s", CP_SEP_STR, option + VM_CLASSPATH_ARG_OFFSET);
+        strbuf_appendf(cp, CP_SEP_STR "%s", option + VM_CLASSPATH_ARG_OFFSET);
     } else if (IS_VM_P_ARG(option)) {
-        strbuf_appendf(modulePath, "%s%s", CP_SEP_STR, option + VM_P_ARG_OFFSET);
+        strbuf_appendf(modulePath, CP_SEP_STR "%s", option + VM_P_ARG_OFFSET);
     } else if (IS_VM_MODULE_PATH_ARG(option)) {
-        strbuf_appendf(modulePath, "%s%s", CP_SEP_STR, option + VM_MODULE_PATH_ARG_OFFSET);
+        strbuf_appendf(modulePath, CP_SEP_STR "%s", option + VM_MODULE_PATH_ARG_OFFSET);
     } else if (IS_VM_LIBRARY_PATH_ARG(option)) {
-        strbuf_appendf(libraryPath, "%s%s", CP_SEP_STR, option + VM_LIBRARY_PATH_ARG_OFFSET);
+        strbuf_appendf(libraryPath, CP_SEP_STR "%s", option + VM_LIBRARY_PATH_ARG_OFFSET);
     } else if (IS_VM_ARG_FILE_ARG(option)) {
         const char *arg_file = option + VM_ARG_FILE_ARG_OFFSET;
         expand_vm_arg_file(arg_file, vmArgs, cp, modulePath, libraryPath, stack_size);
@@ -674,13 +674,13 @@ static void expand_vm_arg_file(const char *arg_file, struct strlist *vmArgs, str
         }
         if (token != NULL) {
             if (STARTS_WITH(token, "--class-path=")) {
-                strbuf_appendf(cp, "%s%s", CP_SEP_STR, token + sizeof("--class-path=") - 1);
+                strbuf_appendf(cp, CP_SEP_STR "%s", token + sizeof("--class-path=") - 1);
                 free(token);
             } else if (STARTS_WITH(token, "--module-path=")) {
-                strbuf_appendf(modulePath, "%s%s", CP_SEP_STR, token + sizeof("--module-path=") - 1);
+                strbuf_appendf(modulePath, CP_SEP_STR "%s", token + sizeof("--module-path=") - 1);
                 free(token);
             } else if (STARTS_WITH(token, "-Djava.library.path=")) {
-                strbuf_appendf(libraryPath, "%s%s", CP_SEP_STR, token + sizeof("-Djava.library.path=") - 1);
+                strbuf_appendf(libraryPath, CP_SEP_STR "%s", token + sizeof("-Djava.library.path=") - 1);
                 free(token);
             } else {
                 if (STARTS_WITH(token, "-Xss")) {
@@ -748,39 +748,38 @@ static void parse_vm_options(struct MainThreadArgs *parsedArgs) {
     }
     strlist_push(vmArgs, xstrdup("-Dorg.graalvm.version=" GRAALVM_VERSION_STR));
 
-    struct strbuf executablename = strbuf_new();
-    strbuf_appendf(&executablename, "-Dorg.graalvm.launcher.executablename=");
-    char *executablenameEnv = getenv("GRAALVM_LAUNCHER_EXECUTABLE_NAME");
-    if (executablenameEnv) {
-        strbuf_appendf(&executablename, "%s", executablenameEnv);
+    char *executableNameOption;
+    const char *executableNameEnv = getenv("GRAALVM_LAUNCHER_EXECUTABLE_NAME");
+    if (executableNameEnv != NULL) {
+        executableNameOption = str_format("-Dorg.graalvm.launcher.executablename=%s", executableNameEnv);
         if (launcher_setenv("GRAALVM_LAUNCHER_EXECUTABLE_NAME", "") != 0) {
             exit(EXIT_FAILURE);
         }
     } else {
-        strbuf_appendf(&executablename, "%s", argv[0]);
+        executableNameOption = str_format("-Dorg.graalvm.launcher.executablename=%s", argv[0]);
     }
-    strlist_push(vmArgs, executablename.data);
-    debug_printf("org.graalvm.launcher.executablename set to '%s'\n", executablename.data);
+    strlist_push(vmArgs, executableNameOption);
+    debug_printf("org.graalvm.launcher.executablename set to '%s'\n", executableNameOption);
 
     /* construct classpath - only needed for jvm mode */
     struct strbuf cp = strbuf_new();
 
     /* construct module path - only needed for jvm mode */
     struct strbuf modulePath = strbuf_new();
-    strbuf_appendf(&modulePath, "--module-path=");
+    strbuf_append(&modulePath, "--module-path=", strlen("--module-path="));
 #ifdef LAUNCHER_MODULE_PATH
     if (jvmMode) {
         /* add the launcher module path */
         const char *launcherModulePathEntries[] = LAUNCHER_MODULE_PATH;
         int launcherModulePathCnt = sizeof(launcherModulePathEntries) / sizeof(*launcherModulePathEntries);
         for (int i = 0; i < launcherModulePathCnt; i++) {
-            char *entry = str_format("%s%s%s", exeDir, DIR_SEP_STR, launcherModulePathEntries[i]);
+            char *entry = str_format("%s" DIR_SEP_STR "%s", exeDir, launcherModulePathEntries[i]);
             char *canonicalEntry = canonicalize(entry);
-            strbuf_appendf(&modulePath, "%s", canonicalEntry);
+            strbuf_append(&modulePath, canonicalEntry, strlen(canonicalEntry));
             free(canonicalEntry);
             free(entry);
             if (i < launcherModulePathCnt - 1) {
-                strbuf_appendf(&modulePath, "%s", CP_SEP_STR);
+                strbuf_append(&modulePath, CP_SEP_STR, strlen(CP_SEP_STR));
             }
         }
     }
@@ -792,7 +791,7 @@ static void parse_vm_options(struct MainThreadArgs *parsedArgs) {
         const char *dirs[] = { LANGUAGES_DIR_STR, TOOLS_DIR_STR };
         for (int i = 0; i < 2; i++) {
             const char *relativeDir = dirs[i];
-            char *absoluteDir = str_format("%s%s%s", exeDir, DIR_SEP_STR, relativeDir);
+            char *absoluteDir = str_format("%s" DIR_SEP_STR "%s", exeDir, relativeDir);
 
 #ifndef _WIN32
             DIR *dir = opendir(absoluteDir);
@@ -802,7 +801,7 @@ static void parse_vm_options(struct MainThreadArgs *parsedArgs) {
                 while ((entry = readdir(dir))) {
                     char *name = entry->d_name;
                     if (name[0] != '.') {
-                        strbuf_appendf(&modulePath, "%s%s%s%s", CP_SEP_STR, canonicalDir, DIR_SEP_STR, name);
+                        strbuf_appendf(&modulePath, CP_SEP_STR "%s" DIR_SEP_STR "%s", canonicalDir, name);
                     }
                 }
                 closedir(dir);
@@ -819,7 +818,7 @@ static void parse_vm_options(struct MainThreadArgs *parsedArgs) {
                 do {
                     char *name = entry.cFileName;
                     if (name[0] != '.') {
-                        strbuf_appendf(&modulePath, "%s%s%s%s", CP_SEP_STR, canonicalDir, DIR_SEP_STR, name);
+                        strbuf_appendf(&modulePath, CP_SEP_STR "%s" DIR_SEP_STR "%s", canonicalDir, name);
                     }
                 } while (FindNextFileA(dir, &entry));
                 FindClose(dir);
@@ -840,7 +839,7 @@ static void parse_vm_options(struct MainThreadArgs *parsedArgs) {
         const char *launcherLibraryPathEntries[] = LAUNCHER_LIBRARY_PATH;
         int launcherLibraryPathCnt = sizeof(launcherLibraryPathEntries) / sizeof(*launcherLibraryPathEntries);
         for (int i = 0; i < launcherLibraryPathCnt; i++) {
-            strbuf_appendf(&libraryPath, "%s%s%s%s", CP_SEP_STR, exeDir, DIR_SEP_STR, launcherLibraryPathEntries[i]);
+            strbuf_appendf(&libraryPath, CP_SEP_STR "%s" DIR_SEP_STR "%s", exeDir, launcherLibraryPathEntries[i]);
         }
     }
 #endif
@@ -850,7 +849,7 @@ static void parse_vm_options(struct MainThreadArgs *parsedArgs) {
     const char *launcherLangHomePaths[] = LAUNCHER_LANG_HOME_PATHS;
     int launcherLangHomeNamesCnt = sizeof(launcherLangHomeNames) / sizeof(*launcherLangHomeNames);
     for (int i = 0; i < launcherLangHomeNamesCnt; i++) {
-        char *relativeHome = str_format("%s%s%s", exeDir, DIR_SEP_STR, launcherLangHomePaths[i]);
+        char *relativeHome = str_format("%s" DIR_SEP_STR "%s", exeDir, launcherLangHomePaths[i]);
         char *home = canonicalize(relativeHome);
         char *ss = str_format("-Dorg.graalvm.language.%s.home=%s", launcherLangHomeNames[i], home);
         strlist_push(vmArgs, ss);
@@ -865,7 +864,7 @@ static void parse_vm_options(struct MainThreadArgs *parsedArgs) {
         const char *extractedLibPaths[] = LAUNCHER_EXTRACTED_LIB_PATHS;
         int extractedLibCnt = sizeof(extractedLibNames) / sizeof(*extractedLibNames);
         for (int i = 0; i < extractedLibCnt; i++) {
-            char *relativePath = str_format("%s%s%s", exeDir, DIR_SEP_STR, extractedLibPaths[i]);
+            char *relativePath = str_format("%s" DIR_SEP_STR "%s", exeDir, extractedLibPaths[i]);
             char *path = canonicalize(relativePath);
             char *ss = str_format("-D%s=%s", extractedLibNames[i], path);
             strlist_push(vmArgs, ss);
@@ -1268,7 +1267,7 @@ static int jvm_main_thread(struct MainThreadArgs *parsedArgs) {
             nmtPos += sizeof(NMT_ARG_NAME) - 1;
             /* skip the '=' */
             const char *val = (*nmtPos == '\0') ? nmtPos : nmtPos + 1;
-            char *nmtEnv = str_format("%s%d", NMT_ENV_NAME, (int) getpid());
+            char *nmtEnv = str_format(NMT_ENV_NAME "%d", (int) getpid());
             launcher_setenv(nmtEnv, val);
             free(nmtEnv);
         }
