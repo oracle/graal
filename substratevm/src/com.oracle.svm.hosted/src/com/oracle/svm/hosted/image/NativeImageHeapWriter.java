@@ -75,8 +75,6 @@ import com.oracle.svm.hosted.meta.HostedMetaAccess;
 import com.oracle.svm.hosted.meta.HostedMethod;
 import com.oracle.svm.hosted.meta.MaterializedConstantFields;
 import com.oracle.svm.hosted.meta.PatchedWordConstant;
-import com.oracle.svm.hosted.pltgot.GOTEntryAllocator;
-import com.oracle.svm.hosted.pltgot.HostedPLTGOTConfiguration;
 import com.oracle.svm.shared.util.VMError;
 import com.oracle.svm.util.GuestAccess;
 
@@ -101,8 +99,8 @@ public final class NativeImageHeapWriter {
     private final LayeredImageHooks layerHooks = imageLayer ? LayeredImageHooks.singleton() : null;
     private final LayeredFieldValueTransformerSupport layeredFieldSupport = imageLayer ? LayeredFieldValueTransformerSupport.singleton() : null;
     private final CrossLayerConstantRegistryFeature layerConstantRegistry = imageLayer ? CrossLayerConstantRegistryFeature.singleton() : null;
-    private final HostedPLTGOTConfiguration pltgotConfig = HostedPLTGOTConfiguration.isEnabled() ? HostedPLTGOTConfiguration.singleton() : null;
     private final ImageHeapReasonSupport reasonSupport;
+    private final MethodRefTargetProvider methodRefTargetProvider;
     private final JavaKind wordKind = SubstrateTarget.getWordKind();
     private long sectionOffsetOfARelocatablePointer = -1;
 
@@ -110,6 +108,7 @@ public final class NativeImageHeapWriter {
         this.heap = heap;
         this.heapLayout = heapLayout;
         this.reasonSupport = heap.reasonSupport;
+        this.methodRefTargetProvider = MethodRefTargetProvider.singleton();
     }
 
     /**
@@ -212,16 +211,6 @@ public final class NativeImageHeapWriter {
         }
     }
 
-    private int getMethodCodeAddressOffset(HostedMethod target) {
-        if (pltgotConfig != null) {
-            GOTEntryAllocator gotAllocator = pltgotConfig.getGOTEntryAllocator();
-            if (gotAllocator.queryGOTEntry(target) != GOTEntryAllocator.GOT_NO_ENTRY) {
-                return pltgotConfig.getPLTSupport().getMethodPLTStubEntryOffset(target);
-            }
-        }
-        return target.getCodeAddressOffset();
-    }
-
     private final boolean usesHeapBase = NativeImageHeap.usesHeapBase();
     private final CompressEncoding compressEncoding = ImageSingletons.lookup(CompressEncoding.class);
 
@@ -278,8 +267,8 @@ public final class NativeImageHeapWriter {
                     // Will be patched in a future layer (even if it ends up not compiled at all)
                     addWordConstantRelocation(buffer, index, methodOffset);
                 } else {
-                    HostedMethod target = NativeImage.getMethodRefTargetMethod(metaAccess, hMethod);
-                    JavaConstant con = JavaConstant.forIntegerKind(wordKind, getMethodCodeAddressOffset(target));
+                    HostedMethod target = NativeImage.replaceMethodRefTargetIfNotCompiled(metaAccess, hMethod);
+                    JavaConstant con = JavaConstant.forIntegerKind(wordKind, methodRefTargetProvider.getMethodCodeAddressOffset(target, methodOffset.permitsRewriteToPLT()));
                     write(buffer, index, con, reason);
                 }
             } else {

@@ -52,6 +52,7 @@ public final class MethodPointer implements CFunctionPointer, MethodRef {
         this.permitsRewriteToPLT = permitsRewriteToPLT;
     }
 
+    @Override
     @Platforms(HOSTED_ONLY.class)
     public boolean permitsRewriteToPLT() {
         return permitsRewriteToPLT;

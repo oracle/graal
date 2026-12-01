@@ -32,16 +32,11 @@ import org.graalvm.nativeimage.Platforms;
 import com.oracle.svm.guest.staging.core.graal.KnownIntrinsics;
 import com.oracle.svm.guest.staging.meta.MethodOffset;
 
-import jdk.vm.ci.meta.VMConstant;
-
 /**
  * Constant for the offset of a compiled method from the {@link KnownIntrinsics#codeBase()}. The
  * value is patched when writing the image.
- *
- * At this time, code offset constants are required only in the heap. When supporting embedding them
- * in code, this class could be merged with {@link SubstrateMethodPointerConstant}.
  */
-public final class SubstrateMethodOffsetConstant implements VMConstant {
+public final class SubstrateMethodOffsetConstant implements SubstrateMethodRefConstant {
 
     /*
      * This entire class should be hosted-only, but with runtime compilation the analysis encounters
@@ -56,8 +51,14 @@ public final class SubstrateMethodOffsetConstant implements VMConstant {
         this.offset = Objects.requireNonNull(offset);
     }
 
-    public MethodOffset offset() {
+    @Override
+    public MethodOffset getMethodRef() {
         return offset;
+    }
+
+    @Override
+    public SubstrateMethodPointerConstant toMethodPointerConstant() {
+        return new SubstrateMethodPointerConstant(MethodRefSupport.createMethodPointer(MethodRefSupport.getMethod(offset), offset.permitsRewriteToPLT()));
     }
 
     @Override

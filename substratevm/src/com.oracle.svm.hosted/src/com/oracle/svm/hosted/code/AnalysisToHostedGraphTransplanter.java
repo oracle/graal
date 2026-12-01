@@ -337,7 +337,7 @@ public class AnalysisToHostedGraphTransplanter {
         } else if (obj.getClass() == SubstrateMethodPointerConstant.class) {
             SubstrateMethodPointerConstant methodPointerConstant = (SubstrateMethodPointerConstant) obj;
 
-            MethodPointer methodPointer = methodPointerConstant.pointer();
+            MethodPointer methodPointer = methodPointerConstant.getMethodRef();
             ResolvedJavaMethod method = methodPointerConstant.getMethod();
             ResolvedJavaMethod replacedMethod = (ResolvedJavaMethod) replaceAnalysisObjects(method, node, replacements, hUniverse);
             newReplacement = new SubstrateMethodPointerConstant(MethodRefSupport.createMethodPointer(replacedMethod, methodPointer.permitsRewriteToPLT()));
@@ -345,7 +345,7 @@ public class AnalysisToHostedGraphTransplanter {
         } else if (obj.getClass() == SubstrateMethodOffsetConstant.class) {
             SubstrateMethodOffsetConstant methodOffsetConstant = (SubstrateMethodOffsetConstant) obj;
 
-            MethodOffset methodOffset = methodOffsetConstant.offset();
+            MethodOffset methodOffset = methodOffsetConstant.getMethodRef();
             ResolvedJavaMethod replacedMethod = (ResolvedJavaMethod) replaceAnalysisObjects(MethodRefSupport.getMethod(methodOffset), node, replacements, hUniverse);
             newReplacement = new SubstrateMethodOffsetConstant(MethodRefSupport.createMethodOffset(replacedMethod, methodOffset.permitsRewriteToPLT()));
 

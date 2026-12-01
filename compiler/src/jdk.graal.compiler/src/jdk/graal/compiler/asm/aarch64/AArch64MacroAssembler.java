@@ -2313,7 +2313,7 @@ public abstract class AArch64MacroAssembler extends AArch64Assembler {
          */
         public final MovAction[] includeSet;
 
-        MovSequenceAnnotation(int instructionPosition, MovAction[] includeSet) {
+        public MovSequenceAnnotation(int instructionPosition, MovAction[] includeSet) {
             super(instructionPosition);
             this.includeSet = includeSet;
         }

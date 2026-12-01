@@ -400,7 +400,10 @@ final class SVMImageConstantSnapshotWriter {
             if (word instanceof MethodRef methodRef) {
                 AnalysisMethod method = getRelocatableConstantMethod(methodRef);
                 switch (methodRef) {
-                    case MethodOffset _ -> builder.initMethodOffset().setMethodId(method.getId());
+                    case MethodOffset methodOffset -> {
+                        VMError.guarantee(methodOffset.permitsRewriteToPLT() == MethodOffset.DEFAULT_PERMIT_REWRITE_TO_PLT, "Non-default value currently not supported, add in schema if needed");
+                        builder.initMethodOffset().setMethodId(method.getId());
+                    }
                     case MethodPointer methodPointer -> {
                         ConstantReferenceData.MethodPointer.Writer methodPointerBuilder = builder.initMethodPointer();
                         methodPointerBuilder.setMethodId(method.getId());

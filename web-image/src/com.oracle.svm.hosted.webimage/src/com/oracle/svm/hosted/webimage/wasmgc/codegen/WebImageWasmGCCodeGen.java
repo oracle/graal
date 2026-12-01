@@ -125,7 +125,7 @@ public class WebImageWasmGCCodeGen extends WebImageWasmCodeGen {
                             relocation.setValue(data.getGlobalVariable().getter());
                         }
                         case SubstrateMethodPointerConstant methodPointerConstant -> {
-                            MethodPointer methodPointer = methodPointerConstant.pointer();
+                            MethodPointer methodPointer = methodPointerConstant.getMethodRef();
                             int funtableIndex = getFunctionTableIndex(methodPointer);
                             relocation.setValue(Instruction.Const.forLong(funtableIndex));
                             relocation.setComment(methodPointerConstant.getMethod().format("Method pointer for: %H.%n(%P)"));

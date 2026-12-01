@@ -31,6 +31,8 @@ import org.graalvm.nativeimage.Platform;
 import org.graalvm.nativeimage.Platforms;
 
 import com.oracle.objectfile.ObjectFile.RelocationKind;
+import com.oracle.svm.core.graal.code.MethodRefPLTOffsetCodeAnnotation;
+import com.oracle.svm.core.graal.code.MethodRefPLTStubReference;
 import com.oracle.svm.core.feature.InternalFeature;
 import com.oracle.svm.core.graal.code.CGlobalDataDirectReference;
 import com.oracle.svm.core.graal.code.CGlobalDataIndirectReference;
@@ -77,7 +79,9 @@ public class AArch64HostedPatcherFeature implements InternalFeature {
                     if (annotation instanceof SingleInstructionAnnotation) {
                         compilationResult.addAnnotation(new SingleInstructionHostedPatcher((SingleInstructionAnnotation) annotation));
                     } else if (annotation instanceof AArch64MacroAssembler.MovSequenceReferenceAnnotation refAnnotation) {
-                        if (refAnnotation.getReference() instanceof CGlobalDataIndirectReference reference) {
+                        if (refAnnotation.getReference() instanceof MethodRefPLTStubReference reference) {
+                            compilationResult.addAnnotation(new AArch64PLTOffsetCodeAnnotation(refAnnotation, reference));
+                        } else if (refAnnotation.getReference() instanceof CGlobalDataIndirectReference reference) {
                             compilationResult.recordDataPatch(refAnnotation.getInstructionPosition(), reference);
                             compilationResult.addAnnotation(new AArch64HostedCGlobalDataIndirectReferencePatcher(refAnnotation, reference));
                         } else {
@@ -201,7 +205,7 @@ class AdrpAddMacroInstructionHostedPatcher extends CompilationResult.CodeAnnotat
         if (ref instanceof ConstantReference constantRef) {
             VMConstant constant = constantRef.getConstant();
             if (constant instanceof SubstrateMethodPointerConstant methodPointerConstant) {
-                MethodPointer pointer = methodPointerConstant.pointer();
+                MethodPointer pointer = methodPointerConstant.getMethodRef();
                 HostedMethod hMethod = (HostedMethod) methodPointerConstant.getMethod();
                 VMError.guarantee(!hMethod.isCompiledInPriorLayer(), "Method %s was compiled in a prior layer", hMethod);
                 VMError.guarantee(hMethod.isCompiled(), "Method %s is not compiled although there is a method pointer constant created for it.", hMethod);
@@ -298,12 +302,7 @@ class MovSequenceHostedPatcher extends CompilationResult.CodeAnnotation implemen
 
     @Override
     public void relocate(Reference ref, RelocatableBuffer codeBuffer, int compStart) {
-        /*
-         * The relocation site is the start of some instruction, which is some offset into the
-         * method, which is some offset into the text section (a.k.a. code cache). The offset we get
-         * out of the RelocationSiteInfo accounts for the method offset, since we pass it the whole
-         * method. We add the method start to get the section-relative offset.
-         */
+        // The relocation site is the start of some instruction in the method.
         int siteOffset = compStart + annotation.instructionPosition;
         if (ref instanceof DataSectionReference || ref instanceof CGlobalDataDirectReference || ref instanceof ConstantReference) {
             if (ref instanceof ConstantReference constantRef) {
@@ -360,5 +359,20 @@ class MovSequenceHostedPatcher extends CompilationResult.CodeAnnotation implemen
     @Override
     public String toString() {
         return ClassUtil.getUnqualifiedName(getClass()) + "{annotation=" + annotation + '}';
+    }
+}
+
+final class AArch64PLTOffsetCodeAnnotation extends MethodRefPLTOffsetCodeAnnotation {
+    private final AArch64MacroAssembler.MovSequenceAnnotation movSequence;
+
+    AArch64PLTOffsetCodeAnnotation(AArch64MacroAssembler.MovSequenceReferenceAnnotation annotation, MethodRefPLTStubReference reference) {
+        super(annotation.getInstructionPosition(), reference.getMethodRef());
+        movSequence = new AArch64MacroAssembler.MovSequenceAnnotation(annotation.getInstructionPosition(), annotation.getIncludeSet());
+    }
+
+    @Override
+    public void patch(int pltOffset, byte[] code) {
+        VMError.guarantee(pltOffset >= 0, "PLT stub offset must be nonnegative: %s", pltOffset);
+        movSequence.patch(0L, pltOffset, code);
     }
 }

@@ -29,7 +29,7 @@ import java.util.function.Predicate;
 import com.oracle.objectfile.ObjectFile;
 import com.oracle.svm.guest.staging.meta.MethodPointer;
 import com.oracle.svm.jvmci.shared.meta.SharedMethod;
-import com.oracle.svm.hosted.image.MethodPointerRelocationProvider;
+import com.oracle.svm.hosted.image.MethodRefTargetProvider;
 import com.oracle.svm.hosted.meta.HostedMethod;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.BuildtimeAccessOnly;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.DisallowLayered;
@@ -37,26 +37,36 @@ import com.oracle.svm.shared.singletons.traits.BuiltinTraits.NoLayeredCallbacks;
 import com.oracle.svm.shared.singletons.traits.SingletonTraits;
 
 /**
- * Emits method pointer relocations in the image object file that take PLT/GOT into account.
+ * Routes heap method pointers and offsets through PLT stubs when PLT/GOT is enabled
+ * and the target has a GOT entry. This ensures calls through heap references use
+ * dynamic method resolution.
  *
- * For methods invoked through PLT/GOT, unless overridden explicitly, emits relocations that point
- * to the generated PLT stub.
+ * Targets without GOT entries keep direct references. Absolute pointers that prohibit
+ * PLT rewriting also keep the direct method address.
  */
 @SingletonTraits(access = BuildtimeAccessOnly.class, layeredCallbacks = NoLayeredCallbacks.class, other = DisallowLayered.class)
-public class PLTGOTPointerRelocationProvider extends MethodPointerRelocationProvider {
+class PLTGOTMethodRefTargetProvider extends MethodRefTargetProvider {
 
     private final PLTSupport pltSupport;
-    private final Predicate<SharedMethod> shouldMarkRelocationToPLTStub;
+    private final Predicate<SharedMethod> shouldUsePLTStub;
 
-    public PLTGOTPointerRelocationProvider(PLTSupport pltSupport, Predicate<SharedMethod> shouldMarkRelocationToPLTStub) {
+    PLTGOTMethodRefTargetProvider(PLTSupport pltSupport, Predicate<SharedMethod> shouldUsePLTStub) {
         this.pltSupport = pltSupport;
-        this.shouldMarkRelocationToPLTStub = shouldMarkRelocationToPLTStub;
+        this.shouldUsePLTStub = shouldUsePLTStub;
+    }
+
+    @Override
+    public int getMethodCodeAddressOffset(HostedMethod target, boolean permitsRewriteToPLT) {
+        if (permitsRewriteToPLT && shouldUsePLTStub.test(target)) {
+            return pltSupport.getMethodPLTStubEntryOffset(target);
+        }
+        return super.getMethodCodeAddressOffset(target, permitsRewriteToPLT);
     }
 
     @Override
     public void markMethodPointerRelocation(ObjectFile.ProgbitsSectionImpl section, int offset, ObjectFile.RelocationKind relocationKind, HostedMethod target, long addend,
                     MethodPointer methodPointer, boolean isInjectedNotCompiled) {
-        if (methodPointer.permitsRewriteToPLT() && shouldMarkRelocationToPLTStub.test(target)) {
+        if (methodPointer.permitsRewriteToPLT() && shouldUsePLTStub.test(target)) {
             pltSupport.markRelocationToPLTStub(section, offset, relocationKind, target, addend);
         } else {
             super.markMethodPointerRelocation(section, offset, relocationKind, target, addend, methodPointer, isInjectedNotCompiled);
