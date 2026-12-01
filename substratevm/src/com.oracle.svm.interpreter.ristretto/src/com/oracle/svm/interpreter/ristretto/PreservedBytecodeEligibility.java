@@ -380,7 +380,8 @@ final class PreservedBytecodeEligibility {
         byte[] code = method.getCode();
         try {
             return switch (opcode) {
-                case Bytecodes.NEW, Bytecodes.ANEWARRAY, Bytecodes.MULTIANEWARRAY, Bytecodes.CHECKCAST, Bytecodes.INSTANCEOF, Bytecodes.INVOKEVIRTUAL, Bytecodes.INVOKEINTERFACE, Bytecodes.INVOKESTATIC, Bytecodes.INVOKESPECIAL -> {
+                case Bytecodes.NEW, Bytecodes.ANEWARRAY, Bytecodes.MULTIANEWARRAY, Bytecodes.CHECKCAST, Bytecodes.INSTANCEOF, Bytecodes.INVOKEVIRTUAL, Bytecodes.INVOKEINTERFACE,
+                                Bytecodes.INVOKESTATIC, Bytecodes.INVOKESPECIAL -> {
                     yield lookupBytecodeReferencedType(method, bci, opcode);
                 }
                 case Bytecodes.LDC, Bytecodes.LDC_W, Bytecodes.LDC2_W -> pool.lookupConstant(BytecodeStream.readCPI(code, bci));
