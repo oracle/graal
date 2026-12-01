@@ -133,7 +133,7 @@ public class ELFRelocationSection extends ELFSection {
     private int count = 0;
     private long[] offsets = new long[INITIAL_RELOCS_CAPACITY];
     private long[] addends = new long[INITIAL_RELOCS_CAPACITY];
-    private ELFSection[] sections = new ELFSection[INITIAL_RELOCS_CAPACITY];
+    private ELFSection[] sections;
     private ELFRelocationMethod[] methods = new ELFRelocationMethod[INITIAL_RELOCS_CAPACITY];
     private ELFSymtab.Entry[] symbols = new ELFSymtab.Entry[INITIAL_RELOCS_CAPACITY];
     /** True if the records are sorted by offset and have unique offsets. */
@@ -143,6 +143,7 @@ public class ELFRelocationSection extends ELFSection {
         owner.super(name, owner.getWordSizeInBytes(), withExplicitAddends ? SectionType.RELA : SectionType.REL, EnumSet.noneOf(ELFSectionFlag.class), -1);
         this.withExplicitAddends = withExplicitAddends;
         this.syms = syms;
+        this.sections = syms != null && isDynamic() ? new ELFSection[INITIAL_RELOCS_CAPACITY] : null;
         this.relocated = relocated; // may be null for rel(a?).dyn
         if (relocated == null) {
             assert syms == null || syms.isDynamic();
@@ -173,7 +174,9 @@ public class ELFRelocationSection extends ELFSection {
             int newLength = count * 2;
             offsets = Arrays.copyOf(offsets, newLength);
             addends = Arrays.copyOf(addends, newLength);
-            sections = Arrays.copyOf(sections, newLength);
+            if (sections != null) {
+                sections = Arrays.copyOf(sections, newLength);
+            }
             methods = Arrays.copyOf(methods, newLength);
             symbols = Arrays.copyOf(symbols, newLength);
         }
@@ -182,7 +185,9 @@ public class ELFRelocationSection extends ELFSection {
         }
         offsets[count] = offset;
         addends[count] = addend;
-        sections[count] = s;
+        if (sections != null) {
+            sections[count] = s;
+        }
         methods[count] = t;
         symbols[count] = sym;
         count++;
@@ -231,7 +236,7 @@ public class ELFRelocationSection extends ELFSection {
         int[] order = sortedOrder();
         long[] newOffsets = new long[count];
         long[] newAddends = new long[count];
-        ELFSection[] newSections = new ELFSection[count];
+        ELFSection[] newSections = sections != null ? new ELFSection[count] : null;
         ELFRelocationMethod[] newMethods = new ELFRelocationMethod[count];
         ELFSymtab.Entry[] newSymbols = new ELFSymtab.Entry[count];
         int n = 0;
@@ -242,7 +247,9 @@ public class ELFRelocationSection extends ELFSection {
             }
             newOffsets[n] = offsets[i];
             newAddends[n] = addends[i];
-            newSections[n] = sections[i];
+            if (newSections != null) {
+                newSections[n] = sections[i];
+            }
             newMethods[n] = methods[i];
             newSymbols[n] = symbols[i];
             n++;
