@@ -548,6 +548,7 @@ class ToolchainConfig:
                 jar_distributions=self._get_jar_dists(),
                 main_class=self._tool_to_main(tool),
                 build_args=[
+                    '--initialize-at-run-time=com.oracle.truffle',
                     '--initialize-at-build-time=com.oracle.truffle.llvm.toolchain.launchers',
                     '--gc=epsilon',
                 ] + mx_sdk_vm_impl.svm_experimental_options([

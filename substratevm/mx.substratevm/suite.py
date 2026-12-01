@@ -2104,7 +2104,10 @@ suite = {
         # JDWP server, should run on HotSpot and as a shared library e.g. libsvmjdwp.so
         "com.oracle.svm.jdwp.server": {
             "subDir": "src",
-            "sourceDirs": ["src"],
+            "sourceDirs": [
+                "src",
+                "resources",
+            ],
             "dependencies": [
                 "com.oracle.svm.interpreter.metadata",
                 "com.oracle.svm.jdwp.bridge",
