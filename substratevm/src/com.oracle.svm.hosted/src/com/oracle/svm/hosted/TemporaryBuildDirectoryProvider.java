@@ -23,7 +23,7 @@
  * questions.
  */
 
-package com.oracle.svm.core.c.libc;
+package com.oracle.svm.hosted;
 
 import org.graalvm.nativeimage.Platform;
 import org.graalvm.nativeimage.Platforms;
