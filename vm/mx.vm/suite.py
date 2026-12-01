@@ -1,6 +1,6 @@
 suite = {
     "name": "vm",
-    "mxversion": "7.67.0",
+    "mxversion": "7.89.0",
     "version_from" : "sdk",
     "release_from" : "sdk",
     "groupId" : "org.graalvm",
