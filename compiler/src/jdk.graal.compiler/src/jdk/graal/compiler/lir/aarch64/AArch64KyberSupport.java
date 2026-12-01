@@ -47,8 +47,8 @@ import jdk.graal.compiler.lir.asm.ArrayDataPointerConstant;
 import jdk.vm.ci.code.Register;
 
 // @formatter:off
-@SyncPort(from = "https://github.com/openjdk/jdk25u/blob/2fe611a2a3386d097f636c15bd4d396a82dc695e/src/hotspot/cpu/aarch64/stubGenerator_aarch64.cpp#L4724-L5197",
-          sha1 = "3ba3fd60bf5c19bc610af87581343dcffbf0fd27")
+@SyncPort(from = "https://github.com/openjdk/jdk25u/blob/84df8560ef3665df802d87e0b9e1fc680340c514/src/hotspot/cpu/aarch64/stubGenerator_aarch64.cpp#L4724-L5199",
+          sha1 = "c2173114ee4d99bbeb5af00bba8d5b626f2ffa1f")
 // @formatter:on
 final class AArch64KyberSupport {
 
@@ -138,24 +138,28 @@ final class AArch64KyberSupport {
     }
 
     static void vsLdpq(AArch64MacroAssembler masm, VectorRegisterSeq v, Register base) {
+        assert v.length() > 0 && (v.length() & 1) == 0 : "sequence length must be positive and even";
         for (int i = 0; i < v.length(); i += 2) {
             masm.fldp(128, v.get(i), v.get(i + 1), createImmediateAddress(128, IMMEDIATE_PAIR_SIGNED_SCALED, base, 32 * i));
         }
     }
 
     static void vsLdpqPost(AArch64MacroAssembler masm, VectorRegisterSeq v, Register base) {
+        assert v.length() > 0 && (v.length() & 1) == 0 : "sequence length must be positive and even";
         for (int i = 0; i < v.length(); i += 2) {
             masm.fldp(128, v.get(i), v.get(i + 1), createImmediateAddress(128, IMMEDIATE_PAIR_POST_INDEXED, base, 32));
         }
     }
 
     static void vsStpqPost(AArch64MacroAssembler masm, VectorRegisterSeq v, Register base) {
+        assert v.length() > 0 && (v.length() & 1) == 0 : "sequence length must be positive and even";
         for (int i = 0; i < v.length(); i += 2) {
             masm.fstp(128, v.get(i), v.get(i + 1), createImmediateAddress(128, IMMEDIATE_PAIR_POST_INDEXED, base, 32));
         }
     }
 
     static void vsLd2Post(AArch64MacroAssembler masm, VectorRegisterSeq v, ASIMDSize size, ElementSize eSize, Register base) {
+        assert v.length() > 0 && (v.length() & 1) == 0 : "sequence length must be positive and even";
         for (int i = 0; i < v.length(); i += 2) {
             masm.neon.ld2MultipleVV(size, eSize, v.get(i), v.get(i + 1),
                             createStructureImmediatePostIndexAddress(LD2_MULTIPLE_2R, size, eSize, base, 32));
@@ -171,6 +175,7 @@ final class AArch64KyberSupport {
     }
 
     static void vsSt2Post(AArch64MacroAssembler masm, VectorRegisterSeq v, ASIMDSize size, ElementSize eSize, Register base) {
+        assert v.length() > 0 && (v.length() & 1) == 0 : "sequence length must be positive and even";
         for (int i = 0; i < v.length(); i += 2) {
             masm.neon.st2MultipleVV(size, eSize, v.get(i), v.get(i + 1),
                             createStructureImmediatePostIndexAddress(ST2_MULTIPLE_2R, size, eSize, base, 32));
@@ -178,6 +183,7 @@ final class AArch64KyberSupport {
     }
 
     static void vsLdpqIndexed(AArch64MacroAssembler masm, VectorRegisterSeq v, Register base, int start, int[] offsets) {
+        assert v.length() > 0 && (v.length() & 1) == 0 : "sequence length must be positive and even";
         for (int i = 0; i < v.length() / 2; i++) {
             masm.fldp(128, v.get(2 * i), v.get(2 * i + 1),
                             createImmediateAddress(128, IMMEDIATE_PAIR_SIGNED_SCALED, base, start + offsets[i]));
@@ -206,6 +212,7 @@ final class AArch64KyberSupport {
     }
 
     static void vsLd2Indexed(AArch64MacroAssembler masm, VectorRegisterSeq v, ASIMDSize size, ElementSize eSize, Register base, Register tmp, int start, int[] offsets) {
+        assert v.length() > 0 && (v.length() & 1) == 0 : "sequence length must be positive and even";
         for (int i = 0; i < v.length() / 2; i++) {
             masm.add(64, tmp, base, start + offsets[i]);
             masm.neon.ld2MultipleVV(size, eSize, v.get(2 * i), v.get(2 * i + 1), createStructureNoOffsetAddress(tmp));
@@ -213,6 +220,7 @@ final class AArch64KyberSupport {
     }
 
     static void vsSt2Indexed(AArch64MacroAssembler masm, VectorRegisterSeq v, ASIMDSize size, ElementSize eSize, Register base, Register tmp, int start, int[] offsets) {
+        assert v.length() > 0 && (v.length() & 1) == 0 : "sequence length must be positive and even";
         for (int i = 0; i < v.length() / 2; i++) {
             masm.add(64, tmp, base, start + offsets[i]);
             masm.neon.st2MultipleVV(size, eSize, v.get(2 * i), v.get(2 * i + 1), createStructureNoOffsetAddress(tmp));
