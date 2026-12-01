@@ -25,11 +25,9 @@
 package jdk.graal.compiler.lir.aarch64;
 
 import static jdk.graal.compiler.asm.aarch64.AArch64ASIMDAssembler.ASIMDSize.FullReg;
-import static jdk.graal.compiler.asm.aarch64.AArch64ASIMDAssembler.ASIMDSize.HalfReg;
 import static jdk.graal.compiler.asm.aarch64.AArch64ASIMDAssembler.ElementSize.Byte;
 import static jdk.graal.compiler.asm.aarch64.AArch64ASIMDAssembler.ElementSize.HalfWord;
 import static jdk.graal.compiler.asm.aarch64.AArch64Address.createImmediateAddress;
-import static jdk.graal.compiler.asm.aarch64.AArch64Address.createStructureNoOffsetAddress;
 import static jdk.graal.compiler.asm.aarch64.AArch64Address.AddressingMode.IMMEDIATE_UNSIGNED_SCALED;
 import static jdk.graal.compiler.lir.aarch64.AArch64LIRHelper.guaranteeFixedRegister;
 import static jdk.graal.compiler.lir.aarch64.AArch64LIRHelper.pointerConstant;
@@ -88,8 +86,8 @@ import jdk.vm.ci.meta.AllocatableValue;
 import jdk.vm.ci.meta.Value;
 
 // @formatter:off
-@SyncPort(from = "https://github.com/openjdk/jdk25u/blob/2fe611a2a3386d097f636c15bd4d396a82dc695e/src/hotspot/cpu/aarch64/stubGenerator_aarch64.cpp#L6033-L6234",
-          sha1 = "3a993e4c57a4c366385e3843e3bbf153aa676ae6")
+@SyncPort(from = "https://github.com/openjdk/jdk25u/blob/37d0de491651db00b2e5fe90918db7047ee97c8e/src/hotspot/cpu/aarch64/stubGenerator_aarch64.cpp#L6059-L6193",
+          sha1 = "d70788e5c4908e46629ad6ae9418a5b957922dc0")
 // @formatter:on
 public final class AArch64Kyber12To16Op extends AArch64LIRInstruction {
     public static final LIRInstructionClass<AArch64Kyber12To16Op> TYPE = LIRInstructionClass.create(AArch64Kyber12To16Op.class);
@@ -173,7 +171,6 @@ public final class AArch64Kyber12To16Op extends AArch64LIRInstruction {
         VectorRegisterSeq va = VectorRegisterSeq.create(0, 8);
         VectorRegisterSeq vb = VectorRegisterSeq.create(16, 8);
         Label loop = new Label();
-        Label end = new Label();
 
         crb.recordDataReferenceInCode(F00);
         masm.adrpAdd(r11);
@@ -275,74 +272,10 @@ public final class AArch64Kyber12To16Op extends AArch64LIRInstruction {
         vsSt2Post(masm, vb.front(), FullReg, HalfWord, parsed);
 
         masm.sub(64, parsedLength, parsedLength, 64);
-        masm.compare(64, parsedLength, 64);
-        masm.branchConditionally(ConditionFlag.GE, loop);
-        masm.cbz(64, parsedLength, end);
+        // The Java caller pads both buffers for a full block.
+        masm.compare(64, parsedLength, 0);
+        masm.branchConditionally(ConditionFlag.GT, loop);
 
-        // if anything is left it should be a final 72 bytes of input
-        // i.e. a final 48 12-bit values. so we handle this by loading
-        // 48 bytes into all 16B lanes of vin.front() and only 24
-        // bytes into the lower 8B lane of vin.back()
-        vsLd3Post(masm, vin.front(), FullReg, Byte, condensed);
-        VectorRegisterSeq backVin = vin.back();
-        masm.neon.ld3MultipleVVV(HalfReg, Byte, backVin.get(0), backVin.get(1), backVin.get(2), createStructureNoOffsetAddress(condensed));
-
-        // Expand vin[0] into va[0:1], and vin[1] into va[2:3] and va[4:5]
-        // n.b. target elements 2 and 3 of va duplicate elements 4 and
-        // 5 and target element 2 of vb duplicates element 4.
-        masm.neon.ushllVVI(Byte, va.get(0), vin.get(0), 0);
-        masm.neon.ushll2VVI(Byte, va.get(1), vin.get(0), 0);
-        masm.neon.ushllVVI(Byte, va.get(2), vin.get(1), 0);
-        masm.neon.ushll2VVI(Byte, va.get(3), vin.get(1), 0);
-        masm.neon.ushllVVI(Byte, va.get(4), vin.get(1), 0);
-        masm.neon.ushll2VVI(Byte, va.get(5), vin.get(1), 0);
-
-        // This time expand just the lower 8 lanes
-        masm.neon.ushllVVI(Byte, vb.get(0), vin.get(3), 0);
-        masm.neon.ushllVVI(Byte, vb.get(2), vin.get(4), 0);
-        masm.neon.ushllVVI(Byte, vb.get(4), vin.get(4), 0);
-
-        // shift lo byte of copy 1 of the middle stripe into the high byte
-        masm.neon.shlVVI(FullReg, HalfWord, va.get(2), va.get(2), 8);
-        masm.neon.shlVVI(FullReg, HalfWord, va.get(3), va.get(3), 8);
-        masm.neon.shlVVI(FullReg, HalfWord, vb.get(2), vb.get(2), 8);
-
-        // expand vin[2] into va[6:7] and lower 8 lanes of vin[5] into
-        // vb[6] pre-shifted by 4 to ensure top bits of the input 12-bit
-        // int are in bit positions [4..11].
-        masm.neon.ushllVVI(Byte, va.get(6), vin.get(2), 4);
-        masm.neon.ushll2VVI(Byte, va.get(7), vin.get(2), 4);
-        masm.neon.ushllVVI(Byte, vb.get(6), vin.get(5), 4);
-
-        // mask hi 4 bits of each 1st 12-bit int in pair from copy1 and
-        // shift lo 4 bits of each 2nd 12-bit int in pair to bottom of
-        // copy2
-        masm.neon.andVVV(FullReg, va.get(2), va.get(2), v31);
-        masm.neon.andVVV(FullReg, va.get(3), va.get(3), v31);
-        masm.neon.ushrVVI(FullReg, HalfWord, va.get(4), va.get(4), 4);
-        masm.neon.ushrVVI(FullReg, HalfWord, va.get(5), va.get(5), 4);
-        masm.neon.andVVV(FullReg, vb.get(2), vb.get(2), v31);
-        masm.neon.ushrVVI(FullReg, HalfWord, vb.get(4), vb.get(4), 4);
-
-        // sum hi 4 bits and lo 8 bits of each 1st 12-bit int in pair and
-        // hi 8 bits plus lo 4 bits of each 2nd 12-bit int in pair
-
-        // n.b. ordering ensures: i) inputs are consumed before they are
-        // overwritten ii) order of 16-bit results across succsessive
-        // pairs of vectors in va and then lower half of vb reflects order
-        // of corresponding 12-bit inputs
-        masm.neon.addVVV(FullReg, HalfWord, va.get(0), va.get(0), va.get(2));
-        masm.neon.addVVV(FullReg, HalfWord, va.get(2), va.get(1), va.get(3));
-        masm.neon.addVVV(FullReg, HalfWord, va.get(1), va.get(4), va.get(6));
-        masm.neon.addVVV(FullReg, HalfWord, va.get(3), va.get(5), va.get(7));
-        masm.neon.addVVV(FullReg, HalfWord, vb.get(0), vb.get(0), vb.get(2));
-        masm.neon.addVVV(FullReg, HalfWord, vb.get(1), vb.get(4), vb.get(6));
-
-        // store 48 results interleaved as shorts
-        vsSt2Post(masm, va.front(), FullReg, HalfWord, parsed);
-        vsSt2Post(masm, vb.front().front(), FullReg, HalfWord, parsed);
-
-        masm.bind(end);
-        masm.mov(32, result, zr);
+        masm.mov(64, result, zr);
     }
 }
