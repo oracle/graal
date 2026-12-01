@@ -332,7 +332,9 @@ public class ELFRelocationSection extends ELFSection {
             }
             new EntryStruct(offset, info, addends[i]).write(oa);
         }
-        return oa.getBlob();
+        ByteBuffer buffer = oa.getBuffer();
+        assert !buffer.hasRemaining();
+        return buffer.array();
     }
 
     @Override
