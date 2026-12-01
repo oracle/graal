@@ -51,6 +51,7 @@ import com.oracle.svm.core.imagelayer.LayeredFoldSupport;
 import com.oracle.svm.core.imagelayer.LayeredImageOptions;
 import com.oracle.svm.core.util.UserError;
 import com.oracle.svm.hosted.meta.HostedMethod;
+import com.oracle.svm.hosted.phases.GuestFoldInvocationPlugin;
 import com.oracle.svm.shared.feature.AutomaticallyRegisteredFeature;
 import com.oracle.svm.shared.meta.GuestFold;
 import com.oracle.svm.shared.singletons.ImageSingletonLoader;
@@ -150,8 +151,8 @@ public final class LayeredFoldFeature implements InternalFeature, LayeredFoldSup
     public ValueNode resolve(GraphBuilderContext b, ResolvedJavaMethod targetMethod, ValueNode[] arguments, Supplier<JavaConstant> computation) {
         AnalysisMethod analysisMethod = asAnalysisMethod(targetMethod);
         JavaConstant[] constantArguments = Arrays.stream(arguments).map(ValueNode::asJavaConstant).toArray(JavaConstant[]::new);
-        LayeredFoldResolver.LayeredResolutionContext context = new LayeredResolutionContextImpl(b, analysisMethod, constantArguments, null);
-        JavaConstant result = invokeResolver(analysisMethod, context, computation);
+        LayeredResolutionContextImpl context = new LayeredResolutionContextImpl(b, analysisMethod, constantArguments, null);
+        JavaConstant result = invokeResolver(context, computation);
         JavaKind returnKind = analysisMethod.getSignature().getReturnType().getStorageKind();
         if (result instanceof ImageHeapRelocatableConstant relocatable) {
             /*
@@ -209,9 +210,10 @@ public final class LayeredFoldFeature implements InternalFeature, LayeredFoldSup
     }
 
     @SuppressWarnings("unchecked")
-    private static JavaConstant invokeResolver(AnalysisMethod method, LayeredFoldResolver.LayeredResolutionContext context, Supplier<JavaConstant> computation) {
+    private static JavaConstant invokeResolver(LayeredResolutionContextImpl context, Supplier<JavaConstant> computation) {
+        AnalysisMethod method = context.method;
         Fold fold = GuestAnnotationAccess.getAnnotation(method, Fold.class);
-        GuestFoldGuestValue guestFold = GuestFoldGuestValue.get(method);
+        GuestFoldGuestValue guestFold = context.guestFold;
         assert fold != null || guestFold != null : method;
         /*
          * GuestFold is guest-facing and cannot refer to the builder-side Fold resolver API. The
@@ -264,6 +266,8 @@ public final class LayeredFoldFeature implements InternalFeature, LayeredFoldSup
     private final class LayeredResolutionContextImpl implements LayeredFoldResolver.LayeredResolutionContext {
         private final GraphBuilderContext b;
         private final AnalysisMethod method;
+        /** Shared by resolver selection and application-layer argument replay. */
+        private final GuestFoldGuestValue guestFold;
         private final CrossLayerConstantRegistryFeature registry;
         private final JavaConstant[] arguments;
         /** Replay must reuse the persisted IDs rather than re-encode the decoded hosted objects. */
@@ -272,6 +276,7 @@ public final class LayeredFoldFeature implements InternalFeature, LayeredFoldSup
         private LayeredResolutionContextImpl(GraphBuilderContext b, AnalysisMethod method, JavaConstant[] arguments, FoldInvocation replayInvocation) {
             this.b = b;
             this.method = method;
+            this.guestFold = GuestFoldGuestValue.get(method);
             this.registry = CrossLayerConstantRegistryFeature.singleton();
             this.arguments = arguments;
             this.replayInvocation = replayInvocation;
@@ -412,13 +417,13 @@ public final class LayeredFoldFeature implements InternalFeature, LayeredFoldSup
         AnalysisMethod method = loader.getAnalysisMethodForBaseLayerId(invocation.methodId());
         List<String> encodedArguments = invocation.arguments();
         JavaConstant[] constants = new JavaConstant[encodedArguments.size()];
+        LayeredResolutionContextImpl context = new LayeredResolutionContextImpl(null, method, constants, invocation);
         for (int i = 0; i < constants.length; i++) {
-            constants[i] = decodeArgument(loader, method, encodedArguments.get(i), i);
+            constants[i] = decodeArgument(loader, method, encodedArguments.get(i), i, context.guestFold != null);
         }
         JavaConstant result;
         try {
-            LayeredFoldResolver.LayeredResolutionContext context = new LayeredResolutionContextImpl(null, method, constants, invocation);
-            result = invokeResolver(method, context, () -> invoke(method, constants));
+            result = invokeResolver(context, () -> invoke(method, constants));
         } catch (Throwable t) {
             throw UserError.abort(t, "Failed to resolve layered Fold %s in the application layer", method.format("%H.%n(%p)"));
         }
@@ -487,7 +492,7 @@ public final class LayeredFoldFeature implements InternalFeature, LayeredFoldSup
         };
     }
 
-    private static JavaConstant decodeArgument(SVMImageLayerLoader loader, AnalysisMethod method, String encoded, int argumentIndex) {
+    private static JavaConstant decodeArgument(SVMImageLayerLoader loader, AnalysisMethod method, String encoded, int argumentIndex, boolean isGuestFold) {
         if (encoded.charAt(0) == 'X') {
             /* Injected arguments are recreated from the application-layer compiler providers. */
             int parameterIndex = argumentIndex - (method.hasReceiver() ? 1 : 0);
@@ -509,6 +514,9 @@ public final class LayeredFoldFeature implements InternalFeature, LayeredFoldSup
             /* Resolver execution needs the relinked hosted object, not merely its image-heap ID. */
             if (!heapConstant.isBackedByHostedObject()) {
                 throw UserError.abort("Object argument %s of layered Fold %s was not relinked to a hosted object", ImageHeapConstant.getConstantID(heapConstant), method.format("%H.%n(%p)"));
+            }
+            if (isGuestFold) {
+                return GuestFoldInvocationPlugin.asGuestConstant(method.getUniverse().getBigbang().getConstantReflectionProvider(), heapConstant);
             }
             return heapConstant.getHostedObject();
         }

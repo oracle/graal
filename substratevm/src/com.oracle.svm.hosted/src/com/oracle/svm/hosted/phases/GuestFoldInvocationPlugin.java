@@ -30,14 +30,17 @@ import com.oracle.svm.shared.meta.GuestFold;
 import com.oracle.svm.shared.util.VMError;
 import com.oracle.svm.util.GuestAccess;
 import com.oracle.svm.util.GuestAnnotationAccess;
+import com.oracle.svm.util.OriginalClassProvider;
 import com.oracle.svm.util.OriginalMethodProvider;
 
 import jdk.graal.compiler.nodes.ValueNode;
 import jdk.graal.compiler.nodes.graphbuilderconf.GraphBuilderContext;
 import jdk.graal.compiler.nodes.graphbuilderconf.NodePlugin;
+import jdk.vm.ci.meta.ConstantReflectionProvider;
 import jdk.vm.ci.meta.JavaConstant;
 import jdk.vm.ci.meta.JavaKind;
 import jdk.vm.ci.meta.ResolvedJavaMethod;
+import jdk.vm.ci.meta.ResolvedJavaType;
 
 public final class GuestFoldInvocationPlugin implements NodePlugin {
 
@@ -97,10 +100,24 @@ public final class GuestFoldInvocationPlugin implements NodePlugin {
             }
             throw VMError.shouldNotReachHere(msg);
         }
-        JavaConstant c = node.asJavaConstant();
-        if (c instanceof ImageHeapConstant ihc) {
-            c = ihc.getHostedObject();
+        return asGuestConstant(b.getConstantReflection(), node.asJavaConstant());
+    }
+
+    /** Converts an image heap constant to the representation expected by the guest VM. */
+    public static JavaConstant asGuestConstant(ConstantReflectionProvider constantReflection, JavaConstant constant) {
+        ResolvedJavaType type = constantReflection.asJavaType(constant);
+        if (type != null) {
+            /*
+             * Class constants are backed by DynamicHub objects in the image heap. Translate them to
+             * the representation of the corresponding java.lang.Class objects expected by the guest VM.
+             */
+            ResolvedJavaType guestType = OriginalClassProvider.getOriginalType(type);
+            JavaConstant guestClass = GuestAccess.get().getProviders().getConstantReflection().asJavaClass(guestType);
+            VMError.guarantee(guestClass != null && !guestClass.isNull(), "Could not translate class constant to the guest context: %s", type);
+            return guestClass;
+        } else if (constant instanceof ImageHeapConstant ihc) {
+            return ihc.getHostedObject();
         }
-        return c;
+        return constant;
     }
 }
