@@ -39,20 +39,24 @@ import com.oracle.svm.core.config.ObjectLayoutCompilerSupport;
 import com.oracle.svm.core.layeredimagesingleton.LoadedLayeredImageSingletonInfo;
 import com.oracle.svm.core.util.UserError;
 import com.oracle.svm.guest.staging.ArgsSupport;
-import com.oracle.svm.guest.staging.core.heap.GCCauseSupport;
 import com.oracle.svm.guest.staging.IsolateArgumentParser;
 import com.oracle.svm.guest.staging.JavaMainSupport;
 import com.oracle.svm.guest.staging.config.SubstrateGuestTarget;
+import com.oracle.svm.guest.staging.core.heap.GCCauseSupport;
 import com.oracle.svm.hosted.classinitialization.ClassInitializationSupport;
 import com.oracle.svm.hosted.imagelayer.HostedImageLayerBuildingSupport;
 import com.oracle.svm.shared.ImageLayerBuildingSupportProvider;
+import com.oracle.svm.core.c.libc.BionicLibC;
+import com.oracle.svm.core.c.libc.GLibC;
+import com.oracle.svm.core.c.libc.LibCBase;
+import com.oracle.svm.core.c.libc.MuslLibC;
+import com.oracle.svm.core.c.libc.NoLibC;
 import com.oracle.svm.shared.config.ObjectLayout;
 import com.oracle.svm.shared.config.ObjectLayout.IdentityHashMode;
 import com.oracle.svm.shared.util.VMError;
 import com.oracle.svm.util.GuestAccess;
 import com.oracle.svm.util.JVMCIReflectionUtil;
 
-import jdk.graal.compiler.vmaccess.InvocationException;
 import jdk.vm.ci.meta.JavaConstant;
 import jdk.vm.ci.meta.JavaKind;
 import jdk.vm.ci.meta.ResolvedJavaMethod;
@@ -66,6 +70,40 @@ final class GuestImageGeneratorSupport {
 
     /** Prevents instantiation. */
     private GuestImageGeneratorSupport() {
+    }
+
+    /**
+     * Installs the guest-owned target libc identity derived from the authoritative builder
+     * selection. The selected implementation is constructed in the guest context rather than
+     * transferring the builder singleton. The singleton is used only while folding guest queries
+     * during image building; the folded constants are what remain in runtime code.
+     *
+     * @param selectedLibC the authoritative builder-selected libc identity
+     */
+    static void installLibCIdentity(LibCBase selectedLibC) {
+        if (!GuestAccess.get().isFullyIsolated()) {
+            return;
+        }
+        GuestAccess access = GuestAccess.get();
+        ResolvedJavaType libCBaseType = access.lookupType(LibCBase.class);
+        ResolvedJavaType implementationType = access.lookupType(getLibCIdentityClass(selectedLibC));
+        ResolvedJavaMethod ctor = JVMCIReflectionUtil.getDeclaredConstructor(implementationType);
+        JavaConstant guestLibC = access.invoke(ctor, null);
+        GuestImageSingletonSupport.add(libCBaseType, guestLibC);
+    }
+
+    /** Returns the shared identity class corresponding to the builder-selected libc. */
+    private static Class<? extends LibCBase> getLibCIdentityClass(LibCBase selectedLibC) {
+        if (selectedLibC instanceof GLibC) {
+            return GLibC.class;
+        } else if (selectedLibC instanceof MuslLibC) {
+            return MuslLibC.class;
+        } else if (selectedLibC instanceof BionicLibC) {
+            return BionicLibC.class;
+        } else if (selectedLibC instanceof NoLibC) {
+            return NoLibC.class;
+        }
+        throw VMError.shouldNotReachHere("Unknown target libc implementation: " + selectedLibC.getClass().getName());
     }
 
     /**

@@ -24,11 +24,12 @@
  */
 package com.oracle.svm.core.c.libc;
 
-import jdk.graal.compiler.api.replacements.Fold;
 import org.graalvm.nativeimage.ImageSingletons;
 
+import com.oracle.svm.shared.meta.GuestFold;
+
 public interface LibCBase {
-    @Fold
+    @GuestFold
     static boolean targetLibCIs(Class<? extends LibCBase> libCBase) {
         LibCBase currentLibC = ImageSingletons.lookup(LibCBase.class);
         return libCBase.isAssignableFrom(currentLibC.getClass());
