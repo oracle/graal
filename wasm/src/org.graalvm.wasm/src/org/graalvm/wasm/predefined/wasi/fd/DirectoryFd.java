@@ -563,7 +563,11 @@ class DirectoryFd extends Fd {
             memories.store_i32(memory, node, sizeAddress, bufPointer - bufAddress);
         } catch (IndexOutOfBoundsException e) {
             return Errno.Fault;
+        } catch (SecurityException e) {
+            return Errno.Acces;
         } catch (IOException e) {
+            return errnoForIoException(e);
+        } catch (UnsupportedOperationException e) {
             return Errno.Io;
         }
         return Errno.Success;
