@@ -22,47 +22,28 @@
  * or visit www.oracle.com if you need additional information or have any
  * questions.
  */
-package com.oracle.svm.core.posix.linux;
+package com.oracle.svm.guest.staging.core.posix.darwin;
 
 import com.oracle.svm.shared.Uninterruptible;
-import com.oracle.svm.shared.c.libc.BionicLibC;
-import com.oracle.svm.shared.c.libc.LibCSpecific;
 import com.oracle.svm.core.posix.PosixLibCSupport;
-import com.oracle.svm.core.posix.headers.linux.LinuxErrno;
+import com.oracle.svm.core.posix.headers.darwin.DarwinErrno;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.AllAccess;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.SingleLayer;
 import com.oracle.svm.shared.singletons.traits.SingletonLayeredInstallationKind.InitialLayerOnly;
 import com.oracle.svm.shared.singletons.traits.SingletonTraits;
 
 @SingletonTraits(access = AllAccess.class, layeredCallbacks = SingleLayer.class, layeredInstallationKind = InitialLayerOnly.class)
-class LinuxLibCSupport extends PosixLibCSupport {
+class DarwinLibCSupport extends PosixLibCSupport {
 
     @Override
     @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
     public int errno() {
-        return LinuxErrno.__errno_location().read();
+        return DarwinErrno.__error().read();
     }
 
     @Override
     @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
     public void setErrno(int value) {
-        LinuxErrno.__errno_location().write(value);
-    }
-}
-
-@SingletonTraits(access = AllAccess.class, layeredCallbacks = SingleLayer.class, layeredInstallationKind = InitialLayerOnly.class)
-@LibCSpecific(BionicLibC.class)
-class BionicLibCSupport extends PosixLibCSupport {
-
-    @Override
-    @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
-    public int errno() {
-        return LinuxErrno.__errno().read();
-    }
-
-    @Override
-    @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
-    public void setErrno(int value) {
-        LinuxErrno.__errno().write(value);
+        DarwinErrno.__error().write(value);
     }
 }

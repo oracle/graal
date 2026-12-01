@@ -22,7 +22,7 @@
  * or visit www.oracle.com if you need additional information or have any
  * questions.
  */
-package com.oracle.svm.core.windows.headers;
+package com.oracle.svm.guest.staging.core.windows.headers;
 
 import java.util.ArrayList;
 import java.util.Arrays;

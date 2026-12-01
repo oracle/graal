@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2013, 2019, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2019, 2019, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -22,24 +22,9 @@
  * or visit www.oracle.com if you need additional information or have any
  * questions.
  */
-package com.oracle.svm.core.posix.headers.linux;
 
-import com.oracle.svm.shared.c.libc.BionicLibC;
-import com.oracle.svm.shared.c.libc.GLibC;
-import com.oracle.svm.shared.c.libc.LibCSpecific;
-import com.oracle.svm.shared.c.libc.MuslLibC;
-import org.graalvm.nativeimage.c.function.CFunction;
-import org.graalvm.nativeimage.c.type.CIntPointer;
+@Platforms({Platform.LINUX.class, Platform.DARWIN.class})
+package com.oracle.svm.guest.staging.core.posix;
 
-// Checkstyle: stop
-
-public class LinuxErrno {
-
-    @LibCSpecific({GLibC.class, MuslLibC.class})
-    @CFunction(transition = CFunction.Transition.NO_TRANSITION)
-    public static native CIntPointer __errno_location();
-
-    @LibCSpecific(BionicLibC.class)
-    @CFunction(transition = CFunction.Transition.NO_TRANSITION)
-    public static native CIntPointer __errno();
-}
+import org.graalvm.nativeimage.Platform;
+import org.graalvm.nativeimage.Platforms;

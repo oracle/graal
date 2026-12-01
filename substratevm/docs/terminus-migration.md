@@ -150,6 +150,11 @@ were only valid because the code previously lived with hosted or compiler depend
 | Moving `com.oracle.svm.core...` code to guest staging | Insert `guest.staging` after `com.oracle.svm`, e.g., `com.oracle.svm.core.memory` to `com.oracle.svm.guest.staging.core.memory` | Preserve the original package suffix so moves stay mechanical and match prior Terminus refactorings. |
 | Javadoc `{@link ...}` to a target that is no longer visible after the move | Use `{@code ...}` | Preserve the referenced name in Javadoc without adding guest/shared dependencies only to keep documentation links resolvable. |
 
+Preserve existing platform-specific `mx` project boundaries when moving code into guest staging or the guest.
+For example, move POSIX and Windows code into separate guest projects even if both projects ship in the same distribution and Java module.
+Keep the `@Platforms` annotations on the moved types and their exact packages: target-platform filtering does not replace project-level dependency checks.
+Discuss any consolidation separately and agree on it case by case rather than merging projects as a side effect of a Terminus migration.
+
 ### Add Guest Modules
 
 Guest visibility alone does not make a module part of the Native Image runtime.

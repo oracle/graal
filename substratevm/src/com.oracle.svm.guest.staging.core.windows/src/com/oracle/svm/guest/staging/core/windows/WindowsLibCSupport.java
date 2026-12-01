@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2021, 2026, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2019, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -22,7 +22,7 @@
  * or visit www.oracle.com if you need additional information or have any
  * questions.
  */
-package com.oracle.svm.core.headers;
+package com.oracle.svm.guest.staging.core.windows;
 
 import static com.oracle.svm.shared.Uninterruptible.CALLED_FROM_UNINTERRUPTIBLE_CODE;
 
@@ -32,75 +32,121 @@ import org.graalvm.word.PointerBase;
 import org.graalvm.word.SignedWord;
 import org.graalvm.word.UnsignedWord;
 
+import com.oracle.svm.core.headers.LibCSupport;
+import com.oracle.svm.core.windows.headers.WindowsLibC;
 import com.oracle.svm.shared.Uninterruptible;
+import com.oracle.svm.shared.singletons.traits.BuiltinTraits.AllAccess;
+import com.oracle.svm.shared.singletons.traits.BuiltinTraits.SingleLayer;
+import com.oracle.svm.shared.singletons.traits.SingletonLayeredInstallationKind.InitialLayerOnly;
+import com.oracle.svm.shared.singletons.traits.SingletonTraits;
 
-/**
- * Platform-independent LibC support. Use {@link LibC} for general libc operations. Use a native
- * memory API for allocation and release, and release memory through the same API that allocated it.
- * <p>
- * The allocation methods below back those memory APIs and form one raw libc allocation family:
- * memory obtained through {@link #malloc}, {@link #calloc}, or {@link #realloc} must be released
- * through {@link #free}.
- * Runtime code that needs Native Image allocation tracking must instead use the appropriate
- * tracking-aware memory API and release the memory through that same API. Conversely,
- * {@link LibC#free} is only for memory allocated directly by libc or other native code.
- */
-public interface LibCSupport {
+@SingletonTraits(access = AllAccess.class, layeredCallbacks = SingleLayer.class, layeredInstallationKind = InitialLayerOnly.class)
+class WindowsLibCSupport implements LibCSupport {
+    @Override
     @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
-    int errno();
+    public int errno() {
+        return WindowsLibC._errno().read();
+    }
 
+    @Override
     @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
-    void setErrno(int value);
+    public void setErrno(int value) {
+        WindowsLibC._errno().write(value);
+    }
 
+    @Override
     @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
-    <T extends PointerBase> T memcpy(T dest, PointerBase src, UnsignedWord n);
+    public <T extends PointerBase> T memcpy(T dest, PointerBase src, UnsignedWord n) {
+        return WindowsLibC.memcpy(dest, src, n);
+    }
 
+    @Override
     @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
-    <T extends PointerBase> int memcmp(T s1, T s2, UnsignedWord n);
+    public <T extends PointerBase> int memcmp(T s1, T s2, UnsignedWord n) {
+        return WindowsLibC.memcmp(s1, s2, n);
+    }
 
+    @Override
     @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
-    <T extends PointerBase> T memmove(T dest, PointerBase src, UnsignedWord n);
+    public <T extends PointerBase> T memmove(T dest, PointerBase src, UnsignedWord n) {
+        return WindowsLibC.memmove(dest, src, n);
+    }
 
+    @Override
     @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
-    <T extends PointerBase> T memset(T s, SignedWord c, UnsignedWord n);
+    public <T extends PointerBase> T memset(T s, SignedWord c, UnsignedWord n) {
+        return WindowsLibC.memset(s, c, n);
+    }
 
-    /** Don't call this directly, see {@code NativeMemory} for more details. */
+    @Override
     @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
-    <T extends PointerBase> T malloc(UnsignedWord size);
+    public <T extends PointerBase> T malloc(UnsignedWord size) {
+        return WindowsLibC.malloc(size);
+    }
 
-    /** Don't call this directly, see {@code NativeMemory} for more details. */
+    @Override
     @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
-    <T extends PointerBase> T calloc(UnsignedWord nmemb, UnsignedWord size);
+    public <T extends PointerBase> T calloc(UnsignedWord nmemb, UnsignedWord size) {
+        return WindowsLibC.calloc(nmemb, size);
+    }
 
-    /** Don't call this directly, see {@code NativeMemory} for more details. */
+    @Override
     @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
-    <T extends PointerBase> T realloc(PointerBase ptr, UnsignedWord size);
+    public <T extends PointerBase> T realloc(PointerBase ptr, UnsignedWord size) {
+        return WindowsLibC.realloc(ptr, size);
+    }
 
-    /** Don't call this directly, see {@code NativeMemory} for more details. */
+    @Override
     @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
-    void free(PointerBase ptr);
+    public void free(PointerBase ptr) {
+        WindowsLibC.free(ptr);
+    }
 
+    @Override
     @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
-    void exit(int status);
+    public void exit(int status) {
+        WindowsLibC.exit(status);
+    }
 
+    @Override
     @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
-    void abort();
+    public void abort() {
+        WindowsLibC.abort();
+    }
 
+    @Override
     @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
-    UnsignedWord strlen(CCharPointer str);
+    public UnsignedWord strlen(CCharPointer str) {
+        return WindowsLibC.strlen(str);
+    }
 
+    @Override
     @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
-    CCharPointer strdup(CCharPointer str);
+    public CCharPointer strdup(CCharPointer str) {
+        return WindowsLibC.strdup(str);
+    }
 
+    @Override
     @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
-    int strcmp(CCharPointer s1, CCharPointer s2);
+    public int strcmp(CCharPointer s1, CCharPointer s2) {
+        return WindowsLibC.strcmp(s1, s2);
+    }
 
+    @Override
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
-    int strncmp(CCharPointer s1, CCharPointer s2, UnsignedWord n);
+    public int strncmp(CCharPointer s1, CCharPointer s2, UnsignedWord n) {
+        return WindowsLibC.strncmp(s1, s2, n);
+    }
 
+    @Override
     @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
-    int isdigit(int c);
+    public int isdigit(int c) {
+        return WindowsLibC.isdigit(c);
+    }
 
+    @Override
     @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
-    UnsignedWord strtoull(CCharPointer string, CCharPointerPointer endPtr, int base);
+    public UnsignedWord strtoull(CCharPointer string, CCharPointerPointer endPtr, int base) {
+        return WindowsLibC.strtoull(string, endPtr, base);
+    }
 }

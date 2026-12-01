@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2019, 2019, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2013, 2019, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -22,28 +22,24 @@
  * or visit www.oracle.com if you need additional information or have any
  * questions.
  */
-package com.oracle.svm.core.posix.darwin;
+package com.oracle.svm.guest.staging.core.posix.headers.linux;
 
-import com.oracle.svm.shared.Uninterruptible;
-import com.oracle.svm.core.posix.PosixLibCSupport;
-import com.oracle.svm.core.posix.headers.darwin.DarwinErrno;
-import com.oracle.svm.shared.singletons.traits.BuiltinTraits.AllAccess;
-import com.oracle.svm.shared.singletons.traits.BuiltinTraits.SingleLayer;
-import com.oracle.svm.shared.singletons.traits.SingletonLayeredInstallationKind.InitialLayerOnly;
-import com.oracle.svm.shared.singletons.traits.SingletonTraits;
+import com.oracle.svm.shared.c.libc.BionicLibC;
+import com.oracle.svm.shared.c.libc.GLibC;
+import com.oracle.svm.shared.c.libc.LibCSpecific;
+import com.oracle.svm.shared.c.libc.MuslLibC;
+import org.graalvm.nativeimage.c.function.CFunction;
+import org.graalvm.nativeimage.c.type.CIntPointer;
 
-@SingletonTraits(access = AllAccess.class, layeredCallbacks = SingleLayer.class, layeredInstallationKind = InitialLayerOnly.class)
-class DarwinLibCSupport extends PosixLibCSupport {
+// Checkstyle: stop
 
-    @Override
-    @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
-    public int errno() {
-        return DarwinErrno.__error().read();
-    }
+public class LinuxErrno {
 
-    @Override
-    @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
-    public void setErrno(int value) {
-        DarwinErrno.__error().write(value);
-    }
+    @LibCSpecific({GLibC.class, MuslLibC.class})
+    @CFunction(transition = CFunction.Transition.NO_TRANSITION)
+    public static native CIntPointer __errno_location();
+
+    @LibCSpecific(BionicLibC.class)
+    @CFunction(transition = CFunction.Transition.NO_TRANSITION)
+    public static native CIntPointer __errno();
 }
