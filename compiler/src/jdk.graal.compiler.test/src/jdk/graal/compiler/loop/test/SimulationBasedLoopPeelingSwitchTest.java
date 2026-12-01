@@ -38,6 +38,7 @@ import jdk.graal.compiler.loop.phases.LoopPeelingPhase;
 import jdk.graal.compiler.nodes.LoopBeginNode;
 import jdk.graal.compiler.nodes.StructuredGraph;
 import jdk.graal.compiler.nodes.loop.Loop;
+import jdk.graal.compiler.options.OptionValues;
 import jdk.graal.compiler.phases.OptimisticOptimizations;
 import jdk.graal.compiler.phases.PhaseSuite;
 import jdk.graal.compiler.phases.common.CanonicalizerPhase;
@@ -108,6 +109,72 @@ public class SimulationBasedLoopPeelingSwitchTest extends GraalCompilerTest {
             Assert.assertTrue("simulation-based peeling must peel the recognized loop",
                             graph.getNodes().filter(LoopBeginNode.class).filter(loopBegin -> ((LoopBeginNode) loopBegin).peelings() > 0).isNotEmpty());
         }
+    }
+
+    private boolean peels(double limit, double highTierFactor, double midTierFactor, boolean highTier) {
+        OptionValues options = new OptionValues(getInitialOptions(),
+                        SimulationBasedLoopPeeling.Options.TrivialLoopSizeLimitForPeeling, limit,
+                        SimulationBasedLoopPeeling.Options.PeelingHighTierCostReductionFactor, highTierFactor,
+                        SimulationBasedLoopPeeling.Options.PeelingMidTierCostReductionFactor, midTierFactor);
+        StructuredGraph graph = parseEager("snippet", StructuredGraph.AllowAssumptions.YES, options);
+        PhaseSuite<HighTierContext> graphBuilderSuite = getDefaultGraphBuilderSuite();
+        HighTierContext context = new HighTierContext(getProviders(), graphBuilderSuite, OptimisticOptimizations.ALL);
+        CanonicalizerPhase canon = createCanonicalizerPhase();
+        new PriorityInliningPhase(canon, graph.getOptions()).apply(graph, context);
+        new DisableOverflownCountedLoopsPhase().apply(graph);
+        SimulationBasedLoopPeeling.LoopPeelingFactors factors = highTier ? SimulationBasedLoopPeeling.getHighTierPeelingFactors(options)
+                        : SimulationBasedLoopPeeling.getMidTierPeelingFactors(options);
+        new LoopPeelingPhase(new SimulationBasedLoopPolicies(factors), canon).apply(graph, context);
+        return graph.getNodes().filter(LoopBeginNode.class).filter(loopBegin -> ((LoopBeginNode) loopBegin).peelings() > 0).isNotEmpty();
+    }
+
+    private static final double LARGE_FACTOR = 1e100D;
+    private static final double LARGE_LIMIT = 1e10D;
+
+    /**
+     * Computes the peeling decision for {@code factor} in the tier under test. The other tier's
+     * factor is set to the opposite control, so reading the wrong option changes the decision.
+     */
+    private boolean peelsWithFactor(double limit, double factor, boolean highTier) {
+        double other = factor == LARGE_FACTOR ? 1D : LARGE_FACTOR;
+        return highTier ? peels(limit, factor, other, true) : peels(limit, other, factor, false);
+    }
+
+    @Test
+    public void testNonFiniteAndZeroPeelingLimits() {
+        // Controls: the loop peels only when the size limit leaves room for the cost reduction.
+        Assert.assertTrue(peels(LARGE_LIMIT, LARGE_FACTOR, LARGE_FACTOR, true));
+        Assert.assertFalse(peels(1D, LARGE_FACTOR, LARGE_FACTOR, true));
+        // A nonpositive or NaN limit gives no cost reduction.
+        Assert.assertFalse(peels(0D, LARGE_FACTOR, LARGE_FACTOR, true));
+        Assert.assertFalse(peels(-1D, LARGE_FACTOR, LARGE_FACTOR, true));
+        Assert.assertFalse(peels(Double.NaN, LARGE_FACTOR, LARGE_FACTOR, true));
+        Assert.assertFalse(peels(Double.NEGATIVE_INFINITY, LARGE_FACTOR, LARGE_FACTOR, true));
+        // An infinite limit treats the loop as trivial.
+        Assert.assertTrue(peels(Double.POSITIVE_INFINITY, LARGE_FACTOR, LARGE_FACTOR, true));
+    }
+
+    private void checkNonFiniteFactors(boolean highTier) {
+        // Controls: a large factor peels the loop, the neutral factor 1 does not.
+        Assert.assertTrue(peelsWithFactor(LARGE_LIMIT, LARGE_FACTOR, highTier));
+        Assert.assertFalse(peelsWithFactor(LARGE_LIMIT, 1D, highTier));
+        // A zero factor and non-finite factors give no cost reduction.
+        Assert.assertFalse(peelsWithFactor(LARGE_LIMIT, 0D, highTier));
+        Assert.assertFalse(peelsWithFactor(LARGE_LIMIT, Double.NaN, highTier));
+        Assert.assertFalse(peelsWithFactor(LARGE_LIMIT, Double.POSITIVE_INFINITY, highTier));
+        Assert.assertFalse(peelsWithFactor(LARGE_LIMIT, Double.NEGATIVE_INFINITY, highTier));
+        Assert.assertFalse(peelsWithFactor(0D, Double.POSITIVE_INFINITY, highTier));
+        Assert.assertFalse(peelsWithFactor(Double.POSITIVE_INFINITY, Double.NaN, highTier));
+    }
+
+    @Test
+    public void testNonFiniteHighTierFactors() {
+        checkNonFiniteFactors(true);
+    }
+
+    @Test
+    public void testNonFiniteMidTierFactors() {
+        checkNonFiniteFactors(false);
     }
 
     @Test

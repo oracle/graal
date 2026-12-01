@@ -287,7 +287,7 @@ public class SimulationBasedLoopPeeling {
         private final boolean considerPEA;
 
         public LoopPeelingFactors(double costReductionFactor, boolean considerPEA) {
-            this.costReductionFactor = costReductionFactor;
+            this.costReductionFactor = Double.isFinite(costReductionFactor) ? costReductionFactor : 1D;
             this.considerPEA = considerPEA;
         }
     }
@@ -683,7 +683,16 @@ public class SimulationBasedLoopPeeling {
         // Example 2 desired = 100
         // Size = 101
         // 100 - Math.min(101,100) / 100 = (100-100)/100 = 0 / 100 = 0
-        double sizePressure = (trivialLoopSizeLimit - Math.min(trivialLoopSizeLimit, growthSize)) / trivialLoopSizeLimit;
+        // A nonpositive or NaN limit gives no reduction; an infinite positive limit treats
+        // every finite loop as trivial.
+        double sizePressure;
+        if (!(trivialLoopSizeLimit > 0)) {
+            sizePressure = 0;
+        } else if (Double.isInfinite(trivialLoopSizeLimit)) {
+            sizePressure = 1;
+        } else {
+            sizePressure = (trivialLoopSizeLimit - Math.min(trivialLoopSizeLimit, growthSize)) / trivialLoopSizeLimit;
+        }
 
         // Make the initial maximum cost reduction smaller by the size factor of the loop
         //
