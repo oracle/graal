@@ -32,9 +32,9 @@ import org.graalvm.nativeimage.c.function.CFunction;
 import org.graalvm.nativeimage.c.type.CCharPointer;
 import org.graalvm.word.UnsignedWord;
 
-import com.oracle.svm.core.c.libc.GLibC;
-import com.oracle.svm.core.c.libc.LibCBase;
-import com.oracle.svm.core.c.libc.LibCSpecific;
+import com.oracle.svm.shared.c.libc.GLibC;
+import com.oracle.svm.shared.c.libc.LibCBase;
+import com.oracle.svm.shared.c.libc.LibCSpecific;
 
 // Checkstyle: stop
 

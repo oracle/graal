@@ -27,7 +27,7 @@ package com.oracle.svm.hosted.c.libc;
 import java.util.Collections;
 import java.util.List;
 
-import com.oracle.svm.core.c.libc.BionicLibC;
+import com.oracle.svm.shared.c.libc.BionicLibC;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.BuildtimeAccessOnly;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.NoLayeredCallbacks;
 import com.oracle.svm.shared.singletons.traits.SingletonTraits;

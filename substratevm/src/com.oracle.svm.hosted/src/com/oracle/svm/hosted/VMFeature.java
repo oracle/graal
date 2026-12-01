@@ -38,7 +38,7 @@ import org.graalvm.word.impl.Word;
 import com.oracle.graal.pointsto.reports.ReportUtils;
 import com.oracle.svm.core.SubstrateOptions;
 import com.oracle.svm.core.VM;
-import com.oracle.svm.core.c.libc.LibCBase;
+import com.oracle.svm.shared.c.libc.LibCBase;
 import com.oracle.svm.core.feature.InternalFeature;
 import com.oracle.svm.core.imagelayer.ImageLayerBuildingSupport;
 import com.oracle.svm.guest.staging.c.CGlobalData;

@@ -107,7 +107,6 @@ public class VerifyReflectionUsage extends VerifyReflectionUsageBase {
                     clazz("com.oracle.svm.core.allocationprofile.AllocationCounter"),
                     clazz("com.oracle.svm.core.AssertionsSupport"),
                     clazz("com.oracle.svm.core.c.function.GraalIsolateHeader"),
-                    clazz("com.oracle.svm.core.c.libc.LibCBase"),
                     clazz("com.oracle.svm.core.c.NonmovableArrays"),
                     clazz("com.oracle.svm.core.code.FrameSourceInfo"),
                     clazz("com.oracle.svm.core.code.RuntimeMetadataDecoderImpl"),
