@@ -34,17 +34,10 @@ import org.graalvm.word.PointerBase;
 import org.graalvm.word.SignedWord;
 import org.graalvm.word.UnsignedWord;
 
-import com.oracle.svm.core.imagelayer.ImageLayerBuildingSupport;
-import com.oracle.svm.core.imagelayer.LayeredFoldResolver;
-import com.oracle.svm.core.memory.NativeMemory;
-import com.oracle.svm.core.memory.NullableNativeMemory;
 import com.oracle.svm.guest.staging.core.memory.UntrackedNullableNativeMemory;
 import com.oracle.svm.shared.Uninterruptible;
-import com.oracle.svm.shared.singletons.LayeredImageSingletonSupport;
-import com.oracle.svm.shared.singletons.traits.LayeredInstallationKindSingletonTrait;
-import com.oracle.svm.shared.singletons.traits.SingletonLayeredInstallationKind;
-
-import jdk.graal.compiler.api.replacements.Fold;
+import com.oracle.svm.shared.imagelayer.LayeredGuestFoldResolver;
+import com.oracle.svm.shared.meta.GuestFold;
 
 /** Platform-independent LibC support. */
 public class LibC {
@@ -96,7 +89,7 @@ public class LibC {
     /**
      * May only be used to free memory that was allocated by the libc or other native code. Do
      * <b>NOT</b> use this method when freeing memory that was allocated via internal APIs such as
-     * {@link NativeMemory}, {@link NullableNativeMemory}, {@link UntrackedNullableNativeMemory}, or
+     * {@code NativeMemory}, {@code NullableNativeMemory}, {@link UntrackedNullableNativeMemory}, or
      * {@link UnmanagedMemory}.
      */
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
@@ -134,21 +127,14 @@ public class LibC {
         return libc().strtoull(string, endPtr, base);
     }
 
-    @Fold(resolver = LayeredFoldResolver.InitialLayer.class)
+    /** Returns whether the first image build installed libc support. */
+    @GuestFold(resolver = LayeredGuestFoldResolver.INITIAL_LAYER)
     public static boolean isSupported() {
-        return ImageSingletons.contains(LibCSupport.class) || isInstalledInInitialLayer();
+        return ImageSingletons.contains(LibCSupport.class);
     }
 
-    private static boolean isInstalledInInitialLayer() {
-        if (ImageLayerBuildingSupport.buildingExtensionLayer()) {
-            LayeredInstallationKindSingletonTrait trait = LayeredImageSingletonSupport.singleton().getTraitForUninstalledSingleton(LibCSupport.class, LayeredInstallationKindSingletonTrait.class);
-            return trait.metadata() == SingletonLayeredInstallationKind.INITIAL_LAYER_ONLY;
-        }
-        return false;
-    }
-
-    @Fold(resolver = LayeredFoldResolver.InitialLayer.class)
-    static LibCSupport libc() {
+    @GuestFold(resolver = LayeredGuestFoldResolver.INITIAL_LAYER)
+    private static LibCSupport libc() {
         return ImageSingletons.lookup(LibCSupport.class);
     }
 }

@@ -33,9 +33,18 @@ import org.graalvm.word.SignedWord;
 import org.graalvm.word.UnsignedWord;
 
 import com.oracle.svm.shared.Uninterruptible;
-import com.oracle.svm.core.memory.NativeMemory;
 
-/** Platform-independent LibC support. Don't use this class directly, use {@link LibC} instead. */
+/**
+ * Platform-independent LibC support. Use {@link LibC} for general libc operations. Use a native
+ * memory API for allocation and release, and release memory through the same API that allocated it.
+ * <p>
+ * The allocation methods below back those memory APIs and form one raw libc allocation family:
+ * memory obtained through {@link #malloc}, {@link #calloc}, or {@link #realloc} must be released
+ * through {@link #free}.
+ * Runtime code that needs Native Image allocation tracking must instead use the appropriate
+ * tracking-aware memory API and release the memory through that same API. Conversely,
+ * {@link LibC#free} is only for memory allocated directly by libc or other native code.
+ */
 public interface LibCSupport {
     @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
     int errno();
@@ -55,19 +64,19 @@ public interface LibCSupport {
     @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
     <T extends PointerBase> T memset(T s, SignedWord c, UnsignedWord n);
 
-    /** Don't call this directly, see {@link NativeMemory} for more details. */
+    /** Don't call this directly, see {@code NativeMemory} for more details. */
     @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
     <T extends PointerBase> T malloc(UnsignedWord size);
 
-    /** Don't call this directly, see {@link NativeMemory} for more details. */
+    /** Don't call this directly, see {@code NativeMemory} for more details. */
     @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
     <T extends PointerBase> T calloc(UnsignedWord nmemb, UnsignedWord size);
 
-    /** Don't call this directly, see {@link NativeMemory} for more details. */
+    /** Don't call this directly, see {@code NativeMemory} for more details. */
     @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
     <T extends PointerBase> T realloc(PointerBase ptr, UnsignedWord size);
 
-    /** Don't call this directly, see {@link NativeMemory} for more details. */
+    /** Don't call this directly, see {@code NativeMemory} for more details. */
     @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
     void free(PointerBase ptr);
 
