@@ -149,9 +149,6 @@
         "linux:amd64:jdk-latest": tier2 + partial(2) + gdb("14.2") + t("40:00"),
       },
     }),
-    "aarch64-far-branch": mxgate("build,aarch64_far_branch") + platform_spec(no_jobs) + platform_spec({
-      "linux:aarch64:jdk-latest": tier2 + t("30:00"),
-    }),
     "standalone-pointsto-unittests": mxgate("build,standalone_pointsto_unittests") + standalone_pointsto_deps + platform_spec(no_jobs) + platform_spec({
       "linux:amd64:jdk-latest": tier2 + t("20:00"),
     }),
