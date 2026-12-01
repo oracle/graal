@@ -1146,7 +1146,7 @@ public class NativeImageGenerator {
                 featureHandler.forEachFeature(feature -> feature.afterRegistration(access));
                 DynamicAccessSupport.setRegistrationSealed();
                 setDefaultLibCIfMissing();
-                GuestImageGeneratorSupport.installLibCIdentity(LibCBase.singleton());
+                GuestImageGeneratorSupport.installLibC(LibCBase.singleton());
                 MainEntryPoint accessMainEntryPoint = access.getMainEntryPoint();
                 if (accessMainEntryPoint != null) {
                     setAndVerifyMainEntryPoint(accessMainEntryPoint, entryPoints);

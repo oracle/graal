@@ -30,12 +30,11 @@ import java.util.Locale;
 import org.graalvm.nativeimage.ImageSingletons;
 import org.graalvm.nativeimage.Platform;
 
-import com.oracle.svm.core.GuestImageSingletonSupport;
+import com.oracle.svm.core.GuestLibCSupport;
 import com.oracle.svm.hosted.LibCSpecificGuestValue;
 import com.oracle.svm.hosted.image.AbstractImage;
 import com.oracle.svm.shared.c.libc.LibCBase;
 import com.oracle.svm.shared.c.libc.LibCSpecific;
-import com.oracle.svm.util.GuestAccess;
 import com.oracle.svm.util.GuestAnnotationAccess;
 import com.oracle.svm.util.JVMCIReflectionUtil;
 
@@ -59,10 +58,9 @@ public interface HostedLibCBase extends LibCBase {
         if (targetLibC == null) {
             return false;
         }
-        GuestAccess access = GuestAccess.get();
-        ResolvedJavaType currentLibCType = access.getProviders().getMetaAccess().lookupJavaType(GuestImageSingletonSupport.lookup(LibCBase.class));
+        ResolvedJavaType selectedLibCType = GuestLibCSupport.getSelectedLibCType();
         for (ResolvedJavaType libCType : targetLibC.value()) {
-            if (libCType.isAssignableFrom(currentLibCType)) {
+            if (libCType.isAssignableFrom(selectedLibCType)) {
                 return true;
             }
         }
