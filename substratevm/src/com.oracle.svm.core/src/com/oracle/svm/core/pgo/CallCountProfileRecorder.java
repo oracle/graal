@@ -233,6 +233,19 @@ public final class CallCountProfileRecorder implements ThreadListener {
     @Override
     @Uninterruptible(reason = "Only uninterruptible code may be executed after Thread.exit.")
     public void afterThreadExit(IsolateThread isolateThread, Thread javaThread) {
+        releaseTable(isolateThread);
+    }
+
+    /** A thread without a {@link Thread} object gets no {@link #afterThreadExit}; its table is released here. */
+    @Override
+    @Uninterruptible(reason = "Only uninterruptible code may be executed while the thread detaches.")
+    public void beforeThreadDetach(IsolateThread isolateThread) {
+        releaseTable(isolateThread);
+    }
+
+    /** Folds the thread's table into the shared table and frees it; does nothing if it has none. */
+    @Uninterruptible(reason = "Only uninterruptible code may be executed after Thread.exit.")
+    private static void releaseTable(IsolateThread isolateThread) {
         Pointer table = TABLE.get(isolateThread);
         if (table.isNonNull()) {
             mergeIntoShared(table, false);

@@ -108,4 +108,15 @@ public class ThreadListenerSupport {
             }
         }
     }
+
+    @Uninterruptible(reason = "Force that all listeners are uninterruptible.")
+    public void beforeThreadDetach(IsolateThread isolateThread) {
+        for (int i = listeners.length - 1; i >= 0; i--) {
+            try {
+                listeners[i].beforeThreadDetach(isolateThread);
+            } catch (Throwable e) {
+                throw VMError.shouldNotReachHere(e);
+            }
+        }
+    }
 }

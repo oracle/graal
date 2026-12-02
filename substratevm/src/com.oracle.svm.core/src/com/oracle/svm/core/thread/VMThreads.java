@@ -408,6 +408,8 @@ public abstract class VMThreads {
     @Uninterruptible(reason = "IsolateThread will be freed.")
     public void detachCurrentThread() {
         threadExit();
+        /* Also for a thread without a Thread object, for which threadExit() notifies no listener. */
+        ThreadListenerSupport.get().beforeThreadDetach(CurrentIsolate.getCurrentThread());
         IsolateThreadCache.clear();
         detachThread(CurrentIsolate.getCurrentThread());
         KnownIntrinsics.writeCurrentVMThread(Word.nullPointer());

@@ -65,4 +65,18 @@ public interface ThreadListener {
     @SuppressWarnings("unused")
     default void afterThreadExit(IsolateThread isolateThread, Thread javaThread) {
     }
+
+    /**
+     * Called from {@code VMThreads.detachCurrentThread} for every thread that detaches, after
+     * {@link #afterThreadExit} if the thread has a {@link Thread} object. A thread without one,
+     * such as a thread whose {@link Thread} object could not be created, gets no
+     * {@link #afterThreadExit}, so this is where state set up in {@link #afterThreadAttach} must be
+     * released. Implementations must not throw any exceptions and may only access image-heap
+     * objects and native memory. Called on listeners in the reverse order of
+     * {@link #afterThreadAttach}.
+     */
+    @Uninterruptible(reason = "Only uninterruptible code may be executed while the thread detaches.")
+    @SuppressWarnings("unused")
+    default void beforeThreadDetach(IsolateThread isolateThread) {
+    }
 }

@@ -49,7 +49,7 @@ import jdk.internal.misc.Unsafe;
  * branches executed concurrently on many cores never write the same cache line. The block is
  * allocated in {@link #afterThreadAttach}, which runs before the thread can execute any Java code
  * (including constructing a foreign thread's {@code Thread} object), folded into the shared totals
- * when the thread exits, and read in place for still-running threads when a profile snapshot is
+ * when the thread exits or detaches, and read in place for still-running threads when a profile snapshot is
  * taken. Generated code therefore dereferences the thread-local without a null check. If the
  * allocation fails the thread-local points at the spill counters instead (see
  * {@link BranchProfileRecorder#spillCounts}). An isolate that does not record (see
@@ -88,6 +88,22 @@ public final class BranchProfileThreadCounters implements ThreadListener {
     @Override
     @Uninterruptible(reason = "Only uninterruptible code may be executed after Thread.exit.")
     public void afterThreadExit(IsolateThread isolateThread, Thread javaThread) {
+        releaseBlock(isolateThread);
+    }
+
+    /** A thread without a {@link Thread} object gets no {@link #afterThreadExit}; its block is released here. */
+    @Override
+    @Uninterruptible(reason = "Only uninterruptible code may be executed while the thread detaches.")
+    public void beforeThreadDetach(IsolateThread isolateThread) {
+        releaseBlock(isolateThread);
+    }
+
+    /**
+     * Folds the thread's block into the shared totals, frees it and points the thread at the spill
+     * counters; does nothing if the thread already counts there.
+     */
+    @Uninterruptible(reason = "Only uninterruptible code may be executed after Thread.exit.")
+    private static void releaseBlock(IsolateThread isolateThread) {
         Pointer block = blockOf(isolateThread);
         if (block.isNonNull()) {
             if (ProfileRecordingIsolate.records()) {
