@@ -1021,6 +1021,10 @@ static unsigned __stdcall jvm_main_thread_start(void *arg) {
 }
 #endif
 
+/*
+ * Fatal errors in main() and jvm_main_thread() end the launcher process.
+ * These paths rely on process exit to reclaim any remaining resources.
+ */
 int main(int argc, char *argv[]) {
     debug = (getenv("VERBOSE_GRAALVM_LAUNCHERS") != NULL);
     char *exeDir = exe_directory();
