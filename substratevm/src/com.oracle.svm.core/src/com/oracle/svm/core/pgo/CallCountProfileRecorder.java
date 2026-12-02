@@ -29,9 +29,7 @@ import static jdk.graal.compiler.core.common.spi.ForeignCallDescriptor.CallSideE
 
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -41,7 +39,6 @@ import org.graalvm.nativeimage.Platform;
 import org.graalvm.nativeimage.Platforms;
 import org.graalvm.word.LocationIdentity;
 import org.graalvm.word.Pointer;
-import org.graalvm.word.UnsignedWord;
 import org.graalvm.word.impl.Word;
 
 import com.oracle.svm.core.heap.VMOperationInfos;
@@ -51,12 +48,10 @@ import com.oracle.svm.core.thread.JavaVMOperation;
 import com.oracle.svm.core.thread.VMThreads;
 import com.oracle.svm.guest.staging.c.CGlobalData;
 import com.oracle.svm.guest.staging.c.CGlobalDataFactory;
-import com.oracle.svm.guest.staging.core.UnmanagedMemoryUtil;
 import com.oracle.svm.guest.staging.core.memory.UntrackedNullableNativeMemory;
 import com.oracle.svm.guest.staging.core.thread.ThreadListener;
 import com.oracle.svm.guest.staging.core.threadlocal.FastThreadLocalFactory;
 import com.oracle.svm.guest.staging.core.threadlocal.FastThreadLocalWord;
-import com.oracle.svm.guest.staging.log.Log;
 import com.oracle.svm.guest.staging.snippets.SubstrateForeignCallTarget;
 import com.oracle.svm.shared.Uninterruptible;
 
@@ -145,11 +140,14 @@ public final class CallCountProfileRecorder implements ThreadListener {
                     new ProfileFrame[]{new ProfileFrame("Lcom/oracle/svm/core/pgo/CallCountProfileRecorder;.__unused__()V", 0)});
 
     private static boolean enabled;
-    /** The last snapshot by counter index; built from {@link #snapshotKeys} at the first read. */
-    private static Map<Integer, Long> snapshot;
-    /** Keys and counts of the shared table at the last snapshot, as read at the safepoint. */
-    private static long[] snapshotKeys;
-    private static long[] snapshotCounts;
+    /**
+     * The shared table as the last snapshot took it over; null before the first snapshot or if no
+     * event was counted. Only a snapshot changes it, at a safepoint, so the thread that takes the
+     * snapshots reads it in place without the lock.
+     */
+    private static final CGlobalData<Pointer> SNAPSHOT = CGlobalDataFactory.createWord();
+    /** Whether a snapshot was taken; {@link #snapshotTotal} and {@link #snapshotDropped} are then set. */
+    private static boolean snapshotTaken;
     private static long snapshotTotal;
     private static long snapshotDropped;
 
@@ -287,8 +285,8 @@ public final class CallCountProfileRecorder implements ThreadListener {
 
     /**
      * Rare path: grows the private table when it is half full, or flushes it into the shared table
-     * when it is half full at its cap, then inserts with an unbounded probe. Only a thread without a
-     * table spills events to the shared table directly.
+     * when it is half full at its cap, then inserts with an unbounded probe. A thread without a table
+     * drops the event ({@link #dropWithoutTable}).
      */
     @SubstrateForeignCallTarget(stubCallingConvention = false, fullyUninterruptible = true)
     @Uninterruptible(reason = "May replace the thread's table and writes native counter memory; needs no deoptimization state.")
@@ -301,7 +299,7 @@ public final class CallCountProfileRecorder implements ThreadListener {
                 return;
             }
         }
-        addDirectlyToShared(key, 1);
+        dropWithoutTable(1);
     }
 
     /**
@@ -458,22 +456,17 @@ public final class CallCountProfileRecorder implements ThreadListener {
     }
 
     /**
-     * Spill for a thread without a private table; grows the shared table as needed. An isolate that
-     * does not record drops the event.
+     * Drops an event of a thread without a private table, which only a thread whose table could not
+     * be allocated has, and counts it as dropped with one atomic add. Counting it in the shared table
+     * would take the shared lock for every event, so that under memory pressure the threads without
+     * a table would wait for each other in uninterruptible code and delay every safepoint. An
+     * isolate that does not record drops the event without counting it.
      */
-    @Uninterruptible(reason = "Shared fallback must not be stopped while holding the native merge lock.")
-    private static void addDirectlyToShared(long key, long count) {
-        if (!ProfileRecordingIsolate.records()) {
-            return;
-        }
-        lockShared();
-        Pointer shared = sharedTableForInsert();
-        if (shared.isNonNull() && addUnbounded(shared, key, count)) {
-            shared.writeLong(TOTAL_OFFSET, shared.readLong(TOTAL_OFFSET, TABLE_LOCATION) + count, TABLE_LOCATION);
-        } else {
+    @Uninterruptible(reason = "Called from the uninterruptible slow path.")
+    private static void dropWithoutTable(long count) {
+        if (ProfileRecordingIsolate.records()) {
             addSharedDropped(count);
         }
-        unlockShared();
     }
 
     /**
@@ -557,80 +550,78 @@ public final class CallCountProfileRecorder implements ThreadListener {
         }
     }
 
-    /** Takes a snapshot and fills its map. */
-    private static void takeSnapshot() {
-        captureSnapshot();
-        fillSnapshotMap();
-    }
-
     /**
-     * Copies the tables at a safepoint, then reads the copy into arrays. Filling the map runs
-     * instrumented {@link HashMap} code, which this leaves to {@link #fillSnapshotMap()}.
+     * Takes a snapshot at a safepoint: folds the live threads' tables into the shared table and takes
+     * the shared table over as the snapshot, which {@link #getCount} and {@link #statistics} read in
+     * place. It copies nothing, so it needs no memory for a copy, and it runs no instrumented code.
      */
-    private static void captureSnapshot() {
-        SnapshotOperation operation = new SnapshotOperation();
-        operation.enqueue();
-        if (operation.copyFailed) {
-            Log.log().string("[PGO] no native memory to copy the call counts; their ").signed(operation.total).string(" events count as dropped").newline();
-        }
-        long[] keys = new long[0];
-        long[] counts = new long[0];
-        Pointer copy = operation.copy;
-        if (copy.isNonNull()) {
-            try {
-                int buckets = (int) copy.readLong(MASK_OFFSET) + 1;
-                keys = new long[buckets];
-                counts = new long[buckets];
-                for (int index = 0; index < buckets; index++) {
-                    int bucket = HEADER_BYTES + index * BUCKET_BYTES;
-                    keys[index] = copy.readLong(bucket + BUCKET_KEY);
-                    counts[index] = copy.readLong(bucket + BUCKET_COUNT);
-                }
-            } finally {
-                UntrackedNullableNativeMemory.free(copy);
-            }
-        }
-        snapshotKeys = keys;
-        snapshotCounts = counts;
-        snapshotTotal = operation.total;
-        snapshotDropped = operation.dropped;
-        snapshot = null;
-    }
-
-    private static void fillSnapshotMap() {
-        Map<Integer, Long> copied = new HashMap<>();
-        for (int index = 0; index < snapshotKeys.length; index++) {
-            if (snapshotKeys[index] != 0) {
-                copied.put((int) snapshotKeys[index] - 1, snapshotCounts[index]);
-            }
-        }
-        snapshot = copied;
-    }
-
-    /** The map of the last snapshot; takes a snapshot if none exists. */
-    private static Map<Integer, Long> snapshot() {
-        if (snapshotKeys == null) {
-            captureSnapshot();
-        }
-        if (snapshot == null) {
-            fillSnapshotMap();
-        }
-        return snapshot;
+    private static void takeSnapshot() {
+        new SnapshotOperation().enqueue();
     }
 
     /**
-     * Folds the live threads' tables into the shared table at a safepoint and copies the shared
-     * table into native memory, which {@link #captureSnapshot} reads after the operation. It
-     * allocates nothing on the Java heap: running out of memory in a VM operation is fatal.
+     * Takes the shared table over as the snapshot; events counted later go into a new shared table.
+     * The previous snapshot's table, if any, becomes the shared table again first and takes in what
+     * was counted since, so every snapshot holds all events counted so far. Runs at a safepoint,
+     * after the live threads' tables were folded into the shared table.
+     */
+    @Uninterruptible(reason = "Holds the shared lock, which other threads take in uninterruptible code.")
+    private static void takeOverSharedTable() {
+        Pointer previous = SNAPSHOT.get().readWord(0);
+        if (previous.isNonNull()) {
+            lockShared();
+            Pointer counted = SHARED.get().readWord(0);
+            SHARED.get().writeWord(0, previous);
+            unlockShared();
+            if (counted.isNonNull()) {
+                mergeIntoShared(counted, false);
+                UntrackedNullableNativeMemory.free(counted);
+            }
+        }
+        lockShared();
+        Pointer shared = SHARED.get().readWord(0);
+        SHARED.get().writeWord(0, Word.nullPointer());
+        SNAPSHOT.get().writeWord(0, shared);
+        long total = 0;
+        long dropped = SHARED_DROPPED.get().readLong(0);
+        if (shared.isNonNull()) {
+            total = shared.readLong(TOTAL_OFFSET);
+            dropped += shared.readLong(DROPPED_OFFSET);
+        }
+        unlockShared();
+        snapshotTotal = total;
+        snapshotDropped = dropped;
+        snapshotTaken = true;
+    }
+
+    /** The count of {@code key} in the snapshot's table, 0 if it holds none; read in place. */
+    private static long countInSnapshot(long key) {
+        Pointer table = SNAPSHOT.get().readWord(0);
+        if (table.isNull()) {
+            return 0;
+        }
+        int mask = (int) table.readLong(MASK_OFFSET);
+        int index = mix(key) & mask;
+        for (int probe = 0; probe <= mask; probe++) {
+            int bucket = HEADER_BYTES + index * BUCKET_BYTES;
+            long existing = table.readLong(bucket + BUCKET_KEY);
+            if (existing == key) {
+                return table.readLong(bucket + BUCKET_COUNT);
+            }
+            if (existing == 0) {
+                return 0;
+            }
+            index = (index + 1) & mask;
+        }
+        return 0;
+    }
+
+    /**
+     * Folds the live threads' tables into the shared table at a safepoint and takes the shared table
+     * over as the snapshot ({@link #takeOverSharedTable}). It allocates nothing on the Java heap:
+     * running out of memory in a VM operation is fatal.
      */
     private static final class SnapshotOperation extends JavaVMOperation {
-        /** Copy of the shared table; null if there is no shared table or no memory for the copy. */
-        private Pointer copy = Word.nullPointer();
-        private long total;
-        private long dropped;
-        /** Whether there was no memory for the copy; the shared table's events then count as dropped. */
-        private boolean copyFailed;
-
         SnapshotOperation() {
             super(VMOperationInfos.get(SnapshotOperation.class, "Collect PGO call counts", SystemEffect.SAFEPOINT));
         }
@@ -643,33 +634,16 @@ public final class CallCountProfileRecorder implements ThreadListener {
                     mergeIntoShared(table, true);
                 }
             }
-            copyShared();
-        }
-
-        @Uninterruptible(reason = "Holds the shared lock, which other threads take in uninterruptible code.")
-        private void copyShared() {
-            lockShared();
-            Pointer shared = SHARED.get().readWord(0);
-            dropped = SHARED_DROPPED.get().readLong(0);
-            if (shared.isNonNull()) {
-                total = shared.readLong(TOTAL_OFFSET);
-                dropped += shared.readLong(DROPPED_OFFSET);
-                UnsignedWord bytes = Word.unsigned(HEADER_BYTES).add(Word.unsigned(shared.readLong(MASK_OFFSET) + 1).multiply(BUCKET_BYTES));
-                copy = UntrackedNullableNativeMemory.malloc(bytes);
-                if (copy.isNonNull()) {
-                    UnmanagedMemoryUtil.copy(shared, copy, bytes);
-                } else {
-                    dropped += total;
-                    copyFailed = true;
-                }
-            }
-            unlockShared();
+            takeOverSharedTable();
         }
     }
 
     /** The count of a call edge or switch successor in the last snapshot; takes one if none exists. */
     public static long getCount(int counterIndex) {
-        return snapshot().getOrDefault(counterIndex, 0L);
+        if (!snapshotTaken) {
+            takeSnapshot();
+        }
+        return countInSnapshot((counterIndex + 1) & 0xffffffffL);
     }
 
     public static List<CallCountProfileKey> getKeys() {
@@ -683,25 +657,27 @@ public final class CallCountProfileRecorder implements ThreadListener {
         return result;
     }
 
-    /**
-     * Takes the snapshot that {@link #getCount} reads for the dump. It runs no instrumented code:
-     * the map is filled at the first read.
-     */
+    /** Takes the snapshot that {@link #getCount} reads for the dump. It runs no instrumented code. */
     public static void prepareSnapshot() {
-        captureSnapshot();
+        takeSnapshot();
     }
 
     public static Statistics statistics() {
-        Map<Integer, Long> counts = snapshot();
+        if (!snapshotTaken) {
+            takeSnapshot();
+        }
+        Pointer table = SNAPSHOT.get().readWord(0);
+        int keys = table.isNull() ? 0 : (int) table.readLong(SIZE_OFFSET);
         long attributed = 0;
         int mappedKeys = 0;
-        for (Map.Entry<Integer, Long> entry : counts.entrySet()) {
-            if (KEYS.containsKey(entry.getKey())) {
+        for (int counterIndex : KEYS.keySet()) {
+            long count = countInSnapshot((counterIndex + 1) & 0xffffffffL);
+            if (count != 0) {
                 mappedKeys++;
-                attributed += entry.getValue();
+                attributed += count;
             }
         }
-        return new Statistics(KEYS.size() - 1, snapshotTotal, snapshotDropped, counts.size(), mappedKeys, attributed);
+        return new Statistics(KEYS.size() - 1, snapshotTotal, snapshotDropped, keys, mappedKeys, attributed);
     }
 
     /**

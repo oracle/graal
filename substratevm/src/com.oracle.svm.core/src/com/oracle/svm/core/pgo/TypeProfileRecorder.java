@@ -41,7 +41,6 @@ import org.graalvm.nativeimage.Platform;
 import org.graalvm.nativeimage.Platforms;
 import org.graalvm.word.LocationIdentity;
 import org.graalvm.word.Pointer;
-import org.graalvm.word.UnsignedWord;
 import org.graalvm.word.impl.Word;
 
 import com.oracle.svm.core.heap.VMOperationInfos;
@@ -52,12 +51,10 @@ import com.oracle.svm.core.thread.JavaVMOperation;
 import com.oracle.svm.core.thread.VMThreads;
 import com.oracle.svm.guest.staging.c.CGlobalData;
 import com.oracle.svm.guest.staging.c.CGlobalDataFactory;
-import com.oracle.svm.guest.staging.core.UnmanagedMemoryUtil;
 import com.oracle.svm.guest.staging.core.memory.UntrackedNullableNativeMemory;
 import com.oracle.svm.guest.staging.core.thread.ThreadListener;
 import com.oracle.svm.guest.staging.core.threadlocal.FastThreadLocalFactory;
 import com.oracle.svm.guest.staging.core.threadlocal.FastThreadLocalWord;
-import com.oracle.svm.guest.staging.log.Log;
 import com.oracle.svm.guest.staging.snippets.SubstrateForeignCallTarget;
 import com.oracle.svm.shared.Uninterruptible;
 import com.oracle.svm.shared.util.SubstrateUtil;
@@ -154,7 +151,17 @@ public final class TypeProfileRecorder implements ThreadListener {
     private static final TypeProfileKey REACHABILITY_PLACEHOLDER = createReceiverKey(
                     new ProfileFrame[]{new ProfileFrame("Lcom/oracle/svm/core/pgo/TypeProfileRecorder;.__unused__()V", -1)}, new int[]{-1}, new String[]{"Ljava/lang/Object;"});
 
-    private static Map<Long, Long> snapshot;
+    /**
+     * The shared table as the last snapshot took it over; null before the first snapshot or if no
+     * event was counted. Only a snapshot changes it, at a safepoint, so the thread that takes the
+     * snapshots reads it in place without the lock.
+     */
+    private static final CGlobalData<Pointer> SNAPSHOT = CGlobalDataFactory.createWord();
+    /** On the host, which has no tables: the keys and counts of {@link #HOSTED_COUNTS} at the last snapshot. */
+    private static long[] hostedSnapshotKeys;
+    private static long[] hostedSnapshotCounts;
+    /** Whether a snapshot was taken; {@link #snapshotTotal} and {@link #snapshotDropped} are then set. */
+    private static boolean snapshotTaken;
     private static long snapshotTotal;
     private static long snapshotDropped;
     /** Build-time constant captured in the instrumented image. */
@@ -335,8 +342,8 @@ public final class TypeProfileRecorder implements ThreadListener {
     /**
      * Rare path, compiled separately so that the snippet contains no allocation or atomics: grows the
      * private table when it is half full, or flushes it into the shared table when it is half full
-     * at its cap, then inserts with an unbounded probe. Only a thread without a table spills events
-     * to the shared table directly.
+     * at its cap, then inserts with an unbounded probe. A thread without a table drops the event
+     * ({@link #dropWithoutTable}).
      */
     @SubstrateForeignCallTarget(stubCallingConvention = false, fullyUninterruptible = true)
     @Uninterruptible(reason = "May replace the thread's table and writes native counter memory; needs no deoptimization state.")
@@ -349,7 +356,7 @@ public final class TypeProfileRecorder implements ThreadListener {
                 return;
             }
         }
-        addDirectlyToShared(key, 1);
+        dropWithoutTable(1);
     }
 
     /**
@@ -496,22 +503,17 @@ public final class TypeProfileRecorder implements ThreadListener {
     }
 
     /**
-     * Spill for a thread without a private table; grows the shared table as needed. An isolate that
-     * does not record drops the event.
+     * Drops an event of a thread without a private table, which only a thread whose table could not
+     * be allocated has, and counts it as dropped with one atomic add. Counting it in the shared table
+     * would take the shared lock for every event, so that under memory pressure the threads without
+     * a table would wait for each other in uninterruptible code and delay every safepoint. An
+     * isolate that does not record drops the event without counting it.
      */
-    @Uninterruptible(reason = "Shared fallback must not be stopped while holding the native merge lock.")
-    private static void addDirectlyToShared(long key, long count) {
-        if (!ProfileRecordingIsolate.records()) {
-            return;
-        }
-        lockShared();
-        Pointer shared = sharedTableForInsert();
-        if (shared.isNonNull() && addUnbounded(shared, key, count)) {
-            shared.writeLong(TOTAL_OFFSET, shared.readLong(TOTAL_OFFSET, TABLE_LOCATION) + count, TABLE_LOCATION);
-        } else {
+    @Uninterruptible(reason = "Called from the uninterruptible slow path.")
+    private static void dropWithoutTable(long count) {
+        if (ProfileRecordingIsolate.records()) {
             addSharedDropped(count);
         }
-        unlockShared();
     }
 
     /**
@@ -595,55 +597,101 @@ public final class TypeProfileRecorder implements ThreadListener {
         }
     }
 
+    /**
+     * Takes a snapshot at a safepoint: folds the live threads' tables into the shared table and takes
+     * the shared table over as the snapshot, which the decoders and {@link #statistics} read in
+     * place. It copies nothing, so it needs no memory for a copy.
+     */
     private static void takeSnapshot() {
         if (SubstrateUtil.HOSTED) {
-            snapshot = new HashMap<>(HOSTED_COUNTS);
-            snapshotTotal = HOSTED_COUNTS.values().stream().mapToLong(Long::longValue).sum();
+            List<Map.Entry<Long, Long>> entries = new ArrayList<>(HOSTED_COUNTS.entrySet());
+            hostedSnapshotKeys = new long[entries.size()];
+            hostedSnapshotCounts = new long[entries.size()];
+            long total = 0;
+            for (int index = 0; index < entries.size(); index++) {
+                hostedSnapshotKeys[index] = entries.get(index).getKey();
+                hostedSnapshotCounts[index] = entries.get(index).getValue();
+                total += entries.get(index).getValue();
+            }
+            snapshotTotal = total;
             snapshotDropped = 0;
+            snapshotTaken = true;
             return;
         }
-        SnapshotOperation operation = new SnapshotOperation();
-        operation.enqueue();
-        snapshotTotal = operation.total;
-        snapshotDropped = operation.dropped;
-        if (operation.copyFailed) {
-            Log.log().string("[PGO] no native memory to copy the dynamic type profiles; their ").signed(operation.total).string(" events count as dropped").newline();
-        }
-        Map<Long, Long> copied = new HashMap<>();
-        Pointer copy = operation.copy;
-        if (copy.isNonNull()) {
-            try {
-                int mask = (int) copy.readLong(MASK_OFFSET);
-                for (int index = 0; index <= mask; index++) {
-                    int bucket = HEADER_BYTES + index * BUCKET_BYTES;
-                    long key = copy.readLong(bucket + BUCKET_KEY);
-                    if (key != 0) {
-                        copied.put(key, copy.readLong(bucket + BUCKET_COUNT));
-                    }
-                }
-            } finally {
-                UntrackedNullableNativeMemory.free(copy);
-            }
-        }
-        snapshot = copied;
+        new SnapshotOperation().enqueue();
     }
 
     /**
-     * Folds the live threads' tables into the shared table at a safepoint and copies the shared
-     * table into native memory, which {@link #takeSnapshot} reads into a map after the operation.
-     * Nothing may allocate or reach a safepoint while it holds the shared lock: the other holders
-     * spin on the lock in uninterruptible code, so a holder that stopped at a safepoint would wait
-     * for a safepoint that a spinning thread keeps from being reached. Allocating on the Java heap
-     * in the operation would make running out of memory fatal.
+     * Takes the shared table over as the snapshot; events recorded later go into a new shared table.
+     * The previous snapshot's table, if any, becomes the shared table again first and takes in what
+     * was recorded since, so every snapshot holds all events recorded so far. Runs at a safepoint,
+     * after the live threads' tables were folded into the shared table.
+     */
+    @Uninterruptible(reason = "Holds the shared lock, which other threads take in uninterruptible code.")
+    private static void takeOverSharedTable() {
+        Pointer previous = SNAPSHOT.get().readWord(0);
+        if (previous.isNonNull()) {
+            lockShared();
+            Pointer recorded = SHARED.get().readWord(0);
+            SHARED.get().writeWord(0, previous);
+            unlockShared();
+            if (recorded.isNonNull()) {
+                mergeIntoShared(recorded, false);
+                UntrackedNullableNativeMemory.free(recorded);
+            }
+        }
+        lockShared();
+        Pointer shared = SHARED.get().readWord(0);
+        SHARED.get().writeWord(0, Word.nullPointer());
+        SNAPSHOT.get().writeWord(0, shared);
+        long total = 0;
+        long dropped = SHARED_DROPPED.get().readLong(0);
+        if (shared.isNonNull()) {
+            total = shared.readLong(TOTAL_OFFSET);
+            dropped += shared.readLong(DROPPED_OFFSET);
+        }
+        unlockShared();
+        snapshotTotal = total;
+        snapshotDropped = dropped;
+        snapshotTaken = true;
+    }
+
+    /** Buckets of the last snapshot, empty ones included; {@link #snapshotKey} is 0 for an empty one. */
+    private static int snapshotBuckets() {
+        if (SubstrateUtil.HOSTED) {
+            return hostedSnapshotKeys.length;
+        }
+        Pointer table = SNAPSHOT.get().readWord(0);
+        return table.isNull() ? 0 : (int) table.readLong(MASK_OFFSET) + 1;
+    }
+
+    /** The key in bucket {@code index} of the last snapshot, read in place; 0 if the bucket is empty. */
+    private static long snapshotKey(int index) {
+        if (SubstrateUtil.HOSTED) {
+            return hostedSnapshotKeys[index];
+        }
+        Pointer table = SNAPSHOT.get().readWord(0);
+        return table.readLong(HEADER_BYTES + index * BUCKET_BYTES + BUCKET_KEY);
+    }
+
+    /** The count in bucket {@code index} of the last snapshot, read in place. */
+    private static long snapshotCount(int index) {
+        if (SubstrateUtil.HOSTED) {
+            return hostedSnapshotCounts[index];
+        }
+        Pointer table = SNAPSHOT.get().readWord(0);
+        return table.readLong(HEADER_BYTES + index * BUCKET_BYTES + BUCKET_COUNT);
+    }
+
+    /**
+     * Folds the live threads' tables into the shared table at a safepoint and takes the shared table
+     * over as the snapshot ({@link #takeOverSharedTable}). Nothing may allocate or reach a safepoint
+     * while it holds the shared lock: the other holders spin on the lock in uninterruptible code, so
+     * a holder that stopped at a safepoint would wait for a safepoint that a spinning thread keeps
+     * from being reached. Allocating on the Java heap in the operation would make running out of
+     * memory fatal.
      */
     private static final class SnapshotOperation extends JavaVMOperation {
-        /** Copy of the shared table; null if there is no shared table or no memory for the copy. */
-        private Pointer copy = Word.nullPointer();
-        private long total;
-        private long dropped;
-        /** Whether there was no memory for the copy; the shared table's events then count as dropped. */
-        private boolean copyFailed;
-
         SnapshotOperation() {
             super(VMOperationInfos.get(SnapshotOperation.class, "Collect PGO type profiles", SystemEffect.SAFEPOINT));
         }
@@ -656,34 +704,13 @@ public final class TypeProfileRecorder implements ThreadListener {
                     mergeIntoShared(table, true);
                 }
             }
-            copyShared();
-        }
-
-        @Uninterruptible(reason = "Holds the shared lock, which other threads take in uninterruptible code.")
-        private void copyShared() {
-            lockShared();
-            Pointer shared = SHARED.get().readWord(0);
-            dropped = SHARED_DROPPED.get().readLong(0);
-            if (shared.isNonNull()) {
-                total = shared.readLong(TOTAL_OFFSET);
-                dropped += shared.readLong(DROPPED_OFFSET);
-                UnsignedWord bytes = Word.unsigned(HEADER_BYTES).add(Word.unsigned(shared.readLong(MASK_OFFSET) + 1).multiply(BUCKET_BYTES));
-                copy = UntrackedNullableNativeMemory.malloc(bytes);
-                if (copy.isNonNull()) {
-                    UnmanagedMemoryUtil.copy(shared, copy, bytes);
-                } else {
-                    dropped += total;
-                    copyFailed = true;
-                }
-            }
-            unlockShared();
+            takeOverSharedTable();
         }
     }
 
     /**
      * Takes the snapshot that {@link #decodeProfiles()} and {@link #statistics()} read for the dump.
-     * Filling it runs instrumented {@link HashMap} code, so the dump takes it after the other
-     * recorders' snapshots.
+     * It runs no instrumented code.
      */
     public static void prepareSnapshot() {
         takeSnapshot();
@@ -691,7 +718,7 @@ public final class TypeProfileRecorder implements ThreadListener {
 
     /** Decodes the receiver and the monitor profiles from the last snapshot; takes one if none exists. */
     public static DecodedTypeProfiles decodeProfiles() {
-        if (snapshot == null) {
+        if (!snapshotTaken) {
             takeSnapshot();
         }
         return new DecodedTypeProfiles(decodeReceiverProfiles(), decodeMonitorProfiles());
@@ -699,8 +726,11 @@ public final class TypeProfileRecorder implements ThreadListener {
 
     private static List<DecodedReceiverProfile> decodeReceiverProfiles() {
         Map<ContextKey, Map<String, Long>> aggregate = new HashMap<>();
-        for (Map.Entry<Long, Long> entry : snapshot.entrySet()) {
-            long key = entry.getKey();
+        for (int bucket = 0; bucket < snapshotBuckets(); bucket++) {
+            long key = snapshotKey(bucket);
+            if (key == 0) {
+                continue;
+            }
             int siteIndex = (int) (key >>> 32) - 1;
             int typeId = (int) key;
             TypeProfileKey profileKey = KEYS.get(siteIndex);
@@ -715,7 +745,7 @@ public final class TypeProfileRecorder implements ThreadListener {
                 continue;
             }
             ContextKey context = new ContextKey(List.of(profileKey.context()));
-            aggregate.computeIfAbsent(context, _ -> new HashMap<>()).merge(descriptor, entry.getValue(), Long::sum);
+            aggregate.computeIfAbsent(context, _ -> new HashMap<>()).merge(descriptor, snapshotCount(bucket), Long::sum);
         }
         List<DecodedReceiverProfile> result = new ArrayList<>();
         aggregate.entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(entry -> result.add(
@@ -726,8 +756,11 @@ public final class TypeProfileRecorder implements ThreadListener {
     /** The types of the locked objects counted under the monitor key, with their counts. */
     private static Map<String, Long> decodeMonitorProfiles() {
         Map<String, Long> result = new TreeMap<>();
-        for (Map.Entry<Long, Long> entry : snapshot.entrySet()) {
-            long key = entry.getKey();
+        for (int bucket = 0; bucket < snapshotBuckets(); bucket++) {
+            long key = snapshotKey(bucket);
+            if (key == 0) {
+                continue;
+            }
             int siteIndex = (int) (key >>> 32) - 1;
             int typeId = (int) key;
             TypeProfileKey profileKey = KEYS.get(siteIndex);
@@ -736,14 +769,14 @@ public final class TypeProfileRecorder implements ThreadListener {
             }
             String descriptor = TYPE_DESCRIPTORS_BY_ID.get(typeId);
             if (descriptor != null) {
-                result.merge(descriptor, entry.getValue(), Long::sum);
+                result.merge(descriptor, snapshotCount(bucket), Long::sum);
             }
         }
         return result;
     }
 
     public static Statistics statistics() {
-        if (snapshot == null) {
+        if (!snapshotTaken) {
             takeSnapshot();
         }
         int receiverSites = 0;
@@ -756,15 +789,18 @@ public final class TypeProfileRecorder implements ThreadListener {
         long monitorEvents = 0;
         long unknownReceivers = 0;
         long unknownMonitors = 0;
-        for (Map.Entry<Long, Long> entry : snapshot.entrySet()) {
-            long key = entry.getKey();
+        for (int bucket = 0; bucket < snapshotBuckets(); bucket++) {
+            long key = snapshotKey(bucket);
+            if (key == 0) {
+                continue;
+            }
             int siteIndex = (int) (key >>> 32) - 1;
             int typeId = (int) key;
             TypeProfileKey profileKey = KEYS.get(siteIndex);
             if (profileKey == null) {
                 continue;
             }
-            long count = entry.getValue();
+            long count = snapshotCount(bucket);
             if (profileKey.isMonitorKey()) {
                 monitorEvents += count;
                 if (!TYPE_DESCRIPTORS_BY_ID.containsKey(typeId)) {
