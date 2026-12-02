@@ -308,21 +308,29 @@ public final class ProfileCountsWorkload {
     }
 
     /**
-     * Prints what the check needs to know of the bytecode of {@link ProfileCountsWorkload}, read on
-     * the host with the class-file API:
+     * Prints what the check needs to know of the bytecode of {@link ProfileCountsWorkload}, or of
+     * each class of this package that the arguments name by its simple name, read on the host with
+     * the class-file API:
      * <ul>
      * <li>{@code method <name> <descriptor>} for each method,</li>
      * <li>{@code call <method> <callee> <bci>} for each call of a method of this class,</li>
      * <li>{@code successor <method> <bci> <successor bci> <counter>} for each successor of each
      * branch and switch, where {@code <counter>} is the static field that the code at the successor
-     * stores to first, or {@code -} if it jumps or leaves the method before it stores to one.</li>
+     * stores to first, or {@code call:<name>} for the first call of a method of this class if that comes
+     * first, or {@code -} if it jumps or leaves the method before either.</li>
      * </ul>
      * The image never runs this code.
      */
     static final class Bytecode {
         public static void main(String[] args) throws IOException {
+            for (String className : args.length == 0 ? new String[]{"ProfileCountsWorkload"} : args) {
+                print(className);
+            }
+        }
+
+        private static void print(String className) throws IOException {
             ClassModel model;
-            try (InputStream in = ProfileCountsWorkload.class.getResourceAsStream("ProfileCountsWorkload.class")) {
+            try (InputStream in = ProfileCountsWorkload.class.getResourceAsStream(className + ".class")) {
                 model = ClassFile.of().parse(in.readAllBytes());
             }
             String self = model.thisClass().asInternalName();
@@ -363,16 +371,22 @@ public final class ProfileCountsWorkload {
                         successors.add(code.labelToBci(lookupSwitch.defaultTarget()));
                     }
                     for (int successor : successors) {
-                        System.out.println("successor " + name + " " + bcis.get(index) + " " + successor + " " + firstStoredCounter(instructions, bcis.indexOf(successor)));
+                        System.out.println("successor " + name + " " + bcis.get(index) + " " + successor + " " + firstStoredCounter(self, instructions, bcis.indexOf(successor)));
                     }
                 }
             }
         }
 
-        /** The static field that the code from {@code first} on stores to before any jump or return, or {@code -}. */
-        private static String firstStoredCounter(List<Instruction> instructions, int first) {
+        /**
+         * The static field that the code from {@code first} on stores to, or {@code call:<name>} for
+         * the method of this class that it calls, before any jump or return; or {@code -}.
+         */
+        private static String firstStoredCounter(String self, List<Instruction> instructions, int first) {
             for (int index = first; index < instructions.size(); index++) {
                 Instruction instruction = instructions.get(index);
+                if (instruction instanceof InvokeInstruction invoke && invoke.owner().asInternalName().equals(self)) {
+                    return "call:" + invoke.name().stringValue();
+                }
                 if (instruction instanceof FieldInstruction field && field.opcode() == Opcode.PUTSTATIC) {
                     return field.name().stringValue();
                 }
