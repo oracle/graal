@@ -432,6 +432,21 @@ public interface GuestStagingDependencyBridge {
     void resumeCallbackTimer();
 
     /**
+     * Delegates to {@code com.oracle.svm.core.thread.RecurringCallbackSupport.suspendRegularCallbackTimer(reason)}.
+     * <p>
+     * Remove this method when recurring-callback timer control becomes directly available to guest/staging.
+     */
+    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
+    void suspendRegularCallbackTimer(String reason);
+
+    /**
+     * Delegates to {@code com.oracle.svm.core.thread.RecurringCallbackSupport.resumeRegularCallbackTimer()}.
+     * <p>
+     * Remove this method when recurring-callback timer control becomes directly available to guest/staging.
+     */
+    void resumeRegularCallbackTimer();
+
+    /**
      * Returns checked constant-pool access for a run-time-loaded class, or {@code null} when runtime
      * class loading is disabled or {@code clazz} is not runtime-loaded.
      * <p>

@@ -79,7 +79,13 @@ public class RecurringCallbackSupport {
      */
     private static final FastThreadLocalObject<RecurringCallbackTimer> backgroundTimerTL = FastThreadLocalFactory.createObject(RecurringCallbackTimer.class,
                     "RecurringCallbackSupport.backgroundTimer");
+    /** How often callbacks are suspended, whatever the reason; regular callbacks do not run if this is not 0. */
     private static final FastThreadLocalInt suspendedTL = FastThreadLocalFactory.createInt("RecurringCallbackSupport.suspended");
+    /**
+     * How often background callbacks are suspended: like {@link #suspendedTL}, but without the
+     * suspensions that only concern regular callbacks, see {@link #suspendRegularCallbackTimer}.
+     */
+    private static final FastThreadLocalInt backgroundSuspendedTL = FastThreadLocalFactory.createInt("RecurringCallbackSupport.backgroundSuspended");
 
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
     public static boolean isEnabled() {
@@ -137,6 +143,7 @@ public class RecurringCallbackSupport {
         assert timer.isInitialized();
         assert backgroundTimerTL.get(thread) == null : "only one background callback can be installed at a time";
 
+        timer.isBackground = true;
         backgroundTimerTL.set(thread, timer);
         if (timerTL.get(thread) == null) {
             timerTL.set(thread, timer);
@@ -248,6 +255,22 @@ public class RecurringCallbackSupport {
          * because a callback could be installed at a later point.
          */
         incrementSuspended();
+        incrementBackgroundSuspended();
+    }
+
+    /**
+     * Like {@link #suspendCallbackTimer}, but a background callback keeps running. For code that
+     * must not run arbitrary callbacks, such as application code that a regular callback could
+     * interrupt with an exception, but where a callback that is uninterruptible, allocation-free
+     * and lock-free is harmless, like the callback of the PGO stack sampler. Pair it with
+     * {@link #resumeRegularCallbackTimer}.
+     */
+    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
+    public static void suspendRegularCallbackTimer(@SuppressWarnings("unused") String reason) {
+        if (!isEnabled()) {
+            return;
+        }
+        incrementSuspended();
     }
 
     /**
@@ -261,6 +284,7 @@ public class RecurringCallbackSupport {
         }
 
         decrementSuspended();
+        decrementBackgroundSuspended();
         if (!isCallbackTimerSuspended()) {
             RecurringCallbackTimer timer = timerTL.get();
             if (timer != null) {
@@ -281,6 +305,19 @@ public class RecurringCallbackSupport {
      * method may trigger the execution of the recurring callback right away.
      */
     public static void resumeCallbackTimer() {
+        if (!isEnabled()) {
+            return;
+        }
+
+        decrementSuspended();
+        decrementBackgroundSuspended();
+        if (!isCallbackTimerSuspended()) {
+            resumeCallbackTimer0();
+        }
+    }
+
+    /** Resumes what {@link #suspendRegularCallbackTimer} suspended; like {@link #resumeCallbackTimer} otherwise. */
+    public static void resumeRegularCallbackTimer() {
         if (!isEnabled()) {
             return;
         }
@@ -310,6 +347,28 @@ public class RecurringCallbackSupport {
     public static boolean isCallbackTimerSuspended() {
         assert isEnabled();
         return suspendedTL.get() != 0;
+    }
+
+    /** Whether the background callback of the current thread is suspended, which regular suspensions alone do not do. */
+    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
+    private static boolean isBackgroundCallbackTimerSuspended() {
+        assert isEnabled();
+        return backgroundSuspendedTL.get() != 0;
+    }
+
+    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
+    private static void incrementBackgroundSuspended() {
+        assert isEnabled();
+        assert backgroundSuspendedTL.get() >= 0;
+        backgroundSuspendedTL.set(backgroundSuspendedTL.get() + 1);
+    }
+
+    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
+    private static void decrementBackgroundSuspended() {
+        assert isEnabled();
+        int newValue = backgroundSuspendedTL.get() - 1;
+        assert newValue >= 0;
+        backgroundSuspendedTL.set(newValue);
     }
 
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
@@ -370,6 +429,9 @@ public class RecurringCallbackSupport {
          * that we see a stale value because of read elimination.
          */
         private boolean isExecuting = false;
+
+        /** Set when this timer is installed as a background callback, which only some suspensions stop. */
+        private boolean isBackground;
 
         RecurringCallbackTimer() {
         }
@@ -541,7 +603,7 @@ public class RecurringCallbackSupport {
              * if we tried to execute a recurring callback while holding the ThreadsLock with write
              * access.
              */
-            return isExecuting || isCallbackTimerSuspended() || ThreadsLock.hasWriteAccess();
+            return isExecuting || (isBackground ? isBackgroundCallbackTimerSuspended() : isCallbackTimerSuspended()) || ThreadsLock.hasWriteAccess();
         }
 
         /**
