@@ -129,6 +129,7 @@ import com.oracle.svm.guest.staging.util.LazyFinalReference;
 import com.oracle.svm.shared.AlwaysInline;
 import com.oracle.svm.shared.BuildPhaseProvider.AfterHeapLayout;
 import com.oracle.svm.shared.BuildPhaseProvider.AfterHostedUniverse;
+import com.oracle.svm.shared.BuilderInvoked;
 import com.oracle.svm.shared.NeverInline;
 import com.oracle.svm.shared.SharedIntrinsics;
 import com.oracle.svm.shared.SuppressFBWarnings;
@@ -1186,6 +1187,7 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
     }
 
     @Platforms(Platform.HOSTED_ONLY.class)
+    @BuilderInvoked
     public void setCanUnsafeAllocate() {
         companion.canUnsafeAllocate = RuntimeDynamicAccessMetadata.alwaysAvailable(false);
     }

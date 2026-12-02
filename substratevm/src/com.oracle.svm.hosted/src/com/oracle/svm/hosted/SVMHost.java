@@ -275,6 +275,7 @@ public class SVMHost extends HostVM {
     private final LayeredStaticFieldSupport layeredStaticFieldSupport;
     private final MetaAccessProvider originalMetaAccess;
     private final ResolvedJavaMethod dynamicHubConstructor;
+    private final ResolvedJavaMethod dynamicHubSetCanUnsafeAllocate;
     private final ResolvedJavaMethod computeReferenceType;
 
     private final ConstantExpressionRegistry constantExpressionRegistry;
@@ -292,14 +293,15 @@ public class SVMHost extends HostVM {
         this.missingRegistrationSupport = missingRegistrationSupport;
         this.originalMetaAccess = GuestAccess.get().getProviders().getMetaAccess();
         /*
-         * Resolve this before hub creation starts, including the bootstrap hubs for Object and
+         * Resolve the constructor before hub creation starts, including the bootstrap hubs for Object and
          * Cloneable. The constructor belongs to the original guest type, not the analysis universe.
          */
-        this.dynamicHubConstructor = JVMCIReflectionUtil.getDeclaredConstructor(false, originalMetaAccess,
-                        originalMetaAccess.lookupJavaType(DynamicHub.class),
+        ResolvedJavaType dynamicHubType = originalMetaAccess.lookupJavaType(DynamicHub.class);
+        this.dynamicHubConstructor = JVMCIReflectionUtil.getDeclaredConstructor(false, originalMetaAccess, dynamicHubType,
                         Class.class, String.class, byte.class, ReferenceType.class, DynamicHub.class, DynamicHub.class, boolean.class,
                         String.class, int.class, short.class, ClassLoader.class, boolean.class,
                         Class.class, String.class, Object.class, String.class, int.class);
+        this.dynamicHubSetCanUnsafeAllocate = JVMCIReflectionUtil.getUniqueDeclaredMethod(dynamicHubType, "setCanUnsafeAllocate");
         this.computeReferenceType = JVMCIReflectionUtil.getUniqueDeclaredMethod(originalMetaAccess, ReferenceType.class, "computeReferenceType", Class.class);
         this.stringTable = HostedStringDeduplication.singleton();
         this.forbiddenTypes = setupForbiddenTypes(options);
@@ -532,7 +534,7 @@ public class SVMHost extends HostVM {
         if (optionAllowUnsafeAllocationOfAllInstantiatedTypes != null) {
             if (optionAllowUnsafeAllocationOfAllInstantiatedTypes) {
                 type.registerAsUnsafeAllocated("All types are registered as Unsafe allocated via option -H:+AllowUnsafeAllocationOfAllInstantiatedTypes");
-                dynamicHub(type).setCanUnsafeAllocate();
+                setCanUnsafeAllocate(type);
             } else {
                 /*
                  * No default registration for unsafe allocation, setting the explicit option has
@@ -541,8 +543,12 @@ public class SVMHost extends HostVM {
             }
         } else if (!missingRegistrationSupport.reportMissingRegistrationErrors(type)) {
             type.registerAsUnsafeAllocated("Type is not listed as ThrowMissingRegistrationError and therefore registered as Unsafe allocated automatically for compatibility reasons");
-            dynamicHub(type).setCanUnsafeAllocate();
+            setCanUnsafeAllocate(type);
         }
+    }
+
+    private void setCanUnsafeAllocate(ResolvedJavaType type) {
+        GuestAccess.get().invoke(dynamicHubSetCanUnsafeAllocate, dynamicHubConstant(type));
     }
 
     @Override
