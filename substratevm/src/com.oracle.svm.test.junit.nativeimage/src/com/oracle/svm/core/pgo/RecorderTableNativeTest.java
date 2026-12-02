@@ -43,6 +43,7 @@ import com.oracle.svm.core.annotate.TargetClass;
 import com.oracle.svm.core.thread.Safepoint;
 import com.oracle.svm.guest.staging.c.CGlobalData;
 import com.oracle.svm.guest.staging.core.memory.UntrackedNullableNativeMemory;
+import com.oracle.svm.guest.staging.core.threadlocal.FastThreadLocalInt;
 import com.oracle.svm.guest.staging.option.RuntimeOptionValues;
 
 /**
@@ -204,9 +205,14 @@ public class RecorderTableNativeTest {
             recorder.takeSnapshot();
             long droppedBefore = recorder.dropped();
             Pointer stolen = recorder.currentTable();
-            recorder.setTable(Word.nullPointer()); // a thread without a table drops its events and counts them as dropped
+            /* A thread whose table could not be allocated drops its events and counts them as dropped. */
+            recorder.setNoTable(true);
+            recorder.setTable(Word.nullPointer());
             recorder.record(withoutTable);
+            Pointer afterDrop = recorder.currentTable();
             recorder.setTable(stolen);
+            recorder.setNoTable(false);
+            Assert.assertTrue("a thread whose table could not be allocated got one", afterDrop.isNull());
             recorder.takeSnapshot(); // the production VM operation merges and clears the live private table
             Assert.assertEquals(0, recorder.snapshotCount(withoutTable, withoutTable + 1));
             Assert.assertTrue(recorder.dropped() > droppedBefore);
@@ -485,6 +491,9 @@ public class RecorderTableNativeTest {
 
         abstract void setTable(Pointer table);
 
+        /** Marks the current thread as one whose table could not be allocated, or takes the mark back. */
+        abstract void setNoTable(boolean noTable);
+
         /**
          * Records one event of {@code index}: through the entry point of instrumented code in an
          * instrumented image, through the slow path otherwise.
@@ -538,6 +547,11 @@ public class RecorderTableNativeTest {
         @Override
         void setTable(Pointer table) {
             CallCountProfileRecorder.setTableForTesting(table);
+        }
+
+        @Override
+        void setNoTable(boolean noTable) {
+            CallCountTables.NO_TABLE.set(noTable ? 1 : 0);
         }
 
         @Override
@@ -628,6 +642,11 @@ public class RecorderTableNativeTest {
         @Override
         void setTable(Pointer table) {
             TypeProfileRecorder.setTableForTesting(table);
+        }
+
+        @Override
+        void setNoTable(boolean noTable) {
+            TypeProfileTables.NO_TABLE.set(noTable ? 1 : 0);
         }
 
         @Override
@@ -723,6 +742,8 @@ public class RecorderTableNativeTest {
         static int BUCKET_KEY;
         @Alias //
         static int BUCKET_COUNT;
+        @Alias @RecomputeFieldValue(kind = RecomputeFieldValue.Kind.None, isFinal = true) //
+        static FastThreadLocalInt NO_TABLE;
         // Checkstyle: resume
 
         @Alias
@@ -758,6 +779,8 @@ public class RecorderTableNativeTest {
         static int BUCKET_KEY;
         @Alias //
         static int BUCKET_COUNT;
+        @Alias @RecomputeFieldValue(kind = RecomputeFieldValue.Kind.None, isFinal = true) //
+        static FastThreadLocalInt NO_TABLE;
         // Checkstyle: resume
 
         @Alias
