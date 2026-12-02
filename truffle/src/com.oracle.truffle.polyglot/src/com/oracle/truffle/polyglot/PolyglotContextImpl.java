@@ -456,7 +456,7 @@ final class PolyglotContextImpl implements com.oracle.truffle.polyglot.PolyglotI
     // Set for top level contexts, null for inner contexts
     private final TruffleContext strongCreatorTruffleContext;
     // Set for inner contexts, null for top level contexts
-    @CompilationFinal private volatile Reference<TruffleContext> weakCreatorTruffleContext;
+    @CompilationFinal private volatile TruffleContextCleanableReference weakCreatorTruffleContext;
 
     private ExecutorService cleanupExecutorService;
     private Future<?> cleanupFuture;
@@ -612,7 +612,7 @@ final class PolyglotContextImpl implements com.oracle.truffle.polyglot.PolyglotI
     }
 
     Context getContextAPI() {
-        Context result = this.weakAPI.get();
+        Context result = readContextAPI(this.weakAPI);
         if (result == null) {
             CompilerDirectives.transferToInterpreterAndInvalidate();
             if (parent == null) {
@@ -629,6 +629,11 @@ final class PolyglotContextImpl implements com.oracle.truffle.polyglot.PolyglotI
             }
         }
         return result;
+    }
+
+    @TruffleBoundary(allowInlining = true)
+    private static Context readContextAPI(Reference<Context> reference) {
+        return reference.get();
     }
 
     Context getContextAPIOrNull() {
@@ -666,7 +671,7 @@ final class PolyglotContextImpl implements com.oracle.truffle.polyglot.PolyglotI
         }
     }
 
-    void setCreatorTruffleContextReference(Reference<TruffleContext> reference) {
+    void setCreatorTruffleContextReference(TruffleContextCleanableReference reference) {
         assert reference != null : "Reference must be non-null";
         assert strongCreatorTruffleContext == null : "Must not be set for top level context";
         assert weakCreatorTruffleContext == null : "Must be set once";

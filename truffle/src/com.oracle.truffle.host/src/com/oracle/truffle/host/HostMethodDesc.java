@@ -313,10 +313,10 @@ abstract class HostMethodDesc {
                     return reflectInvoke(reflectionMethod, receiver, arguments);
                 } catch (InvocationTargetException e) {
                     Throwable cause = e.getCause();
-                    if (cause instanceof InvocationTargetException && checkForDuplicateInvocationTargetException(reflectionMethod)) {
+                    if (cause instanceof InvocationTargetException nested && checkForDuplicateInvocationTargetException(reflectionMethod)) {
                         // JDK-8304585: Duplicated InvocationTargetException when the invocation of
                         // a caller-sensitive method fails.
-                        cause = cause.getCause();
+                        cause = nested.getCause();
                     }
                     throw cause;
                 }
@@ -354,10 +354,10 @@ abstract class HostMethodDesc {
                     return reflectNewInstance(reflectionConstructor, arguments);
                 } catch (InvocationTargetException e) {
                     Throwable cause = e.getCause();
-                    if (cause instanceof InvocationTargetException && checkForDuplicateInvocationTargetException(reflectionConstructor)) {
+                    if (cause instanceof InvocationTargetException nested && checkForDuplicateInvocationTargetException(reflectionConstructor)) {
                         // JDK-8304585: Duplicated InvocationTargetException when the invocation of
                         // a caller-sensitive method fails.
-                        cause = cause.getCause();
+                        cause = nested.getCause();
                     }
                     throw cause;
                 }

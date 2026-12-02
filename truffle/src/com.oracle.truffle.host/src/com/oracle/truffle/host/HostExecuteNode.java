@@ -886,7 +886,12 @@ abstract class HostExecuteNode extends Node {
     }
 
     private static Type getGenericComponentType(Type type) {
-        return type instanceof GenericArrayType ? ((GenericArrayType) type).getGenericComponentType() : ((Class<?>) type).getComponentType();
+        return type instanceof GenericArrayType arrayType ? getGenericArrayComponentType(arrayType) : ((Class<?>) type).getComponentType();
+    }
+
+    @TruffleBoundary
+    private static Type getGenericArrayComponentType(GenericArrayType arrayType) {
+        return arrayType.getGenericComponentType();
     }
 
     @TruffleBoundary
