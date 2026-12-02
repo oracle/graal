@@ -161,7 +161,7 @@ final class InternalResourceRoots {
         return result[0];
     }
 
-    private synchronized void ensureInitialized() {
+    synchronized void ensureInitialized() {
         if (roots == null) {
             if (InternalResourceCache.usesInternalResources()) {
                 roots = computeRoots(findDefaultRoot());
@@ -195,7 +195,11 @@ final class InternalResourceRoots {
     }
 
     void forEachUsedResource(BiConsumer<InternalResourceCache, Path> action) {
-        for (Root root : roots) {
+        List<Root> currentRoots = roots;
+        if (currentRoots == null) {
+            return;
+        }
+        for (Root root : currentRoots) {
             for (InternalResourceCache cache : root.resources) {
                 Path path = cache.getPathOrNull();
                 if (path != null) {

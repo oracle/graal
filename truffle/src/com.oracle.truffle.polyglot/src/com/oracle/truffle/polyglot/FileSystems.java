@@ -77,7 +77,6 @@ import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.TruffleFile;
 import com.oracle.truffle.api.nodes.LanguageInfo;
 import com.oracle.truffle.polyglot.PolyglotImpl.EmbedderFileSystemContext;
-import com.oracle.truffle.polyglot.PolyglotLanguageContext.PreinitializedFileSystemContext;
 
 import java.nio.charset.Charset;
 import org.graalvm.nativeimage.ImageInfo;
@@ -100,6 +99,8 @@ final class FileSystems {
     static Object prepareForNativeImage(Object object) {
         if (object instanceof PreInitializeContextFileSystem.PreInitializePath path) {
             path.prepareForNativeImage();
+        } else if (object instanceof TruffleFile file && EngineAccessor.LANGUAGE.getFileSystem(file) instanceof PreInitializeContextFileSystem fileSystem && !fileSystem.patchable) {
+            throw new IllegalStateException("A TruffleFile from an engine preparation callback cannot be retained in a native executable. Retain the Source instead.");
         }
         return object;
     }
@@ -182,9 +183,6 @@ final class FileSystems {
         if (engineObject instanceof PolyglotLanguageContext languageContext) {
             return getRelativePathInResourceRoot(file, languageContext.getEngine(), languageContext.language,
                             languageContext.getAccessibleLanguages(true));
-        } else if (engineObject instanceof PreinitializedFileSystemContext preinitializedContext) {
-            return getRelativePathInResourceRoot(file, preinitializedContext.getEngine(), preinitializedContext.language,
-                            preinitializedContext.accessibleLanguages);
         } else if (engineObject instanceof EmbedderFileSystemContext) {
             // embedding sources are never relative to language homes
             return null;
@@ -476,17 +474,17 @@ final class FileSystems {
         private FileSystem delegate; // effectively final after patch context
         private ImageHeapPathConverter converter = new ImageHeapPathConverter();
 
-        private final boolean preinitializeTempDirectory;
+        private final boolean patchable;
         private volatile Path tempDirectory;
 
         PreInitializeContextFileSystem() {
             this.delegate = newDefaultFileSystem(null);
-            this.preinitializeTempDirectory = true;
+            this.patchable = true;
         }
 
         PreInitializeContextFileSystem(FileSystem delegate) {
             this.delegate = delegate;
-            this.preinitializeTempDirectory = false;
+            this.patchable = false;
         }
 
         void onPreInitializeContextEnd(InternalResourceRoots internalResourceRoots, Map<String, Path> languageHomes) {
@@ -499,9 +497,14 @@ final class FileSystems {
             delegate = INVALID_FILESYSTEM;
         }
 
+        boolean isUnpatched() {
+            return delegate == INVALID_FILESYSTEM;
+        }
+
         void onLoadPreinitializedContext(FileSystem newDelegate) {
             Objects.requireNonNull(newDelegate, "NewDelegate must be non null.");
-            if (delegate != INVALID_FILESYSTEM) {
+            assert patchable;
+            if (!isUnpatched()) {
                 throw new IllegalStateException("Pre-initialized context already loaded.");
             }
             this.delegate = newDelegate;
@@ -645,7 +648,7 @@ final class FileSystems {
 
         @Override
         public Path getTempDirectory() {
-            if (converter != null && preinitializeTempDirectory) {
+            if (converter != null && patchable) {
                 Path result = tempDirectory;
                 if (result == null) {
                     // Preinitialization need not have access to host temporary storage.

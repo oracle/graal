@@ -171,23 +171,28 @@ final class InternalResourceCache {
     }
 
     Path getPathForImageHeap() throws IOException {
+        // A retained Source can be queried before the prepared engine has been consumed.
+        InternalResourceRoots.getInstance();
         return getPathImpl(null);
     }
 
     private Path getPathImpl(PolyglotEngineImpl polyglotEngine) throws IOException {
         if (usesInternalResources()) {
+            boolean preinitializingContext = polyglotEngine != null && polyglotEngine.inEnginePreInitialization;
             Path result = path;
             if (result == null) {
                 synchronized (this) {
                     result = path;
                     if (result == null) {
                         result = installResource((resource) -> EngineAccessor.LANGUAGE.createInternalResourceEnv(resource,
-                                        () -> polyglotEngine != null && polyglotEngine.inEnginePreInitialization, false));
+                                        () -> preinitializingContext, false));
                         path = result;
                     }
                 }
             }
-            if (polyglotEngine != null && polyglotEngine.inEnginePreInitialization) {
+            // Explicit preparation callbacks use ordinary contexts, but their resources may
+            // still be needed by the prepared engine.
+            if (polyglotEngine != null && (preinitializingContext || polyglotEngine.inExplicitPreinitialization)) {
                 requiresEagerUnpack = true;
                 resourcesRequiringEagerUnpack.add(new ResourceKey(id, resourceId));
             }

@@ -43,6 +43,7 @@ package com.oracle.truffle.api.source;
 import java.net.MalformedURLException;
 import java.net.URI;
 import java.net.URL;
+import java.nio.file.Path;
 import java.util.Map;
 import java.util.Objects;
 
@@ -50,7 +51,6 @@ import org.graalvm.nativeimage.ImageInfo;
 import org.graalvm.polyglot.io.ByteSequence;
 
 import com.oracle.truffle.api.CompilerDirectives;
-import com.oracle.truffle.api.TruffleFile;
 
 final class SourceImpl extends Source {
 
@@ -371,13 +371,13 @@ final class SourceImpl extends Source {
      * A {@link Key} used for files under the language homes in the time of context
      * pre-initialization. The {@code uri}, {@code url} and {@code path} of the
      * {@link ReinitializableKey} are reset at the end of the context pre-initialization and
-     * recomputed from the given {@link TruffleFile} in image execution time.
+     * recomputed from the retained path at image execution time.
      */
     static final class ReinitializableKey extends Key {
 
         private static final Object INVALID = new Object();
 
-        private final TruffleFile truffleFile;
+        private final Path filePath;
         private final boolean reinitializeURI;
         private final boolean reinitializeURL;
         private final boolean reinitializePath;
@@ -390,11 +390,11 @@ final class SourceImpl extends Source {
          * is based on the relative path in language home and does not include {@code url} nor
          * {@code uri} as they contain absolute paths.
          */
-        ReinitializableKey(TruffleFile truffleFile, Object content, String mimeType, String languageId, URL url, URI uri, String name, String path, boolean internal, boolean interactive,
+        ReinitializableKey(Path filePath, Object content, String mimeType, String languageId, URL url, URI uri, String name, String path, boolean internal, boolean interactive,
                         boolean cached, String relativePathInLanguageHome, boolean embedderSource, Map<String, String> options, boolean reinitializeURI, boolean reinitializeURL,
                         boolean reinitializePath) {
             super(content, mimeType, languageId, name, internal, interactive, cached, embedderSource, options);
-            this.truffleFile = Objects.requireNonNull(truffleFile, "TruffleFile must be non null.");
+            this.filePath = filePath;
             this.reinitializeURI = reinitializeURI;
             this.reinitializeURL = reinitializeURL;
             this.reinitializePath = reinitializePath;
@@ -425,7 +425,7 @@ final class SourceImpl extends Source {
             try {
                 return new URL(uri.getScheme(), uri.getHost(), uri.getPort(), uri.getRawPath());
             } catch (MalformedURLException mue) {
-                // Should never be thrown as the truffleFile.toUri() returns absolute URI.
+                // Should never be thrown because the restored URI is absolute.
                 throw new AssertionError(mue);
             }
         }
@@ -442,7 +442,7 @@ final class SourceImpl extends Source {
 
         private synchronized String reinitializePath() {
             if (path == INVALID) {
-                path = SourceAccessor.getReinitializedPath(truffleFile);
+                path = SourceAccessor.ENGINE.getReinitializedPath(filePath);
             }
             return (String) path;
         }
@@ -459,7 +459,7 @@ final class SourceImpl extends Source {
 
         private synchronized URI reinitializeURI() {
             if (uri == INVALID) {
-                uri = SourceAccessor.getReinitializedURI(truffleFile);
+                uri = SourceAccessor.ENGINE.getReinitializedURI(filePath);
             }
             return (URI) uri;
         }
@@ -476,7 +476,7 @@ final class SourceImpl extends Source {
 
         private synchronized URL reinitializeURL() {
             if (url == INVALID) {
-                url = createReinitializedURL(SourceAccessor.getReinitializedURI(truffleFile));
+                url = createReinitializedURL(SourceAccessor.ENGINE.getReinitializedURI(filePath));
             }
             return (URL) url;
         }

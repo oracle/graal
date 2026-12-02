@@ -288,7 +288,7 @@ public class ContextPreInitializationTest {
 
     @Test
     @SuppressWarnings("try")
-    public void testExplicitEnginePreinitializationCallbackResourceFiles() throws Exception {
+    public void testExplicitEnginePreinitializationCallbackResourceSource() throws Exception {
         TruffleTestAssumptions.assumeNotAOT();
         setPatchable(SHARED);
         for (int contextCount : new int[]{0, 2}) {
@@ -323,10 +323,9 @@ public class ContextPreInitializationTest {
                 try (TemporaryResourceCacheRoot executionRoot = new TemporaryResourceCacheRoot(runtimeRoot, true);
                                 Engine engine = Engine.newBuilder(prepared).build()) {
                     // Reading shared source metadata must work before any context is consumed.
-                    assertTrue(retainedFile.get().getPath().startsWith(runtimeRoot.toString()));
-                    assertEquals(ContextPreInitializationResource.FILE_CONTENT, new String(retainedFile.get().readAllBytes(), StandardCharsets.UTF_8));
-                    assertEquals(retainedFile.get().getPath(), retainedSource.get().getPath());
-                    assertEquals(retainedFile.get().toUri(), retainedSource.get().getURI());
+                    AbstractPolyglotTest.assertFails(retainedFile.get()::readAllBytes, UnsupportedOperationException.class);
+                    assertTrue(retainedSource.get().getPath().startsWith(runtimeRoot.toString()));
+                    assertEquals(ContextPreInitializationResource.FILE_CONTENT, retainedSource.get().getCharacters().toString());
                     for (int i = 0; i < Math.max(1, contextCount); i++) {
                         try (Context context = Context.newBuilder(SHARED).engine(engine).build()) {
                             context.initialize(SHARED);
@@ -335,7 +334,8 @@ public class ContextPreInitializationTest {
                             try {
                                 TruffleFile freshFile = emittedContexts.get(i + 1).environment().getInternalResource(ContextPreInitializationResource.class).resolve(
                                                 ContextPreInitializationResource.FILE_NAME);
-                                assertEquals(retainedFile.get().getPath(), freshFile.getPath());
+                                assertEquals(freshFile.getPath(), retainedSource.get().getPath());
+                                assertEquals(freshFile.toUri(), retainedSource.get().getURI());
                                 assertEquals(ContextPreInitializationResource.FILE_CONTENT, new String(freshFile.readAllBytes(), StandardCharsets.UTF_8));
                             } finally {
                                 context.leave();
@@ -349,14 +349,12 @@ public class ContextPreInitializationTest {
 
     @Test
     @SuppressWarnings("try")
-    public void testExplicitEnginePreinitializationFilesDoNotRetainCallbackContext() throws Exception {
+    public void testExplicitEnginePreinitializationSourceDoesNotRetainCallbackContext() throws Exception {
         AtomicReference<WeakReference<Object>> callbackContext = new AtomicReference<>();
-        AtomicReference<TruffleFile> retainedFile = new AtomicReference<>();
         AtomicReference<com.oracle.truffle.api.source.Source> retainedSource = new AtomicReference<>();
         BaseLanguage.registerAction(ContextPreInitializationTestSharedLanguage.class, ActionKind.ON_INITIALIZE_CONTEXT, env -> {
             try {
                 TruffleFile file = env.getInternalResource(ContextPreInitializationResource.class).resolve(ContextPreInitializationResource.FILE_NAME);
-                retainedFile.set(file);
                 com.oracle.truffle.api.source.Source source = com.oracle.truffle.api.source.Source.newBuilder(SHARED, file).build();
                 env.parseInternal(source);
                 retainedSource.set(source);
@@ -372,39 +370,41 @@ public class ContextPreInitializationTest {
                             }
                         })) {
             emittedContexts.clear();
-            GCUtils.assertGc("Retained callback files and sources must not keep their context alive.", callbackContext.get());
+            GCUtils.assertGc("A retained source must not keep the callback context alive.", callbackContext.get());
             try (Engine engine = Engine.newBuilder(prepared).build()) {
-                assertEquals(ContextPreInitializationResource.FILE_CONTENT, new String(retainedFile.get().readAllBytes(), StandardCharsets.UTF_8));
-                assertEquals(retainedFile.get().getPath(), retainedSource.get().getPath());
+                assertEquals(ContextPreInitializationResource.FILE_CONTENT, retainedSource.get().getCharacters().toString());
+                assertNotNull(retainedSource.get().getURI());
             }
         }
     }
 
     @Test
     @SuppressWarnings("try")
-    public void testExplicitEnginePreinitializationCallbackFilePermissions() throws Exception {
+    public void testExplicitEnginePreinitializationCallbackFilesCannotBeReused() throws IOException {
         Path file = Files.createTempFile("explicit-preinit-permissions", ".txt");
         Files.writeString(file, "content");
         List<TruffleFile> retainedFiles = new ArrayList<>();
         BaseLanguage.registerAction(ContextPreInitializationTestSharedLanguage.class, ActionKind.ON_INITIALIZE_CONTEXT, env -> {
-            retainedFiles.add(env.getPublicTruffleFile(file.toString()));
-        });
-        try (Engine.Preinitialized prepared = Engine.newBuilder(SHARED).preinitialize(0, engine -> {
-            try (Context context = Context.newBuilder(SHARED).engine(engine).allowIO(IOAccess.ALL).build()) {
-                context.initialize(SHARED);
-            }
-            try (Context context = Context.newBuilder(SHARED).engine(engine).allowIO(IOAccess.NONE).build()) {
-                context.initialize(SHARED);
-            }
+            TruffleFile publicFile = env.getPublicTruffleFile(file.getFileName().toString());
+            TruffleFile internalFile = env.getInternalTruffleFile(file.toString());
             try {
-                assertEquals("content", new String(retainedFiles.get(0).readAllBytes(), StandardCharsets.UTF_8));
-                AbstractPolyglotTest.assertFails(() -> retainedFiles.get(1).readAllBytes(), SecurityException.class);
+                assertEquals("content", new String(publicFile.readAllBytes(), StandardCharsets.UTF_8));
+                assertEquals("content", new String(internalFile.readAllBytes(), StandardCharsets.UTF_8));
             } catch (IOException e) {
                 throw new AssertionError(e);
             }
+            retainedFiles.add(publicFile);
+            retainedFiles.add(internalFile);
+        });
+        try (Engine.Preinitialized prepared = Engine.newBuilder(SHARED).preinitialize(0, engine -> {
+            try (Context context = Context.newBuilder(SHARED).engine(engine).allowIO(IOAccess.ALL).currentWorkingDirectory(file.getParent()).build()) {
+                context.initialize(SHARED);
+            }
         }); Engine engine = Engine.newBuilder(prepared).build()) {
-            assertEquals("content", new String(retainedFiles.get(0).readAllBytes(), StandardCharsets.UTF_8));
-            AbstractPolyglotTest.assertFails(() -> retainedFiles.get(1).readAllBytes(), SecurityException.class);
+            assertEquals(2, retainedFiles.size());
+            for (TruffleFile retainedFile : retainedFiles) {
+                AbstractPolyglotTest.assertFails(retainedFile::readAllBytes, UnsupportedOperationException.class);
+            }
         } finally {
             Files.delete(file);
         }
@@ -1283,6 +1283,47 @@ public class ContextPreInitializationTest {
             assertEquals(1, pooledContext.disposeContextCount);
         } finally {
             BaseLanguage.actions.clear();
+        }
+    }
+
+    @Test
+    public void testExplicitEnginePreinitializationClosesPartiallyPreparedContext() {
+        setPatchable(SHARED);
+        RuntimeException failure = new RuntimeException("Pool initialization failed.");
+        AtomicInteger initializedPoolEntries = new AtomicInteger();
+        BaseLanguage.registerAction(ContextPreInitializationTestSharedLanguage.class, ActionKind.ON_INITIALIZE_CONTEXT, env -> {
+            if (env.isPreInitialization() && initializedPoolEntries.incrementAndGet() == 2) {
+                throw failure;
+            }
+        });
+        AbstractPolyglotTest.assertFails(() -> Engine.newBuilder(SHARED).preinitialize(2, engine -> {
+            try (Context context = Context.newBuilder(SHARED).engine(engine).build()) {
+                context.initialize(SHARED);
+            }
+        }), RuntimeException.class, actual -> assertSame(failure, actual));
+        assertEquals(2, initializedPoolEntries.get());
+        assertEquals(3, emittedContexts.size());
+        for (CountingContext context : emittedContexts) {
+            assertEquals(1, context.disposeContextCount);
+        }
+    }
+
+    @Test
+    public void testUnusedPreparedContextFinalizerCanCreateFile() {
+        setPatchable(SHARED);
+        Engine.Preinitialized preinitialized = Engine.newBuilder(SHARED).preinitialize(1, engine -> {
+            try (Context context = Context.newBuilder(SHARED).engine(engine).build()) {
+                context.initialize(SHARED);
+            }
+        });
+        try {
+            BaseLanguage.registerAction(ContextPreInitializationTestSharedLanguage.class, ActionKind.ON_FINALIZE_CONTEXT, env -> {
+                assertNotNull(env.getInternalTruffleFile("cleanup-resource"));
+            });
+            preinitialized.close();
+        } finally {
+            BaseLanguage.actions.clear();
+            preinitialized.close();
         }
     }
 

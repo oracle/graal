@@ -249,7 +249,7 @@ final class PolyglotEngineImpl implements com.oracle.truffle.polyglot.PolyglotIm
     boolean inEnginePreInitialization; // effectively final after engine pre-initialization
     boolean inExplicitPreinitialization;
     private boolean explicitlyPreinitialized;
-    private List<FileSystemConfig> explicitPreinitializationFileSystems;
+    private List<PreInitializeContextFileSystem> explicitPreinitializationFileSystems;
 
     final boolean hostLanguageOnly;
 
@@ -747,6 +747,9 @@ final class PolyglotEngineImpl implements com.oracle.truffle.polyglot.PolyglotIm
                     AbstractPolyglotHostService newPolyglotHostService,
                     Consumer<PolyglotException> localExceptionHandler) {
         CompilerAsserts.neverPartOfCompilation();
+        if (!this.internalResourceRoots.patch(this)) {
+            return false;
+        }
         this.sandboxPolicy = newSandboxPolicy;
         this.out = newOut;
         this.err = newErr;
@@ -756,9 +759,6 @@ final class PolyglotEngineImpl implements com.oracle.truffle.polyglot.PolyglotIm
         this.engineOptionValues = engineOptions;
         this.allowExperimentalOptions = newAllowExperimentalOptions;
         this.logLevels = newLogConfig.logLevels;
-        if (!this.internalResourceRoots.patch(this)) {
-            return false;
-        }
 
         if (PreInitContextHostLanguage.isInstance(hostLanguage)) {
             this.hostLanguage = createLanguage(LanguageCache.createHostLanguageCache(newHostLanguage), HOST_LANGUAGE_INDEX, null);
@@ -809,7 +809,6 @@ final class PolyglotEngineImpl implements com.oracle.truffle.polyglot.PolyglotIm
         printDeprecatedOptionsWarning(deprecatedDescriptors);
 
         RUNTIME.onEnginePatchSuccess(this.runtimeData);
-        reconnectExplicitPreinitializationFileSystems();
         return true;
     }
 
@@ -1531,7 +1530,7 @@ final class PolyglotEngineImpl implements com.oracle.truffle.polyglot.PolyglotIm
                 }
                 throw new IllegalStateException(String.format("%sThe engine has an alive system thread '%s' created by instrument %s.", stack, thread.getName(), thread.instrumentId));
             }
-            if (specializationStatistics != null) {
+            if (specializationStatistics != null && logHandler != null) {
                 StringWriter logMessage = new StringWriter();
                 try (PrintWriter writer = new PrintWriter(logMessage)) {
                     if (!specializationStatistics.hasData()) {
@@ -1819,37 +1818,23 @@ final class PolyglotEngineImpl implements com.oracle.truffle.polyglot.PolyglotIm
             return fileSystemConfig;
         }
         synchronized (lock) {
-            FileSystemConfig wrapped = new FileSystemConfig(fileSystemConfig.ioAccess,
-                            new PreInitializeContextFileSystem(fileSystemConfig.fileSystem),
-                            new PreInitializeContextFileSystem(fileSystemConfig.internalFileSystem));
-            explicitPreinitializationFileSystems.add(wrapped);
-            return wrapped;
+            PreInitializeContextFileSystem publicFileSystem = new PreInitializeContextFileSystem(fileSystemConfig.fileSystem);
+            PreInitializeContextFileSystem internalFileSystem = new PreInitializeContextFileSystem(fileSystemConfig.internalFileSystem);
+            explicitPreinitializationFileSystems.add(publicFileSystem);
+            explicitPreinitializationFileSystems.add(internalFileSystem);
+            return new FileSystemConfig(fileSystemConfig.ioAccess, publicFileSystem, internalFileSystem);
         }
     }
 
     private void finalizeExplicitPreinitializationFileSystems() {
         assert Thread.holdsLock(lock);
         Map<String, Path> languageHomes = languageHomes();
-        for (FileSystemConfig fileSystemConfig : explicitPreinitializationFileSystems) {
-            ((PreInitializeContextFileSystem) fileSystemConfig.fileSystem).onPreInitializeContextEnd(internalResourceRoots, languageHomes);
-            ((PreInitializeContextFileSystem) fileSystemConfig.internalFileSystem).onPreInitializeContextEnd(internalResourceRoots, languageHomes);
+        for (PreInitializeContextFileSystem fileSystem : explicitPreinitializationFileSystems) {
+            fileSystem.onPreInitializeContextEnd(internalResourceRoots, languageHomes);
         }
+        explicitPreinitializationFileSystems = null;
         for (PolyglotSharingLayer layer : sharedLayers) {
             layer.invalidateSourcesAfterPreinitialization();
-        }
-    }
-
-    private void reconnectExplicitPreinitializationFileSystems() {
-        synchronized (lock) {
-            if (explicitPreinitializationFileSystems == null) {
-                return;
-            }
-            for (FileSystemConfig fileSystemConfig : explicitPreinitializationFileSystems) {
-                FileSystemConfig runtimeFileSystems = createFileSystemConfig(fileSystemConfig.ioAccess, null, null);
-                ((PreInitializeContextFileSystem) fileSystemConfig.fileSystem).onLoadPreinitializedContext(runtimeFileSystems.fileSystem);
-                ((PreInitializeContextFileSystem) fileSystemConfig.internalFileSystem).onLoadPreinitializedContext(runtimeFileSystems.internalFileSystem);
-            }
-            explicitPreinitializationFileSystems = null;
         }
     }
 
@@ -1863,7 +1848,16 @@ final class PolyglotEngineImpl implements com.oracle.truffle.polyglot.PolyglotIm
         int closedContexts = 0;
         try {
             for (; closedContexts < contextsToClose.size(); closedContexts++) {
-                contextsToClose.get(closedContexts).closeImpl(false);
+                PolyglotContextImpl context = contextsToClose.get(closedContexts);
+                FileSystemConfig fileSystems = context.config.fileSystemConfig;
+                if (((PreInitializeContextFileSystem) fileSystems.fileSystem).isUnpatched()) {
+                    // There is no runtime context configuration for an abandoned pool entry.
+                    // Give finalizers access to language resources, not unrestricted host IO.
+                    internalResourceRoots.ensureInitialized();
+                    FileSystemConfig cleanup = createFileSystemConfig(getAPIAccess().getIOAccessNone(), null, null);
+                    context.config.fileSystemConfig = FileSystemConfig.createPatched(fileSystems, cleanup);
+                }
+                context.closeImpl(false);
             }
         } finally {
             synchronized (lock) {

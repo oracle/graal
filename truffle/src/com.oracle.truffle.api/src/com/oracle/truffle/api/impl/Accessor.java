@@ -636,9 +636,9 @@ public abstract class Accessor {
 
         public abstract void registerOnDispose(Object engineObject, Closeable closeable);
 
-        public abstract String getReinitializedPath(TruffleFile truffleFile);
+        public abstract String getReinitializedPath(Path path);
 
-        public abstract URI getReinitializedURI(TruffleFile truffleFile);
+        public abstract URI getReinitializedURI(Path path);
 
         public abstract LanguageInfo getLanguageInfo(Object vmObject, Class<? extends TruffleLanguage<?>> languageClass);
 

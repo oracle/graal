@@ -138,7 +138,6 @@ import com.oracle.truffle.polyglot.PolyglotEngineImpl.FinalizationResult;
 import com.oracle.truffle.polyglot.PolyglotEngineImpl.LogConfig;
 import com.oracle.truffle.polyglot.PolyglotImpl.EmbedderFileSystemContext;
 import com.oracle.truffle.polyglot.PolyglotImpl.VMObject;
-import com.oracle.truffle.polyglot.PolyglotLanguageContext.PreinitializedFileSystemContext;
 import com.oracle.truffle.polyglot.PolyglotLocals.InstrumentContextLocal;
 import com.oracle.truffle.polyglot.PolyglotLocals.InstrumentContextThreadLocal;
 import com.oracle.truffle.polyglot.PolyglotLocals.LanguageContextLocal;
@@ -823,8 +822,6 @@ final class EngineAccessor extends Accessor {
                     return false;
                 }
                 engine = polyglotContext.getEngine();
-            } else if (engineObject instanceof PreinitializedFileSystemContext preinitializedContext) {
-                engine = preinitializedContext.getEngine();
             } else if (engineObject instanceof EmbedderFileSystemContext) {
                 return false;
             } else {
@@ -1402,8 +1399,6 @@ final class EngineAccessor extends Accessor {
         public boolean isSocketIOAllowed(Object engineFileSystemContext) {
             if (engineFileSystemContext instanceof PolyglotLanguageContext languageContext) {
                 return languageContext.getImpl().getIO().hasHostSocketAccess(languageContext.context.config.fileSystemConfig.ioAccess);
-            } else if (engineFileSystemContext instanceof PreinitializedFileSystemContext preinitializedContext) {
-                return preinitializedContext.socketIOAllowed;
             } else if (engineFileSystemContext instanceof EmbedderFileSystemContext) {
                 return true;
             } else {
@@ -1422,8 +1417,6 @@ final class EngineAccessor extends Accessor {
             Object engineObject = EngineAccessor.LANGUAGE.getFileSystemEngineObject(fsContext);
             if (engineObject instanceof PolyglotLanguageContext) {
                 return fsContext == ((PolyglotLanguageContext) engineObject).getInternalFileSystemContext();
-            } else if (engineObject instanceof PreinitializedFileSystemContext preinitializedContext) {
-                return preinitializedContext.internal;
             } else {
                 // embedder sources are never internal
                 return false;
@@ -1704,14 +1697,12 @@ final class EngineAccessor extends Accessor {
         }
 
         @Override
-        public String getReinitializedPath(TruffleFile truffleFile) {
-            Path path = EngineAccessor.LANGUAGE.getPath(truffleFile);
+        public String getReinitializedPath(Path path) {
             return ((ResetablePath) path).getReinitializedPath();
         }
 
         @Override
-        public URI getReinitializedURI(TruffleFile truffleFile) {
-            Path path = EngineAccessor.LANGUAGE.getPath(truffleFile);
+        public URI getReinitializedURI(Path path) {
             return ((ResetablePath) path).getReinitializedURI();
         }
 

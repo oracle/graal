@@ -785,6 +785,8 @@ mvn -Pnative package
 You can run guest code while building a native executable and retain initialized language state and cached code for use at run time.
 Preparation can parse or evaluate arbitrary sources, such as importing a Python package.
 The resulting runtime contexts start with fresh application state, not the globals or bindings created by the preparation code.
+Preparation can read files, but you must not retain live file handles from the callback contexts.
+Sources can retain their contents and relocate paths within language homes or internal resources at run time.
 
 Store the prepared engine state in a static field and initialize its holder class at image build time:
 

@@ -3935,11 +3935,12 @@ final class PolyglotContextImpl implements com.oracle.truffle.polyglot.PolyglotI
             engine.addContext(context);
         }
 
+        boolean prepared = false;
         try {
-
             if (sharableLayer != null) {
                 if (!context.claimSharingLayer(sharableLayer, languagesToPreinitialize)) {
-                    // could not claim layer. cannot preinitialize context.
+                    // This is a normal exit, not a partially initialized pool entry.
+                    prepared = true;
                     return null;
                 }
             }
@@ -3983,33 +3984,38 @@ final class PolyglotContextImpl implements com.oracle.truffle.polyglot.PolyglotI
                                     childContext));
                 }
             }
+            prepared = true;
             return context;
         } finally {
-            Reference.reachabilityFence(apiContext);
-            if (!engine.inExplicitPreinitialization) {
-                for (PolyglotLanguage language : engine.languages) {
-                    if (language != null) {
-                        language.clearOptionValues();
+            // Explicit preparation failure closes the still-registered context with its live
+            // configuration. Only successful preparation transfers ownership to the pool.
+            if (prepared || !engine.inExplicitPreinitialization) {
+                if (!engine.inExplicitPreinitialization) {
+                    for (PolyglotLanguage language : engine.languages) {
+                        if (language != null) {
+                            language.clearOptionValues();
+                        }
                     }
                 }
+                synchronized (engine.lock) {
+                    engine.removeContext(context);
+                }
+                context.singleThreadValue.reset();
+                context.threadLocalActions.prepareContextStore();
+                Map<String, Path> languageHomes = engine.languageHomes();
+                ((PreInitializeContextFileSystem) fileSystemConfig.fileSystem).onPreInitializeContextEnd(engine.internalResourceRoots, languageHomes);
+                ((PreInitializeContextFileSystem) fileSystemConfig.internalFileSystem).onPreInitializeContextEnd(engine.internalResourceRoots, languageHomes);
+                context.layer.invalidateSourcesAfterPreinitialization();
+                EngineAccessor.LANGUAGE.configureLoggers(context, null, context.getAllLoggers());
+                if (context.contextLocals != null) {
+                    /*
+                     * Context locals have to be re-initialized when the pre-initialized context is
+                     * loaded.
+                     */
+                    Arrays.fill(context.contextLocals, null);
+                }
             }
-            synchronized (engine.lock) {
-                engine.removeContext(context);
-            }
-            context.singleThreadValue.reset();
-            context.threadLocalActions.prepareContextStore();
-            Map<String, Path> languageHomes = engine.languageHomes();
-            ((PreInitializeContextFileSystem) fileSystemConfig.fileSystem).onPreInitializeContextEnd(engine.internalResourceRoots, languageHomes);
-            ((PreInitializeContextFileSystem) fileSystemConfig.internalFileSystem).onPreInitializeContextEnd(engine.internalResourceRoots, languageHomes);
-            context.layer.invalidateSourcesAfterPreinitialization();
-            EngineAccessor.LANGUAGE.configureLoggers(context, null, context.getAllLoggers());
-            if (context.contextLocals != null) {
-                /*
-                 * Context locals have to be re-initialized when the pre-initialized context is
-                 * loaded.
-                 */
-                Arrays.fill(context.contextLocals, null);
-            }
+            Reference.reachabilityFence(apiContext);
         }
     }
 

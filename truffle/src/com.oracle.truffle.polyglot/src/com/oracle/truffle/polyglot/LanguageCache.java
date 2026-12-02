@@ -419,7 +419,7 @@ final class LanguageCache implements Comparable<LanguageCache> {
         return sb.toString();
     }
 
-    static boolean overridesPatchContext(String languageId) {
+    static synchronized boolean overridesPatchContext(String languageId) {
         assert TruffleOptions.AOT : "Only supported in native image";
         if (languagesOverridingPatchContext.contains(languageId)) {
             return true;

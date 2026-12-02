@@ -1107,9 +1107,10 @@ public final class Engine implements AutoCloseable {
          * Preparation requires exactly one sharing layer containing only languages that support
          * context-independent code with {@code ContextPolicy.SHARED}. All callback contexts must
          * therefore use compatible language options. Custom file systems are not supported by
-         * callback contexts or contexts using the resulting engine. Files retained from callback
-         * contexts preserve their preparation-time IO permissions. Paths within language homes or
-         * internal resources are relocated when the prepared engine is consumed in a native image.
+         * callback contexts or contexts using the resulting engine. Callback code may read files
+         * and create sources, but must not retain live file handles from callback contexts. Sources
+         * retain their contents, and source paths within language homes or internal resources are
+         * relocated at native image run time.
          * Initialized instruments must explicitly support retaining their state in a preinitialized
          * engine. Instruments that do not support preinitialization cause this operation to fail.
          * <p>

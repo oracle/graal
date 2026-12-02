@@ -192,11 +192,10 @@ public class ContextPreInitializationNativeImageTest {
             context.enter();
             try {
                 ExplicitLanguage language = ExplicitLanguage.LANGUAGE_REF.get(null);
-                assertEquals("callback resource", new String(language.callbackFile.readAllBytes(), StandardCharsets.UTF_8));
-                assertEquals(language.callbackFile.getPath(), language.callbackSource.getPath());
-                assertEquals(language.callbackFile.toUri(), language.callbackSource.getURI());
+                assertEquals("callback resource", language.callbackSource.getCharacters().toString());
                 TruffleFile freshFile = ExplicitLanguage.CONTEXT_REF.get(null).env.getInternalResource(ExplicitResource.class).resolve("callback.txt");
-                assertEquals(language.callbackFile.getPath(), freshFile.getPath());
+                assertEquals(freshFile.getPath(), language.callbackSource.getPath());
+                assertEquals(freshFile.toUri(), language.callbackSource.getURI());
                 assertEquals("callback resource", new String(freshFile.readAllBytes(), StandardCharsets.UTF_8));
             } finally {
                 context.leave();
@@ -210,13 +209,14 @@ public class ContextPreInitializationNativeImageTest {
         try (Engine engine = Engine.newBuilder(ExplicitPreinitializedEngine.ZERO_POOL_STATE).build()) {
             AbstractPolyglotTest.assertFails(() -> Context.newBuilder(EXPLICIT_LANGUAGE).engine(engine).allowExperimentalOptions(true).option("engine.RequirePreinitializedContext", "true").build(),
                             IllegalStateException.class);
-            assertEquals("callback resource", new String(ExplicitPreinitializedEngine.zeroPoolFile.readAllBytes(), StandardCharsets.UTF_8));
+            assertEquals("callback resource", ExplicitPreinitializedEngine.zeroPoolSource.getCharacters().toString());
             try (Context context = Context.newBuilder(EXPLICIT_LANGUAGE).engine(engine).build()) {
                 context.initialize(EXPLICIT_LANGUAGE);
                 context.enter();
                 try {
                     TruffleFile freshFile = ExplicitLanguage.CONTEXT_REF.get(null).env.getInternalResource(ExplicitResource.class).resolve("callback.txt");
-                    assertEquals(ExplicitPreinitializedEngine.zeroPoolFile.getPath(), freshFile.getPath());
+                    assertEquals(freshFile.getPath(), ExplicitPreinitializedEngine.zeroPoolSource.getPath());
+                    assertEquals(freshFile.toUri(), ExplicitPreinitializedEngine.zeroPoolSource.getURI());
                     assertEquals("callback resource", new String(freshFile.readAllBytes(), StandardCharsets.UTF_8));
                 } finally {
                     context.leave();
@@ -376,7 +376,7 @@ public class ContextPreInitializationNativeImageTest {
         static final Engine.Preinitialized ZERO_POOL_STATE;
         static final Engine.Preinitialized[] SEQUENTIAL_STATES = new Engine.Preinitialized[2];
         static Debugger debugger;
-        static TruffleFile zeroPoolFile;
+        static com.oracle.truffle.api.source.Source zeroPoolSource;
         static com.oracle.truffle.api.source.Source[] retainedSources;
 
         static {
@@ -394,11 +394,11 @@ public class ContextPreInitializationNativeImageTest {
                 }
             });
             ZERO_POOL_STATE = Engine.newBuilder(EXPLICIT_LANGUAGE).preinitialize(0, engine -> {
-                try (Context context = Context.newBuilder(EXPLICIT_LANGUAGE).engine(engine).arguments(EXPLICIT_LANGUAGE, new String[]{"file-only"}).build()) {
+                try (Context context = Context.newBuilder(EXPLICIT_LANGUAGE).engine(engine).arguments(EXPLICIT_LANGUAGE, new String[]{"source-only"}).build()) {
                     context.initialize(EXPLICIT_LANGUAGE);
                     context.enter();
                     try {
-                        zeroPoolFile = ExplicitLanguage.LANGUAGE_REF.get(null).callbackFile;
+                        zeroPoolSource = ExplicitLanguage.LANGUAGE_REF.get(null).callbackSource;
                     } finally {
                         context.leave();
                     }
@@ -461,7 +461,6 @@ public class ContextPreInitializationNativeImageTest {
         private static final ContextReference<ExplicitContext> CONTEXT_REF = ContextReference.create(ExplicitLanguage.class);
         private static final LanguageReference<ExplicitLanguage> LANGUAGE_REF = LanguageReference.create(ExplicitLanguage.class);
         static int parseCount;
-        private TruffleFile callbackFile;
         private com.oracle.truffle.api.source.Source callbackSource;
 
         static final class ExplicitContext {
@@ -476,24 +475,19 @@ public class ContextPreInitializationNativeImageTest {
 
         @Override
         protected ExplicitContext createContext(Env env) {
-            if (!env.isPreInitialization() && callbackFile == null) {
-                try {
-                    callbackFile = env.getInternalResource(ExplicitResource.class).resolve("callback.txt");
-                    // The zero-pool case exercises files independently of global source interning.
-                    if (env.getApplicationArguments().length == 0) {
-                        callbackSource = com.oracle.truffle.api.source.Source.newBuilder(EXPLICIT_LANGUAGE, callbackFile).build();
-                    }
-                } catch (IOException e) {
-                    throw new AssertionError(e);
-                }
-            }
             return new ExplicitContext(env);
         }
 
         @Override
-        protected void initializeContext(ExplicitContext context) {
-            if (callbackSource != null) {
-                context.env.parseInternal(callbackSource);
+        protected void initializeContext(ExplicitContext context) throws IOException {
+            Env env = context.env;
+            if (!env.isPreInitialization() && callbackSource == null) {
+                TruffleFile file = env.getInternalResource(ExplicitResource.class).resolve("callback.txt");
+                callbackSource = com.oracle.truffle.api.source.Source.newBuilder(EXPLICIT_LANGUAGE, file).build();
+                // The zero-pool case retains source metadata even without parsing the source.
+                if (env.getApplicationArguments().length == 0) {
+                    env.parseInternal(callbackSource);
+                }
             }
         }
 
@@ -533,7 +527,7 @@ public class ContextPreInitializationNativeImageTest {
                 TruffleFile file = env.getInternalResource(ExplicitResource.class).resolve("callback.txt");
                 sources = new com.oracle.truffle.api.source.Source[]{
                                 com.oracle.truffle.api.source.Source.newBuilder(RETAINED_SOURCE_LANGUAGE, file).name("unparsed").build(),
-                                com.oracle.truffle.api.source.Source.newBuilder(RETAINED_SOURCE_LANGUAGE, file).name("uncached").cached(false).build(),
+                                com.oracle.truffle.api.source.Source.newBuilder(RETAINED_SOURCE_LANGUAGE, file).name("uncached").uri(file.toUri()).cached(false).build(),
                                 com.oracle.truffle.api.source.Source.newBuilder(RETAINED_SOURCE_LANGUAGE, file).name("parsed").build()};
                 env.parseInternal(sources[2], "first");
                 env.parseInternal(sources[2], "second");
