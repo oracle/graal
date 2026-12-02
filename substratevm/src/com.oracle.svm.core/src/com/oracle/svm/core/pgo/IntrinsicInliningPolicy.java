@@ -24,9 +24,31 @@
  */
 package com.oracle.svm.core.pgo;
 
+import org.graalvm.nativeimage.ImageSingletons;
 import org.graalvm.nativeimage.Platform;
 import org.graalvm.nativeimage.Platforms;
 
+import jdk.graal.compiler.nodes.ValueNode;
+import jdk.graal.compiler.replacements.StringLatin1InflateNode;
+import jdk.graal.compiler.replacements.StringUTF16CompressNode;
+import jdk.graal.compiler.replacements.nodes.ArrayCompareToNode;
+import jdk.graal.compiler.replacements.nodes.ArrayCopyWithConversionsNode;
+import jdk.graal.compiler.replacements.nodes.ArrayCopyWithConversionsSingleKillNode;
+import jdk.graal.compiler.replacements.nodes.ArrayEqualsNode;
+import jdk.graal.compiler.replacements.nodes.ArrayFillNode;
+import jdk.graal.compiler.replacements.nodes.ArrayIndexOfNode;
+import jdk.graal.compiler.replacements.nodes.ArrayRegionCompareToNode;
+import jdk.graal.compiler.replacements.nodes.ArrayRegionEqualsNode;
+import jdk.graal.compiler.replacements.nodes.ArrayRegionEqualsWithMaskNode;
+import jdk.graal.compiler.replacements.nodes.CalcStringAttributesNode;
+import jdk.graal.compiler.replacements.nodes.CountPositivesNode;
+import jdk.graal.compiler.replacements.nodes.EncodeArrayNode;
+import jdk.graal.compiler.replacements.nodes.IndexOfZeroNode;
+import jdk.graal.compiler.replacements.nodes.StringCodepointIndexToByteIndexNode;
+import jdk.graal.compiler.replacements.nodes.VectorizedHashCodeNode;
+import jdk.graal.compiler.replacements.nodes.VectorizedMismatchNode;
+import jdk.vm.ci.aarch64.AArch64;
+import jdk.vm.ci.code.Architecture;
 import jdk.vm.ci.meta.ResolvedJavaMethod;
 
 /**
@@ -37,6 +59,38 @@ import jdk.vm.ci.meta.ResolvedJavaMethod;
  */
 @Platforms(Platform.HOSTED_ONLY.class)
 public interface IntrinsicInliningPolicy {
-    /** Whether the intrinsics in {@code compilationRoot} are emitted inline instead of called. */
-    boolean emitIntrinsicsInline(ResolvedJavaMethod compilationRoot);
+    /**
+     * Whether {@code intrinsic}, a stub intrinsic node in {@code compilationRoot}, is emitted
+     * inline instead of called. {@link #emitInline} calls it only for the nodes that
+     * {@link #isInlineable} accepts.
+     */
+    boolean emitIntrinsicsInline(ResolvedJavaMethod compilationRoot, ValueNode intrinsic);
+
+    /**
+     * The one rule of both backends: whether {@code intrinsic} is emitted inline in
+     * {@code compilationRoot}. It is, if {@link #isInlineable} accepts the node and the registered
+     * policy, if any, selects the root.
+     */
+    static boolean emitInline(ValueNode intrinsic, Architecture arch, ResolvedJavaMethod compilationRoot) {
+        return isInlineable(intrinsic, arch) && ImageSingletons.contains(IntrinsicInliningPolicy.class) &&
+                        ImageSingletons.lookup(IntrinsicInliningPolicy.class).emitIntrinsicsInline(compilationRoot, intrinsic);
+    }
+
+    /**
+     * The stub intrinsics whose inline code is small and fast on short inputs: the array and string
+     * intrinsics. Each backend's LIR generator emits them inline, and a node exists only if the
+     * image's target CPU features allow it (on AArch64, ASIMD for {@link ArrayIndexOfNode} and
+     * {@link VectorizedHashCodeNode}); the inline operation tests its runtime-checked features at
+     * run time, as the stub does. All other stub intrinsics (crypto, digests, BigInteger, Base64,
+     * Kyber, Dilithium, ...) keep calling their stub. {@link ArrayFillNode} exists only on AArch64,
+     * whose LIR generator emits it inline; AMD64 has no such emitter.
+     */
+    static boolean isInlineable(ValueNode node, Architecture arch) {
+        return node instanceof ArrayCompareToNode || node instanceof ArrayCopyWithConversionsNode || node instanceof ArrayCopyWithConversionsSingleKillNode ||
+                        node instanceof ArrayEqualsNode || node instanceof ArrayIndexOfNode || node instanceof ArrayRegionCompareToNode || node instanceof ArrayRegionEqualsNode ||
+                        node instanceof ArrayRegionEqualsWithMaskNode || node instanceof CalcStringAttributesNode || node instanceof CountPositivesNode || node instanceof EncodeArrayNode ||
+                        node instanceof IndexOfZeroNode || node instanceof StringCodepointIndexToByteIndexNode || node instanceof StringLatin1InflateNode ||
+                        node instanceof StringUTF16CompressNode || node instanceof VectorizedHashCodeNode || node instanceof VectorizedMismatchNode ||
+                        (arch instanceof AArch64 && node instanceof ArrayFillNode);
+    }
 }

@@ -77,6 +77,7 @@ import com.oracle.svm.shared.util.LogUtils;
 import jdk.graal.compiler.core.common.GraalOptions;
 import jdk.graal.compiler.graph.NodeSourcePosition;
 import jdk.graal.compiler.nodes.StructuredGraph;
+import jdk.graal.compiler.nodes.ValueNode;
 import jdk.graal.compiler.options.Option;
 import jdk.graal.compiler.options.OptionKey;
 import jdk.graal.compiler.phases.BasePhase;
@@ -186,7 +187,7 @@ public final class PGOProfileUseFeature implements InternalFeature {
         }
 
         @Override
-        public boolean emitIntrinsicsInline(ResolvedJavaMethod compilationRoot) {
+        public boolean emitIntrinsicsInline(ResolvedJavaMethod compilationRoot, ValueNode intrinsic) {
             if (!(compilationRoot instanceof HostedMethod hosted)) {
                 return false;
             }

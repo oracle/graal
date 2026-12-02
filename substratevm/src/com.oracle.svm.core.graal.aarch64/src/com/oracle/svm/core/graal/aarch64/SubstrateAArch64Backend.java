@@ -1124,8 +1124,7 @@ public class SubstrateAArch64Backend extends SubstrateBackendWithAssembler<Subst
                 // Emit assembly for snippet stubs
                 return null;
             }
-            if (SubstrateUtil.HOSTED && method != null && ImageSingletons.contains(IntrinsicInliningPolicy.class) && ImageSingletons.lookup(IntrinsicInliningPolicy.class).emitIntrinsicsInline(
-                            method)) {
+            if (SubstrateUtil.HOSTED && method != null && IntrinsicInliningPolicy.emitInline(valueNode, gen.target().arch, method)) {
                 // Emit the intrinsic inline instead of calling the stub.
                 return null;
             }
