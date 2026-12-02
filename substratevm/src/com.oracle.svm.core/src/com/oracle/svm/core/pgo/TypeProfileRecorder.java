@@ -98,6 +98,11 @@ public final class TypeProfileRecorder implements ThreadListener {
     /** Longest probe chain the inlined fast path follows before it calls the slow path. */
     private static final int MAX_PROBES = 8;
     private static final int HEADER_BYTES = 32;
+    /**
+     * Events counted into a shared table, set when a table is merged into it. A thread's own table
+     * keeps it 0, so that counting an event writes only its bucket: its events are the sum of its
+     * counts ({@link #eventsOf}).
+     */
     private static final int TOTAL_OFFSET = 0;
     private static final int DROPPED_OFFSET = 8;
     /** Bucket count minus one; swapped together with the table pointer on growth. */
@@ -327,9 +332,7 @@ public final class TypeProfileRecorder implements ThreadListener {
     private static void recordTypeRuntime(int siteIndex, int typeId) {
         long key = ((long) (siteIndex + 1) << 32) | (typeId & 0xffffffffL);
         Pointer table = TABLE.get();
-        if (table.isNonNull() && addBounded(table, key)) {
-            table.writeLong(TOTAL_OFFSET, table.readLong(TOTAL_OFFSET, TABLE_LOCATION) + 1, TABLE_LOCATION);
-        } else {
+        if (table.isNull() || !addBounded(table, key)) {
             callSlowPath(RECORD_SLOW_PATH, key);
         }
     }
@@ -350,7 +353,6 @@ public final class TypeProfileRecorder implements ThreadListener {
         if (table.isNonNull()) {
             table = growOrFlushIfHalfFull(table);
             if (addUnbounded(table, key, 1)) {
-                table.writeLong(TOTAL_OFFSET, table.readLong(TOTAL_OFFSET, TABLE_LOCATION) + 1, TABLE_LOCATION);
                 return;
             }
         }
@@ -515,6 +517,31 @@ public final class TypeProfileRecorder implements ThreadListener {
     }
 
     /**
+     * The events counted into {@code table}, whose counts sum to {@code counted}. A thread's own
+     * table keeps no total, so its events are its counts. A shared table, which a snapshot gives
+     * back to be merged, keeps its total, which also holds the events it had no room for.
+     */
+    @Uninterruptible(reason = "Operates only on native counter tables.")
+    private static long eventsOf(Pointer table, long counted) {
+        long total = table.readLong(TOTAL_OFFSET, TABLE_LOCATION);
+        return total > counted ? total : counted;
+    }
+
+    /** The sum of the counts in {@code table}. */
+    @Uninterruptible(reason = "Operates only on native counter tables.")
+    private static long sumOfCounts(Pointer table) {
+        long counted = 0;
+        int mask = (int) table.readLong(MASK_OFFSET, TABLE_LOCATION);
+        for (int index = 0; index <= mask; index++) {
+            int bucket = HEADER_BYTES + index * BUCKET_BYTES;
+            if (table.readLong(bucket + BUCKET_KEY, TABLE_LOCATION) != 0) {
+                counted += table.readLong(bucket + BUCKET_COUNT, TABLE_LOCATION);
+            }
+        }
+        return counted;
+    }
+
+    /**
      * Folds a private table into the shared table and optionally clears it. Takes the shared lock.
      * In an isolate that does not record, the counts are dropped instead.
      */
@@ -529,22 +556,26 @@ public final class TypeProfileRecorder implements ThreadListener {
         lockShared();
         Pointer shared = sharedTableForInsert();
         if (shared.isNonNull()) {
-            shared.writeLong(TOTAL_OFFSET, shared.readLong(TOTAL_OFFSET, TABLE_LOCATION) + source.readLong(TOTAL_OFFSET, TABLE_LOCATION), TABLE_LOCATION);
-            shared.writeLong(DROPPED_OFFSET, shared.readLong(DROPPED_OFFSET, TABLE_LOCATION) + source.readLong(DROPPED_OFFSET, TABLE_LOCATION), TABLE_LOCATION);
+            long counted = 0;
             int sourceMask = (int) source.readLong(MASK_OFFSET, TABLE_LOCATION);
             for (int index = 0; index <= sourceMask; index++) {
                 int bucket = HEADER_BYTES + index * BUCKET_BYTES;
                 long key = source.readLong(bucket + BUCKET_KEY, TABLE_LOCATION);
                 if (key != 0) {
                     long count = source.readLong(bucket + BUCKET_COUNT, TABLE_LOCATION);
+                    counted += count;
                     shared = sharedTableForInsert();
                     if (shared.isNull() || !addUnbounded(shared, key, count)) {
                         addSharedDropped(count);
                     }
                 }
             }
+            /* Growth may have replaced the shared table; it carried the total over. */
+            shared = SHARED.get().readWord(0);
+            shared.writeLong(TOTAL_OFFSET, shared.readLong(TOTAL_OFFSET, TABLE_LOCATION) + eventsOf(source, counted), TABLE_LOCATION);
+            shared.writeLong(DROPPED_OFFSET, shared.readLong(DROPPED_OFFSET, TABLE_LOCATION) + source.readLong(DROPPED_OFFSET, TABLE_LOCATION), TABLE_LOCATION);
         } else {
-            addSharedDropped(source.readLong(TOTAL_OFFSET, TABLE_LOCATION));
+            addSharedDropped(eventsOf(source, sumOfCounts(source)));
         }
         if (clear) {
             clearTable(source);
