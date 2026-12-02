@@ -128,6 +128,7 @@ public class WebAssembly extends Dictionary {
         addMember("mem_as_byte_buffer", new Executable(WebAssembly::memAsByteBuffer));
         addMember("mem_set_notify_callback", new Executable(WebAssembly::memSetNotifyCallback));
         addMember("mem_set_wait_callback", new Executable(WebAssembly::memSetWaitCallback));
+        addMember("js_string_set_length_check_callback", new Executable(WebAssembly::jsStringSetLengthCheckCallback));
 
         addMember("global_alloc", new Executable(this::globalAlloc));
         addMember("global_read", new Executable(this::globalRead));
@@ -312,6 +313,9 @@ public class WebAssembly extends Dictionary {
         final EconomicMap<ImportDescriptor, Integer> importedTagDescriptors = module.importTagDescriptors();
         final ArrayList<ModuleImportDescriptor> list = new ArrayList<>();
         for (ImportDescriptor descriptor : module.importedSymbols()) {
+            if (module.isImplicitImport(descriptor)) {
+                continue;
+            }
             switch (descriptor.identifier()) {
                 case ImportIdentifier.FUNCTION:
                     final WasmFunction f = module.importedFunction(descriptor);
@@ -866,6 +870,15 @@ public class WebAssembly extends Dictionary {
             throw new WasmJsApiException(WasmJsApiException.Kind.TypeError, "First argument must be wasm memory");
         }
         return memory.hasIndexType64();
+    }
+
+    private static Object jsStringSetLengthCheckCallback(Object[] args) {
+        checkArgumentCount(args, 1);
+        if (!InteropLibrary.getUncached().isExecutable(args[0])) {
+            throw new WasmJsApiException(WasmJsApiException.Kind.TypeError, "Argument must be executable");
+        }
+        WasmContext.get(null).setJSStringLengthCheckCallback(args[0]);
+        return WasmConstant.VOID;
     }
 
     private static Object memSetGrowCallback(Object[] args) {

@@ -54,7 +54,9 @@ import java.util.Objects;
 import java.util.concurrent.Callable;
 import java.util.function.Consumer;
 
+import org.graalvm.collections.UnmodifiableEconomicSet;
 import org.graalvm.polyglot.Context;
+import org.graalvm.polyglot.PolyglotException;
 import org.graalvm.polyglot.Source;
 import org.graalvm.polyglot.Value;
 import org.graalvm.polyglot.io.ByteSequence;
@@ -88,6 +90,9 @@ import org.graalvm.wasm.memory.WasmMemory;
 import org.graalvm.wasm.memory.WasmMemoryLibrary;
 import org.graalvm.wasm.nodes.WasmFixedMemoryImplFunctionNode;
 import org.graalvm.wasm.nodes.WasmMemoryOverheadModeFunctionRootNode;
+import org.graalvm.wasm.predefined.WasmBuiltinRegistry;
+import org.graalvm.wasm.predefined.WasmBuiltinSet;
+import org.graalvm.wasm.predefined.jsstring.JSStringBuiltinSet;
 import org.graalvm.wasm.types.NumberType;
 import org.graalvm.wasm.types.ReferenceType;
 import org.graalvm.wasm.utils.WasmBinaryTools;
@@ -2844,6 +2849,258 @@ public class WasmJsApiSuite {
                 throw new AssertionError(e);
             }
         });
+    }
+
+    @Test
+    public void testJSStringBuiltins() throws IOException, InterruptedException {
+        byte[] binary = compileWat("js-string-builtins", """
+                        (module
+                          (import "wasm:js-string" "cast" (func $cast (param externref) (result (ref extern))))
+                          (import "wasm:js-string" "test" (func $test (param externref) (result i32)))
+                          (import "wasm:js-string" "length" (func $length1 (param externref) (result i32)))
+                          (import "wasm:js-string" "length" (func $length2 (param externref) (result i32)))
+                          (import "wasm:js-string" "fromCharCode" (func $fromCharCode (param i32) (result (ref extern))))
+                          (import "wasm:js-string" "fromCodePoint" (func $fromCodePoint (param i32) (result (ref extern))))
+                          (import "wasm:js-string" "charCodeAt" (func $charCodeAt (param externref i32) (result i32)))
+                          (import "wasm:js-string" "codePointAt" (func $codePointAt (param externref i32) (result i32)))
+                          (import "wasm:js-string" "concat" (func $concat (param externref externref) (result (ref extern))))
+                          (import "wasm:js-string" "substring" (func $substring (param externref i32 i32) (result (ref extern))))
+                          (import "wasm:js-string" "equals" (func $equals (param externref externref) (result i32)))
+                          (import "wasm:js-string" "compare" (func $compare (param externref externref) (result i32)))
+                          (export "cast" (func $cast))
+                          (export "test" (func $test))
+                          (export "length1" (func $length1))
+                          (export "length2" (func $length2))
+                          (export "fromCharCode" (func $fromCharCode))
+                          (export "fromCodePoint" (func $fromCodePoint))
+                          (export "charCodeAt" (func $charCodeAt))
+                          (func (export "charCodeAtPlusOne") (param externref i32) (result i32)
+                            local.get 0
+                            local.get 1
+                            call $charCodeAt
+                            i32.const 1
+                            i32.add)
+                          (export "codePointAt" (func $codePointAt))
+                          (export "concat" (func $concat))
+                          (export "substring" (func $substring))
+                          (export "equals" (func $equals))
+                          (export "compare" (func $compare)))
+                        """, EnumSet.of(WasmBinaryTools.WabtOption.GC, WasmBinaryTools.WabtOption.FUNCTION_REFERENCES));
+        Source.Builder sourceBuilder = Source.newBuilder(WasmLanguage.ID, ByteSequence.create(binary), "js-string-builtins");
+        sourceBuilder.option("wasm.BuiltinSets", "js-string");
+        Source source = sourceBuilder.build();
+        try (Context context = Context.newBuilder(WasmLanguage.ID).build()) {
+            Value module = context.eval(source);
+            Value firstInstanceExports = module.newInstance().getMember("exports");
+            Value secondInstanceExports = module.newInstance().getMember("exports");
+
+            Assert.assertEquals("string", firstInstanceExports.getMember("cast").execute("string").asString());
+            Assert.assertEquals(1, firstInstanceExports.getMember("test").execute("string").asInt());
+            Assert.assertEquals(0, firstInstanceExports.getMember("test").execute(42).asInt());
+            Assert.assertEquals(2, firstInstanceExports.getMember("length1").execute("\ud83d\ude00").asInt());
+            Assert.assertEquals(65, firstInstanceExports.getMember("charCodeAt").execute("A", 0).asInt());
+            Assert.assertEquals(0xd83d, firstInstanceExports.getMember("charCodeAt").execute("\ud83d\ude00", 0).asInt());
+            Assert.assertEquals(0xde00, firstInstanceExports.getMember("charCodeAt").execute("\ud83d\ude00", 1).asInt());
+            Assert.assertEquals(66, firstInstanceExports.getMember("charCodeAtPlusOne").execute("A", 0).asInt());
+            Assert.assertEquals(0x1f600, firstInstanceExports.getMember("codePointAt").execute("\ud83d\ude00", 0).asInt());
+            Assert.assertEquals("A", firstInstanceExports.getMember("fromCharCode").execute(0x10041).asString());
+            Assert.assertEquals("\ud83d\ude00", firstInstanceExports.getMember("fromCodePoint").execute(0x1f600).asString());
+            Assert.assertEquals("ab", firstInstanceExports.getMember("concat").execute("a", "b").asString());
+            Assert.assertEquals("bc", firstInstanceExports.getMember("substring").execute("abc", 1, 99).asString());
+            Assert.assertEquals("foo", firstInstanceExports.getMember("substring").execute("foo", 0, -1).asString());
+            Assert.assertEquals(1, firstInstanceExports.getMember("equals").execute(WasmConstant.NULL, WasmConstant.NULL).asInt());
+            Assert.assertEquals(-1, firstInstanceExports.getMember("compare").execute("\ud800\udc00", "\ue000").asInt());
+            Assert.assertEquals(firstInstanceExports.getMember("length1"), firstInstanceExports.getMember("length2"));
+            Assert.assertNotEquals(firstInstanceExports.getMember("length1"), secondInstanceExports.getMember("length1"));
+            Assert.assertThrows(PolyglotException.class, () -> firstInstanceExports.getMember("fromCodePoint").execute(-1));
+            Assert.assertThrows(PolyglotException.class, () -> firstInstanceExports.getMember("length1").execute(42));
+
+            WasmTestUtils.runInWasmContext(context, wasmContext -> {
+                com.oracle.truffle.api.source.Source.SourceBuilder truffleSourceBuilder = com.oracle.truffle.api.source.Source.newBuilder(
+                                WasmLanguage.ID, ByteSequence.create(binary), "js-string-builtin-identities");
+                truffleSourceBuilder.option("wasm.BuiltinSets", "js-string");
+                final com.oracle.truffle.api.source.Source truffleSource;
+                try {
+                    truffleSource = truffleSourceBuilder.build();
+                } catch (IOException e) {
+                    throw new AssertionError(e);
+                }
+                WasmModule parsedModule = WasmLanguage.getParsedModule(wasmContext.environment().parseInternal(truffleSource));
+                WebAssembly wasm = new WebAssembly(wasmContext);
+                WasmInstance firstInstance = wasm.moduleInstantiate(parsedModule, WasmConstant.NULL);
+                WasmInstance secondInstance = wasm.moduleInstantiate(parsedModule, WasmConstant.NULL);
+                WasmFunctionInstance firstLength1 = (WasmFunctionInstance) WebAssembly.instanceExport(firstInstance, "length1");
+                WasmFunctionInstance firstLength2 = (WasmFunctionInstance) WebAssembly.instanceExport(firstInstance, "length2");
+                WasmFunctionInstance secondLength = (WasmFunctionInstance) WebAssembly.instanceExport(secondInstance, "length1");
+                Assert.assertSame("Repeated builtin imports in one instance must share function identity", firstLength1, firstLength2);
+                Assert.assertNotSame("Different module instances must have distinct function identities", firstLength1, secondLength);
+                Assert.assertSame("Instances of one compiled module must share builtin call targets", firstLength1.target(), secondLength.target());
+            });
+        }
+    }
+
+    @Test
+    public void testBuiltinSetOption() {
+        UnmodifiableEconomicSet<WasmBuiltinSet> builtinSets = WasmBuiltinRegistry.OPTION_TYPE.convert("future-set,js-string,js-string");
+        Assert.assertEquals(1, builtinSets.size());
+        Assert.assertTrue(builtinSets.contains(JSStringBuiltinSet.INSTANCE));
+        Assert.assertEquals("js-string", WasmBuiltinRegistry.encodeBuiltinSets(builtinSets));
+        Assert.assertTrue(WasmBuiltinRegistry.parseBuiltinSets("").isEmpty());
+        Assert.assertTrue(WasmBuiltinRegistry.parseBuiltinSets("future-set").isEmpty());
+    }
+
+    @Test
+    public void testJSStringBuiltinNullReferences() throws IOException, InterruptedException {
+        byte[] binary = compileWat("js-string-null-references", """
+                        (module
+                          (import "wasm:js-string" "equals" (func $equals (param externref externref) (result i32)))
+                          (export "equals" (func $equals)))
+                        """);
+        Source source = Source.newBuilder(WasmLanguage.ID, ByteSequence.create(binary), "js-string-null-references").option("wasm.BuiltinSets", "js-string").build();
+        try (Context context = Context.newBuilder(WasmLanguage.ID).build()) {
+            Value equals = context.eval(source).newInstance().getMember("exports").getMember("equals");
+            Assert.assertEquals(1, equals.execute(WasmConstant.NULL, WasmConstant.NULL).asInt());
+            Assert.assertEquals(0, equals.execute(WasmConstant.NULL, "hello").asInt());
+            Assert.assertEquals(0, equals.execute("hello", WasmConstant.NULL).asInt());
+
+            // Like JS undefined, host null is interop-null but is not Wasm ref.null.
+            Value foreignNull = context.asValue(null);
+            Assert.assertTrue(foreignNull.isNull());
+            for (Object other : new Object[]{WasmConstant.NULL, "hello", foreignNull}) {
+                Assert.assertTrue(Assert.assertThrows(PolyglotException.class, () -> equals.execute(foreignNull, other)).isGuestException());
+                Assert.assertTrue(Assert.assertThrows(PolyglotException.class, () -> equals.execute(other, foreignNull)).isGuestException());
+            }
+        }
+    }
+
+    @Test
+    public void testImportedStringConstantsDoNotInstantiateWasi() throws IOException, InterruptedException {
+        byte[] binary = compileWat("implicit-wasi-string", """
+                        (module
+                          (import "wasi_snapshot_preview1" "text" (global $text (ref extern)))
+                          (func (export "get") (result (ref extern))
+                            global.get $text))
+                        """, EnumSet.of(WasmBinaryTools.WabtOption.FUNCTION_REFERENCES));
+        Source source = Source.newBuilder(WasmLanguage.ID, ByteSequence.create(binary), "main").option("wasm.ImportedStringConstants", "wasi_snapshot_preview1").build();
+        try (Context context = Context.newBuilder(WasmLanguage.ID).allowExperimentalOptions(true).option("wasm.Builtins", "wasi_snapshot_preview1").build()) {
+            Value exports = context.eval(source).newInstance().getMember("exports");
+            Assert.assertEquals("text", exports.getMember("get").execute().asString());
+        }
+    }
+
+    @Test
+    public void testImportedStringConstantsIncludingEmptyNamespace() throws IOException, InterruptedException {
+        byte[] binary = compileWat("imported-string-constants", """
+                        (module
+                          (global $first (import "" "same") (ref extern))
+                          (global $second (import "" "same") externref)
+                          (export "first" (global $first))
+                          (export "second" (global $second)))
+                        """, EnumSet.of(WasmBinaryTools.WabtOption.GC, WasmBinaryTools.WabtOption.FUNCTION_REFERENCES));
+        Source.Builder sourceBuilder = Source.newBuilder(WasmLanguage.ID, ByteSequence.create(binary), "imported-string-constants");
+        sourceBuilder.option("wasm.ImportedStringConstants", "");
+        Source source = sourceBuilder.build();
+        try (Context context = Context.newBuilder(WasmLanguage.ID).build()) {
+            Value exports = context.eval(source).newInstance().getMember("exports");
+            Assert.assertEquals("same", exports.getMember("first").getMember("value").asString());
+            Assert.assertEquals("same", exports.getMember("second").getMember("value").asString());
+        }
+    }
+
+    @Test
+    public void testJSStringBuiltinTypeIdentity() throws IOException {
+        byte[][] binaries = {
+                        // (module (type (sub (func (param externref) (result i32))))
+                        // (import "wasm:js-string" "length" (func (type 0))))
+                        hexStringToByteArray("0061736d01000000010801500060016f017f0219010e7761736d3a6a732d737472696e67066c656e6774680000"),
+                        // (module (type (sub (func (param externref) (result i32))))
+                        // (type (sub final 0 (func (param externref) (result i32))))
+                        // (import "wasm:js-string" "length" (func (type 1))))
+                        hexStringToByteArray("0061736d01000000011002500060016f017f4f010060016f017f0219010e7761736d3a6a732d737472696e67066c656e6774680001"),
+                        // (module (rec (type (func (param externref) (result i32))) (type (struct)))
+                        // (import "wasm:js-string" "length" (func (type 0))))
+                        hexStringToByteArray("0061736d01000000010a014e0260016f017f5f000219010e7761736d3a6a732d737472696e67066c656e6774680000"),
+                        // (module (type (sub (array (mut i16)))) (type (sub final 0 (array (mut i16))))
+                        // (import "wasm:js-string" "fromCharCodeArray"
+                        // (func (param (ref null 1) i32 i32) (result (ref extern)))))
+                        hexStringToByteArray("0061736d0100000001150350005e77014f01005e7701600363017f7f01646f0224010e7761736d3a6a732d737472696e67",
+                                        "1166726f6d43686172436f646541727261790002"),
+                        // (module (type (sub (array (mut i16)))) (type (sub final 0 (array (mut i16))))
+                        // (import "wasm:js-string" "intoCharCodeArray"
+                        // (func (param externref (ref null 1) i32) (result i32))))
+                        hexStringToByteArray("0061736d0100000001140350005e77014f01005e770160036f63017f017f0224010e7761736d3a6a732d737472696e67",
+                                        "11696e746f43686172436f646541727261790002")
+        };
+        try (Context context = Context.newBuilder(WasmLanguage.ID).build()) {
+            for (byte[] binary : binaries) {
+                Source.Builder sourceBuilder = Source.newBuilder(WasmLanguage.ID, ByteSequence.create(binary), "js-string-builtin-type-identity");
+                Assert.assertNotNull(context.eval(sourceBuilder.build()));
+                Source source = sourceBuilder.option("wasm.BuiltinSets", "js-string").build();
+                PolyglotException exception = Assert.assertThrows(PolyglotException.class, () -> context.eval(source));
+                Assert.assertTrue(exception.isSyntaxError());
+                Assert.assertTrue(exception.getMessage().contains("builtin"));
+            }
+        }
+    }
+
+    @Test
+    public void testJSStringBuiltinSignatureValidationAndImportFiltering() throws IOException, InterruptedException {
+        byte[] invalidBinary = compileWat("invalid-js-string-builtin", """
+                        (module
+                          (import "wasm:js-string" "length" (func (param i32) (result i32))))
+                        """, EnumSet.of(WasmBinaryTools.WabtOption.GC, WasmBinaryTools.WabtOption.FUNCTION_REFERENCES));
+        Source.Builder invalidSourceBuilder = Source.newBuilder(WasmLanguage.ID, ByteSequence.create(invalidBinary), "invalid-js-string-builtin");
+        invalidSourceBuilder.option("wasm.BuiltinSets", "js-string");
+        Source invalidSource = invalidSourceBuilder.build();
+        try (Context context = Context.newBuilder(WasmLanguage.ID).build()) {
+            PolyglotException exception = Assert.assertThrows(PolyglotException.class, () -> context.eval(invalidSource));
+            Assert.assertTrue(exception.isSyntaxError());
+        }
+
+        byte[] importsBinary = compileWat("filtered-js-string-imports", """
+                        (module
+                          (import "wasm:js-string" "length" (func (param externref) (result i32)))
+                          (import "wasm:js-string" "futureOperation" (func))
+                          (global (import "strings" "constant") (ref extern)))
+                        """, EnumSet.of(WasmBinaryTools.WabtOption.GC, WasmBinaryTools.WabtOption.FUNCTION_REFERENCES));
+        Source.Builder overlappingOptionsBuilder = Source.newBuilder(WasmLanguage.ID, ByteSequence.create(importsBinary), "overlapping-compile-time-imports");
+        overlappingOptionsBuilder.option("wasm.BuiltinSets", "js-string");
+        overlappingOptionsBuilder.option("wasm.ImportedStringConstants", "wasm:js-string");
+        Source overlappingOptionsSource = overlappingOptionsBuilder.build();
+        try (Context context = Context.newBuilder(WasmLanguage.ID).build()) {
+            PolyglotException exception = Assert.assertThrows(PolyglotException.class, () -> context.eval(overlappingOptionsSource));
+            Assert.assertTrue(exception.isSyntaxError());
+
+            WasmTestUtils.runInWasmContext(context, wasmContext -> {
+                com.oracle.truffle.api.source.Source.SourceBuilder truffleSourceBuilder = com.oracle.truffle.api.source.Source.newBuilder(
+                                WasmLanguage.ID, ByteSequence.create(importsBinary), "filtered-js-string-imports");
+                truffleSourceBuilder.option("wasm.BuiltinSets", "future-set,js-string,js-string");
+                truffleSourceBuilder.option("wasm.ImportedStringConstants", "strings");
+                final com.oracle.truffle.api.source.Source truffleSource;
+                try {
+                    truffleSource = truffleSourceBuilder.build();
+                } catch (IOException e) {
+                    throw new AssertionError(e);
+                }
+                WasmModule module = WasmLanguage.getParsedModule(wasmContext.environment().parseInternal(truffleSource));
+                Assert.assertNotNull(module);
+                Assert.assertEquals(1, WebAssembly.moduleImportsAsList(module).size());
+                Assert.assertEquals("futureOperation", WebAssembly.moduleImportsAsList(module).get(0).name());
+
+                com.oracle.truffle.api.source.Source.SourceBuilder disabledSourceBuilder = com.oracle.truffle.api.source.Source.newBuilder(
+                                WasmLanguage.ID, ByteSequence.create(importsBinary), "disabled-js-string-imports");
+                disabledSourceBuilder.option("wasm.BuiltinSets", "future-set");
+                final com.oracle.truffle.api.source.Source disabledSource;
+                try {
+                    disabledSource = disabledSourceBuilder.build();
+                } catch (IOException e) {
+                    throw new AssertionError(e);
+                }
+                WasmModule disabledModule = WasmLanguage.getParsedModule(wasmContext.environment().parseInternal(disabledSource));
+                Assert.assertNotNull(disabledModule);
+                Assert.assertEquals(3, WebAssembly.moduleImportsAsList(disabledModule).size());
+            });
+        }
     }
 
     private static void runMemoryTest(Consumer<WasmContext> testCase) throws IOException {

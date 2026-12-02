@@ -116,6 +116,10 @@ public final class DefinedType implements HeapType {
         return recursiveTypes.subTypes()[subTypeIndex].isFinal();
     }
 
+    public boolean isInSingletonRecursionGroup() {
+        return recursiveTypes.subTypes().length == 1;
+    }
+
     public HeapType superType() {
         return recursiveTypes.subTypes()[subTypeIndex].superType();
     }

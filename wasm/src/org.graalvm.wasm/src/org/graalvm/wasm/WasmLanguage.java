@@ -178,7 +178,13 @@ public final class WasmLanguage extends TruffleLanguage<WasmContext> {
         final String moduleName = source.getName();
         final byte[] data = source.getBytes().toByteArray();
         ModuleLimits moduleLimits = JsConstants.JS_LIMITS;
+        final OptionValues sourceOptions = request.getOptionValues();
+        final var builtinSets = sourceOptions.get(WasmSourceOptions.BuiltinSets);
+        final String importedStringConstants = sourceOptions.hasBeenSet(WasmSourceOptions.ImportedStringConstants)
+                        ? sourceOptions.get(WasmSourceOptions.ImportedStringConstants)
+                        : null;
         final WasmModule module = context.readModule(moduleName, data, moduleLimits);
+        module.classifyImports(builtinSets, importedStringConstants);
         return new ParsedWasmModuleRootNode(this, module, source).getCallTarget();
     }
 
@@ -281,6 +287,11 @@ public final class WasmLanguage extends TruffleLanguage<WasmContext> {
     @Override
     protected OptionDescriptors getOptionDescriptors() {
         return new WasmOptionsOptionDescriptors();
+    }
+
+    @Override
+    protected OptionDescriptors getSourceOptionDescriptors() {
+        return new WasmSourceOptionsOptionDescriptors();
     }
 
     @Override

@@ -121,6 +121,8 @@ public enum Failure {
     ARRAY_TYPES_DO_NOT_MATCH(Type.INVALID, "array types do not match"),
 
     // GraalWasm-specific:
+    INVALID_JS_STRING_BUILTIN_SIGNATURE(Type.INVALID, "invalid JS string builtin import signature"),
+    INVALID_IMPORTED_STRING_CONSTANT(Type.INVALID, "invalid imported string constant"),
     MODULE_SIZE_LIMIT_EXCEEDED(Type.INVALID, "module size exceeds limit"),
     TYPE_COUNT_LIMIT_EXCEEDED(Type.INVALID, "type count exceeds limit"),
     SUB_TYPE_DEPTH_LIMIT_EXCEEDED(Type.INVALID, "sub type depth exceeds limit"),
@@ -160,6 +162,7 @@ public enum Failure {
     INVALID_MULTI_VALUE_ARITY(Type.TRAP, "provided multi-value size does not match function type"),
     INVALID_TYPE_IN_MULTI_VALUE(Type.TRAP, "type of value in multi-value does not match the function type"),
     CAST_FAILURE(Type.TRAP, "cast failure"),
+    INVALID_CODE_POINT(Type.TRAP, "invalid code point"),
 
     NULL_REFERENCE(Type.TRAP, "null reference"),
     NULL_FUNCTION_REFERENCE(Type.TRAP, "null function reference"),
@@ -168,6 +171,7 @@ public enum Failure {
     NULL_I31_REFERENCE(Type.TRAP, "null i31 reference"),
     OUT_OF_BOUNDS_TABLE_ACCESS(Type.TRAP, "out of bounds table access"),
     OUT_OF_BOUNDS_ARRAY_ACCESS(Type.TRAP, "out of bounds array access"),
+    OUT_OF_BOUNDS_STRING_ACCESS(Type.TRAP, "out of bounds string access"),
     ARRAY_LENGTH_LIMIT_EXCEEDED(Type.TRAP, "array length exceeds limit"),
     // GraalWasm-specific:
     TABLE_INSTANCE_SIZE_LIMIT_EXCEEDED(Type.TRAP, "table instance size exceeds limit"),

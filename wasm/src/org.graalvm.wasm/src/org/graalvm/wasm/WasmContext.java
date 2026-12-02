@@ -71,6 +71,8 @@ public final class WasmContext {
      * JS callback to implement part of memory.atomic.waitN.
      */
     private Object memWaitCallback;
+    /** Optional embedder hook checking a prospective UTF-16 length, passed as a long. */
+    private Object jsStringLengthCheckCallback;
 
     @SuppressWarnings("this-escape")
     public WasmContext(Env env, WasmLanguage language, WasmContextOptions contextOptions) {
@@ -156,6 +158,14 @@ public final class WasmContext {
 
     public Object getMemWaitCallback() {
         return memWaitCallback;
+    }
+
+    public void setJSStringLengthCheckCallback(Object callback) {
+        this.jsStringLengthCheckCallback = callback;
+    }
+
+    public Object getJSStringLengthCheckCallback() {
+        return jsStringLengthCheckCallback;
     }
 
     public MemoryContext memoryContext() {
