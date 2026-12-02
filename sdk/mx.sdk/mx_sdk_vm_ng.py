@@ -459,8 +459,14 @@ class NativeImageBuildTask(mx.BuildTask):
         if self.args.alt_ldflags is not None:
             experimental_build_args += ['-H:NativeLinkerOption=' + e for e in self.args.alt_ldflags.split()]
         classpath_and_modulepath = mx.get_runtime_jvm_args(self.subject.deps, include_system_properties=False)
+        if mx.get_arch() == "amd64":
+            selected_march = "x86-64-v3"
+        elif mx.get_arch() == "aarch64":
+            selected_march = "apple-m1" if mx.is_darwin() else "armv8-a"
+        else:
+            selected_march = "compatibility"
         build_args += classpath_and_modulepath + [
-            '-march=compatibility',  # Target maximum portability
+            '-march=' + selected_march,
             '--parallelism=' + str(self.parallelism),
             '--link-at-build-time',
             # we want "25.0.0-dev" and not "dev" (the default used in NativeImage#prepareImageBuildArgs)
