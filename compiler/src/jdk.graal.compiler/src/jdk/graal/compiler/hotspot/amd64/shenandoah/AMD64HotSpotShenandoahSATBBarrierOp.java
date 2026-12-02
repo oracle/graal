@@ -123,8 +123,8 @@ public class AMD64HotSpotShenandoahSATBBarrierOp extends AMD64LIRInstruction {
 
     @Override
     // @formatter:off
-    @SyncPort(from = "https://github.com/openjdk/jdk25u/blob/a2743bab4fd203b0791cf47e617c1a95b05ab3cc/src/hotspot/cpu/x86/gc/shenandoah/shenandoahBarrierSetAssembler_x86.cpp#L189-L294",
-              sha1 = "8fb9ab816c4ee89723e0cf3efb15dcea87128044")
+    @SyncPort(from = "https://github.com/openjdk/jdk25u/blob/653587ac76e2c1bc9cf22ea5480f88fbb0833d53/src/hotspot/cpu/x86/gc/shenandoah/shenandoahBarrierSetAssembler_x86.cpp#L189-L294",
+              sha1 = "f004dc06e2e7d34a2284ce24eca551f436f9892f")
     // @formatter:on
     public void emitCode(CompilationResultBuilder crb, AMD64MacroAssembler masm) {
         Register storeAddress = asRegister(address);
@@ -185,6 +185,7 @@ public class AMD64HotSpotShenandoahSATBBarrierOp extends AMD64LIRInstruction {
         // Out of line slow path
         crb.getLIR().addSlowPath(this, () -> {
             masm.bind(runtime);
+            // The runtime entry takes only the previous oop.
             CallingConvention cc = callTarget.getOutgoingCallingConvention();
             GraalError.guarantee(cc.getArgumentCount() == 1, "Expecting callTarget to have only 1 parameters. It has %d", cc.getArgumentCount());
 
