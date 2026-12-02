@@ -47,6 +47,7 @@ import com.oracle.svm.core.graal.RuntimeCompilation;
 import com.oracle.svm.core.pltgot.GOTAccess;
 import com.oracle.svm.core.pltgot.GOTHeapSupport;
 import com.oracle.svm.core.pltgot.PLTGOTConfiguration;
+import com.oracle.svm.core.util.UserError;
 import com.oracle.svm.hosted.FeatureImpl.AfterAbstractImageCreationAccessImpl;
 import com.oracle.svm.hosted.FeatureImpl.AfterCompilationAccessImpl;
 import com.oracle.svm.hosted.FeatureImpl.BeforeAnalysisAccessImpl;
@@ -150,7 +151,9 @@ public class PLTGOTFeature implements InternalFeature {
         VMError.guarantee(Platform.includedIn(Platform.LINUX.class) || Platform.includedIn(Platform.DARWIN.class) || Platform.includedIn(Platform.WINDOWS.class),
                         "PLT and GOT is currently only supported on Linux, Darwin and Windows.");
         VMError.guarantee(Platform.includedIn(Platform.AARCH64.class) || Platform.includedIn(Platform.AMD64.class), "PLT and GOT is currently only supported on AArch64 and AMD64.");
-        VMError.guarantee(!RuntimeCompilation.isEnabled(), "PLT and GOT is currently not supported with runtime compilation.");
+        UserError.guarantee(!RuntimeCompilation.isEnabled(),
+                        "Dynamic method address resolution (PLT/GOT) is currently not supported for applications that compile code at run time, including applications using Truffle languages " +
+                                        "such as GraalPy or the Ristretto runtime. Disable the feature that enabled dynamic method address resolution to build this application.");
         VMError.guarantee("lir".equals(SubstrateOptions.CompilerBackend.getValue()), "PLT and GOT cannot work with a custom compiler backend.");
 
         ImageSingletons.add(PLTGOTConfiguration.class, createConfiguration());
