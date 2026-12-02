@@ -49,6 +49,7 @@ import com.oracle.svm.guest.staging.c.CGlobalDataFactory;
 import com.oracle.svm.guest.staging.core.memory.UntrackedNullableNativeMemory;
 import com.oracle.svm.guest.staging.core.thread.ThreadListener;
 import com.oracle.svm.guest.staging.core.threadlocal.FastThreadLocalFactory;
+import com.oracle.svm.guest.staging.core.threadlocal.FastThreadLocalInt;
 import com.oracle.svm.guest.staging.core.threadlocal.FastThreadLocalWord;
 import com.oracle.svm.guest.staging.snippets.SubstrateForeignCallTarget;
 import com.oracle.svm.shared.Uninterruptible;
@@ -63,11 +64,11 @@ import jdk.internal.misc.Unsafe;
 /**
  * Sparse per-thread storage for exact counts of call edges and of switch successors.
  * <p>
- * Every thread owns an open-addressing table (key, count) that starts at {@link #INITIAL_BUCKETS}
- * and doubles whenever it is half full, up to {@link #MAX_BUCKETS}. The fast path probes at most
- * {@link #MAX_PROBES} buckets and never allocates; everything else (growing, a long probe chain, a
- * table at its cap, a thread without a table) goes through one foreign call. A half-full table at
- * the cap is flushed: its counts move to the shared table and it is emptied, so it never fills up.
+ * Every thread that counts owns an open-addressing table (key, count), allocated at its first
+ * event, that starts at {@link #INITIAL_BUCKETS} and doubles whenever it is half full, up to
+ * {@link #MAX_BUCKETS}. The fast path probes at most {@link #MAX_PROBES} buckets and never
+ * allocates; everything else (the first event, growing, a long probe chain, a table at its cap, a
+ * thread without a table) goes through one foreign call. A half-full table at the cap is flushed: its counts move to the shared table and it is emptied, so it never fills up.
  * Flushes, exited threads and the dump-time snapshot fold private tables into one shared table of
  * the same layout that grows under a lock, so a key is dropped only when native memory runs out or
  * the shared table is full at its cap ({@link #MAX_SHARED_BUCKETS}).
@@ -109,6 +110,13 @@ public final class CallCountProfileRecorder implements ThreadListener {
 
     private static final Unsafe UNSAFE = Unsafe.getUnsafe();
     private static final FastThreadLocalWord<Pointer> TABLE = FastThreadLocalFactory.createWord("CallCountProfileRecorder.table");
+    /**
+     * Not 0 once the thread will get no table: its table could not be allocated or was released
+     * when the thread exited. The thread then drops its events ({@link #dropWithoutTable}). Only
+     * the slow path and the release of the table access it, never instrumented code, so the slow
+     * path need not declare that it writes it.
+     */
+    private static final FastThreadLocalInt NO_TABLE = FastThreadLocalFactory.createInt("CallCountProfileRecorder.noTable");
 
     /**
      * Memory location of the table contents. The tables are native memory that no Java code can
@@ -224,14 +232,6 @@ public final class CallCountProfileRecorder implements ThreadListener {
     }
 
     @Override
-    @Uninterruptible(reason = "Thread state not set up.")
-    public void afterThreadAttach(IsolateThread isolateThread) {
-        if (TABLE.get(isolateThread).isNull()) {
-            TABLE.set(isolateThread, allocateTable(INITIAL_BUCKETS));
-        }
-    }
-
-    @Override
     @Uninterruptible(reason = "Only uninterruptible code may be executed after Thread.exit.")
     public void afterThreadExit(IsolateThread isolateThread, Thread javaThread) {
         releaseTable(isolateThread);
@@ -244,9 +244,13 @@ public final class CallCountProfileRecorder implements ThreadListener {
         releaseTable(isolateThread);
     }
 
-    /** Folds the thread's table into the shared table and frees it; does nothing if it has none. */
+    /**
+     * Folds the thread's table into the shared table and frees it; does nothing if it has none. The
+     * thread gets no new table: an event it records later is dropped.
+     */
     @Uninterruptible(reason = "Only uninterruptible code may be executed after Thread.exit.")
     private static void releaseTable(IsolateThread isolateThread) {
+        NO_TABLE.set(isolateThread, 1);
         Pointer table = TABLE.get(isolateThread);
         if (table.isNonNull()) {
             mergeIntoShared(table, false);
@@ -285,14 +289,18 @@ public final class CallCountProfileRecorder implements ThreadListener {
     private static native void callSlowPath(@ConstantNodeParameter ForeignCallDescriptor descriptor, long key);
 
     /**
-     * Rare path: grows the private table when it is half full, or flushes it into the shared table
-     * when it is half full at its cap, then inserts with an unbounded probe. A thread without a table
-     * drops the event ({@link #dropWithoutTable}).
+     * Rare path: allocates the thread's table at its first event, grows the private table when it
+     * is half full, or flushes it into the shared table when it is half full at its cap, then
+     * inserts with an unbounded probe. A thread without a table drops the event
+     * ({@link #dropWithoutTable}).
      */
     @SubstrateForeignCallTarget(stubCallingConvention = false, fullyUninterruptible = true)
     @Uninterruptible(reason = "May replace the thread's table and writes native counter memory; needs no deoptimization state.")
     private static void incrementSlowPath(long key) {
         Pointer table = TABLE.get();
+        if (table.isNull()) {
+            table = allocateFirstTable();
+        }
         if (table.isNonNull()) {
             table = growOrFlushIfHalfFull(table);
             if (addUnbounded(table, key, 1)) {
@@ -300,6 +308,25 @@ public final class CallCountProfileRecorder implements ThreadListener {
             }
         }
         dropWithoutTable(1);
+    }
+
+    /**
+     * Gives the current thread its table at its first event, so that a thread that records nothing
+     * costs no table and attaching a thread allocates nothing. Returns null if the thread gets no
+     * table ({@link #NO_TABLE}); if the allocation fails, the thread does not try again.
+     */
+    @Uninterruptible(reason = "Called from the uninterruptible slow path.")
+    private static Pointer allocateFirstTable() {
+        if (NO_TABLE.get() != 0) {
+            return Word.nullPointer();
+        }
+        Pointer table = allocateTable(INITIAL_BUCKETS);
+        if (table.isNull()) {
+            NO_TABLE.set(1);
+        } else {
+            TABLE.set(table);
+        }
+        return table;
     }
 
     /**
@@ -457,10 +484,10 @@ public final class CallCountProfileRecorder implements ThreadListener {
 
     /**
      * Drops an event of a thread without a private table, which only a thread whose table could not
-     * be allocated has, and counts it as dropped with one atomic add. Counting it in the shared table
-     * would take the shared lock for every event, so that under memory pressure the threads without
-     * a table would wait for each other in uninterruptible code and delay every safepoint. An
-     * isolate that does not record drops the event without counting it.
+     * be allocated or that exited has, and counts it as dropped with one atomic add. Counting it in
+     * the shared table would take the shared lock for every event, so that under memory pressure the
+     * threads without a table would wait for each other in uninterruptible code and delay every
+     * safepoint. An isolate that does not record drops the event without counting it.
      */
     @Uninterruptible(reason = "Called from the uninterruptible slow path.")
     private static void dropWithoutTable(long count) {
