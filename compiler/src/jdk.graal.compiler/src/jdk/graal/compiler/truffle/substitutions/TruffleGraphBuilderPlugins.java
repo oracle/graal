@@ -633,7 +633,7 @@ public class TruffleGraphBuilderPlugins {
     public static void registerFrameWithoutBoxingPlugins(InvocationPlugins plugins, KnownTruffleTypes types, boolean canDelayIntrinsification) {
         Registration r = new Registration(plugins, new TypeSymbol(types.FrameWithoutBoxing));
         registerFrameMethods(r, types);
-        registerUnsafeLoadStorePlugins(r, canDelayIntrinsification, null, JavaKind.Long, JavaKind.Object);
+        registerUnsafeLoadStorePlugins(r, canDelayIntrinsification, null, JavaKind.Byte, JavaKind.Long, JavaKind.Object);
         registerFrameAccessors(r, types, JavaKind.Object);
         registerFrameAccessors(r, types, JavaKind.Long);
         registerFrameAccessors(r, types, JavaKind.Int);

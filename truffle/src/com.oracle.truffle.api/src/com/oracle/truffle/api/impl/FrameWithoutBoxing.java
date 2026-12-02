@@ -84,6 +84,7 @@ public final class FrameWithoutBoxing implements VirtualFrame, MaterializedFrame
 
     private static final Object OBJECT_LOCATION = new Object();
     private static final Object PRIMITIVE_LOCATION = new Object();
+    private static final Object TAG_LOCATION = new Object();
 
     private static final long INT_MASK = 0xFFFFFFFFL;
 
@@ -177,9 +178,14 @@ public final class FrameWithoutBoxing implements VirtualFrame, MaterializedFrame
         } else {
             indexedLocalsArray = new Object[indexedSize];
             indexedPrimitiveLocalsArray = new long[indexedSize];
-            // Do not initialize tags, even for static slots. In practice, this means that it is
-            // possible to statically access uninitialized slots.
+            // Unless the descriptor requests illegal defaults, leave tags zero-initialized,
+            // including static slots. Static access checks recognize zero as unwritten
+            // and consult the descriptor to determine whether the slot is static.
             indexedTagsArray = new byte[indexedSize];
+            // These arrays are private to construction. The constructor's final-field barrier
+            // orders initialization before accesses through the frame's custom identities,
+            // so ordinary array fills are safe here. In guest-compiled code, normal frame
+            // allocation is intrinsified separately and bypasses this constructor.
             if (defaultValue == ILLEGAL_DEFAULT) {
                 Arrays.fill(indexedTagsArray, ILLEGAL_TAG);
             } else if (defaultValue != null) {
@@ -257,16 +263,48 @@ public final class FrameWithoutBoxing implements VirtualFrame, MaterializedFrame
         return Unsafe.ARRAY_LONG_BASE_OFFSET + slotIndex * Unsafe.ARRAY_LONG_INDEX_SCALE;
     }
 
+    private static long getTagOffset(long slotIndex) {
+        return Unsafe.ARRAY_BYTE_BASE_OFFSET + slotIndex * Unsafe.ARRAY_BYTE_INDEX_SCALE;
+    }
+
+    /*
+     * The tag arrays never escape the frame implementation. Guest-compiled scalar accesses use
+     * their own identity, including assertion-only accesses; bulk operations must include that
+     * identity in their memory effects. Keep ordinary array accesses in the interpreter to preserve
+     * bounds exceptions and its fast path.
+     */
+    private static byte readTag(byte[] tags, int slot) {
+        if (CompilerDirectives.inCompiledCode()) {
+            boolean inBounds = Integer.compareUnsigned(slot, tags.length) < 0;
+            if (inBounds) {
+                return unsafeGetByte(tags, getTagOffset(slot), inBounds, TAG_LOCATION);
+            }
+            CompilerDirectives.transferToInterpreterAndInvalidate();
+        }
+        return tags[slot];
+    }
+
+    private static void writeTag(byte[] tags, int slot, byte tag) {
+        if (CompilerDirectives.inCompiledCode()) {
+            if (Integer.compareUnsigned(slot, tags.length) < 0) {
+                unsafePutByte(tags, getTagOffset(slot), tag, TAG_LOCATION);
+                return;
+            }
+            CompilerDirectives.transferToInterpreterAndInvalidate();
+        }
+        tags[slot] = tag;
+    }
+
     @Override
     public byte getTag(int slotIndex) {
         // this may raise an AIOOBE
-        final byte tag = getIndexedTags()[slotIndex];
+        final byte tag = readTag(getIndexedTags(), slotIndex);
         return tag < STATIC_TAG ? tag : STATIC_TAG;
     }
 
     private boolean isNonStaticType(int slotIndex, byte tag) {
         assert !isStatic(slotIndex) : "Using isType on static slots is to be avoided.";
-        return getIndexedTags()[slotIndex] == tag;
+        return readTag(getIndexedTags(), slotIndex) == tag;
     }
 
     byte unsafeGetTag(long slotIndex) {
@@ -287,6 +325,16 @@ public final class FrameWithoutBoxing implements VirtualFrame, MaterializedFrame
     @SuppressWarnings({"unchecked", "unused"})
     private static <T> T unsafeCast(Object value, Class<T> type, boolean condition, boolean nonNull, boolean exact) {
         return (T) value;
+    }
+
+    @SuppressWarnings("unused")
+    private static byte unsafeGetByte(Object receiver, long offset, boolean condition, Object locationIdentity) {
+        return UNSAFE.getByte(receiver, offset);
+    }
+
+    @SuppressWarnings("unused")
+    private static void unsafePutByte(Object receiver, long offset, byte value, Object locationIdentity) {
+        UNSAFE.putByte(receiver, offset, value);
     }
 
     @SuppressWarnings("unused")
@@ -676,14 +724,19 @@ public final class FrameWithoutBoxing implements VirtualFrame, MaterializedFrame
     }
 
     private void verifyIndexedSet(int slot, byte tag) {
-        assert (getIndexedTags()[slot] & STATIC_TAG) == 0 : UNEXPECTED_NON_STATIC_WRITE;
+        assert (readTag(getIndexedTags(), slot) & STATIC_TAG) == 0 : UNEXPECTED_NON_STATIC_WRITE;
         // this may raise an AIOOBE
-        getIndexedTags()[slot] = tag;
+        if (CompilerDirectives.inCompiledCode()) {
+            writeTag(getIndexedTags(), slot, tag);
+        } else {
+            // A direct store avoids retaining the tag array in an inlined writeTag frame state.
+            getIndexedTags()[slot] = tag;
+        }
     }
 
     private void unsafeVerifyIndexedSet(long slot, byte tag) {
-        assert getIndexedTags()[(int) slot] != STATIC_TAG : UNEXPECTED_NON_STATIC_WRITE;
-        UNSAFE.putByte(getIndexedTags(), Unsafe.ARRAY_BYTE_BASE_OFFSET + slot * Unsafe.ARRAY_BYTE_INDEX_SCALE, tag);
+        assert readTag(getIndexedTags(), (int) slot) != STATIC_TAG : UNEXPECTED_NON_STATIC_WRITE;
+        unsafePutByte(getIndexedTags(), getTagOffset(slot), tag, TAG_LOCATION);
     }
 
     private boolean verifyIndexedGetUnexpected(int slot, byte expectedTag) throws UnexpectedResultException {
@@ -736,14 +789,14 @@ public final class FrameWithoutBoxing implements VirtualFrame, MaterializedFrame
 
     private byte getIndexedTagChecked(int slot) {
         // this may raise an AIOOBE
-        byte tag = getIndexedTags()[slot];
+        byte tag = readTag(getIndexedTags(), slot);
         assert (tag & STATIC_TAG) == 0 : UNEXPECTED_NON_STATIC_READ;
         return tag;
     }
 
     private byte unsafeGetIndexedTag(long slot) {
-        assert getIndexedTags()[(int) slot] >= 0;
-        byte tag = UNSAFE.getByte(getIndexedTags(), Unsafe.ARRAY_BYTE_BASE_OFFSET + slot * Unsafe.ARRAY_BYTE_INDEX_SCALE);
+        assert readTag(getIndexedTags(), (int) slot) >= 0;
+        byte tag = unsafeGetByte(getIndexedTags(), getTagOffset(slot), true, TAG_LOCATION);
         assert (tag & STATIC_TAG) == 0 : UNEXPECTED_NON_STATIC_READ;
         return tag;
     }
@@ -832,7 +885,7 @@ public final class FrameWithoutBoxing implements VirtualFrame, MaterializedFrame
         assert checkStatic(slot) : UNEXPECTED_STATIC_WRITE;
         // We use this check instead of the assert keyword to update the tags in PE'd code.
         if (ASSERTIONS_ENABLED) {
-            indexedTags[slot] = STATIC_OBJECT_TAG;
+            writeTag(indexedTags, slot, STATIC_OBJECT_TAG);
         }
 
         getIndexedLocals()[slot] = value;
@@ -850,7 +903,7 @@ public final class FrameWithoutBoxing implements VirtualFrame, MaterializedFrame
         assert checkStatic(slot) : UNEXPECTED_STATIC_WRITE;
         // We use this check instead of the assert keyword to update the tags in PE'd code.
         if (ASSERTIONS_ENABLED) {
-            indexedTags[slot] = STATIC_BYTE_TAG;
+            writeTag(indexedTags, slot, STATIC_BYTE_TAG);
         }
 
         getIndexedPrimitiveLocals()[slot] = extend(value);
@@ -868,7 +921,7 @@ public final class FrameWithoutBoxing implements VirtualFrame, MaterializedFrame
         assert checkStatic(slot) : UNEXPECTED_STATIC_WRITE;
         // We use this check instead of the assert keyword to update the tags in PE'd code.
         if (ASSERTIONS_ENABLED) {
-            indexedTags[slot] = STATIC_BOOLEAN_TAG;
+            writeTag(indexedTags, slot, STATIC_BOOLEAN_TAG);
         }
 
         getIndexedPrimitiveLocals()[slot] = extend(value ? 1 : 0);
@@ -886,7 +939,7 @@ public final class FrameWithoutBoxing implements VirtualFrame, MaterializedFrame
         assert checkStatic(slot) : UNEXPECTED_STATIC_WRITE;
         // We use this check instead of the assert keyword to update the tags in PE'd code.
         if (ASSERTIONS_ENABLED) {
-            indexedTags[slot] = STATIC_INT_TAG;
+            writeTag(indexedTags, slot, STATIC_INT_TAG);
         }
 
         getIndexedPrimitiveLocals()[slot] = extend(value);
@@ -904,7 +957,7 @@ public final class FrameWithoutBoxing implements VirtualFrame, MaterializedFrame
         assert checkStatic(slot) : UNEXPECTED_STATIC_WRITE;
         // We use this check instead of the assert keyword to update the tags in PE'd code.
         if (ASSERTIONS_ENABLED) {
-            indexedTags[slot] = STATIC_LONG_TAG;
+            writeTag(indexedTags, slot, STATIC_LONG_TAG);
         }
 
         getIndexedPrimitiveLocals()[slot] = value;
@@ -922,7 +975,7 @@ public final class FrameWithoutBoxing implements VirtualFrame, MaterializedFrame
         assert checkStatic(slot) : UNEXPECTED_STATIC_WRITE;
         // We use this check instead of the assert keyword to update the tags in PE'd code.
         if (ASSERTIONS_ENABLED) {
-            indexedTags[slot] = STATIC_FLOAT_TAG;
+            writeTag(indexedTags, slot, STATIC_FLOAT_TAG);
         }
 
         getIndexedPrimitiveLocals()[slot] = extend(Float.floatToRawIntBits(value));
@@ -940,7 +993,7 @@ public final class FrameWithoutBoxing implements VirtualFrame, MaterializedFrame
         assert checkStatic(slot) : UNEXPECTED_STATIC_WRITE;
         // We use this check instead of the assert keyword to update the tags in PE'd code.
         if (ASSERTIONS_ENABLED) {
-            indexedTags[slot] = STATIC_DOUBLE_TAG;
+            writeTag(indexedTags, slot, STATIC_DOUBLE_TAG);
         }
 
         getIndexedPrimitiveLocals()[slot] = Double.doubleToRawLongBits(value);
@@ -951,7 +1004,7 @@ public final class FrameWithoutBoxing implements VirtualFrame, MaterializedFrame
         assert checkStaticPrimitive(srcSlot) && checkStatic(destSlot) : "Unexpected copy of static primitive value ";
         // We use this check instead of the assert keyword to update the tags in PE'd code.
         if (ASSERTIONS_ENABLED) {
-            indexedTags[destSlot] = indexedTags[srcSlot];
+            writeTag(indexedTags, destSlot, readTag(indexedTags, srcSlot));
         }
 
         long[] primitiveLocals = getIndexedPrimitiveLocals();
@@ -963,7 +1016,7 @@ public final class FrameWithoutBoxing implements VirtualFrame, MaterializedFrame
         assert checkStaticObject(srcSlot) && checkStatic(destSlot) : "Unexpected copy of static object value";
         // We use this check instead of the assert keyword to update the tags in PE'd code.
         if (ASSERTIONS_ENABLED) {
-            indexedTags[destSlot] = indexedTags[srcSlot];
+            writeTag(indexedTags, destSlot, readTag(indexedTags, srcSlot));
         }
 
         Object[] referenceLocals = getIndexedLocals();
@@ -975,7 +1028,7 @@ public final class FrameWithoutBoxing implements VirtualFrame, MaterializedFrame
         assert checkStatic(srcSlot) && checkStatic(destSlot) : "Unexpected copy of static value";
         // We use this check instead of the assert keyword to update the tags in PE'd code.
         if (ASSERTIONS_ENABLED) {
-            indexedTags[destSlot] = indexedTags[srcSlot];
+            writeTag(indexedTags, destSlot, readTag(indexedTags, srcSlot));
         }
 
         final Object[] referenceLocals = getIndexedLocals();
@@ -989,9 +1042,9 @@ public final class FrameWithoutBoxing implements VirtualFrame, MaterializedFrame
         assert checkStaticPrimitive(first) && checkStaticPrimitive(second) : "Unexpected swap of static primitive value";
         // We use this check instead of the assert keyword to update the tags in PE'd code.
         if (ASSERTIONS_ENABLED) {
-            final byte swapTag = indexedTags[first];
-            indexedTags[first] = indexedTags[second];
-            indexedTags[second] = swapTag;
+            final byte swapTag = readTag(indexedTags, first);
+            writeTag(indexedTags, first, readTag(indexedTags, second));
+            writeTag(indexedTags, second, swapTag);
         }
 
         final long[] primitiveLocals = getIndexedPrimitiveLocals();
@@ -1008,9 +1061,9 @@ public final class FrameWithoutBoxing implements VirtualFrame, MaterializedFrame
                         checkStaticObject(second) : "Unexpected swap of static object value";
         // We use this check instead of the assert keyword to update the tags in PE'd code.
         if (ASSERTIONS_ENABLED) {
-            final byte swapTag = indexedTags[first];
-            indexedTags[first] = indexedTags[second];
-            indexedTags[second] = swapTag;
+            final byte swapTag = readTag(indexedTags, first);
+            writeTag(indexedTags, first, readTag(indexedTags, second));
+            writeTag(indexedTags, second, swapTag);
         }
 
         final Object[] referenceLocals = getIndexedLocals();
@@ -1026,9 +1079,9 @@ public final class FrameWithoutBoxing implements VirtualFrame, MaterializedFrame
         assert checkStatic(first) && checkStatic(second) : "Unexpected swap of static value";
         // We use this check instead of the assert keyword to update the tags in PE'd code.
         if (ASSERTIONS_ENABLED) {
-            final byte swapTag = indexedTags[first];
-            indexedTags[first] = indexedTags[second];
-            indexedTags[second] = swapTag;
+            final byte swapTag = readTag(indexedTags, first);
+            writeTag(indexedTags, first, readTag(indexedTags, second));
+            writeTag(indexedTags, second, swapTag);
         }
 
         final Object[] referenceLocals = getIndexedLocals();
@@ -1049,7 +1102,7 @@ public final class FrameWithoutBoxing implements VirtualFrame, MaterializedFrame
         assert checkStaticPrimitive(slot) : "Unexpected clear of static primitive value";
         // We use this check instead of the assert keyword to update the tags in PE'd code.
         if (ASSERTIONS_ENABLED) {
-            indexedTags[slot] = STATIC_ILLEGAL_TAG;
+            writeTag(indexedTags, slot, STATIC_ILLEGAL_TAG);
         }
 
         if (CompilerDirectives.inCompiledCode()) {
@@ -1063,7 +1116,7 @@ public final class FrameWithoutBoxing implements VirtualFrame, MaterializedFrame
         assert checkStaticObject(slot) : "Unexpected clear of static object value";
         // We use this check instead of the assert keyword to update the tags in PE'd code.
         if (ASSERTIONS_ENABLED) {
-            indexedTags[slot] = STATIC_ILLEGAL_TAG;
+            writeTag(indexedTags, slot, STATIC_ILLEGAL_TAG);
         }
 
         getIndexedLocals()[slot] = null;
@@ -1105,11 +1158,17 @@ public final class FrameWithoutBoxing implements VirtualFrame, MaterializedFrame
             return;
         }
 
-        // eventually we might want to optimize this further using Unsafe.
-        // for now System.arrayCopy is fast enough.
-        System.arraycopy(getIndexedTags(), (int) srcOffset, o.getIndexedTags(), (int) dstOffset, (int) length);
-        System.arraycopy(getIndexedLocals(), (int) srcOffset, o.getIndexedLocals(), (int) dstOffset, (int) length);
-        System.arraycopy(getIndexedPrimitiveLocals(), (int) srcOffset, o.getIndexedPrimitiveLocals(), (int) dstOffset, (int) length);
+        bulkCopy(getIndexedTags(), getIndexedLocals(), getIndexedPrimitiveLocals(), (int) srcOffset,
+                        o.getIndexedTags(), o.getIndexedLocals(), o.getIndexedPrimitiveLocals(), (int) dstOffset, (int) length);
+    }
+
+    /* Keep ordinary arraycopy accesses opaque to guest code using custom frame identities. */
+    @TruffleBoundary
+    private static void bulkCopy(byte[] srcTags, Object[] srcLocals, long[] srcPrimitives, int srcOffset,
+                    byte[] dstTags, Object[] dstLocals, long[] dstPrimitives, int dstOffset, int length) {
+        System.arraycopy(srcTags, srcOffset, dstTags, dstOffset, length);
+        System.arraycopy(srcLocals, srcOffset, dstLocals, dstOffset, length);
+        System.arraycopy(srcPrimitives, srcOffset, dstPrimitives, dstOffset, length);
     }
 
     @ExplodeLoop
@@ -1123,9 +1182,27 @@ public final class FrameWithoutBoxing implements VirtualFrame, MaterializedFrame
         for (int i = 0; i < length; i++) {
             int srcI = srcOffset + i;
             int dstI = dstOffset + i;
-            dstTags[dstI] = srcTags[srcI];
-            dstIndexedLocals[dstI] = srcIndexedLocals[srcI];
-            dstIndexedPrimitiveLocals[dstI] = srcIndexedPrimitiveLocals[srcI];
+            writeTag(dstTags, dstI, readTag(srcTags, srcI));
+            // Keep scalar copies virtualizable on either side and use each slot's identity:
+            // ordinary array accesses for static slots, custom identities for non-static slots.
+            Object objectValue;
+            long primitiveValue;
+            if (isStatic(srcI)) {
+                objectValue = srcIndexedLocals[srcI];
+                primitiveValue = srcIndexedPrimitiveLocals[srcI];
+            } else {
+                // The tag access has already checked the bounds of all equally sized arrays.
+                boolean inBounds = Integer.compareUnsigned(srcI, srcTags.length) < 0;
+                objectValue = unsafeGetObject(srcIndexedLocals, getObjectOffset(srcI), inBounds, OBJECT_LOCATION);
+                primitiveValue = unsafeGetLong(srcIndexedPrimitiveLocals, getPrimitiveOffset(srcI), inBounds, PRIMITIVE_LOCATION);
+            }
+            if (o.isStatic(dstI)) {
+                dstIndexedLocals[dstI] = objectValue;
+                dstIndexedPrimitiveLocals[dstI] = primitiveValue;
+            } else {
+                unsafePutObject(dstIndexedLocals, getObjectOffset(dstI), objectValue, OBJECT_LOCATION);
+                unsafePutLong(dstIndexedPrimitiveLocals, getPrimitiveOffset(dstI), primitiveValue, PRIMITIVE_LOCATION);
+            }
         }
     }
 
@@ -1134,7 +1211,7 @@ public final class FrameWithoutBoxing implements VirtualFrame, MaterializedFrame
         assert checkStatic(slot) : "Unexpected clear of static value";
         // We use this check instead of the assert keyword to update the tags in PE'd code.
         if (ASSERTIONS_ENABLED) {
-            indexedTags[slot] = STATIC_ILLEGAL_TAG;
+            writeTag(indexedTags, slot, STATIC_ILLEGAL_TAG);
         }
 
         if (CompilerDirectives.inCompiledCode()) {
@@ -1159,7 +1236,7 @@ public final class FrameWithoutBoxing implements VirtualFrame, MaterializedFrame
      */
 
     private boolean checkStaticGet(int slot, byte tag) {
-        byte frameTag = indexedTags[slot];
+        byte frameTag = readTag(indexedTags, slot);
         if (frameTag == 0) {
             // Uninitialized tag, allow static reading iff frame descriptor declares it static.
             return isStatic(slot);
@@ -1168,7 +1245,7 @@ public final class FrameWithoutBoxing implements VirtualFrame, MaterializedFrame
     }
 
     private boolean checkStatic(int slot) {
-        byte frameTag = indexedTags[slot];
+        byte frameTag = readTag(indexedTags, slot);
         if (frameTag == 0) {
             // Uninitialized tag, allow static writing iff frame descriptor declares it static.
             return isStatic(slot);
@@ -1177,7 +1254,7 @@ public final class FrameWithoutBoxing implements VirtualFrame, MaterializedFrame
     }
 
     private boolean checkStaticPrimitive(int slot) {
-        byte frameTag = indexedTags[slot];
+        byte frameTag = readTag(indexedTags, slot);
         if (frameTag == 0) {
             // Uninitialized tag, allow static reading iff frame descriptor declares it static.
             return isStatic(slot);
@@ -1186,7 +1263,7 @@ public final class FrameWithoutBoxing implements VirtualFrame, MaterializedFrame
     }
 
     private boolean checkStaticObject(int slot) {
-        byte frameTag = indexedTags[slot];
+        byte frameTag = readTag(indexedTags, slot);
         if (frameTag == 0) {
             // Uninitialized tag, allow static reading iff frame descriptor declares it static.
             return isStatic(slot);
@@ -1211,12 +1288,12 @@ public final class FrameWithoutBoxing implements VirtualFrame, MaterializedFrame
      */
     void transferOSRStaticSlot(FrameWithoutBoxing target, int slot) {
         if (ASSERTIONS_ENABLED) {
-            final byte tag = indexedTags[slot];
-            indexedTags[slot] = STATIC_OBJECT_TAG;
+            final byte tag = readTag(indexedTags, slot);
+            writeTag(indexedTags, slot, STATIC_OBJECT_TAG);
             target.setObjectStatic(slot, getObjectStatic(slot));
-            indexedTags[slot] = STATIC_LONG_TAG;
+            writeTag(indexedTags, slot, STATIC_LONG_TAG);
             target.setLongStatic(slot, getLongStatic(slot));
-            indexedTags[slot] = tag;
+            writeTag(indexedTags, slot, tag);
             target.setStaticSlotTag(slot, tag);
         } else {
             target.setObjectStatic(slot, getObjectStatic(slot));
@@ -1225,7 +1302,7 @@ public final class FrameWithoutBoxing implements VirtualFrame, MaterializedFrame
     }
 
     private void setStaticSlotTag(int slot, byte tag) {
-        indexedTags[slot] = tag;
+        writeTag(indexedTags, slot, tag);
     }
 
 }
