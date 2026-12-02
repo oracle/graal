@@ -47,6 +47,7 @@ import java.lang.invoke.MethodType;
 import java.lang.reflect.Array;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Executable;
+import java.lang.reflect.GenericArrayType;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
@@ -84,6 +85,7 @@ abstract class HostMethodDesc {
         static final int[] EMTPY_SCOPED_PARAMETERS = new int[0];
         static final int NO_SCOPE = -1;
 
+        @CompilationFinal private volatile Type varArgsComponentType;
         private final boolean varArgs;
         @CompilationFinal(dimensions = 1) private final Class<?>[] parameterTypes;
         @CompilationFinal(dimensions = 1) private final Type[] genericParameterTypes;
@@ -163,6 +165,27 @@ abstract class HostMethodDesc {
             } catch (IllegalAccessException | InvocationTargetException e) {
                 throw new RuntimeException(e);
             }
+        }
+
+        final Type getVarArgsComponentType(Type parameterType) {
+            if (parameterType instanceof GenericArrayType arrayType) {
+                Type component = varArgsComponentType;
+                if (component == null) {
+                    if (CompilerDirectives.isPartialEvaluationConstant(this)) {
+                        CompilerDirectives.transferToInterpreterAndInvalidate();
+                    }
+                    component = cacheVarArgsComponentType(arrayType);
+                }
+                return component;
+            }
+            return ((Class<?>) parameterType).getComponentType();
+        }
+
+        @TruffleBoundary
+        private Type cacheVarArgsComponentType(GenericArrayType arrayType) {
+            Type component = arrayType.getGenericComponentType();
+            varArgsComponentType = component;
+            return component;
         }
 
         public final boolean isVarArgs() {
