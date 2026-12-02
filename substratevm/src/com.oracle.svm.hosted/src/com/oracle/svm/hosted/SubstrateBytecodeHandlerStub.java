@@ -39,7 +39,7 @@ import com.oracle.graal.pointsto.meta.AnalysisMethod;
 import com.oracle.graal.pointsto.meta.HostedProviders;
 import com.oracle.svm.core.interpreter.InterpreterSupport;
 import com.oracle.svm.shared.NeverInline;
-import com.oracle.svm.core.NeverStrengthenGraphWithConstants;
+import com.oracle.svm.shared.NeverStrengthenGraphWithConstants;
 import com.oracle.svm.core.SkipEpilogueSafepointCheck;
 import com.oracle.svm.core.SkipStackOverflowCheck;
 import com.oracle.svm.core.SubstrateControlFlowIntegrity;

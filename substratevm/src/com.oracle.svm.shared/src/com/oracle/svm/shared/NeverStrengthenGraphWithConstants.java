@@ -22,7 +22,7 @@
  * or visit www.oracle.com if you need additional information or have any
  * questions.
  */
-package com.oracle.svm.core;
+package com.oracle.svm.shared;
 
 import java.lang.annotation.ElementType;
 import java.lang.annotation.Retention;
@@ -30,7 +30,7 @@ import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
 
 /**
- * Annotates methods that <b>must never</b> apply constant folding based on the type flow analysis.
+ * Annotates methods that <b>must never</b> apply constant folding based on type flow analysis
  * results.
  */
 @Retention(RetentionPolicy.RUNTIME)
