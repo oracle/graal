@@ -31,6 +31,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import org.graalvm.nativeimage.ImageInfo;
 import org.graalvm.word.Pointer;
 import org.graalvm.word.impl.Word;
+import org.junit.After;
 import org.junit.Assert;
 import org.junit.Assume;
 import org.junit.Before;
@@ -38,7 +39,9 @@ import org.junit.Test;
 
 import com.oracle.svm.core.annotate.Alias;
 import com.oracle.svm.core.annotate.TargetClass;
+import com.oracle.svm.core.thread.Safepoint;
 import com.oracle.svm.guest.staging.core.memory.UntrackedNullableNativeMemory;
+import com.oracle.svm.guest.staging.option.RuntimeOptionValues;
 
 /**
  * Drives the native counter tables of the PGO recorders through their production paths: growth,
@@ -53,6 +56,11 @@ import com.oracle.svm.guest.staging.core.memory.UntrackedNullableNativeMemory;
  * {@code setTableForTesting}, because Native Image accesses a thread-local only through a
  * compile-time constant, which an alias of it is not. The tests run in images with and without
  * {@code --pgo-instrument}: without it no thread has a table, so they install their own.
+ * <p>
+ * A snapshot that holds a lock across a safepoint hangs the image. So that such a hang fails the
+ * run with a diagnostic, also when the run does not set {@code -XX:SafepointPromptnessFailureNanos}
+ * as the gate does, each test sets it to {@link #SAFEPOINT_LIMIT_NANOS} while it runs. A test that
+ * waits for a thread it started fails with that thread's stack after {@link #JOIN_LIMIT_MILLIS}.
  */
 public class RecorderTableNativeTest {
     /**
@@ -79,10 +87,42 @@ public class RecorderTableNativeTest {
     private static final int GARBAGE_LONGS = 64;
     /** Threads that the stack-sample table test starts one after another. */
     private static final int SEQUENTIAL_THREADS = 20;
+    /** How long a safepoint may take before the image fails, unless the run sets a limit itself (0 is none). */
+    private static final long SAFEPOINT_LIMIT_NANOS = 60_000_000_000L;
+    /** How long a test waits for a thread it started to end before it fails. */
+    private static final long JOIN_LIMIT_MILLIS = 60_000;
+
+    /** Whether this test set the safepoint limit, which it then takes back. */
+    private boolean setSafepointLimit;
 
     @Before
-    public void requireNativeImageRuntime() {
+    public void requireNativeImageRuntimeAndSetSafepointLimit() {
         Assume.assumeTrue(ImageInfo.inImageCode());
+        if (Safepoint.Options.SafepointPromptnessFailureNanos.getValue() == 0) {
+            Safepoint.Options.SafepointPromptnessFailureNanos.update(SAFEPOINT_LIMIT_NANOS, RuntimeOptionValues.Origin.Runtime);
+            setSafepointLimit = true;
+        }
+    }
+
+    @After
+    public void resetSafepointLimit() {
+        if (setSafepointLimit) {
+            /* 0, the default, waits forever. */
+            Safepoint.Options.SafepointPromptnessFailureNanos.update(0L, RuntimeOptionValues.Origin.Runtime);
+        }
+    }
+
+    /** Joins {@code thread}, and fails with its state and stack if it has not ended within {@link #JOIN_LIMIT_MILLIS}. */
+    private static void joinOrFail(Thread thread) throws InterruptedException {
+        thread.join(JOIN_LIMIT_MILLIS);
+        if (thread.isAlive()) {
+            StringBuilder message = new StringBuilder();
+            message.append(thread.getName()).append(" did not end within ").append(JOIN_LIMIT_MILLIS).append(" ms, it is ").append(thread.getState());
+            for (StackTraceElement element : thread.getStackTrace()) {
+                message.append(System.lineSeparator()).append("\tat ").append(element);
+            }
+            Assert.fail(message.toString());
+        }
     }
 
     /**
@@ -277,7 +317,7 @@ public class RecorderTableNativeTest {
         } finally {
             stop.set(true);
             for (Thread thread : threads) {
-                thread.join();
+                joinOrFail(thread);
             }
         }
         TypeProfileTables.takeSnapshot();
@@ -360,7 +400,7 @@ public class RecorderTableNativeTest {
             int thread = i;
             Thread started = new Thread(() -> tables[thread] = StackSampleRecorder.currentTableForTesting().rawValue());
             started.start();
-            started.join();
+            joinOrFail(started);
         }
         Set<Long> distinct = new HashSet<>();
         for (long table : tables) {
