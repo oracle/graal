@@ -32,6 +32,7 @@ import org.graalvm.nativeimage.Platform;
 import org.graalvm.nativeimage.Platforms;
 
 import com.oracle.svm.core.SubstrateOptions;
+import com.oracle.svm.core.graal.GraalConfiguration;
 import com.oracle.svm.core.graal.code.SubstrateBackend;
 import com.oracle.svm.core.meta.SubstrateObjectConstant;
 import com.oracle.svm.graal.RuntimeCompilationSupport;
@@ -62,6 +63,8 @@ import jdk.vm.ci.meta.JavaConstant;
 
 public class SubstrateTruffleSupport extends AbstractTruffleCompilationSupport {
 
+    private String compilerConfigurationName = "community";
+
     protected SubstrateTruffleSupport() {
     }
 
@@ -81,9 +84,14 @@ public class SubstrateTruffleSupport extends AbstractTruffleCompilationSupport {
         throw CompilerDirectives.shouldNotReachHere("Should not be called. Not necessary to be called on SVM.");
     }
 
+    @Platforms(Platform.HOSTED_ONLY.class)
+    void initializeCompilerConfiguration() {
+        compilerConfigurationName = GraalConfiguration.runtimeInstance().getCompilerConfigurationName();
+    }
+
     @Override
-    public String getCompilerConfigurationName(TruffleCompilerRuntime runtime) {
-        return "community";
+    public final String getCompilerConfigurationName(TruffleCompilerRuntime runtime) {
+        return compilerConfigurationName;
     }
 
     @Override

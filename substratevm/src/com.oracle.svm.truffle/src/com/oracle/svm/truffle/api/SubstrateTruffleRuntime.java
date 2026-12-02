@@ -178,10 +178,8 @@ public final class SubstrateTruffleRuntime extends OptimizedTruffleRuntime {
     @Override
     protected EngineCacheSupport loadEngineCacheSupport(List<OptionDescriptors> options) {
         /*
-         * On SVM we initialize engine caching support when the TruffleFeature is initialized. We
-         * cannot do it reliably here as the SubstrateTruffleRuntime might already be initialized
-         * when the TruffleBaseFeature is initialized, this is when the SubstrateTruffleSupport is
-         * not yet installed.
+         * Build-time guest execution can initialize this runtime before the image configuration
+         * is known. TruffleFeature initializes engine caching support once it is available.
          */
         return null;
     }
@@ -202,6 +200,7 @@ public final class SubstrateTruffleRuntime extends OptimizedTruffleRuntime {
     @Platforms(Platform.HOSTED_ONLY.class)
     public SubstrateTruffleCompiler preinitializeTruffleCompiler() {
         assert truffleCompiler == null : "Cannot re-initialize Substrate TruffleCompiler";
+        getSupport().initializeCompilerConfiguration();
         SubstrateTruffleCompiler compiler = (SubstrateTruffleCompiler) newTruffleCompiler();
         truffleCompiler = compiler;
         return compiler;
