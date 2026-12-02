@@ -427,6 +427,9 @@ final class EspressoExternalVMAccess implements VMAccess {
     public ResolvedJavaPackage getPackage(ResolvedJavaType type) {
         JavaConstant originalClass = providers.getConstantReflection().asJavaClass(type);
         JavaConstant pkg = invoke(java_lang_Class_getPackage, originalClass);
+        if (pkg.isNull()) {
+            return null;
+        }
         if (!(pkg instanceof EspressoExternalObjectConstant espressoConstant)) {
             throw new IllegalArgumentException("Constant has unexpected type " + pkg.getClass() + ": " + pkg);
         }
