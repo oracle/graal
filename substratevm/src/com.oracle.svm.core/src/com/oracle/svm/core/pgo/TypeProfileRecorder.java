@@ -43,12 +43,12 @@ import org.graalvm.word.LocationIdentity;
 import org.graalvm.word.Pointer;
 import org.graalvm.word.impl.Word;
 
-import com.oracle.svm.core.hub.DynamicHubIntrinsics;
 import com.oracle.svm.core.snippets.SnippetRuntime.SubstrateForeignCallDescriptor;
 import com.oracle.svm.core.thread.JavaSpinLockUtils;
 import com.oracle.svm.core.thread.VMThreads;
 import com.oracle.svm.guest.staging.c.CGlobalData;
 import com.oracle.svm.guest.staging.c.CGlobalDataFactory;
+import com.oracle.svm.guest.staging.core.graal.KnownIntrinsics;
 import com.oracle.svm.guest.staging.core.memory.UntrackedNullableNativeMemory;
 import com.oracle.svm.guest.staging.core.thread.ThreadListener;
 import com.oracle.svm.guest.staging.core.threadlocal.FastThreadLocalFactory;
@@ -331,7 +331,7 @@ public final class TypeProfileRecorder implements ThreadListener {
      */
     public static void record(int siteIndex, Object object) {
         if (object != null) {
-            recordTypeRuntime(siteIndex, DynamicHubIntrinsics.readHub(object).getTypeID());
+            recordTypeRuntime(siteIndex, KnownIntrinsics.readHub(object).getTypeID());
         }
     }
 
