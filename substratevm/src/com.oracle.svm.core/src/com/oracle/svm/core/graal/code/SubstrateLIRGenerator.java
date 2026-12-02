@@ -38,6 +38,8 @@ public interface SubstrateLIRGenerator extends LIRGeneratorTool {
 
     void emitFarReturn(AllocatableValue result, Value sp, Value ip, boolean fromMethodWithCalleeSavedRegisters);
 
+    void emitRawCopy(boolean disjoint, int elementByteSize, Value source, Value target, Value length, Enum<?> runtimeCheckedCPUFeature);
+
     void emitDeadEnd();
 
     void emitVerificationMarker(Object marker);

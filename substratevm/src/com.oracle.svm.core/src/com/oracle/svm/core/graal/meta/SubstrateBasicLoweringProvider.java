@@ -24,6 +24,9 @@
  */
 package com.oracle.svm.core.graal.meta;
 
+import static jdk.graal.compiler.vector.phases.NodeVectorizationPhase.Options.VectorizeAllocation;
+import static jdk.graal.compiler.vector.replacements.VectorIntrinsics.Options.Vectorization;
+
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
@@ -109,6 +112,7 @@ import jdk.graal.compiler.word.WordTypes;
 import jdk.vm.ci.code.CodeUtil;
 import jdk.vm.ci.code.TargetDescription;
 import jdk.vm.ci.meta.JavaConstant;
+import jdk.vm.ci.meta.JavaKind;
 import jdk.vm.ci.meta.MetaAccessProvider;
 import jdk.vm.ci.meta.ResolvedJavaField;
 
@@ -172,6 +176,14 @@ public abstract class SubstrateBasicLoweringProvider extends DefaultJavaLowering
         } else {
             super.lower(n, tool);
         }
+    }
+
+    @Override
+    public boolean supportsOptimizedFilling(OptionValues options) {
+        /* Vector fill loops increase code size at allocation sites, so enable them by default only at -O3. */
+        boolean vectorizeAllocation = VectorizeAllocation.hasBeenSet(options) ? VectorizeAllocation.getValue(options) : SubstrateOptions.isMaximumOptimizationLevel();
+        return SubstrateOptions.useLIRBackend() && !SubstrateOptions.useEconomyCompilerConfig() && Vectorization.getValue(options) && vectorizeAllocation &&
+                        vectorArchitecture != null && vectorArchitecture.getMaxVectorLength(StampFactory.forKind(JavaKind.Long)) > 1;
     }
 
     @Override
@@ -333,9 +345,5 @@ public abstract class SubstrateBasicLoweringProvider extends DefaultJavaLowering
     @Override
     protected ValueNode newCompressionNode(CompressionOp op, ValueNode value) {
         return new SubstrateCompressionNode(op, value, ReferenceAccess.singleton().getCompressEncoding());
-    }
-
-    public boolean targetingLLVM() {
-        return false;
     }
 }

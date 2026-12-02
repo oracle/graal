@@ -667,6 +667,11 @@ public class SubstrateAMD64Backend extends SubstrateBackendWithAssembler<AMD64Ma
         }
 
         @Override
+        public void emitRawCopy(boolean disjoint, int elementByteSize, Value source, Value target, Value length, Enum<?> runtimeCheckedCPUFeature) {
+            append(AMD64RawMemCopyOp.create(disjoint, elementByteSize, this, source, target, length, (AMD64.CPUFeature) runtimeCheckedCPUFeature));
+        }
+
+        @Override
         public void emitStrategySwitch(SwitchStrategy strategy, AllocatableValue key, LabelRef[] keyTargets, LabelRef defaultTarget) {
             boolean needsTemp = !LIRKind.isValue(key);
             append(new SubstrateAMD64StrategySwitchOp(strategy, keyTargets, defaultTarget, key, needsTemp ? newVariable(key.getValueKind()) : Value.ILLEGAL));

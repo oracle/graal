@@ -35,12 +35,16 @@ import org.graalvm.word.LocationIdentity;
 import org.graalvm.word.UnsignedWord;
 import org.graalvm.word.impl.Word;
 
+import jdk.graal.compiler.graph.Node.ConstantNodeParameter;
+import jdk.graal.compiler.graph.Node.NodeIntrinsic;
 import jdk.graal.compiler.nodes.PrefetchAllocateNode;
 import jdk.graal.compiler.nodes.extended.MembarNode;
+import jdk.graal.compiler.nodes.memory.address.AddressNode.Address;
 import jdk.graal.compiler.nodes.memory.address.OffsetAddressNode;
 import jdk.graal.compiler.replacements.SnippetCounter.Group;
 import jdk.graal.compiler.replacements.nodes.ExplodeLoopNode;
 import jdk.graal.compiler.replacements.nodes.ZeroMemoryNode;
+import jdk.graal.compiler.vector.nodes.consumer.VectorWriteNode;
 
 /**
  * Snippets used for implementing NEW, ANEWARRAY and NEWARRAY.
@@ -183,21 +187,27 @@ public abstract class AllocationSnippets implements Snippets {
         }
         ReplacementsUtil.dynamicAssert(offset.and(0x7).equal(0), "unaligned offset");
         UnsignedWord remainingSize = endOffset.subtract(offset);
-        if (probability(LIKELY_PROBABILITY, manualUnroll && remainingSize.unsignedDivide(8).belowOrEqual(MAX_UNROLLED_OBJECT_ZEROING_STORES))) {
+        if (supportsOptimizedFilling) {
+            Address address = OffsetAddressNode.address(memory, offset.rawValue());
+            UnsignedWord length = remainingSize.unsignedDivide(Long.BYTES);
+            initializingWrite(address, value, length, true);
+        } else if (probability(LIKELY_PROBABILITY, manualUnroll && remainingSize.unsignedDivide(8).belowOrEqual(MAX_UNROLLED_OBJECT_ZEROING_STORES))) {
             ReplacementsUtil.staticAssert(!isEndOffsetConstant, "size shouldn't be constant at instantiation time");
-            fillMemoryAlignedUnrollable(value, memory, offset, endOffset, supportsOptimizedFilling, snippetCounters);
+            fillMemoryAlignedUnrollable(value, memory, offset, endOffset, snippetCounters);
         } else {
-            fillMemoryAligned(value, memory, offset, endOffset, isEndOffsetConstant, remainingSize, supportsBulkZeroing, supportsOptimizedFilling, snippetCounters);
+            fillMemoryAligned(value, memory, offset, endOffset, isEndOffsetConstant, remainingSize, supportsBulkZeroing, snippetCounters);
         }
     }
 
-    @SuppressWarnings("unused")
-    protected void fillMemoryAlignedUnrollable(
+    /* Declaring this intrinsic in VectorWriteNode causes the regressions tracked in GR-82218. */
+    @NodeIntrinsic(VectorWriteNode.class)
+    static native void initializingWrite(Address address, long initialValue, UnsignedWord length, @ConstantNodeParameter boolean bulkZeroingAligned);
+
+    private static void fillMemoryAlignedUnrollable(
                     long value,
                     Word memory,
                     UnsignedWord fromOffset,
                     UnsignedWord endOffset,
-                    boolean supportsOptimizedFilling,
                     AllocationSnippetCounters snippetCounters) {
         // This case handles arrays of constant length. Instead of having a snippet variant for
         // each length, generate a chain of stores of maximum length. Once it's inlined the
@@ -214,8 +224,7 @@ public abstract class AllocationSnippets implements Snippets {
         }
     }
 
-    @SuppressWarnings("unused")
-    protected void fillMemoryAligned(
+    private void fillMemoryAligned(
                     long value,
                     Word memory,
                     UnsignedWord fromOffset,
@@ -223,7 +232,6 @@ public abstract class AllocationSnippets implements Snippets {
                     boolean isEndOffsetConstant,
                     UnsignedWord remainingSize,
                     boolean supportsBulkZeroing,
-                    boolean supportsOptimizedFilling,
                     AllocationSnippetCounters snippetCounters) {
         if (supportsBulkZeroing && value == 0 && probability(SLOW_PATH_PROBABILITY, remainingSize.aboveOrEqual(getMinimalBulkZeroingSize()))) {
             snippetCounters.bulkInit.inc();

@@ -552,12 +552,12 @@ public class HotSpotAllocationSnippets extends AllocationSnippets {
         private final SnippetInfo klassFullyInitializedCheck;
 
         @SuppressWarnings("this-escape")
-        public Templates(HotSpotAllocationSnippets receiver, OptionValues options, SnippetCounter.Group.Factory groupFactory, HotSpotProviders providers,
-                        GraalHotSpotVMConfig config) {
+        public Templates(OptionValues options, SnippetCounter.Group.Factory groupFactory, HotSpotProviders providers, GraalHotSpotVMConfig config) {
             super(options, providers);
             this.config = config;
             snippetCounters = new AllocationSnippetCounters(groupFactory);
 
+            HotSpotAllocationSnippets receiver = new HotSpotAllocationSnippets(config, providers.getRegisters());
             allocateInstance = snippet(providers,
                             HotSpotAllocationSnippets.class,
                             "allocateInstance",

@@ -33,6 +33,7 @@ import org.graalvm.word.UnsignedWord;
 
 import com.oracle.svm.core.ReservedRegisters;
 import com.oracle.svm.core.genscavenge.AddressRangeCommittedMemoryProvider;
+import com.oracle.svm.core.graal.copying.RawMemCopyNode;
 import com.oracle.svm.core.graal.nodes.CInterfaceReadNode;
 import com.oracle.svm.core.graal.nodes.ReadReservedRegisterFixedNode;
 import com.oracle.svm.core.graal.nodes.ReadReservedRegisterFloatingNode;
@@ -43,18 +44,27 @@ import jdk.graal.compiler.core.amd64.AMD64CompressAddressLowering;
 import jdk.graal.compiler.core.common.util.CompilationAlarm;
 import jdk.graal.compiler.debug.GraalError;
 import jdk.graal.compiler.graph.Node;
+import jdk.graal.compiler.nodes.CallTargetNode;
 import jdk.graal.compiler.nodes.FixedNode;
 import jdk.graal.compiler.nodes.NamedLocationIdentity;
+import jdk.graal.compiler.nodes.PrefetchAllocateNode;
 import jdk.graal.compiler.nodes.StructuredGraph;
 import jdk.graal.compiler.nodes.ValueNode;
+import jdk.graal.compiler.nodes.extended.ForeignCall;
+import jdk.graal.compiler.nodes.extended.LoadAddressNode;
+import jdk.graal.compiler.nodes.extended.NullCheckNode;
 import jdk.graal.compiler.nodes.extended.ValueAnchorNode;
 import jdk.graal.compiler.nodes.memory.FixedAccessNode;
+import jdk.graal.compiler.nodes.memory.WriteNode;
 import jdk.graal.compiler.nodes.memory.address.AddressNode;
 import jdk.graal.compiler.nodes.memory.address.OffsetAddressNode;
 import jdk.graal.compiler.nodes.spi.CoreProviders;
+import jdk.graal.compiler.nodes.spi.ValueProxy;
 import jdk.graal.compiler.nodes.util.GraphUtil;
 import jdk.graal.compiler.phases.common.AddressLoweringByNodePhase;
 import jdk.graal.compiler.replacements.gc.WriteBarrierSnippets;
+import jdk.graal.compiler.replacements.nodes.ZeroMemoryNode;
+import jdk.graal.compiler.word.WordCastNode;
 import jdk.vm.ci.code.CodeUtil;
 import jdk.vm.ci.code.Register;
 
@@ -84,13 +94,7 @@ public class AMD64AddressLoweringAndMaskingByNodePhase extends AddressLoweringBy
             super.run(graph, providers);
             return;
         }
-        lowerAddressWithMaskingAndFencing(graph, getAddressUsagePolicy(providers));
-    }
-
-    private static AMD64MemoryMaskingAddressUsagePolicy getAddressUsagePolicy(CoreProviders providers) {
-        GraalError.guarantee(providers.getLowerer() instanceof AMD64MemoryMaskingAddressUsagePolicy,
-                        "AMD64MemoryMaskingAndFencing requires an AMD64MemoryMaskingAddressUsagePolicy lowering provider, got %s", providers.getLowerer());
-        return (AMD64MemoryMaskingAddressUsagePolicy) providers.getLowerer();
+        lowerAddressWithMaskingAndFencing(graph);
     }
 
     private static long getMask() {
@@ -101,7 +105,7 @@ public class AMD64AddressLoweringAndMaskingByNodePhase extends AddressLoweringBy
         return reservedSpaceSize.rawValue() - 1;
     }
 
-    private void lowerAddressWithMaskingAndFencing(StructuredGraph graph, AMD64MemoryMaskingAddressUsagePolicy addressUsagePolicy) {
+    private void lowerAddressWithMaskingAndFencing(StructuredGraph graph) {
 
         long mask = getMask();
 
@@ -144,12 +148,12 @@ public class AMD64AddressLoweringAndMaskingByNodePhase extends AddressLoweringBy
              */
             for (Node usage : node.usages().snapshot()) {
 
-                if (canUseUnmaskedAddress(addressUsagePolicy, node, usage)) {
+                if (canUseUnmaskedAddress(usage)) {
                     usage.replaceAllInputs(node, loweredUnmasked);
                     continue;
                 }
 
-                GraalError.guarantee(addressUsagePolicy.mightNeedMaskedAddress(node, usage),
+                GraalError.guarantee(mightNeedMaskedAddress(usage),
                                 "Unexpected address usage that is neither allowed to stay unmasked nor known to require masking: %s", usage);
                 GraalError.guarantee(usage instanceof FixedNode, "Address usage that requires masking must be fixed: %s", usage);
                 FixedNode fixedNode = (FixedNode) usage;
@@ -173,36 +177,86 @@ public class AMD64AddressLoweringAndMaskingByNodePhase extends AddressLoweringBy
         }
     }
 
-    private record AddressUsage(Node addressValue, Node usage) {
-    }
-
-    private static boolean canUseUnmaskedAddress(AMD64MemoryMaskingAddressUsagePolicy addressUsagePolicy, Node addressValue, Node usage) {
-        Deque<AddressUsage> worklist = new ArrayDeque<>();
+    private static boolean canUseUnmaskedAddress(Node usage) {
+        Deque<Node> worklist = new ArrayDeque<>();
         EconomicSet<Node> processedNodes = EconomicSet.create();
 
-        worklist.add(new AddressUsage(addressValue, usage));
+        worklist.add(usage);
 
         while (!worklist.isEmpty()) {
-            CompilationAlarm.checkProgress(addressValue.graph());
+            CompilationAlarm.checkProgress(usage.graph());
 
-            AddressUsage current = worklist.removeLast();
-            if (!addressUsagePolicy.canUseUnmaskedAddress(current.addressValue(), current.usage())) {
+            Node current = worklist.removeLast();
+            if (!canUseUnmaskedAddressDirectly(current)) {
                 return false;
             }
 
-            if (!addressUsagePolicy.isUnmaskedAddressPassThrough(current.usage())) {
+            if (!isUnmaskedAddressPassThrough(current)) {
                 continue;
             }
 
-            if (!processedNodes.add(current.usage())) {
+            if (!processedNodes.add(current)) {
                 continue;
             }
 
-            for (Node passThroughUsage : current.usage().usages()) {
-                worklist.add(new AddressUsage(current.usage(), passThroughUsage));
+            for (Node passThroughUsage : current.usages()) {
+                worklist.add(passThroughUsage);
             }
         }
         return true;
+    }
+
+    private static boolean canUseUnmaskedAddressDirectly(Node usage) {
+        if (usage instanceof OffsetAddressNode || usage instanceof LoadAddressNode) {
+            return true;
+        }
+        if (usage instanceof ValueProxy) {
+            return true;
+        }
+        if (usage instanceof CallTargetNode) {
+            return true;
+        }
+        if (usage instanceof WordCastNode) {
+            return true;
+        }
+        if (usage instanceof WriteNode) {
+            return true;
+        }
+        if (usage instanceof PrefetchAllocateNode) {
+            return true;
+        }
+        if (usage instanceof ZeroMemoryNode) {
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * Returns {@code true} if {@code usage} passes an address through, which requires analyzing its
+     * usages before the address can stay unmasked.
+     */
+    private static boolean isUnmaskedAddressPassThrough(Node usage) {
+        return usage instanceof ValueProxy || usage instanceof WordCastNode;
+    }
+
+    private static boolean mightNeedMaskedAddress(Node usage) {
+        if (usage instanceof WordCastNode) {
+            /*
+             * WordCastNode is an address pass-through. If one of its downstream users needs a
+             * masked address, the masking phase masks the input to this fixed node.
+             */
+            return true;
+        }
+        if (usage instanceof FixedAccessNode || usage instanceof RawMemCopyNode) {
+            return true;
+        }
+        if (usage instanceof NullCheckNode) {
+            return true;
+        }
+        if (usage instanceof ForeignCall) {
+            return true;
+        }
+        return false;
     }
 
     private boolean isOffHeap(AMD64AddressNode address) {

@@ -32,8 +32,6 @@ import org.graalvm.nativeimage.ImageSingletons;
 import org.graalvm.nativeimage.Platform;
 import org.graalvm.nativeimage.Platforms;
 
-import com.oracle.graal.pointsto.meta.AnalysisMetaAccess;
-import com.oracle.graal.pointsto.meta.AnalysisMethod;
 import com.oracle.svm.core.SubstrateOptions;
 import com.oracle.svm.core.SubstrateTarget;
 import com.oracle.svm.core.feature.InternalFeature;
@@ -41,7 +39,7 @@ import com.oracle.svm.core.graal.RuntimeCompilation;
 import com.oracle.svm.core.graal.meta.SubstrateForeignCallsProvider;
 import com.oracle.svm.core.snippets.SnippetRuntime;
 import com.oracle.svm.core.snippets.SnippetRuntime.SubstrateForeignCallDescriptor;
-import com.oracle.svm.hosted.FeatureImpl;
+import com.oracle.svm.hosted.FeatureImpl.BeforeAnalysisAccessImpl;
 
 import jdk.graal.compiler.core.common.spi.ForeignCallDescriptor;
 import jdk.graal.compiler.core.common.spi.ForeignCallSignature;
@@ -188,28 +186,6 @@ public class StubForeignCallsFeatureBase implements InternalFeature {
         return !SubstrateOptions.useLLVMBackend();
     }
 
-    @Override
-    public void beforeAnalysis(BeforeAnalysisAccess access) {
-        /* Intrinsic foreign calls emitted during LIR generation are invisible to analysis. */
-        for (StubDescriptor stubDescriptor : stubDescriptors) {
-            StubDescriptor.StubRegistration registration = stubDescriptor.getRegistration(stubsHolder, minimumCPUFeaturesGetter, runtimeCPUFeaturesGetter);
-            registerStubRoots(access, registration.rootedStubs());
-        }
-    }
-
-    @Override
-    public void registerForeignCalls(SubstrateForeignCallsProvider foreignCalls) {
-        for (StubDescriptor sd : this.stubDescriptors) {
-            StubDescriptor.StubRegistration registration = sd.getRegistration(stubsHolder, minimumCPUFeaturesGetter, runtimeCPUFeaturesGetter);
-            for (var stub : registration.buildtimeStubs()) {
-                foreignCalls.register(stub);
-            }
-            for (var stub : registration.cpuFeatureStubs()) {
-                foreignCalls.registerForeignCallWithCPUFeatures(stub.signature(), stub.variant(), stub.requiredFeatures());
-            }
-        }
-    }
-
     /**
      * We register intrinsic stubs for compilation unconditionally, even though they may be unused
      * in images where JIT compilation is disabled, because the foreign calls to these stubs are
@@ -223,12 +199,25 @@ public class StubForeignCallsFeatureBase implements InternalFeature {
      * inline intrinsics. Nevertheless, we should take care not to generate excessive amounts of
      * intrinsic variants to avoid unnecessary image size overhead in the future.
      */
-    private static void registerStubRoots(BeforeAnalysisAccess access, SubstrateForeignCallDescriptor[] foreignCalls) {
-        FeatureImpl.BeforeAnalysisAccessImpl impl = (FeatureImpl.BeforeAnalysisAccessImpl) access;
-        AnalysisMetaAccess metaAccess = impl.getMetaAccess();
-        for (SubstrateForeignCallDescriptor descriptor : foreignCalls) {
-            AnalysisMethod method = (AnalysisMethod) descriptor.findMethod(metaAccess);
-            impl.registerAsRoot(method, true, "Foreign call stubs, registered in " + StubForeignCallsFeatureBase.class);
+    @Override
+    public void beforeAnalysis(BeforeAnalysisAccess access) {
+        BeforeAnalysisAccessImpl impl = (BeforeAnalysisAccessImpl) access;
+        for (StubDescriptor stubDescriptor : stubDescriptors) {
+            StubDescriptor.StubRegistration registration = stubDescriptor.getRegistration(stubsHolder, minimumCPUFeaturesGetter, runtimeCPUFeaturesGetter);
+            impl.registerForeignCallRoots(registration.rootedStubs(), "Foreign call stubs, registered in " + StubForeignCallsFeatureBase.class);
+        }
+    }
+
+    @Override
+    public void registerForeignCalls(SubstrateForeignCallsProvider foreignCalls) {
+        for (StubDescriptor sd : this.stubDescriptors) {
+            StubDescriptor.StubRegistration registration = sd.getRegistration(stubsHolder, minimumCPUFeaturesGetter, runtimeCPUFeaturesGetter);
+            for (var stub : registration.buildtimeStubs()) {
+                foreignCalls.register(stub);
+            }
+            for (var stub : registration.cpuFeatureStubs()) {
+                foreignCalls.registerForeignCallWithCPUFeatures(stub.signature(), stub.variant(), stub.requiredFeatures());
+            }
         }
     }
 

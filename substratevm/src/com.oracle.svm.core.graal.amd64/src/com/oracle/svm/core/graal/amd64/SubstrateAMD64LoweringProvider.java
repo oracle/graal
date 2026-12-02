@@ -24,6 +24,7 @@
  */
 package com.oracle.svm.core.graal.amd64;
 
+import static com.oracle.svm.core.graal.jdk.SubstrateArraycopySnippets.lowerToGenericArraycopy;
 import static jdk.graal.compiler.nodes.extended.BranchProbabilityNode.DEOPT_PROBABILITY;
 import static jdk.graal.compiler.nodes.extended.BranchProbabilityNode.probability;
 
@@ -58,12 +59,13 @@ import jdk.graal.compiler.replacements.ReplacementsUtil;
 import jdk.graal.compiler.replacements.SnippetCounter;
 import jdk.graal.compiler.replacements.arraycopy.ArrayCopyNode;
 import jdk.graal.compiler.replacements.arraycopy.ArrayCopySnippets;
+import jdk.graal.compiler.replacements.arraycopy.ArrayCopyWithDelayedLoweringNode;
 import jdk.graal.compiler.vector.architecture.VectorArchitecture;
 import jdk.vm.ci.code.TargetDescription;
 import jdk.vm.ci.meta.JavaKind;
 import jdk.vm.ci.meta.MetaAccessProvider;
 
-public class SubstrateAMD64LoweringProvider extends SubstrateBasicLoweringProvider implements AMD64LoweringProviderMixin, AMD64MemoryMaskingAddressUsagePolicy {
+public class SubstrateAMD64LoweringProvider extends SubstrateBasicLoweringProvider implements AMD64LoweringProviderMixin {
     private ArrayCopySnippets.Templates arraycopySnippets;
 
     public SubstrateAMD64LoweringProvider(MetaAccessProvider metaAccess, ForeignCallsProvider foreignCalls, PlatformConfigurationProvider platformConfig,
@@ -75,11 +77,11 @@ public class SubstrateAMD64LoweringProvider extends SubstrateBasicLoweringProvid
     @Override
     public void setConfiguration(RuntimeConfiguration runtimeConfig, OptionValues options, Providers providers) {
         super.setConfiguration(runtimeConfig, options, providers);
-        arraycopySnippets = providers.getReplacements().getSnippetTemplateCache(ArrayCopySnippets.Templates.class);
-        if (arraycopySnippets == null) {
-            arraycopySnippets = new ArrayCopySnippets.Templates(new SubstrateAMD64ArrayCopySnippets(), SnippetCounter.Group.NullFactory, options, providers);
-            providers.getReplacements().registerSnippetTemplateCache(arraycopySnippets);
-        }
+        arraycopySnippets = new ArrayCopySnippets.Templates(new SubstrateAMD64ArrayCopySnippets(), SnippetCounter.Group.NullFactory, options, providers);
+
+        getLowerings().put(ArrayCopyNode.class, new AMD64ArrayCopyLowering());
+        NodeLoweringProvider<ArrayCopyWithDelayedLoweringNode> delayedArrayCopyLowering = arraycopySnippets::lower;
+        getLowerings().put(ArrayCopyWithDelayedLoweringNode.class, delayedArrayCopyLowering);
     }
 
     @SuppressWarnings("unchecked")
@@ -89,8 +91,6 @@ public class SubstrateAMD64LoweringProvider extends SubstrateBasicLoweringProvid
         NodeLoweringProvider lowering = getLowerings().get(n.getClass());
         if (lowering != null) {
             lowering.lower(n, tool);
-        } else if (n instanceof ArrayCopyNode && mayBeVectorized((ArrayCopyNode) n)) {
-            arraycopySnippets.lower((ArrayCopyNode) n, true, tool);
         } else if (n instanceof RemNode) {
             /* No lowering necessary. */
         } else if (n instanceof CodeSynchronizationNode) {
@@ -107,12 +107,30 @@ public class SubstrateAMD64LoweringProvider extends SubstrateBasicLoweringProvid
             return false;
         }
         JavaKind elementKind = arraycopy.getElementKind();
-        if (!arraycopy.isExact() || elementKind == null || !elementKind.isPrimitive()) {
+        if (elementKind == null) {
             return false;
         }
         Stamp elementStamp = StampFactory.forKind(elementKind);
         int maxVectorLength = getVectorArchitecture().getMaxVectorLength(elementStamp);
         return getVectorArchitecture().getSupportedVectorMoveLength(elementStamp, maxVectorLength) > 1;
+    }
+
+    private final class AMD64ArrayCopyLowering implements NodeLoweringProvider<ArrayCopyNode> {
+        @Override
+        public void lower(ArrayCopyNode arraycopy, LoweringTool tool) {
+            if (arraycopy.isExact()) {
+                JavaKind elementKind = arraycopy.getElementKind();
+                if (mayBeVectorized(arraycopy)) {
+                    arraycopySnippets.lower(arraycopy, true, tool);
+                    return;
+                } else if (elementKind != null && elementKind.isPrimitive()) {
+                    arraycopySnippets.lower(arraycopy, tool);
+                    return;
+                }
+            }
+
+            lowerToGenericArraycopy(arraycopy);
+        }
     }
 
     private static final class SubstrateAMD64ArrayCopySnippets extends ArrayCopySnippets {

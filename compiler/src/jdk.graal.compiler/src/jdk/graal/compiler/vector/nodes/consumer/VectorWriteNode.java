@@ -35,7 +35,6 @@ import java.util.Collections;
 import java.util.List;
 
 import org.graalvm.word.LocationIdentity;
-import org.graalvm.word.UnsignedWord;
 
 import jdk.graal.compiler.nodes.extended.LoadAddressNode;
 import jdk.graal.compiler.vector.architecture.VectorArchitecture;
@@ -103,7 +102,6 @@ import jdk.graal.compiler.nodes.memory.MemoryPhiNode;
 import jdk.graal.compiler.nodes.memory.SingleMemoryKill;
 import jdk.graal.compiler.nodes.memory.WriteNode;
 import jdk.graal.compiler.nodes.memory.address.AddressNode;
-import jdk.graal.compiler.nodes.memory.address.AddressNode.Address;
 import jdk.graal.compiler.nodes.memory.address.OffsetAddressNode;
 import jdk.graal.compiler.phases.tiers.LowTierContext;
 import jdk.graal.compiler.replacements.nodes.ZeroMemoryNode;
@@ -135,6 +133,7 @@ public final class VectorWriteNode extends FixedAccessNode implements LowerableV
 
     protected final int elementStride;
     protected final boolean isInitialization;
+    private final boolean bulkZeroingAligned;
     private double trustedBodyIterations;
     private boolean shouldAlign = true;
 
@@ -144,11 +143,17 @@ public final class VectorWriteNode extends FixedAccessNode implements LowerableV
 
     public VectorWriteNode(AddressNode address, LocationIdentity location, ValueNode vector, ValueNode length, int elementStride, boolean isInitialization, GuardingNode guard,
                     BarrierType barrierType) {
+        this(address, location, vector, length, elementStride, isInitialization, guard, barrierType, false);
+    }
+
+    private VectorWriteNode(AddressNode address, LocationIdentity location, ValueNode vector, ValueNode length, int elementStride, boolean isInitialization, GuardingNode guard,
+                    BarrierType barrierType, boolean bulkZeroingAligned) {
         super(TYPE, address, isInitialization && !location.isInit() ? INIT_LOCATION : location, StampFactory.forVoid(), barrierType);
         this.vector = vector;
         this.length = length;
         this.elementStride = elementStride;
         this.isInitialization = isInitialization;
+        this.bulkZeroingAligned = bulkZeroingAligned;
         this.guard = guard;
         this.loopAnchor = null;
         this.trustedBodyIterations = -1;
@@ -156,16 +161,15 @@ public final class VectorWriteNode extends FixedAccessNode implements LowerableV
 
     /**
      * An initializing write, repeating the primitive {@code initialValue} to fill the vector.
+     * {@code bulkZeroingAligned} means that the address and byte count are multiples of eight.
      */
-    public VectorWriteNode(ValueNode address, ValueNode initialValue, ValueNode length) {
-        this((AddressNode) address, LocationIdentity.init(), new FillVectorNode(initialValue), length, PrimitiveStamp.getBits(initialValue.stamp(NodeView.DEFAULT)) / 8, true, BarrierType.NONE);
+    public VectorWriteNode(ValueNode address, ValueNode initialValue, ValueNode length, boolean bulkZeroingAligned) {
+        this((AddressNode) address, LocationIdentity.init(), new FillVectorNode(initialValue), length, PrimitiveStamp.getBits(initialValue.stamp(NodeView.DEFAULT)) / 8, true, null, BarrierType.NONE,
+                        bulkZeroingAligned);
         if (initialValue.stamp(NodeView.DEFAULT) instanceof AbstractObjectStamp) {
             GraalError.guarantee(((AbstractObjectStamp) initialValue.stamp(NodeView.DEFAULT)).alwaysNull(), "initializing vector write without a barrier must not write non-null references");
         }
     }
-
-    @NodeIntrinsic
-    public static native void initializingWrite(Address address, long initialValue, UnsignedWord length);
 
     public VectorNode getVector() {
         return (VectorNode) vector;
@@ -341,7 +345,7 @@ public final class VectorWriteNode extends FixedAccessNode implements LowerableV
                         LogicNode exceedsThreshold = graph().addOrUniqueWithInputs(LogicNegationNode.create(lessThanThreshold));
 
                         if (exceedsThreshold.isTautology()) {
-                            ZeroMemoryNode zeroMemoryNode = graph().addOrUniqueWithInputs(new ZeroMemoryNode(getAddress(), zeroingSize, false, INIT_LOCATION, BarrierType.NONE));
+                            ZeroMemoryNode zeroMemoryNode = graph().addOrUniqueWithInputs(new ZeroMemoryNode(getAddress(), zeroingSize, bulkZeroingAligned, INIT_LOCATION, BarrierType.NONE));
                             graph().replaceFixedWithFixed(this, zeroMemoryNode);
                             return;
                         }
@@ -364,7 +368,7 @@ public final class VectorWriteNode extends FixedAccessNode implements LowerableV
                             MergeNode afterInitialization = graph().add(new MergeNode());
                             afterInitialization.setNext(successor);
 
-                            ZeroMemoryNode zeroMemoryNode = graph().addOrUniqueWithInputs(new ZeroMemoryNode(getAddress(), zeroingSize, false, INIT_LOCATION, BarrierType.NONE));
+                            ZeroMemoryNode zeroMemoryNode = graph().addOrUniqueWithInputs(new ZeroMemoryNode(getAddress(), zeroingSize, bulkZeroingAligned, INIT_LOCATION, BarrierType.NONE));
                             afterInitialization.addForwardEnd(end(zeroMemoryNode));
                             afterInitialization.addForwardEnd(end(this));
 

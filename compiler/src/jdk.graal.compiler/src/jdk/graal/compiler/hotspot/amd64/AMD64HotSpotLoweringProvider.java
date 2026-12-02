@@ -27,16 +27,10 @@ package jdk.graal.compiler.hotspot.amd64;
 import jdk.graal.compiler.core.amd64.AMD64LoweringProviderMixin;
 import jdk.graal.compiler.core.common.spi.ForeignCallsProvider;
 import jdk.graal.compiler.core.common.spi.MetaAccessExtensionProvider;
-import jdk.graal.compiler.debug.DebugDumpHandlersFactory;
-import jdk.graal.compiler.hotspot.GraalHotSpotVMConfig;
 import jdk.graal.compiler.hotspot.HotSpotGraalRuntimeProvider;
 import jdk.graal.compiler.hotspot.meta.DefaultHotSpotLoweringProvider;
-import jdk.graal.compiler.hotspot.meta.HotSpotProviders;
 import jdk.graal.compiler.hotspot.meta.HotSpotRegistersProvider;
-import jdk.graal.compiler.hotspot.replacements.HotSpotAllocationSnippets;
-import jdk.graal.compiler.hotspot.replacements.arraycopy.HotSpotArraycopySnippets;
 import jdk.graal.compiler.nodes.spi.PlatformConfigurationProvider;
-import jdk.graal.compiler.options.OptionValues;
 import jdk.graal.compiler.vector.architecture.VectorArchitecture;
 import jdk.vm.ci.code.TargetDescription;
 import jdk.vm.ci.hotspot.HotSpotConstantReflectionProvider;
@@ -48,13 +42,6 @@ public class AMD64HotSpotLoweringProvider extends DefaultHotSpotLoweringProvider
                     HotSpotConstantReflectionProvider constantReflection, PlatformConfigurationProvider platformConfig, MetaAccessExtensionProvider metaAccessExtensionProvider,
                     TargetDescription target, VectorArchitecture vectorArchitecture) {
         super(runtime, metaAccess, foreignCalls, registers, constantReflection, platformConfig, metaAccessExtensionProvider, target, vectorArchitecture);
-    }
-
-    @Override
-    public void initialize(OptionValues options, Iterable<DebugDumpHandlersFactory> factories, HotSpotProviders providers, GraalHotSpotVMConfig config,
-                    HotSpotArraycopySnippets.Templates arraycopySnippetTemplates,
-                    HotSpotAllocationSnippets.Templates allocationSnippetTemplates) {
-        super.initialize(options, factories, providers, config, arraycopySnippetTemplates, allocationSnippetTemplates);
     }
 
 }

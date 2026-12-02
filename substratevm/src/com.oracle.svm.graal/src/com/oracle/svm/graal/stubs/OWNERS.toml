@@ -1,0 +1,7 @@
+[[rule]]
+files = "ArrayCopyForeignCallsFeature.java SubstrateArrayCopyLookup.java"
+all = [
+    "christian.haeubl@oracle.com",
+]
+any = [
+]

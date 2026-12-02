@@ -83,6 +83,7 @@ import com.oracle.svm.core.feature.InternalFeature;
 import com.oracle.svm.core.feature.JVMCIFeatureAccess;
 import com.oracle.svm.core.graal.meta.RuntimeConfiguration;
 import com.oracle.svm.core.image.ImageHeapLayoutInfo;
+import com.oracle.svm.core.snippets.SnippetRuntime.SubstrateForeignCallDescriptor;
 import com.oracle.svm.core.util.UserError;
 import com.oracle.svm.guest.staging.layered.LayeredFieldValueTransformer;
 import com.oracle.svm.hosted.ameta.FieldValueInterceptionSupport;
@@ -812,6 +813,14 @@ public class FeatureImpl {
         public boolean registerAsUnsafeAccessed(AnalysisField aField, Object reason) {
             assert !GuestAnnotationAccess.isAnnotationPresent(aField, Delete.class);
             return aField.registerAsUnsafeAccessed(reason);
+        }
+
+        public void registerForeignCallRoots(SubstrateForeignCallDescriptor[] descriptors, String reason) {
+            AnalysisMetaAccess metaAccess = getMetaAccess();
+            for (SubstrateForeignCallDescriptor descriptor : descriptors) {
+                AnalysisMethod method = (AnalysisMethod) descriptor.findMethod(metaAccess);
+                registerAsRoot(method, true, reason);
+            }
         }
 
         public void registerAsRoot(Executable method, boolean invokeSpecial, String reason, MethodVariant.MethodVariantKey... otherRoots) {
