@@ -655,7 +655,7 @@ public class SVMHost extends HostVM {
                         type.hasDefaultMethods(), type.declaresDefaultMethods(), isSealed, isVMInternal, isLinked, isProxyClass);
 
         return new DynamicHub(javaClass, className, computeHubType(type), ReferenceType.computeReferenceType(javaClass),
-                        superHub, componentHub, sourceFileName, modifiers, flags, hubClassLoader, nestHost,
+                        superHub, componentHub, type.isArray(), sourceFileName, modifiers, flags, hubClassLoader, nestHost,
                         simpleBinaryName, getDeclaringClass(javaClass), getSignature(javaClass), layerId);
     }
 
@@ -1102,6 +1102,8 @@ public class SVMHost extends HostVM {
         closedFields.add(lookupOriginalDeclaredField(DynamicHub.class, "openTypeWorldInterfaceHashTable"));
         closedFields.add(lookupOriginalDeclaredField(DynamicHub.class, "interfaceID"));
         closedFields.add(lookupOriginalDeclaredField(DynamicHub.class, "typeIDDepth"));
+        closedFields.add(lookupOriginalDeclaredField(DynamicHub.class, "arrayDimensions"));
+        closedFields.add(lookupOriginalDeclaredField(DynamicHub.class, "arrayElementalType"));
         closedFields.add(lookupOriginalDeclaredField(DynamicHub.class, "typeID"));
         closedFields.add(lookupOriginalDeclaredField(DynamicHub.class, "monitorOffset"));
         closedFields.add(lookupOriginalDeclaredField(DynamicHub.class, "hubType"));

@@ -843,7 +843,7 @@ public final class InterpreterToVM {
     public static Object createNewReferenceArray(InterpreterResolvedJavaType componentType, int length) throws SemanticJavaException {
         assert componentType.getJavaKind() != JavaKind.Void;
         assert !componentType.getJavaKind().isPrimitive();
-        assert getDimensions(componentType) + 1 <= 255;
+        assert DynamicHub.fromClass(componentType.getJavaClass()).getArrayDimensions() + 1 <= 255;
         if (length < 0) {
             throw SemanticJavaException.raiseNegativeArraySizeException(length);
         }
@@ -863,18 +863,10 @@ public final class InterpreterToVM {
         }
     }
 
-    private static int getDimensions(ResolvedJavaType object) {
-        int dimensions = 0;
-        for (ResolvedJavaType elem = object; elem.isArray(); elem = elem.getComponentType()) {
-            dimensions++;
-        }
-        return dimensions;
-    }
-
     public static Object createMultiArray(InterpreterResolvedJavaType multiArrayType, int[] dimensions) throws SemanticJavaException {
         assert dimensions.length > 0;
-        assert getDimensions(multiArrayType) >= dimensions.length;
-        assert getDimensions(multiArrayType) <= 255;
+        assert DynamicHub.fromClass(multiArrayType.getJavaClass()).getArrayDimensions() >= dimensions.length;
+        assert DynamicHub.fromClass(multiArrayType.getJavaClass()).getArrayDimensions() <= 255;
         for (int d : dimensions) {
             if (d < 0) {
                 throw SemanticJavaException.raiseNegativeArraySizeException(d);

@@ -271,9 +271,17 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
 
     // region open-world only fields
 
+    /** Type-check discriminator for an ordinary interface. */
+    public static final short INTERFACE_TYPE_ID_DEPTH = -1;
+
+    /** Type-check discriminator for an array whose elemental type is an interface. */
+    public static final short INTERFACE_ARRAY_TYPE_ID_DEPTH = -2;
+
     /**
-     * This stores the depth of the type in the inheritance hierarchy. If the type is an interface,
-     * then the value is negative.
+     * Nonnegative values give the type's depth in the class hierarchy display. Ordinary interfaces
+     * use {@link #INTERFACE_TYPE_ID_DEPTH}; interface arrays use
+     * {@link #INTERFACE_ARRAY_TYPE_ID_DEPTH}. Dynamic type checks use these negative values to select
+     * ordinary interface lookup or structural array comparison from a single field read.
      *
      * Could be adapted so that {@link #getNumClassTypes()} can compute its value from this field,
      * at the cost of increased size of type checks in code.
@@ -292,28 +300,30 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
     @UnknownPrimitiveField(availability = AfterHostedUniverse.class)//
     private short numClassTypes;
 
-    /// The number of interface entries encoded in the iterable portion of
+    /// The number of ordinary-interface entries encoded in the iterable portion of
     /// [#openTypeWorldTypeCheckSlots].
     ///
     /// These entries start after the [#numClassTypes] class-display prefix and are laid out
-    /// as `(interfaceID, itableOffset)` pairs. Only interfaces that are not represented in
+    /// as `(interfaceID, itableOffset)` pairs. Only ordinary interfaces that are not represented in
     /// [#openTypeWorldInterfaceHashTable] are counted here, so the value determines how many
     /// interface pairs must be scanned for iterative interface type checks and itable lookups.
     @UnknownPrimitiveField(availability = AfterHostedUniverse.class)//
     private short numIterableInterfaceTypes;
 
     /**
-     * Array containing this type's type check id information. During a type check, these slots are
-     * searched for a matching typeID. This array may be used by the garbage collector and therefore
-     * needs to live in the image heap or {@link Metaspace}.
+     * Class-display type IDs followed by ordinary-interface {@code (interfaceID, itableOffset)}
+     * pairs for iterative lookup. Interface-array assignability is derived from array ranks and
+     * elemental types.
+     * This array may be used by the garbage collector and therefore needs to live in the image
+     * heap or {@link Metaspace}.
      */
     @UnknownObjectField(availability = AfterHostedUniverse.class)//
     private int[] openTypeWorldTypeCheckSlots;
 
     /**
-     * Unique id number for this type if it is an interface, {@link #NO_INTERFACE_ID} otherwise.
-     * Used for hashing during interface type checks and interface calls. Must not be 0 to be
-     * distinct from empty hash table entries.
+     * Unique ID for an ordinary interface; {@link #NO_INTERFACE_ID} otherwise. Interface checks
+     * and calls use this ID. Interface-array checks use the elemental interface's ID. IDs must
+     * be positive to distinguish them from empty hash table entries.
      */
     @UnknownPrimitiveField(availability = AfterHostedUniverse.class)//
     private int interfaceID;
@@ -324,7 +334,7 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
     public static final int NO_INTERFACE_ID = -1;
 
     /**
-     * Hash table used for interface type checks and itable lookups under open type world if
+     * Hash table used for ordinary-interface type checks and itable lookups under open type world if
      * {@code SubstrateOptions.useInterfaceHashing()} is enabled. Each entry contains an interface
      * ID and its itable byte offset; see {@code DynamicHubUtils.HASHING_ITABLE_SHIFT}. This array
      * may be used by the garbage collector and therefore needs to live in the image heap or
@@ -410,6 +420,19 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
     @Substitute //
     private final DynamicHub componentType;
 
+    /**
+     * Non-array type obtained by removing all array dimensions, or {@code null} for a non-array
+     * type. Initialized together with the rank when the hub is created, so structural
+     * interface-array checks can read both directly.
+     */
+    private final DynamicHub arrayElementalType;
+
+    /**
+     * Array rank as an unsigned byte. Java arrays support at most 255 dimensions; non-array types
+     * use zero.
+     */
+    private final byte arrayDimensions;
+
     /** Index into the current layer's instance reference map {@code byte[]}. */
     @Platforms(Platform.HOSTED_ONLY.class) //
     private int referenceMapIndex;
@@ -458,13 +481,25 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
 
     @Platforms(Platform.HOSTED_ONLY.class)
     public DynamicHub(Class<?> hostedJavaClass, String name, byte hubType, ReferenceType referenceType, DynamicHub superType,
-                    DynamicHub componentHub, String sourceFileName, int modifiers, short flags, ClassLoader classLoader,
+                    DynamicHub componentHub, boolean isArray, String sourceFileName, int modifiers, short flags, ClassLoader classLoader,
                     Class<?> nestHost, String simpleBinaryName, Object declaringClass, String signature, int layerId) {
         this.hostedJavaClass = hostedJavaClass;
         this.name = name;
         this.hubType = hubType;
         this.referenceType = referenceType.getValue();
         this.componentType = componentHub;
+        /*
+         * Use the analysis type's array classification: restored base-layer types may have
+         * Object.class as their hosted class, and FillerArray has a synthetic component hub.
+         */
+        if (isArray) {
+            int componentDimensions = componentHub.getArrayDimensions();
+            this.arrayElementalType = componentDimensions == 0 ? componentHub : componentHub.arrayElementalType;
+            this.arrayDimensions = (byte) (componentDimensions + 1);
+        } else {
+            this.arrayElementalType = null;
+            this.arrayDimensions = 0;
+        }
 
         assert layerId < CREMA_LAYER_ID;
         this.layerId = safeToByte(layerId);
@@ -611,9 +646,11 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
         companion.interfacesEncoding = interfacesEncoding;
 
         Metaspace metaspace = Metaspace.singleton();
-        VMError.guarantee(metaspace.isInAddressSpace(openTypeWorldTypeCheckSlots), "openTypeWorldTypeCheckSlots must have already been copied to the metaspace");
-        VMError.guarantee(openTypeWorldInterfaceHashTable == null ? !GuestStagingDependencyBridge.singleton().useInterfaceHashing() : metaspace.isInAddressSpace(openTypeWorldInterfaceHashTable),
-                        "openTypeWorldInterfaceHashTable must be in metaspace, or null when interface hashing is disabled");
+        VMError.guarantee(metaspace.isInAddressSpace(openTypeWorldTypeCheckSlots) || Heap.getHeap().isInImageHeap(openTypeWorldTypeCheckSlots),
+                        "openTypeWorldTypeCheckSlots must be in metaspace or the image heap");
+        VMError.guarantee(openTypeWorldInterfaceHashTable == null ? !GuestStagingDependencyBridge.singleton().useInterfaceHashing()
+                        : metaspace.isInAddressSpace(openTypeWorldInterfaceHashTable) || Heap.getHeap().isInImageHeap(openTypeWorldInterfaceHashTable),
+                        "openTypeWorldInterfaceHashTable must be in metaspace or the image heap, or null when interface hashing is disabled");
 
         /* Allocate the hub in the metaspace. */
         DynamicHub hub = metaspace.allocateDynamicHub(vTableEntries);
@@ -644,6 +681,15 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
         writeShort(hub, dynamicHubOffsets.getFlagsOffset(), flags);
 
         writeObject(hub, dynamicHubOffsets.getComponentTypeOffset(), componentHub);
+        if (componentHub != null) {
+            int componentDimensions = componentHub.getArrayDimensions();
+            DynamicHub elementalHub = componentDimensions == 0 ? componentHub : componentHub.arrayElementalType;
+            writeObject(hub, dynamicHubOffsets.getArrayElementalTypeOffset(), elementalHub);
+            writeByte(hub, dynamicHubOffsets.getArrayDimensionsOffset(), (byte) (componentDimensions + 1));
+        } else {
+            writeObject(hub, dynamicHubOffsets.getArrayElementalTypeOffset(), null);
+            writeByte(hub, dynamicHubOffsets.getArrayDimensionsOffset(), (byte) 0);
+        }
 
         writeInt(hub, dynamicHubOffsets.getReferenceMapCompressedOffsetOffset(), referenceMapCompressedOffset);
         writeByte(hub, dynamicHubOffsets.getLayerIdOffset(), safeToByte(CREMA_LAYER_ID));
@@ -979,10 +1025,12 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
         return interfaceID;
     }
 
+    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
     public long[] getOpenTypeWorldInterfaceHashTable() {
         return openTypeWorldInterfaceHashTable;
     }
 
+    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
     public int getOpenTypeWorldInterfaceHashParam() {
         return openTypeWorldInterfaceHashParam;
     }
@@ -1022,8 +1070,21 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
         return companion.superHub;
     }
 
+    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
     public DynamicHub getComponentHub() {
         return componentType;
+    }
+
+    /** Returns the array rank in the range 0..255; non-array types have rank zero. */
+    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
+    public int getArrayDimensions() {
+        return arrayDimensions & 0xff;
+    }
+
+    /** Returns the elemental hub of an array, or {@code null} for a non-array type. */
+    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
+    public DynamicHub getArrayElementalHub() {
+        return arrayElementalType;
     }
 
     /**
@@ -1989,10 +2050,8 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
     String computePackageName() {
         String pn = null;
         DynamicHub me = this;
-        if (!isHybrid()) {
-            while (me.hubIsArray()) {
-                me = me.getComponentType();
-            }
+        if (!isHybrid() && getArrayDimensions() != 0) {
+            me = getArrayElementalHub();
         }
         if (me.isPrimitive()) {
             pn = "java.lang";
@@ -2158,11 +2217,17 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
     @Override
     public DynamicHub arrayType() {
         Class<?> clazz = toClass(this);
-        if (clazz == void.class || (clazz.isArray() && SubstrateUtil.arrayTypeDimension(clazz) >= 255)) {
+        int dimensions = getArrayDimensions();
+        if (clazz == void.class || dimensions >= 255) {
             throw new UnsupportedOperationException(new IllegalArgumentException());
         }
         boolean followReflectionConfiguration = ClassLoadingSupport.singleton().followReflectionConfiguration();
         DynamicHub arrayHub = getArrayHub();
+        DynamicHub elementalHub = dimensions == 0 ? this : getArrayElementalHub();
+        if (SubstrateGuestOptions.isRuntimeClassLoadingSupported() && arrayHub == null && elementalHub.isRuntimeLoaded()) {
+            // Arrays of runtime-loaded elemental types have always-available metadata.
+            arrayHub = getOrCreateArrayHub();
+        }
         RuntimeDynamicAccessMetadata dynamicAccessMetadata = arrayHub != null ? arrayHub.getDynamicAccessMetadata() : null;
         GuestStagingDependencyBridge bridge = GuestStagingDependencyBridge.singleton();
         if (bridge.isMetadataTracingEnabled() && bridge.shouldTraceMetadata(dynamicAccessMetadata)) {

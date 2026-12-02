@@ -50,7 +50,6 @@ import com.oracle.svm.guest.staging.core.heap.RestrictHeapAccess;
 import com.oracle.svm.guest.staging.core.hub.LayoutEncoding;
 import com.oracle.svm.guest.staging.log.Log;
 import com.oracle.svm.shared.Uninterruptible;
-import com.oracle.svm.shared.util.SubstrateUtil;
 import com.oracle.svm.shared.util.VMError;
 
 import jdk.graal.compiler.replacements.AllocationSnippets;
@@ -130,7 +129,7 @@ final class PinnedAllocation extends HeapAllocation {
             throw new NullPointerException();
         } else if (length < 0) {
             throw new NegativeArraySizeException(String.valueOf(length));
-        } else if (componentType == void.class || SubstrateUtil.arrayTypeDimension(componentType) >= 255) {
+        } else if (componentType == void.class || DynamicHub.fromClass(componentType).getArrayDimensions() >= 255) {
             throw new IllegalArgumentException();
         }
         DynamicHub componentHub = DynamicHub.fromClass(componentType);
