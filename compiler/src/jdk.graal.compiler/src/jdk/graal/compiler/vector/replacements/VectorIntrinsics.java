@@ -78,6 +78,14 @@ public class VectorIntrinsics {
         // @formatter:on
     }
 
+    /**
+     * The copy snippets do not support allocation exception edges. Use ordinary parsing when an
+     * allocation failure must reach an OOME handler, including a handler in an inlining caller.
+     */
+    private static boolean canUseCopyOfPlugin(GraphBuilderContext b) {
+        return Options.Vectorization.getValue(b.getOptions()) && Options.VectorIntrinsics.getValue(b.getOptions()) && !b.currentBlockCatchesOOME();
+    }
+
     private static final class CopyOfPrimitivePlugin extends InlineOnlyInvocationPlugin {
 
         private final JavaKind elementKind;
@@ -94,7 +102,7 @@ public class VectorIntrinsics {
          */
         @Override
         public boolean apply(GraphBuilderContext b, ResolvedJavaMethod targetMethod, Receiver receiver, ValueNode original, ValueNode newLength) {
-            if (Options.Vectorization.getValue(b.getOptions()) && Options.VectorIntrinsics.getValue(b.getOptions())) {
+            if (canUseCopyOfPlugin(b)) {
                 CopyOfNode.copyOfPrimitive(b, targetMethod, this.elementKind, original, newLength, needsExplicitException);
                 return true;
             } else {
@@ -107,7 +115,7 @@ public class VectorIntrinsics {
          */
         @Override
         public boolean apply(GraphBuilderContext b, ResolvedJavaMethod targetMethod, Receiver receiver, ValueNode original, ValueNode from, ValueNode to) {
-            if (Options.Vectorization.getValue(b.getOptions()) && Options.VectorIntrinsics.getValue(b.getOptions())) {
+            if (canUseCopyOfPlugin(b)) {
                 CopyOfNode.copyOfRangePrimitive(b, targetMethod, this.elementKind, original, from, to, needsExplicitException);
                 return true;
             } else {
@@ -130,7 +138,7 @@ public class VectorIntrinsics {
          */
         @Override
         public boolean apply(GraphBuilderContext b, ResolvedJavaMethod targetMethod, Receiver receiver, ValueNode original, ValueNode newLength, ValueNode newArrayType) {
-            if (Options.Vectorization.getValue(b.getOptions()) && Options.VectorIntrinsics.getValue(b.getOptions())) {
+            if (canUseCopyOfPlugin(b)) {
                 CopyOfNode.copyOfObject(b, targetMethod, b.getInvokeReturnStamp(b.getAssumptions()), original, newLength, newArrayType, needsExplicitException);
                 return true;
             } else {
@@ -143,7 +151,7 @@ public class VectorIntrinsics {
          */
         @Override
         public boolean apply(GraphBuilderContext b, ResolvedJavaMethod targetMethod, Receiver receiver, ValueNode original, ValueNode from, ValueNode to, ValueNode newArrayType) {
-            if (Options.Vectorization.getValue(b.getOptions()) && Options.VectorIntrinsics.getValue(b.getOptions())) {
+            if (canUseCopyOfPlugin(b)) {
                 CopyOfNode.copyOfRangeObject(b, targetMethod, b.getInvokeReturnStamp(b.getAssumptions()), original, from, to, newArrayType, needsExplicitException);
                 return true;
             } else {
