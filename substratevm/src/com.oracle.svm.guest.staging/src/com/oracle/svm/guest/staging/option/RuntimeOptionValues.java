@@ -36,7 +36,7 @@ import org.graalvm.collections.UnmodifiableEconomicSet;
 import org.graalvm.nativeimage.ImageSingletons;
 import org.graalvm.nativeimage.impl.RuntimeOptionsSupport;
 
-import com.oracle.svm.guest.staging.GuestImageLayerBuildingSupport;
+import com.oracle.svm.guest.staging.BuilderImageLayerBuildingSupport;
 import com.oracle.svm.shared.Uninterruptible;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.AllAccess;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.SingleLayer;
@@ -76,7 +76,7 @@ public class RuntimeOptionValues {
      */
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
     public static RuntimeOptionValues singleton() {
-        if (!SubstrateUtil.HOSTED || GuestImageLayerBuildingSupport.lastImageBuild()) {
+        if (!SubstrateUtil.HOSTED || BuilderImageLayerBuildingSupport.lastImageBuild()) {
             return ImageSingletons.lookup(RuntimeOptionValues.class);
         } else {
             return ImageSingletons.lookup(SharedLayerRuntimeOptionsValues.class);
@@ -199,7 +199,7 @@ public class RuntimeOptionValues {
     public void copyBuildTimeValuesToCache() {
         assert !SubstrateUtil.HOSTED;
 
-        if (GuestImageLayerBuildingSupport.buildingImageLayer()) {
+        if (BuilderImageLayerBuildingSupport.buildingImageLayer()) {
             updateCache(getMap());
         }
     }

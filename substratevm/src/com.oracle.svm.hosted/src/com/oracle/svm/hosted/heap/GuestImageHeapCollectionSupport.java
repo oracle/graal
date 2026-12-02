@@ -39,8 +39,8 @@ import jdk.vm.ci.meta.ResolvedJavaMethod;
 import jdk.vm.ci.meta.ResolvedJavaType;
 
 /** Builder-side bridge to the guest image-heap collection support. */
-final class BuilderImageHeapCollectionSupport {
-    private BuilderImageHeapCollectionSupport() {
+final class GuestImageHeapCollectionSupport {
+    private GuestImageHeapCollectionSupport() {
     }
 
     static void initialize() {

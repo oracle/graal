@@ -29,7 +29,7 @@ import java.util.function.BooleanSupplier;
 import org.graalvm.nativeimage.Platform;
 import org.graalvm.nativeimage.Platforms;
 
-import com.oracle.svm.guest.staging.GuestImageLayerBuildingSupport;
+import com.oracle.svm.guest.staging.BuilderImageLayerBuildingSupport;
 
 public final class ReflectionSupportPredicates {
     private ReflectionSupportPredicates() {
@@ -39,7 +39,7 @@ public final class ReflectionSupportPredicates {
     public static final class BuildingImageLayer implements BooleanSupplier {
         @Override
         public boolean getAsBoolean() {
-            return GuestImageLayerBuildingSupport.buildingImageLayer();
+            return BuilderImageLayerBuildingSupport.buildingImageLayer();
         }
     }
 }

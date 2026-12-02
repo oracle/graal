@@ -207,7 +207,7 @@ public final class IsolateArgumentParser {
 
     @Platforms(Platform.HOSTED_ONLY.class)
     public static byte[] createDefaultValues() {
-        assert !GuestImageLayerBuildingSupport.buildingImageLayer();
+        assert !BuilderImageLayerBuildingSupport.buildingImageLayer();
         return createDefaultValuesArray(getOptions());
     }
 
@@ -234,7 +234,7 @@ public final class IsolateArgumentParser {
 
     @Platforms(Platform.HOSTED_ONLY.class)
     public static byte[] createDefaultStrings() {
-        assert !GuestImageLayerBuildingSupport.buildingImageLayer();
+        assert !BuilderImageLayerBuildingSupport.buildingImageLayer();
         return createDefaultStringsArray(getOptions());
     }
 
@@ -284,7 +284,7 @@ public final class IsolateArgumentParser {
 
     @GuestFold
     static int getOptionCount() {
-        if (GuestImageLayerBuildingSupport.firstImageBuild()) {
+        if (BuilderImageLayerBuildingSupport.firstImageBuild()) {
             return getOptions().size();
         } else {
             return LayeredOptionInfo.singleton().getNumOptions();
@@ -772,7 +772,7 @@ public final class IsolateArgumentParser {
 
     @GuestFold
     public static int getOptionIndex(RuntimeOptionKey<?> key) {
-        if (GuestImageLayerBuildingSupport.firstImageBuild()) {
+        if (BuilderImageLayerBuildingSupport.firstImageBuild()) {
             List<RuntimeOptionKey<?>> options = getOptions();
             for (int i = 0; i < options.size(); i++) {
                 if (options.get(i) == key) {
@@ -827,7 +827,7 @@ public final class IsolateArgumentParser {
     /** Installs the layered option metadata singleton. */
     @Platforms(Platform.HOSTED_ONLY.class)
     private static void installLayeredOptionInfo() {
-        if (GuestImageLayerBuildingSupport.buildingImageLayer() && !ImageSingletons.contains(LayeredOptionInfo.class)) {
+        if (BuilderImageLayerBuildingSupport.buildingImageLayer() && !ImageSingletons.contains(LayeredOptionInfo.class)) {
             ImageSingletons.add(LayeredOptionInfo.class, new LayeredOptionInfo());
         }
     }
@@ -875,7 +875,7 @@ public final class IsolateArgumentParser {
                 return new LayeredCallbacksSingletonTrait(new SingletonLayeredCallbacks<LayeredOptionInfo>() {
                     @Override
                     public LayeredPersistFlags doPersist(ImageSingletonWriter writer, LayeredOptionInfo singleton) {
-                        if (GuestImageLayerBuildingSupport.firstImageBuild()) {
+                        if (BuilderImageLayerBuildingSupport.firstImageBuild()) {
                             writer.writeInt("numOptions", IsolateArgumentParser.getOptionCount());
                             writer.writeStringList("optionNames", IsolateArgumentParser.getOptions().stream().map(OptionKey::getName).toList());
                         } else {

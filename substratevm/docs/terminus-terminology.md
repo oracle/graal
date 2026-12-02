@@ -66,6 +66,16 @@ Prefer the more precise term **build-time code**.
 
 When the context matters, say **builder-context build-time code** or **guest-context build-time code**.
 
+### Host Proxy
+
+A host proxy is a guest object that implements a guest interface by forwarding method calls to a target object in the builder context.
+
+### Fully Isolated vs Non-Isolated Modes
+
+In fully isolated mode, the builder and guest use separate heaps. In non-isolated mode, they share a heap. Non-isolated mode is the default. Terminus migrations must work in both modes.
+
+In Terminus discussions, “Espresso mode” is common shorthand for fully isolated mode (`EspressoExternalVMAccess`), and “hostvm mode” for non-isolated mode (`HostVMAccess`).
+
 ## Usage Guidance
 
 - Use **build time** and **run time** for lifecycle discussions.

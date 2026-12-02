@@ -32,7 +32,7 @@ import com.oracle.svm.shared.meta.GuestFold;
 /**
  * Guest-context counterpart of {@code ImageLayerBuildingSupport}.
  */
-public final class GuestImageLayerBuildingSupport {
+public final class BuilderImageLayerBuildingSupport {
 
     @GuestFold
     private static ImageLayerBuildingSupportProvider singleton() {
@@ -79,6 +79,6 @@ public final class GuestImageLayerBuildingSupport {
         return installed() && singleton().isBuildingSharedLayer();
     }
 
-    private GuestImageLayerBuildingSupport() {
+    private BuilderImageLayerBuildingSupport() {
     }
 }
