@@ -78,7 +78,7 @@ import jdk.graal.compiler.phases.Phase;
 
 public class LateLockEliminationPhase extends Phase {
 
-    private static final int MAX_COPY_USAGE_EDGES = 32;
+    private static final int MAX_ENTER_USAGE_SEARCH_STEPS = 32;
 
     static class Options {
         @Option(help = "")//
@@ -349,7 +349,9 @@ public class LateLockEliminationPhase extends Phase {
                     }
                 }
 
-                if (optimizedCount > 0 && (optimizedCount == exits.size() || canCopyMonitorEnter(enter, merge))) {
+                // If every predecessor can keep the lock held, there is no need to copy the monitor enter.
+                final boolean allPredecessorsCanKeepLock = optimizedCount == exits.size();
+                if (optimizedCount > 0 && (allPredecessorsCanKeepLock || canCopyMonitorEnter(enter, merge))) {
                     for (int i = 0; i < merge.phiPredecessorCount(); i++) {
                         AbstractEndNode predecessor = merge.phiPredecessorAt(i);
                         MonitorExitNode exit = exits.get(i);
@@ -421,7 +423,7 @@ public class LateLockEliminationPhase extends Phase {
 
         ArrayDeque<Node> pending = new ArrayDeque<>();
         EconomicSet<Node> visited = EconomicSet.create(Equivalence.IDENTITY);
-        int remainingEdges = MAX_COPY_USAGE_EDGES;
+        int remainingEdges = MAX_ENTER_USAGE_SEARCH_STEPS;
         // Drain one fixed root at a time so the queue size is also bounded by the edge budget.
         for (; crossed != merge; crossed = crossed.predecessor()) {
             if (crossed.hasNoUsages()) {
