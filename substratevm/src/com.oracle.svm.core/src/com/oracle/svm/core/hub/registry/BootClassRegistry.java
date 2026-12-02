@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2024, 2024, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2024, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -42,7 +42,6 @@ import org.graalvm.nativeimage.Platform;
 import org.graalvm.nativeimage.Platforms;
 
 import com.oracle.svm.core.hub.DynamicHub;
-import com.oracle.svm.guest.staging.hub.ClassDefinitionInfo;
 import com.oracle.svm.core.hub.crema.CremaSupport;
 import com.oracle.svm.core.jdk.BootLoaderClassPathSupport;
 import com.oracle.svm.core.jdk.BootLoaderClassPathSupport.ClassFileBytes;
@@ -52,26 +51,39 @@ import com.oracle.svm.core.jdk.RuntimeBootModuleLayerSupport.PatchedModuleClass;
 import com.oracle.svm.espresso.classfile.descriptors.Symbol;
 import com.oracle.svm.espresso.classfile.descriptors.Type;
 import com.oracle.svm.espresso.classfile.descriptors.TypeSymbols;
+import com.oracle.svm.guest.staging.hub.ClassDefinitionInfo;
+import com.oracle.svm.shared.option.HostedOptionKey;
 import com.oracle.svm.shared.option.SubstrateOptionsParser;
 import com.oracle.svm.shared.util.LogUtils;
 import com.oracle.svm.shared.util.VMError;
+
+import jdk.graal.compiler.options.Option;
+import jdk.graal.compiler.options.OptionType;
 
 /**
  * This class registry corresponds to the {@code null} class loader when runtime class loading is
  * supported.
  */
 public final class BootClassRegistry extends AbstractRuntimeClassRegistry {
+    public static class Options {
+        @Option(help = "Warn at run time if the boot class loader needs the JRT file system but java.home is unset or JRT support is disabled.", type = OptionType.Expert) //
+        public static final HostedOptionKey<Boolean> WarnOnUnavailableBootClassLoader = new HostedOptionKey<>(true);
+    }
+
+    private static final String SUPPRESS_WARNING_OPTION = SubstrateOptionsParser.commandArgument(Options.WarnOnUnavailableBootClassLoader, "-");
     private static final String JRTFS_UNAVAILABLE_MESSAGE = String.format("""
                     The boot class loader is unavailable. In order to allow loading classes from the boot class loader, you must:
                     - Build the image with %s
                     - Set the `java.home` system property at run-time.
-                      This can be done as a run-time command line argument `-Djava.home=`, or programmatically with `System.setProperty("java.home", ...`""",
-                    SubstrateOptionsParser.commandArgument(AllowJRTFileSystem, "+")).replace("\n", System.lineSeparator());
+                      This can be done as a run-time command line argument `-Djava.home=`, or programmatically with `System.setProperty("java.home", ...`
+                    To suppress this warning instead, build the image with %s.""",
+                    SubstrateOptionsParser.commandArgument(AllowJRTFileSystem, "+"), SUPPRESS_WARNING_OPTION).replace("\n", System.lineSeparator());
 
-    private static final String JAVA_HOME_UNAVAILABLE_MESSAGE = """
+    private static final String JAVA_HOME_UNAVAILABLE_MESSAGE = String.format("""
                     The boot class loader is unavailable. In order to allow loading classes from the boot class loader, you must:
                     - Set the `java.home` system property at run-time.
-                      This can be done as a run-time command line argument `-Djava.home=`, or programmatically with `System.setProperty("java.home", ...`""".replace("\n", System.lineSeparator());
+                      This can be done as a run-time command line argument `-Djava.home=`, or programmatically with `System.setProperty("java.home", ...`
+                    To suppress this warning instead, build the image with %s.""", SUPPRESS_WARNING_OPTION).replace("\n", System.lineSeparator());
     private static final Object NO_JRT_FS = new Object();
     private volatile Object jrtFS;
 
@@ -91,16 +103,18 @@ public final class BootClassRegistry extends AbstractRuntimeClassRegistry {
             synchronized (this) {
                 if ((maybeFs = jrtFS) == null) {
                     if (System.getProperty("java.home") == null) {
-                        LogUtils.warning(JAVA_HOME_UNAVAILABLE_MESSAGE);
+                        if (Options.WarnOnUnavailableBootClassLoader.getValue()) {
+                            LogUtils.warning(JAVA_HOME_UNAVAILABLE_MESSAGE);
+                        }
                         jrtFS = NO_JRT_FS;
                     } else {
                         try {
                             jrtFS = maybeFs = FileSystems.getFileSystem(URI.create("jrt:/"));
                         } catch (ProviderNotFoundException | FileSystemNotFoundException e) {
-                            if (!AllowJRTFileSystem.getValue()) {
+                            if (AllowJRTFileSystem.getValue()) {
+                                LogUtils.warning("Failed to open JRT FS with java.home set and AllowJRTFileSystem enabled: " + e);
+                            } else if (Options.WarnOnUnavailableBootClassLoader.getValue()) {
                                 LogUtils.warning(JRTFS_UNAVAILABLE_MESSAGE);
-                            } else {
-                                LogUtils.warning("The boot class loader is unavailable: " + e);
                             }
                             jrtFS = NO_JRT_FS;
                         }
@@ -124,15 +138,19 @@ public final class BootClassRegistry extends AbstractRuntimeClassRegistry {
             // Follow same sequence as HotSpot:
             // https://github.com/graalvm/labs-openjdk/blob/61a33c1b2856c0d9cdb4caea91fa84f27a3dd3ad/src/hotspot/share/classfile/classLoader.cpp#L1057-L1083
 
-            // 1. Try --patch-module path first:
-            PatchedModuleClass patchedClass = loadFromPatchModule(type, moduleName);
-            byte[] bytes = patchedClass == null ? null : patchedClass.bytes();
-            ClassDefinitionInfo classDefinitionInfo = patchedClass == null ? ClassDefinitionInfo.EMPTY
-                            : RuntimeBootModuleLayerSupport.createPatchedClassDefinitionInfo(null, patchedClass.codeSourceURL());
-
-            // 2. Try jimage next:
-            if (bytes == null && internalPackageName != null) {
-                bytes = loadFromJImage(type, internalPackageName);
+            byte[] bytes = null;
+            ClassDefinitionInfo classDefinitionInfo = ClassDefinitionInfo.EMPTY;
+            if (moduleName != null) {
+                // 1. Try --patch-module path first:
+                PatchedModuleClass patchedClass = loadFromPatchModule(type, moduleName);
+                if (patchedClass != null) {
+                    bytes = patchedClass.bytes();
+                    classDefinitionInfo = RuntimeBootModuleLayerSupport.createPatchedClassDefinitionInfo(null, patchedClass.codeSourceURL());
+                } else {
+                    // 2. Try jimage next:
+                    // Only probe the file system (and potentially warn) for packages owned by a boot module.
+                    bytes = loadFromJImage(type, moduleName);
+                }
             }
 
             // 3. Try -Xbootclasspath/a next:
@@ -165,11 +183,7 @@ public final class BootClassRegistry extends AbstractRuntimeClassRegistry {
         return RuntimeBootModuleLayerSupport.loadPatchedModuleBootLoaderClass(moduleName, resourceName);
     }
 
-    private byte[] loadFromJImage(Symbol<Type> type, String internalPackageName) throws IOException {
-        String moduleName = BootLoaderPackageAccess.bootModuleNameForPackage(internalPackageName);
-        if (moduleName == null) {
-            return null;
-        }
+    private byte[] loadFromJImage(Symbol<Type> type, String moduleName) throws IOException {
         FileSystem fileSystem = getFileSystem();
         if (fileSystem == null) {
             return null;

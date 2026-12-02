@@ -11,6 +11,8 @@ While `-H:+RuntimeClassLoading` is sufficient to allow `defineClass` to work, ad
   set `-H:+AllowJRTFileSystem` at build time, and ensure the `java.home` system property points to a JDK at run time.
   For example, pass `-Djava.home=...` when starting the native image.
   Note that the only requirement for this directory is to contain a `lib/modules` file with the necessary classes.
+  If the JDK module image is unavailable, the boot loader warns when it needs to look up a class in a package owned by a boot module.
+  Build the image with `-H:-WarnOnUnavailableBootClassLoader` to suppress warnings about an unset `java.home` or disabled JRT file system support.
 * If classes from the system (a.k.a. "App") class loader need to be loaded at run time, use `--initialize-at-run-time=jdk.internal.loader.ClassLoaders` at build time, and set the `java.class.path` system property at run time.
 
 Run-time-loaded classes can link to other run-time-loaded classes or to build-time-loaded classes.
