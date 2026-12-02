@@ -79,10 +79,9 @@ public enum CPUTypeAArch64 implements CPUType {
     private static final String PACA_MODIFIER = "paca";
     private static final String SHA2_MODIFIER = "sha2";
     private static final String SHA3_MODIFIER = "sha3";
-    private static final String SHA512_MODIFIER = "sha512";
     private static final String SIMD_MODIFIER = "simd";
     private static final String AVAILABLE_FEATURE_MODIFIERS = StringUtil.joinSingleQuoted(
-                    AES_MODIFIER, CRC32_MODIFIER, FP_MODIFIER, LSE_MODIFIER, PACA_MODIFIER, SHA2_MODIFIER, SHA3_MODIFIER, SHA512_MODIFIER, SIMD_MODIFIER);
+                    AES_MODIFIER, CRC32_MODIFIER, FP_MODIFIER, LSE_MODIFIER, PACA_MODIFIER, SHA2_MODIFIER, SHA3_MODIFIER, SIMD_MODIFIER);
 
     private static CPUFeature[] getNativeOrEmpty() {
         CPUFeature[] empty = new CPUFeature[0];
@@ -206,8 +205,8 @@ public enum CPUTypeAArch64 implements CPUType {
             case LSE_MODIFIER, "no" + LSE_MODIFIER -> List.of(LSE);
             case PACA_MODIFIER, "no" + PACA_MODIFIER -> List.of(PACA);
             case SHA2_MODIFIER, "no" + SHA2_MODIFIER -> List.of(SHA1, SHA2);
-            case SHA3_MODIFIER, "no" + SHA3_MODIFIER -> List.of(SHA3);
-            case SHA512_MODIFIER, "no" + SHA512_MODIFIER -> List.of(SHA512);
+            case SHA3_MODIFIER -> List.of(SHA1, SHA2, SHA3, SHA512);
+            case "no" + SHA3_MODIFIER -> List.of(SHA3, SHA512);
             default -> throw UserError.abort("Unsupported AArch64 feature modifier '%s'.%s Only %s are available.", featureModifier, getUserAction(), AVAILABLE_FEATURE_MODIFIERS);
         };
     }
