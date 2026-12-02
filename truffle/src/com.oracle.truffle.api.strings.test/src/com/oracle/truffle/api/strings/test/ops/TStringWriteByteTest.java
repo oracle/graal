@@ -47,6 +47,7 @@ import static com.oracle.truffle.api.strings.TruffleString.Encoding.UTF_32;
 import static com.oracle.truffle.api.strings.TruffleString.Encoding.UTF_8;
 import static org.junit.runners.Parameterized.Parameter;
 
+import java.nio.ByteOrder;
 import java.util.Arrays;
 
 import org.junit.Assert;
@@ -109,6 +110,49 @@ public class TStringWriteByteTest extends TStringTestBase {
                 assertBytesEqual(a, encoding, array);
             }
         });
+    }
+
+    @Test
+    public void testAsciiWriteInvalidatesHashCode() {
+        for (TruffleString.Encoding encoding : new TruffleString.Encoding[]{UTF_8, TruffleString.Encoding.US_ASCII, TruffleString.Encoding.ISO_8859_1, TruffleString.Encoding.BYTES}) {
+            byte[] expected = {'b', 'b', 'c'};
+            byte[] array = {'a', 'b', 'c'};
+            MutableTruffleString managed = MutableTruffleString.fromByteArrayUncached(array, 0, array.length, encoding, false);
+            PointerObject pointerObject = PointerObject.create(new byte[]{'a', 'b', 'c'});
+            MutableTruffleString nativeString = MutableTruffleString.fromNativePointerUncached(pointerObject, 0, array.length, encoding, false);
+            TruffleString expectedString = TruffleString.fromByteArrayUncached(expected, 0, expected.length, encoding, false);
+            for (MutableTruffleString a : new MutableTruffleString[]{managed, nativeString}) {
+                // compute and cache the code range, the hash code and the native byte array copy
+                Assert.assertEquals(TruffleString.CodeRange.ASCII, a.getCodeRangeUncached(encoding));
+                int oldHashCode = a.hashCodeUncached(encoding);
+                Assert.assertEquals('a', a.readByteUncached(0, encoding));
+                Assert.assertEquals('a', a.codePointAtByteIndexUncached(0, encoding));
+                node.execute(a, 0, (byte) 'b', encoding);
+                assertBytesEqual(a, encoding, expected);
+                Assert.assertEquals(TruffleString.CodeRange.ASCII, a.getCodeRangeUncached(encoding));
+                Assert.assertEquals(expectedString.hashCodeUncached(encoding), a.hashCodeUncached(encoding));
+                Assert.assertNotEquals(oldHashCode, a.hashCodeUncached(encoding));
+                Assert.assertEquals(expectedString.hashCode(), a.hashCode());
+                Assert.assertTrue(a.equalsUncached(expectedString, encoding));
+                Assert.assertEquals("bbc", a.toJavaStringUncached());
+            }
+        }
+    }
+
+    @Test
+    public void testAsciiByteWriteInWideEncoding() {
+        for (TruffleString.Encoding encoding : new TruffleString.Encoding[]{UTF_16, UTF_32}) {
+            MutableTruffleString a = TruffleString.fromJavaStringUncached("abc", encoding).asMutableTruffleStringUncached(encoding);
+            Assert.assertEquals(TruffleString.CodeRange.ASCII, a.getCodeRangeUncached(encoding));
+            int oldHashCode = a.hashCodeUncached(encoding);
+            // changes the first code point to U+4161
+            int byteIndex = ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN ? 1 : (encoding == UTF_16 ? 0 : 2);
+            node.execute(a, byteIndex, (byte) 0x41, encoding);
+            Assert.assertEquals(0x4161, a.codePointAtIndexUncached(0, encoding));
+            Assert.assertEquals(TruffleString.CodeRange.BMP, a.getCodeRangeUncached(encoding));
+            Assert.assertNotEquals(oldHashCode, a.hashCodeUncached(encoding));
+            Assert.assertEquals("\u4161bc", a.toJavaStringUncached());
+        }
     }
 
     private static void checkNotifyExternal(MutableTruffleString string, TruffleString.Encoding encoding, Runnable mutate) {
