@@ -48,7 +48,6 @@ import com.oracle.svm.core.pgo.StackSampleRecorder;
 import com.oracle.svm.core.pgo.SwitchProfileRecorder;
 import com.oracle.svm.core.pgo.TypeProfileRecorder;
 import com.oracle.svm.core.snippets.SnippetRuntime.SubstrateForeignCallDescriptor;
-import com.oracle.svm.core.thread.RecurringCallbackSupport;
 import com.oracle.svm.core.thread.ThreadListenerSupport;
 import com.oracle.svm.core.util.UserError;
 import com.oracle.svm.guest.staging.jdk.RuntimeSupport;
@@ -125,8 +124,6 @@ public final class PGOInstrumentationFeature implements InternalFeature {
                 super.onValueUpdate(values, oldValue, newValue);
                 if (Boolean.TRUE.equals(newValue)) {
                     GraalOptions.TrackNodeSourcePosition.update(values, true);
-                    /* The stack sampler runs as a recurring callback on every Java thread. */
-                    RecurringCallbackSupport.ConcealedOptions.SupportRecurringCallback.update(values, true);
                     /* Instrument at the level of the optimized build. */
                     PGOUtils.raiseDefaultToO3(values);
                 }

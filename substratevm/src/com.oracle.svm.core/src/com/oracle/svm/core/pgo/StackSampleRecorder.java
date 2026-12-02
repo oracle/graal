@@ -57,9 +57,12 @@ import com.oracle.svm.guest.staging.core.thread.ThreadListener;
 import com.oracle.svm.guest.staging.core.threadlocal.FastThreadLocalFactory;
 import com.oracle.svm.guest.staging.core.threadlocal.FastThreadLocalWord;
 import com.oracle.svm.guest.staging.option.RuntimeOptionKey;
+import com.oracle.svm.shared.BuildPhaseProvider;
 import com.oracle.svm.shared.NeverInline;
 import com.oracle.svm.shared.Uninterruptible;
+import com.oracle.svm.shared.util.VMError;
 
+import jdk.graal.compiler.api.replacements.Fold;
 import jdk.graal.compiler.options.Option;
 import jdk.internal.misc.Unsafe;
 import jdk.vm.ci.meta.MetaUtil;
@@ -169,6 +172,18 @@ public final class StackSampleRecorder implements ThreadListener {
 
     @Platforms(Platform.HOSTED_ONLY.class)
     public static boolean requiresMethodSignatures() {
+        return requiresMethodSignatures;
+    }
+
+    /**
+     * Whether the image samples stacks, that is, whether the sampler was registered. The sampler
+     * runs as a recurring callback, so the image then supports recurring callbacks
+     * ({@link RecurringCallbackSupport#isEnabled}); an instrumented image built with
+     * {@code -H:-PGOSampleStacks} does not.
+     */
+    @Fold
+    public static boolean isPresent() {
+        VMError.guarantee(BuildPhaseProvider.isSetupFinished(), "StackSampleRecorder.isPresent() must not be called too early");
         return requiresMethodSignatures;
     }
 
