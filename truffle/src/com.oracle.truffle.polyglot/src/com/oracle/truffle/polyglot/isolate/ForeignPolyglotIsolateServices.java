@@ -132,7 +132,7 @@ abstract class ForeignPolyglotIsolateServices implements ForeignObject, Polyglot
     public abstract void ensureInstrumentCreated(@ByRemoteReference(ForeignObject.class) Object contextReceiver, String instrumentId);
 
     @Override
-    public abstract long getEmbedderExceptionStackTrace(@ByRemoteReference(ForeignObject.class) Object contextReceiver, Throwable exception, boolean inHost);
+    public abstract long getEmbedderExceptionStackTrace(@ByRemoteReference(ForeignObject.class) Object contextReceiver, long exceptionReference, boolean inHost);
 
     static final class AsPolyglotIsolateCreateException {
 

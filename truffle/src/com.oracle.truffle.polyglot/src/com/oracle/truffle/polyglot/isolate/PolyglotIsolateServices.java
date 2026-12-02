@@ -85,5 +85,5 @@ interface PolyglotIsolateServices {
 
     void ensureInstrumentCreated(Object contextReceiver, String instrumentId);
 
-    long getEmbedderExceptionStackTrace(Object contextReceiver, Throwable exception, boolean inHost);
+    long getEmbedderExceptionStackTrace(Object contextReceiver, long exceptionReference, boolean inHost);
 }

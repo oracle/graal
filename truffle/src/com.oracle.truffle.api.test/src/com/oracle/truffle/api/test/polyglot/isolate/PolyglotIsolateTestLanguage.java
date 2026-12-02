@@ -66,7 +66,9 @@ import org.graalvm.nativeimage.Isolates;
 import org.graalvm.nativeimage.PinnedObject;
 import org.graalvm.nativeimage.Platform;
 import org.graalvm.nativeimage.RuntimeOptions;
+import org.graalvm.polyglot.PolyglotException;
 import org.graalvm.polyglot.SandboxPolicy;
+import org.graalvm.polyglot.Value;
 import org.graalvm.word.Pointer;
 import org.graalvm.word.PointerBase;
 import org.graalvm.word.WordFactory;
@@ -398,6 +400,31 @@ class PolyglotIsolateTestLanguage extends TruffleLanguage<PolyglotIsolateTestLan
                                 throw new AssertionError("Expected Truffle exception got " + t);
                             }
                             break;
+                        case "ExceptionMessage": {
+                            try {
+                                return interop.asString(interop.getExceptionMessage(t));
+                            } catch (UnsupportedMessageException e) {
+                                throw new AssertionError("Expected an exception message", e);
+                            }
+                        }
+                        case "HostExceptionGuestObjectMessage": {
+                            try {
+                                Object hostObjectException = interop.asHostObject(t);
+                                if (hostObjectException instanceof PolyglotException exception) {
+                                    Value guestObject = exception.getGuestObject();
+                                    if (guestObject != null && guestObject.isException()) {
+                                        try {
+                                            throw guestObject.throwException();
+                                        } catch (PolyglotException e) {
+                                            return e.getMessage();
+                                        }
+                                    }
+                                }
+                                throw new AssertionError("Expected a host PolyglotException with an inspectable guest exception");
+                            } catch (InteropException e) {
+                                throw new AssertionError("Expected a host exception", e);
+                            }
+                        }
                         default:
                             throw CompilerDirectives.shouldNotReachHere(t);
                     }

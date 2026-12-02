@@ -895,6 +895,8 @@ public abstract class Accessor {
         public abstract TruffleLogger getEngineLogger(Object polyglotEngine);
 
         public abstract long getPlatformStackEnd();
+
+        public abstract Throwable migrateTruffleException(Object receivingContext, RuntimeException exception, Object valueContext);
     }
 
     public abstract static class LanguageSupport extends Support {

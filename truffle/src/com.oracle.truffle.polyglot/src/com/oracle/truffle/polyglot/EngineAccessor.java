@@ -2491,6 +2491,11 @@ final class EngineAccessor extends Accessor {
         public long getPlatformStackEnd() {
             return JDKSupport.getPlatformStackEnd0();
         }
+
+        @Override
+        public Throwable migrateTruffleException(Object receiverContext, RuntimeException exception, Object valueContext) {
+            return OtherContextGuestObject.migrateTruffleException((PolyglotContextImpl) receiverContext, exception, (PolyglotContextImpl) valueContext);
+        }
     }
 
     private static class GuardedExecutableNode extends ExecutableNode {

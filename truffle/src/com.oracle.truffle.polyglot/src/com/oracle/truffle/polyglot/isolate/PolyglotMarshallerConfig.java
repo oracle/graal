@@ -2090,17 +2090,38 @@ final class PolyglotMarshallerConfig {
             long contextId = 0L;
             APIAccess apiAccess = PolyglotIsolateHostSupport.getPolyglot().getAPIAccess();
             if (et == ExceptionType.PolyglotException) {
-                out.writeByte(ExceptionType.PolyglotException.id);
                 RuntimeException polyglotException = (RuntimeException) exception;
+                Object engine = apiAccess.getPolyglotExceptionAPIEngine(polyglotException);
                 exception = PolyglotIsolateAccessor.ENGINE.getPolyglotExceptionCause(apiAccess.getPolyglotExceptionReceiver(polyglotException));
                 et = ExceptionType.match(exception);
-                Object engine = apiAccess.getPolyglotExceptionAPIEngine(polyglotException);
                 Object context = apiAccess.getPolyglotExceptionAPIContext(polyglotException);
                 long engineId = engine == null ? 0L : findEngineHandleByEngineReceiver(apiAccess.getEngineReceiver(engine));
                 if (context != null) {
                     polyglotContextReceiver = apiAccess.getContextReceiver(context);
                     contextId = findContextHandleByContextReceiver(polyglotContextReceiver);
                 }
+                if (isHost() && engine != null) {
+                    ForeignContext targetContext = findForeignContext(null, 0L);
+                    if (et == ExceptionType.AbstractTruffleExceptionReference && targetContext != null && polyglotContextReceiver != null) {
+                        if (targetContext != polyglotContextReceiver) {
+                            exception = PolyglotIsolateAccessor.ENGINE.migrateTruffleException(apiAccess.getContextReceiver(targetContext.getLocalContext()), (RuntimeException) exception,
+                                            localContext(apiAccess, polyglotContextReceiver));
+                            polyglotContextReceiver = targetContext;
+                            contextId = targetContext.getPeer().getHandle();
+                            Context api = targetContext.getContextAPIOrNull();
+                            engineId = api != null ? ((ForeignEngine) apiAccess.getEngineReceiver(api.getEngine())).getPeer().getHandle() : 0L;
+                        }
+                    } else if (isFromOtherIsolateEngine(engine, targetContext)) {
+                        /*
+                         * Migration requires a Truffle exception and both contexts. Otherwise,
+                         * preserve the PolyglotException's Java state without exporting engine or
+                         * context handles that are invalid in the receiving isolate.
+                         */
+                        writeDefault(out, ExceptionType.UnknownException, polyglotException);
+                        return;
+                    }
+                }
+                out.writeByte(ExceptionType.PolyglotException.id);
                 out.writeLong(engineId);
                 out.writeLong(contextId);
             } else if (et == ExceptionType.PolyglotEngineException) {
@@ -2163,6 +2184,24 @@ final class PolyglotMarshallerConfig {
                 writeFileSystemException(out, et, (FileSystemException) exception);
             } else {
                 writeDefault(out, et, exception);
+            }
+        }
+
+        private static boolean isFromOtherIsolateEngine(Object engine, ForeignContext targetContext) {
+            Object engineReceiver = PolyglotIsolateHostSupport.getPolyglot().getAPIAccess().getEngineReceiver(engine);
+            if (engineReceiver instanceof ForeignEngine foreignEngine) {
+                return targetContext == null || targetContext.getPeer().getIsolate() != foreignEngine.getPeer().getIsolate();
+            } else {
+                // An exception of a non-isolated engine.
+                return true;
+            }
+        }
+
+        private static Object localContext(APIAccess apiAccess, Object contextReceiver) {
+            if (contextReceiver instanceof ForeignContext foreignContext) {
+                return apiAccess.getContextReceiver(foreignContext.getLocalContext());
+            } else {
+                return contextReceiver;
             }
         }
 
@@ -2280,7 +2319,8 @@ final class PolyglotMarshallerConfig {
                 // Not a polyglot exception use the current context
                 if (PolyglotIsolateAccessor.ENGINE.hasCurrentContext()) {
                     AbstractPolyglotImpl polyglot = PolyglotIsolateHostSupport.getPolyglot();
-                    return (ForeignContext) polyglot.getAPIAccess().getContextReceiver(polyglot.getCurrentContext());
+                    // The current context may be a non-isolated one.
+                    return polyglot.getAPIAccess().getContextReceiver(polyglot.getCurrentContext()) instanceof ForeignContext foreignContext ? foreignContext : null;
                 } else {
                     return null;
                 }
