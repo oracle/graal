@@ -118,8 +118,8 @@ public class AArch64HotSpotShenandoahSATBBarrierOp extends AArch64LIRInstruction
 
     @Override
     // @formatter:off
-    @SyncPort(from = "https://github.com/openjdk/jdk25u/blob/dadf16a51dc46d99c2f12e00a1ac07bde2e1a333/src/hotspot/cpu/aarch64/gc/shenandoah/shenandoahBarrierSetAssembler_aarch64.cpp#L88-L173",
-              sha1 = "68f1870022aee0f69e2b919147b08d43f13f6231")
+    @SyncPort(from = "https://github.com/openjdk/jdk25u/blob/f3f0497737394f1df0929fcfeb3ccacc39a16a3b/src/hotspot/cpu/aarch64/gc/shenandoah/shenandoahBarrierSetAssembler_aarch64.cpp#L103-L170",
+              sha1 = "3a5b45c1e34a28da023b053f42dcb7844e5d8591")
     // @formatter:on
     protected void emitCode(CompilationResultBuilder crb, AArch64MacroAssembler masm) {
         assert config.getFlag("ShenandoahSATBBarrier", Boolean.class) : "SATB barrier must be selected by the caller";
@@ -192,7 +192,7 @@ public class AArch64HotSpotShenandoahSATBBarrierOp extends AArch64LIRInstruction
             }
         });
 
-        // Out of line slow path
+        // The slow-path stub takes stack arguments and preserves the caller's registers.
         crb.getLIR().addSlowPath(this, () -> {
             try (AArch64MacroAssembler.ScratchRegister sc1 = masm.getScratchRegister()) {
                 Register scratch1 = sc1.getRegister();

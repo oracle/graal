@@ -96,7 +96,7 @@ public class AMD64HotSpotShenandoahCompareAndSwapOp extends AMD64LIRInstruction 
 
     @Override
     // @formatter:off
-    @SyncPort(from = "https://github.com/openjdk/jdk25u/blob/dadf16a51dc46d99c2f12e00a1ac07bde2e1a333/src/hotspot/cpu/x86/gc/shenandoah/shenandoahBarrierSetAssembler_x86.cpp#L623-L764",
+    @SyncPort(from = "https://github.com/openjdk/jdk25u/blob/f3f0497737394f1df0929fcfeb3ccacc39a16a3b/src/hotspot/cpu/x86/gc/shenandoah/shenandoahBarrierSetAssembler_x86.cpp#L483-L624",
               sha1 = "c236c9ca8ccf7e45757d6ac04d16a230df9475a0")
     // @formatter:on
     public void emitCode(CompilationResultBuilder crb, AMD64MacroAssembler masm) {

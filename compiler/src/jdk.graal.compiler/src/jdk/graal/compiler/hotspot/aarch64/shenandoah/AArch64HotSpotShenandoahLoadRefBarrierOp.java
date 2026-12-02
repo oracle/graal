@@ -111,8 +111,8 @@ public class AArch64HotSpotShenandoahLoadRefBarrierOp extends AArch64LIRInstruct
     }
 
     // @formatter:off
-    @SyncPort(from = "https://github.com/openjdk/jdk25u/blob/b8aa130bab715f187476181acc5021b27958833f/src/hotspot/cpu/aarch64/gc/shenandoah/shenandoahBarrierSetAssembler_aarch64.cpp#L232-L310",
-              sha1 = "bb10b26282f609139ff48d430746036f5b06f892")
+    @SyncPort(from = "https://github.com/openjdk/jdk25u/blob/f3f0497737394f1df0929fcfeb3ccacc39a16a3b/src/hotspot/cpu/aarch64/gc/shenandoah/shenandoahBarrierSetAssembler_aarch64.cpp#L219-L299",
+              sha1 = "5900c8480175d212d85ff06a30a3b1d2b7a577bb")
     // @formatter:on
     @SuppressWarnings("try")
     public static void emitCode(GraalHotSpotVMConfig config, CompilationResultBuilder crb, AArch64MacroAssembler masm, LIRInstruction op, Register thread, Register result, Register object,
@@ -173,7 +173,7 @@ public class AArch64HotSpotShenandoahLoadRefBarrierOp extends AArch64LIRInstruct
                     }
                 });
             }
-            // Call runtime slow-path LRB in out-of-line slow-path.
+            // The slow-path stub takes stack arguments and preserves the caller's registers.
             crb.getLIR().addSlowPath(op, () -> {
                 try (AArch64MacroAssembler.ScratchRegister tmp1 = masm.getScratchRegister(); AArch64MacroAssembler.ScratchRegister tmp2 = masm.getScratchRegister()) {
                     Register rtmp1 = tmp1.getRegister();

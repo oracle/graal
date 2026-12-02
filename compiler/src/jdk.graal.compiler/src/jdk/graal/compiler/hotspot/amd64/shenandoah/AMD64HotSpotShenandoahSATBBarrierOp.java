@@ -123,8 +123,8 @@ public class AMD64HotSpotShenandoahSATBBarrierOp extends AMD64LIRInstruction {
 
     @Override
     // @formatter:off
-    @SyncPort(from = "https://github.com/openjdk/jdk25u/blob/dadf16a51dc46d99c2f12e00a1ac07bde2e1a333/src/hotspot/cpu/x86/gc/shenandoah/shenandoahBarrierSetAssembler_x86.cpp#L177-L284",
-              sha1 = "f8a64899b0e9bc9efe2324471639ed9f763da2fa")
+    @SyncPort(from = "https://github.com/openjdk/jdk25u/blob/f3f0497737394f1df0929fcfeb3ccacc39a16a3b/src/hotspot/cpu/x86/gc/shenandoah/shenandoahBarrierSetAssembler_x86.cpp#L143-L216",
+              sha1 = "535d45012938eacf4aaca7c3a19aad55211f31b3")
     // @formatter:on
     public void emitCode(CompilationResultBuilder crb, AMD64MacroAssembler masm) {
         assert config.getFlag("ShenandoahSATBBarrier", Boolean.class) : "SATB barrier must be selected by the caller";
@@ -186,7 +186,7 @@ public class AMD64HotSpotShenandoahSATBBarrierOp extends AMD64LIRInstruction {
         // Out of line slow path
         crb.getLIR().addSlowPath(this, () -> {
             masm.bind(runtime);
-            // The runtime entry takes only the previous oop.
+            // The stack-only wrapper preserves caller registers. Its only argument is the previous oop.
             CallingConvention cc = callTarget.getOutgoingCallingConvention();
             GraalError.guarantee(cc.getArgumentCount() == 1, "Expecting callTarget to have only 1 parameters. It has %d", cc.getArgumentCount());
 
