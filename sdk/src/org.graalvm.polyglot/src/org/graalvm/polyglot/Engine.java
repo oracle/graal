@@ -501,7 +501,7 @@ public final class Engine implements AutoCloseable {
      * @param state the prepared state to consume
      * @return a builder that can create an engine
      * @throws NullPointerException if {@code state} is {@code null}
-     * @since 25.6
+     * @since 25.7
      */
     public static Builder newBuilder(Preinitialized state) {
         return EMPTY.new Builder(Objects.requireNonNull(state, "Preinitialized state must not be null."));
@@ -678,7 +678,7 @@ public final class Engine implements AutoCloseable {
      * {@code --initialize-at-build-time=<holder-class>}. Preparing state at native-image run time is
      * not supported.
      *
-     * @since 25.6
+     * @since 25.7
      */
     public static final class Preinitialized implements AutoCloseable {
 
@@ -698,7 +698,7 @@ public final class Engine implements AutoCloseable {
          *
          * @return an immutable set of cached sources
          * @throws IllegalStateException if this state has been consumed or closed
-         * @since 25.6
+         * @since 25.7
          */
         public synchronized Set<Source> getCachedSources() {
             checkAvailable();
@@ -711,7 +711,7 @@ public final class Engine implements AutoCloseable {
          * the state is no longer available for consumption. This also permits retrying cleanup after
          * a failed attempt to build an engine from this state.
          *
-         * @since 25.6
+         * @since 25.7
          */
         @Override
         public void close() {
@@ -1145,7 +1145,7 @@ public final class Engine implements AutoCloseable {
          * @throws IllegalStateException if callback contexts remain open, do not form exactly one
          *             compatible sharing layer, or retain unsupported instrument state
          * @throws NullPointerException if {@code initializer} is {@code null}
-         * @since 25.6
+         * @since 25.7
          */
         public Preinitialized preinitialize(int contextCount, Consumer<Engine> initializer) {
             if (preinitialized != null) {
