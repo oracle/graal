@@ -92,7 +92,6 @@ import com.oracle.svm.core.threadlocal.VMThreadLocalSupport;
 import com.oracle.svm.core.util.Counter;
 import com.oracle.svm.core.util.HostedStringDeduplication;
 import com.oracle.svm.core.util.UserError;
-import com.oracle.svm.guest.staging.core.heap.FillerArray;
 import com.oracle.svm.guest.staging.core.heap.StoredContinuation;
 import com.oracle.svm.guest.staging.core.heap.UnknownClass;
 import com.oracle.svm.guest.staging.core.hub.DynamicHub;
@@ -644,7 +643,7 @@ public class SVMHost extends HostVM {
         JavaConstant componentHub = JavaConstant.NULL_POINTER;
         if (type.isArray()) {
             componentHub = dynamicHubConstant(type.getComponentType());
-        } else if (GuestAccess.get().lookupType(FillerArray.class).equals(originalType)) {
+        } else if (guestAccess.elements.FillerArray.equals(originalType)) {
             componentHub = dynamicHubConstant(type.getUniverse().lookup(HybridGuestValue.get(originalType).componentType()));
         }
         int modifiers = JVMCIReflectionUtil.getJavaLanguageModifiers(originalType);
@@ -764,7 +763,7 @@ public class SVMHost extends HostVM {
                 return HubType.POD_INSTANCE;
             } else if (ContinuationSupport.isSupported() && GuestAccess.get().lookupType(StoredContinuation.class).equals(OriginalClassProvider.getOriginalType(type))) {
                 return HubType.STORED_CONTINUATION_INSTANCE;
-            } else if (GuestAccess.get().lookupType(FillerArray.class).equals(OriginalClassProvider.getOriginalType(type))) {
+            } else if (GuestAccess.elements().FillerArray.equals(OriginalClassProvider.getOriginalType(type))) {
                 return HubType.PRIMITIVE_ARRAY;
             }
             assert !GuestAccess.get().lookupType(Target_java_lang_ref_Reference.class).isAssignableFrom(OriginalClassProvider.getOriginalType(type)) : "should not see substitution type here";
