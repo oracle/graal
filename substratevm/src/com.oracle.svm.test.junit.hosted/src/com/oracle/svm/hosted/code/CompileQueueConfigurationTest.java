@@ -91,28 +91,24 @@ public class CompileQueueConfigurationTest {
         Assert.assertNull(tuned.getHighTier().findPhase(AggressivePartialUnrollPhase.class));
         Assert.assertNull(tuned.getMidTier().findPhase(AggressivePartialUnrollPhase.class));
         Assert.assertNull(tuned.getMidTier().findPhase(SimpleLoopPartialUnrollPhase.class));
-        Assert.assertNull(tuned.getMidTier().findPhase(LoopVectorizationPhase.class));
         Assert.assertNull(tuned.getMidTier().findPhase(NonCountedStripMiningPhase.class));
         Assert.assertEquals(-1, phaseIndex(tuned.getMidTier(), LoopRotationPhase.class));
         Assert.assertNotNull(tuned.getMidTier().findPhase(CountedStripMiningPhase.class));
         Assert.assertNotNull(original.getHighTier().findPhase(AggressivePartialUnrollPhase.class));
         Assert.assertNotNull(original.getMidTier().findPhase(AggressivePartialUnrollPhase.class));
         Assert.assertNotNull(original.getMidTier().findPhase(SimpleLoopPartialUnrollPhase.class));
-        Assert.assertNotNull(original.getMidTier().findPhase(LoopVectorizationPhase.class));
         Assert.assertNotNull(original.getMidTier().findPhase(NonCountedStripMiningPhase.class));
         Assert.assertTrue(phaseIndex(original.getMidTier(), LoopRotationPhase.class) >= 0);
         Assert.assertNotNull(original.getMidTier().findPhase(CountedStripMiningPhase.class));
 
         EconomicMap<OptionKey<?>, Object> optionsMap = OptionValues.newOptionMap();
         optionsMap.put(GraalOptions.PartialUnroll, true);
-        optionsMap.put(LoopVectorizationPhase.Options.VectorizeLoops, true);
         optionsMap.put(LoopRotationPhase.Options.LoopRotation, true);
         OptionValues explicit = new OptionValues(optionsMap);
         Suites explicitSuites = CompileQueue.applyRegularSuiteTuning(createRegularTestSuites(explicit), explicit, false);
         Assert.assertNotNull(explicitSuites.getHighTier().findPhase(AggressivePartialUnrollPhase.class));
         Assert.assertNotNull(explicitSuites.getMidTier().findPhase(AggressivePartialUnrollPhase.class));
         Assert.assertNotNull(explicitSuites.getMidTier().findPhase(SimpleLoopPartialUnrollPhase.class));
-        Assert.assertNotNull(explicitSuites.getMidTier().findPhase(LoopVectorizationPhase.class));
         Assert.assertTrue(phaseIndex(explicitSuites.getMidTier(), LoopRotationPhase.class) >= 0);
 
         EconomicMap<OptionKey<?>, Object> aggressiveOptionsMap = OptionValues.newOptionMap();

@@ -29,6 +29,7 @@ import static com.oracle.svm.core.imagelayer.LayeredImageOptions.LayerCreate;
 import static com.oracle.svm.hosted.NativeImageOptions.DiagnosticsDir;
 import static com.oracle.svm.hosted.NativeImageOptions.DiagnosticsMode;
 import static jdk.graal.compiler.hotspot.JVMCIVersionCheck.OPEN_LABSJDK_RELEASE_URL_PATTERN;
+import static jdk.graal.compiler.vector.phases.LoopVectorizationPhase.Options.VectorizeLoops;
 
 import java.io.IOException;
 import java.lang.annotation.Annotation;
@@ -52,6 +53,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
+import org.graalvm.collections.EconomicMap;
 import org.graalvm.collections.EconomicSet;
 import org.graalvm.nativeimage.ImageInfo;
 import org.graalvm.nativeimage.ImageSingletons;
@@ -312,6 +314,7 @@ import jdk.graal.compiler.nodes.graphbuilderconf.NodePlugin;
 import jdk.graal.compiler.nodes.spi.CoreProviders;
 import jdk.graal.compiler.nodes.spi.LoweringProvider;
 import jdk.graal.compiler.nodes.spi.StampProvider;
+import jdk.graal.compiler.options.OptionKey;
 import jdk.graal.compiler.options.OptionValues;
 import jdk.graal.compiler.phases.BasePhase;
 import jdk.graal.compiler.phases.FloatingGuardPhase;
@@ -378,14 +381,28 @@ public class NativeImageGenerator {
         this.featureHandler = featureHandler;
         this.optionProvider = optionProvider;
         this.reporter = reporter;
-        optionProvider.getHostedValues().put(CompilationAlarm.Options.CompilationNoProgressPeriod, 0D);
 
-        if (!optionProvider.getHostedValues().containsKey(BciBlockMapping.Options.MaxDuplicationFactor)) {
+        configureHostedCompilerOptions(optionProvider.getHostedValues());
+    }
+
+    private static void configureHostedCompilerOptions(EconomicMap<OptionKey<?>, Object> hostedValues) {
+        hostedValues.put(CompilationAlarm.Options.CompilationNoProgressPeriod, 0D);
+
+        if (!hostedValues.containsKey(BciBlockMapping.Options.MaxDuplicationFactor)) {
             /*
              * Not being able to parse irreducible loops and jsr/ret structures means that image
              * generation fails. We therefore allow a good bit of duplication.
              */
-            optionProvider.getHostedValues().put(BciBlockMapping.Options.MaxDuplicationFactor, 10.0);
+            hostedValues.put(BciBlockMapping.Options.MaxDuplicationFactor, 10.0);
+        }
+
+        if (!SubstrateOptions.isMaximumOptimizationLevel(hostedValues)) {
+            /*
+             * Loop vectorization can increase code size by emitting both a vector loop and a
+             * scalar tail. Enable it by default only at -O3 because the speedup depends on the
+             * workload.
+             */
+            VectorizeLoops.putIfAbsent(hostedValues, false);
         }
     }
 
