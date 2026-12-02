@@ -195,14 +195,18 @@ static void debug_printf(const char *format, ...) {
     }
 }
 
+static void exit_out_of_memory(void) {
+    fprintf(stderr, "Out of memory\n");
+    exit(EXIT_FAILURE);
+}
+
 /* The x* functions exit with an error message when out of memory, so callers do not need to check for NULL.
  * xstrdup() and xstrndup() are also needed because strdup() is a deprecated name on Windows
  * and strndup() does not exist there. */
 static void *xmalloc(size_t size) {
     void *p = malloc(size);
     if (p == NULL) {
-        fprintf(stderr, "Out of memory\n");
-        exit(EXIT_FAILURE);
+        exit_out_of_memory();
     }
     return p;
 }
@@ -210,8 +214,7 @@ static void *xmalloc(size_t size) {
 static void *xrealloc(void *ptr, size_t size) {
     void *p = realloc(ptr, size);
     if (p == NULL) {
-        fprintf(stderr, "Out of memory\n");
-        exit(EXIT_FAILURE);
+        exit_out_of_memory();
     }
     return p;
 }
@@ -273,9 +276,17 @@ static struct strbuf strbuf_new(void) {
 }
 
 static void strbuf_append(struct strbuf *buf, const char *str, size_t len) {
-    if (buf->len + len + 1 > buf->capacity) {
-        buf->capacity = (buf->len + len + 1) * 2;
-        buf->data = (char *) xrealloc(buf->data, buf->capacity);
+    if (len >= SIZE_MAX - buf->len) {
+        exit_out_of_memory();
+    }
+    size_t required_capacity = buf->len + len + 1;
+    if (required_capacity > buf->capacity) {
+        if (required_capacity > SIZE_MAX / 2) {
+            exit_out_of_memory();
+        }
+        size_t capacity = required_capacity * 2;
+        buf->data = (char *) xrealloc(buf->data, capacity);
+        buf->capacity = capacity;
     }
     memcpy(buf->data + buf->len, str, len);
     buf->len += len;
@@ -305,8 +316,12 @@ struct strlist {
 /* str must be allocated with malloc(), the list takes ownership of it */
 static void strlist_push(struct strlist *list, char *str) {
     if (list->len == list->capacity) {
-        list->capacity = list->capacity == 0 ? 16 : list->capacity * 2;
-        list->items = (char **) xrealloc(list->items, list->capacity * sizeof(char *));
+        if (list->capacity > SIZE_MAX / sizeof(*list->items) / 2) {
+            exit_out_of_memory();
+        }
+        size_t capacity = list->capacity == 0 ? 16 : list->capacity * 2;
+        list->items = (char **) xrealloc(list->items, capacity * sizeof(*list->items));
+        list->capacity = capacity;
     }
     list->items[list->len++] = str;
 }
