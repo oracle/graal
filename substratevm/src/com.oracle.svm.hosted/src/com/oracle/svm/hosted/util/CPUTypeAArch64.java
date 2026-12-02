@@ -66,7 +66,7 @@ import jdk.vm.ci.aarch64.AArch64.CPUFeature;
 public enum CPUTypeAArch64 implements CPUType {
     ARMV8_A("armv8-a", FP, ASIMD),
     ARMV8_1_A("armv8.1-a", ARMV8_A, CRC32, LSE),
-    APPLE_M1("apple-m1", ARMV8_1_A, AES, PMULL, SHA1, SHA2),
+    APPLE_M1("apple-m1", ARMV8_1_A, AES, PMULL, SHA1, SHA2, SHA3, SHA512),
 
     // Special symbols
     COMPATIBILITY(NativeImageOptions.MICRO_ARCHITECTURE_COMPATIBILITY, OS.DARWIN.isCurrent() ? APPLE_M1 : ARMV8_A),
