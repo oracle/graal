@@ -298,7 +298,8 @@ public class SVMHost extends HostVM {
         this.dynamicHubConstructor = JVMCIReflectionUtil.getDeclaredConstructor(false, originalMetaAccess,
                         originalMetaAccess.lookupJavaType(DynamicHub.class),
                         Class.class, String.class, byte.class, ReferenceType.class, DynamicHub.class, DynamicHub.class, boolean.class,
-                        String.class, int.class, short.class, ClassLoader.class, Class.class, String.class, Object.class, String.class, int.class);
+                        String.class, int.class, short.class, ClassLoader.class, boolean.class,
+                        Class.class, String.class, Object.class, String.class, int.class);
         this.computeReferenceType = JVMCIReflectionUtil.getUniqueDeclaredMethod(originalMetaAccess, ReferenceType.class, "computeReferenceType", Class.class);
         this.stringTable = HostedStringDeduplication.singleton();
         this.forbiddenTypes = setupForbiddenTypes(options);
@@ -673,8 +674,8 @@ public class SVMHost extends HostVM {
         boolean isVMInternal = GuestAnnotationAccess.isAnnotationPresent(type, GuestAccess.elements().InternalVMMethod);
         boolean isLinked = type.isLinked();
 
-        /* Predefined-class registration still uses builder class mirrors (GR-79830). */
-        if (LambdaUtils.isLambdaClassName(className) && PredefinedClassesSupport.isPredefined(originalType)) {
+        boolean isPredefined = PredefinedClassesSupport.isPredefined(originalType);
+        if (isPredefined && LambdaUtils.isLambdaClassName(className)) {
             nestHostType = PredefinedClassesSupport.adjustLambdaNestHost(className, originalType, loader.classLoaderSupport.getGuestClassLoader());
         }
         JavaConstant nestHostConstant = guestConstantReflection.asJavaClass(nestHostType);
@@ -685,13 +686,13 @@ public class SVMHost extends HostVM {
         JavaConstant signatureConstant = JVMCIReflectionUtil.getGenericSignatureConstant(originalType);
         JavaConstant declaringClassConstant = getDeclaringClass(originalType, javaClassConstant);
         return invokeDynamicHubConstructor(javaClassConstant, guestConstantReflection.forString(className), computeHubType(type), guestAccess.invokeStatic(computeReferenceType, javaClassConstant),
-                        superHub, componentHub, type.isArray(), sourceFileNameConstant, modifiers, flags, guestClassLoader, nestHostConstant,
+                        superHub, componentHub, type.isArray(), sourceFileNameConstant, modifiers, flags, guestClassLoader, isPredefined, nestHostConstant,
                         simpleBinaryNameConstant, declaringClassConstant, signatureConstant, layerId);
     }
 
     private JavaConstant invokeDynamicHubConstructor(JavaConstant javaClassConstant, JavaConstant classNameConstant, byte hubType, JavaConstant referenceTypeConstant,
                     JavaConstant superHubConstant, JavaConstant componentHubConstant, boolean isArray, JavaConstant sourceFileNameConstant, int modifiers, short flags,
-                    JavaConstant classLoaderConstant, JavaConstant nestHostConstant, JavaConstant simpleBinaryNameConstant,
+                    JavaConstant classLoaderConstant, boolean isPredefined, JavaConstant nestHostConstant, JavaConstant simpleBinaryNameConstant,
                     JavaConstant declaringClassConstant, JavaConstant signatureConstant, int hubLayerId) {
         GuestAccess guestAccess = GuestAccess.get();
         return guestAccess.invoke(dynamicHubConstructor, null,
@@ -706,6 +707,7 @@ public class SVMHost extends HostVM {
                         JavaConstant.forInt(modifiers),
                         JavaConstant.forShort(flags),
                         classLoaderConstant,
+                        JavaConstant.forBoolean(isPredefined),
                         nestHostConstant,
                         simpleBinaryNameConstant,
                         declaringClassConstant,
