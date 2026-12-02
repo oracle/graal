@@ -25,11 +25,17 @@
 package com.oracle.svm.core.pgo;
 
 import java.io.IOException;
+import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
+import java.nio.channels.OverlappingFileLockException;
 import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -70,6 +76,12 @@ public final class IprofWriter {
                     .thenComparing(BranchIdentity::conditionKind)
                     .thenComparing(BranchIdentity::conditionFingerprint, Long::compareUnsigned);
 
+    private static final String IPROF_SUFFIX = ".iprof";
+    /** File names {@link #install} tries: the requested one, then names with the process id. */
+    private static final int INSTALL_CANDIDATES = 10;
+    /** Times {@link #installAt} looks at a file again that another process replaced meanwhile. */
+    private static final int INSTALL_ATTEMPTS = 3;
+
     private IprofWriter() {
     }
 
@@ -80,8 +92,13 @@ public final class IprofWriter {
      * The file is written next to {@code path} and moved over it once complete, so a write that
      * fails leaves the previous profile at {@code path}, not a truncated one. The name of that
      * temporary file holds the process id and the time, so that concurrent dumps do not share it.
+     * <p>
+     * A file at {@code path} that was last modified at or after {@code freshSinceMillis} is a
+     * profile that another process wrote while this one ran, and is never replaced: the profile then
+     * goes to {@code <name>-<pid>.iprof} next to it (see {@link #install}), and the result says
+     * where.
      */
-    public static DumpStatistics write(Path path, List<BranchProfileKey> branchKeys, List<StackSampleRecorder.DecodedSample> stackSamples,
+    public static WrittenProfile write(Path path, long freshSinceMillis, List<BranchProfileKey> branchKeys, List<StackSampleRecorder.DecodedSample> stackSamples,
                     List<TypeProfileRecorder.DecodedReceiverProfile> receiverProfiles, List<CallCountProfileKey> callCountKeys,
                     List<SwitchProfileKey> switchKeys, Map<String, Long> monitorProfiles) throws IOException {
         Path temporary = path.resolveSibling(path.getFileName() + "." + ProcessHandle.current().pid() + "." + System.nanoTime() + ".tmp");
@@ -90,15 +107,114 @@ public final class IprofWriter {
             try (JsonWriter writer = new JsonWriter(temporary, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
                 statistics = write(writer, branchKeys, stackSamples, receiverProfiles, callCountKeys, switchKeys, monitorProfiles);
             }
-            try {
-                Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-            } catch (AtomicMoveNotSupportedException notSupported) {
-                Files.move(temporary, path, StandardCopyOption.REPLACE_EXISTING);
-            }
-            return statistics;
+            return new WrittenProfile(install(temporary, path, freshSinceMillis), statistics);
         } finally {
             Files.deleteIfExists(temporary);
         }
+    }
+
+    /** Where a write put the profile, and what it holds. */
+    public record WrittenProfile(Path path, DumpStatistics statistics) {
+    }
+
+    /**
+     * Moves the complete profile {@code temporary} to {@code path}, or, if a profile written at or
+     * after {@code freshSinceMillis} is there, to {@code <name>-<pid>.iprof} next to it, then to
+     * {@code <name>-<pid>-2.iprof} and so on. Returns where it went.
+     */
+    private static Path install(Path temporary, Path path, long freshSinceMillis) throws IOException {
+        String fileName = path.getFileName().toString();
+        String stem = fileName.endsWith(IPROF_SUFFIX) ? fileName.substring(0, fileName.length() - IPROF_SUFFIX.length()) : fileName;
+        String suffix = fileName.endsWith(IPROF_SUFFIX) ? IPROF_SUFFIX : "";
+        String pid = Long.toString(ProcessHandle.current().pid());
+        for (int candidate = 0; candidate < INSTALL_CANDIDATES; candidate++) {
+            Path target = candidate == 0 ? path : path.resolveSibling(stem + "-" + pid + (candidate == 1 ? "" : "-" + candidate) + suffix);
+            if (installAt(temporary, target, freshSinceMillis)) {
+                return target;
+            }
+        }
+        throw new IOException("Every file name tried for the profile holds a profile that another process wrote after this one started, the last one " +
+                        path.resolveSibling(stem + "-" + pid + "-" + (INSTALL_CANDIDATES - 1) + suffix));
+    }
+
+    /**
+     * Moves {@code temporary} to {@code target} unless {@code target} holds a profile written at or
+     * after {@code freshSinceMillis}; returns whether it did. Processes that dump into one directory
+     * at the same time decide one after another, so that none replaces the profile of another:
+     * <ul>
+     * <li>If {@code target} does not exist, it is created exclusively (it fails if another process
+     * created it first) and the profile is moved over the new, empty file. Until then the empty
+     * file is newer than any process that is still running, so no other process replaces it.</li>
+     * <li>If {@code target} exists, the process locks it and checks, while it holds the lock, that
+     * the file is still the one it saw and when it was last modified. It replaces only an older
+     * file, under the lock, so a second process that waited for the lock finds the file replaced and
+     * looks again.</li>
+     * </ul>
+     * A target that cannot be locked, for example on a file system without locks or a file without
+     * write permission, counts as taken.
+     */
+    private static boolean installAt(Path temporary, Path target, long freshSinceMillis) throws IOException {
+        for (int attempt = 0; attempt < INSTALL_ATTEMPTS; attempt++) {
+            try {
+                Files.newByteChannel(target, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE).close();
+                moveOver(temporary, target);
+                return true;
+            } catch (FileAlreadyExistsException exists) {
+                // Decided below, under the lock of the file.
+            }
+            Object seen;
+            try {
+                seen = identity(Files.readAttributes(target, BasicFileAttributes.class));
+            } catch (NoSuchFileException gone) {
+                continue;
+            }
+            FileChannel channel;
+            try {
+                channel = FileChannel.open(target, StandardOpenOption.WRITE);
+            } catch (NoSuchFileException gone) {
+                continue;
+            } catch (IOException cannotOpen) {
+                return false;
+            }
+            try (channel) {
+                FileLock lock;
+                try {
+                    lock = channel.lock();
+                } catch (IOException | OverlappingFileLockException cannotLock) {
+                    return false;
+                }
+                try {
+                    BasicFileAttributes attributes = Files.readAttributes(target, BasicFileAttributes.class);
+                    if (!seen.equals(identity(attributes))) {
+                        continue; // replaced while this process waited for the lock
+                    }
+                    if (attributes.lastModifiedTime().toMillis() >= freshSinceMillis) {
+                        return false;
+                    }
+                    moveOver(temporary, target);
+                    return true;
+                } catch (NoSuchFileException gone) {
+                    continue;
+                } finally {
+                    lock.release();
+                }
+            }
+        }
+        return false;
+    }
+
+    private static void moveOver(Path temporary, Path target) throws IOException {
+        try {
+            Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } catch (AtomicMoveNotSupportedException notSupported) {
+            Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+
+    /** What tells one file at a path from another: its file key, or where there is none its times and size. */
+    private static Object identity(BasicFileAttributes attributes) {
+        Object key = attributes.fileKey();
+        return key != null ? key : List.of(attributes.creationTime(), attributes.lastModifiedTime(), attributes.size());
     }
 
     private static DumpStatistics write(JsonWriter writer, List<BranchProfileKey> branchKeys, List<StackSampleRecorder.DecodedSample> stackSamples,

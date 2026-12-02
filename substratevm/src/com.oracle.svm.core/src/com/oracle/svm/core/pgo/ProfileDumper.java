@@ -29,6 +29,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 
+import com.oracle.svm.core.Isolates;
 import com.oracle.svm.guest.staging.jdk.RuntimeSupport;
 import com.oracle.svm.guest.staging.log.Log;
 import com.oracle.svm.guest.staging.option.RuntimeOptionKey;
@@ -54,7 +55,8 @@ public final class ProfileDumper {
         @Option(help = "File path for the profile produced by a --pgo-instrument image. %p is replaced by the process id and %t by the time of the dump in " +
                         "milliseconds, so that training runs with different process ids, or that end in different milliseconds, can write into one " +
                         "directory without overwriting each other. --pgo=<directory> merges every .iprof file in that directory. In containers every run " +
-                        "may get the same process id, so use %t or a path per container there.")//
+                        "may get the same process id, so use %t or a path per container there. A file that another process wrote after this process " +
+                        "started is never replaced: the profile then goes to <name>-<pid>.iprof next to it, and the dump prints where.")//
         public static final RuntimeOptionKey<String> ProfilesDumpFile = new RuntimeOptionKey<>("default.iprof");
 
         @Option(help = "Print what the profile dump wrote, and what the stack sampler, the type recorder and the call-count recorder saw.")//
@@ -72,6 +74,18 @@ public final class ProfileDumper {
 
     public static RuntimeSupport.Hook getTeardownHook() {
         return _ -> dump();
+    }
+
+    /**
+     * The time from which on a profile file counts as written by another process that ran while
+     * this one did, which the dump must not replace: the start of this isolate, the first of the
+     * process, rounded down to a whole second, since some file systems keep modification times in
+     * whole seconds only. A profile written in the second before this process started counts as
+     * such a profile too, so it is kept as well.
+     */
+    private static long freshSinceMillis() {
+        long start = Isolates.getInitDoneTimeMillis();
+        return start - start % 1000;
     }
 
     /** Replaces {@code %p} with the process id and {@code %t} with the current time in milliseconds. */
@@ -131,10 +145,15 @@ public final class ProfileDumper {
             if (parent != null) {
                 Files.createDirectories(parent);
             }
-            IprofWriter.DumpStatistics statistics = IprofWriter.write(profilePath, branchKeys, stackSamples, receiverProfiles, callCountKeys, switchKeys,
-                            monitorProfiles);
+            IprofWriter.WrittenProfile written = IprofWriter.write(profilePath, freshSinceMillis(), branchKeys, stackSamples, receiverProfiles, callCountKeys,
+                            switchKeys, monitorProfiles);
+            IprofWriter.DumpStatistics statistics = written.statistics();
+            if (!written.path().equals(profilePath)) {
+                Log.log().string("[PGO] '").string(fileName).string("' holds a profile that another process wrote after this one started; wrote the profile to '")
+                                .string(written.path().toString()).string("' instead").newline();
+            }
             if (Options.ProfilesDumpStatistics.getValue()) {
-                printStatistics(fileName, statistics, stackSamples.size());
+                printStatistics(written.path().toString(), statistics, stackSamples.size());
             }
             printWarnings(statistics, stackSamples.size());
         } catch (Throwable exception) {
