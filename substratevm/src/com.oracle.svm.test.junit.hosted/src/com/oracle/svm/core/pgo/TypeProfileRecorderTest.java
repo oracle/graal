@@ -24,12 +24,71 @@
  */
 package com.oracle.svm.core.pgo;
 
+import java.lang.reflect.Field;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 
+import org.junit.After;
 import org.junit.Assert;
+import org.junit.Before;
 import org.junit.Test;
 
+/**
+ * Drives the static recorder state of {@link TypeProfileRecorder} on the host. The recorder has no
+ * reset, so each test saves the static fields it changes and puts them back after it, so that the
+ * tests and other tests that run in the same VM do not see each other's sites, counts, type
+ * descriptors and snapshots.
+ */
 public class TypeProfileRecorderTest {
+    /** The maps of {@link TypeProfileRecorder} that the tests change: sites, counts and type descriptors. */
+    private static final String[] MAPS = {"KEYS", "HOSTED_COUNTS", "TYPE_DESCRIPTORS_BY_ID"};
+    /** The fields of {@link TypeProfileRecorder} that a snapshot sets. */
+    private static final String[] SNAPSHOT_FIELDS = {"hostedSnapshotKeys", "hostedSnapshotCounts", "snapshotTaken", "snapshotTotal", "snapshotDropped"};
+
+    private final Map<String, Map<Object, Object>> savedMaps = new HashMap<>();
+    private final Map<String, Object> savedFields = new HashMap<>();
+    private int savedNextSite;
+
+    @Before
+    public void saveRecorderState() throws ReflectiveOperationException {
+        for (String name : MAPS) {
+            savedMaps.put(name, new HashMap<>(recorderMap(name)));
+        }
+        for (String name : SNAPSHOT_FIELDS) {
+            savedFields.put(name, recorderField(name).get(null));
+        }
+        savedNextSite = nextSite().get();
+    }
+
+    @After
+    public void restoreRecorderState() throws ReflectiveOperationException {
+        for (String name : MAPS) {
+            Map<Object, Object> map = recorderMap(name);
+            map.clear();
+            map.putAll(savedMaps.get(name));
+        }
+        for (String name : SNAPSHOT_FIELDS) {
+            recorderField(name).set(null, savedFields.get(name));
+        }
+        nextSite().set(savedNextSite);
+    }
+
+    private static Field recorderField(String name) throws NoSuchFieldException {
+        Field field = TypeProfileRecorder.class.getDeclaredField(name);
+        field.setAccessible(true);
+        return field;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<Object, Object> recorderMap(String name) throws ReflectiveOperationException {
+        return (Map<Object, Object>) recorderField(name).get(null);
+    }
+
+    private static AtomicInteger nextSite() throws ReflectiveOperationException {
+        return (AtomicInteger) recorderField("NEXT_SITE").get(null);
+    }
 
     @Test
     public void aggregatesPhysicalSitesAndReceiverTypesByContext() {
