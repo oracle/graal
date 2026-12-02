@@ -34,7 +34,7 @@ suite = {
                 "name": "graal-nodejs",
                 "subdir": True,
                 "dynamic": True,
-                "version": "64e4c88d4875e4b4dad8f5f368bf2a60bde9be38",
+                "version": "e3f47cc2f4f88ad3bf0efb359bda4808efdc0ec6",
                 "urls" : [
                     {"url" : "https://github.com/graalvm/graaljs.git", "kind" : "git"},
                 ]
@@ -43,14 +43,14 @@ suite = {
                 "name": "graal-js",
                 "subdir": True,
                 "dynamic": True,
-                "version": "64e4c88d4875e4b4dad8f5f368bf2a60bde9be38",
+                "version": "e3f47cc2f4f88ad3bf0efb359bda4808efdc0ec6",
                 "urls": [
                     {"url": "https://github.com/graalvm/graaljs.git", "kind" : "git"},
                 ]
             },
             {
                 "name": "graalpython",
-                "version": "5c8486970dead373d888f25210788cca5d79c374",
+                "version": "31768513ed706d5cef45d7fa3a7895fb080a67f3",
                 "dynamic": True,
                 "urls": [
                     {"url": "https://github.com/graalvm/graalpython.git", "kind": "git"},
