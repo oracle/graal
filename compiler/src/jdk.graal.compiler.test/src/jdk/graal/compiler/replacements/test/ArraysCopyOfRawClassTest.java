@@ -66,6 +66,57 @@ public class ArraysCopyOfRawClassTest extends GraalCompilerTest {
         return range ? Arrays.copyOfRange(source, 1, 2, (Class) null) : Arrays.copyOf(source, 2, (Class) null);
     }
 
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    public static Class<?> copyOfEmptyToIntArray() {
+        Object result = Arrays.copyOf(new Object[0], 5, (Class) int[].class);
+        return result.getClass();
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    public static Class<?> copyOfEmptyToZeroLengthIntArray() {
+        Object result = Arrays.copyOf(new Object[0], 0, (Class) int[].class);
+        return result.getClass();
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    public static Class<?> copyOfEmptyToLongArray() {
+        Object result = Arrays.copyOf(new Object[0], 4, (Class) long[].class);
+        return result.getClass();
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    public static Class<?> copyOfRangeEmptyToIntArray() {
+        Object result = Arrays.copyOfRange(new Object[0], 0, 5, (Class) int[].class);
+        return result.getClass();
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    public static Class<?> copyOfEmptyToIntArrayWithLength(int length) {
+        Object result = Arrays.copyOf(new Object[0], length, (Class) int[].class);
+        return result.getClass();
+    }
+
+    public static Class<?> copyOfEmptyToReferenceArray() {
+        return Arrays.copyOf(new Object[0], 5, String[].class).getClass();
+    }
+
+    public static Class<?> copyOfEmptyToNestedPrimitiveArray() {
+        return Arrays.copyOf(new Object[0], 5, int[][].class).getClass();
+    }
+
+    @Test
+    public void testPrimitiveDestinationClasses() {
+        test("copyOfEmptyToIntArray");
+        test("copyOfEmptyToZeroLengthIntArray");
+        test("copyOfEmptyToLongArray");
+        test("copyOfRangeEmptyToIntArray");
+        test("copyOfEmptyToIntArrayWithLength", 0);
+        test("copyOfEmptyToIntArrayWithLength", 5);
+        test("copyOfEmptyToIntArrayWithLength", -1);
+        test("copyOfEmptyToReferenceArray");
+        test("copyOfEmptyToNestedPrimitiveArray");
+    }
+
     @Test
     public void testLocalSource() {
         test("copyOfNonArrayClass");
@@ -91,5 +142,11 @@ public class ArraysCopyOfRawClassTest extends GraalCompilerTest {
         test(options, "copyOfRangeNonArrayClass");
         test(options, "copyOfParameter", (Object) new Object[3]);
         test(options, "copyOfRangeParameter", (Object) new Object[3]);
+        test(options, "copyOfEmptyToIntArray");
+        test(options, "copyOfEmptyToZeroLengthIntArray");
+        test(options, "copyOfEmptyToLongArray");
+        test(options, "copyOfRangeEmptyToIntArray");
+        test(options, "copyOfEmptyToReferenceArray");
+        test(options, "copyOfEmptyToNestedPrimitiveArray");
     }
 }

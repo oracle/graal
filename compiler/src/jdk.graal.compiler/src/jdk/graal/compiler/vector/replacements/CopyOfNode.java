@@ -320,8 +320,8 @@ public abstract class CopyOfNode extends MacroWithExceptionNode implements Simpl
             }
             /* Since the new object element type is a constant it can be virtualized. */
             newArrayType = tool.getConstantReflection().asJavaType(getNewObjectArrayType().asConstant());
-            if (newArrayType == null || !newArrayType.isArray()) {
-                // Let the original call throw for a null or non-array class.
+            if (newArrayType == null || !newArrayType.isArray() || newArrayType.getComponentType().isPrimitive()) {
+                // Let the original call reject null, non-array and primitive-array destination classes.
                 return;
             }
         } else {
@@ -371,7 +371,7 @@ public abstract class CopyOfNode extends MacroWithExceptionNode implements Simpl
         if (sourceArrayType != null && getNewObjectArrayType().asConstant() != null) {
             ResolvedJavaType sourceType = sourceArrayType.getComponentType();
             ResolvedJavaType newArrayType = tool.getConstantReflection().asJavaType(getNewObjectArrayType().asConstant());
-            if (newArrayType == null || !newArrayType.isArray()) {
+            if (newArrayType == null || !newArrayType.isArray() || newArrayType.getComponentType().isPrimitive()) {
                 super.lower(tool);
                 return;
             }
