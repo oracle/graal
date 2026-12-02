@@ -24,6 +24,9 @@
  */
 package com.oracle.svm.hosted.pgo;
 
+import java.math.BigDecimal;
+import java.math.MathContext;
+import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -55,6 +58,12 @@ import com.oracle.svm.hosted.pgo.phases.PGOApplyProfilesPhase;
  * The relative importance of each input is proportional to its counts, so a longer training run
  * weighs more; weights let the caller rebalance (a workload run for a quarter of the time of
  * another gets weight 4 to count the same).
+ * <p>
+ * Only the ratios of the weights matter: they are divided by the smallest weight, so the lightest
+ * input keeps its counts as recorded and no input is scaled down. A count of 1 thus never becomes
+ * 0, and the counts of a branch keep their ratio as well as integers can. The scaled counts of each
+ * merged entry are added exactly and rounded once, and a merged count that does not fit in a long
+ * is a format error.
  */
 final class IprofProfileMerger {
 
@@ -98,18 +107,18 @@ final class IprofProfileMerger {
     /** The merged {@code methods} table, with merged type ids in the signatures. */
     private final Map<Integer, ProfileMethod> methodsById = new LinkedHashMap<>();
     /** The merged {@code conditionalProfiles}: scaled count of each arm, by merged context. */
-    private final Map<List<ContextFrame>, Map<Arm, Long>> conditionalCounts = new LinkedHashMap<>();
+    private final Map<List<ContextFrame>, Map<Arm, BigDecimal>> conditionalCounts = new LinkedHashMap<>();
     /** The merged {@code callCountProfiles}: scaled count by merged context. */
-    private final Map<List<ContextFrame>, Long> callCounts = new LinkedHashMap<>();
+    private final Map<List<ContextFrame>, BigDecimal> callCounts = new LinkedHashMap<>();
     /**
      * The merged {@code virtualInvokeProfiles}: scaled count by merged receiver type id, by merged
      * context.
      */
-    private final Map<List<ContextFrame>, Map<Integer, Long>> receiverCounts = new LinkedHashMap<>();
+    private final Map<List<ContextFrame>, Map<Integer, BigDecimal>> receiverCounts = new LinkedHashMap<>();
     /** The merged {@code samplingProfiles}: scaled sample count by merged stack. */
-    private final Map<List<ContextFrame>, Long> sampleCounts = new LinkedHashMap<>();
-    /** Monitor enters by merged type id, summed over the inputs. */
-    private final Map<Integer, Long> monitorCounts = new LinkedHashMap<>();
+    private final Map<List<ContextFrame>, BigDecimal> sampleCounts = new LinkedHashMap<>();
+    /** Monitor enters by merged type id, scaled and summed over the inputs. */
+    private final Map<Integer, BigDecimal> monitorCounts = new LinkedHashMap<>();
     /** Whether every input has a {@code monitorProfiles} section; only then does the merge have one. */
     private boolean monitorProfilesRecorded = true;
     /** The iprof version of the first input, which every other input must have too. */
@@ -192,9 +201,8 @@ final class IprofProfileMerger {
     }
 
     /**
-     * Merges the profiles into one, each count scaled by the weight of its profile. A single
-     * profile is returned as it is: the compiler uses only ratios of counts, which one weight for
-     * all counts does not change.
+     * Merges the profiles into one, each count scaled by the weight of its profile divided by the
+     * smallest weight (see the class comment). A single profile is returned as it is.
      *
      * @param profiles the profiles to merge, at least one
      * @return the merged profile
@@ -210,9 +218,16 @@ final class IprofProfileMerger {
         if (profiles.size() == 1) {
             return profiles.get(0).profile();
         }
+        double smallestWeight = profiles.stream().mapToDouble(WeightedProfile::weight).min().getAsDouble();
         IprofProfileMerger merger = new IprofProfileMerger();
         for (WeightedProfile weighted : profiles) {
-            merger.addProfile(weighted.profile(), weighted.weight());
+            /*
+             * The weights are taken as the decimals the user wrote, so that 1 / 0.4 is 2.5. The
+             * quotient is at least 1, and rounding it to 34 digits keeps it so.
+             */
+            BigDecimal factor = weighted.weight() == smallestWeight ? BigDecimal.ONE
+                            : BigDecimal.valueOf(weighted.weight()).divide(BigDecimal.valueOf(smallestWeight), MathContext.DECIMAL128);
+            merger.addProfile(weighted.profile(), factor);
         }
         return merger.mergedProfile();
     }
@@ -222,7 +237,7 @@ final class IprofProfileMerger {
      * counts, scaled by {@code weight}, to those of the same merged context (and arm or receiver
      * type).
      */
-    private void addProfile(ParsedIprofProfile profile, double weight) {
+    private void addProfile(ParsedIprofProfile profile, BigDecimal weight) {
         if (version == null) {
             version = profile.version();
         } else if (!version.equals(profile.version())) {
@@ -248,17 +263,17 @@ final class IprofProfileMerger {
             addConditionalRecords(conditionalCounts.computeIfAbsent(remap(entry.context(), inputToMergedMethodId), _ -> new LinkedHashMap<>()), entry.records(), weight);
         }
         for (CallCountEntry entry : profile.callCountEntries()) {
-            callCounts.merge(remap(entry.context(), inputToMergedMethodId), scale(entry.count(), weight), IprofProfileMerger::addCounts);
+            callCounts.merge(remap(entry.context(), inputToMergedMethodId), scale(entry.count(), weight), BigDecimal::add);
         }
         for (VirtualInvokeEntry entry : profile.virtualInvokeEntries()) {
-            Map<Integer, Long> typeCounts = receiverCounts.computeIfAbsent(remap(entry.context(), inputToMergedMethodId), _ -> new LinkedHashMap<>());
+            Map<Integer, BigDecimal> typeCounts = receiverCounts.computeIfAbsent(remap(entry.context(), inputToMergedMethodId), _ -> new LinkedHashMap<>());
             long[] records = entry.records();
             for (int i = 0; i + 1 < records.length; i += IprofParser.VIRTUAL_INVOKE_RECORD_SIZE) {
-                typeCounts.merge(inputToMergedTypeId.get((int) records[i]), scale(records[i + 1], weight), IprofProfileMerger::addCounts);
+                typeCounts.merge(inputToMergedTypeId.get((int) records[i]), scale(records[i + 1], weight), BigDecimal::add);
             }
         }
         for (SamplingEntry entry : profile.samplingEntries()) {
-            sampleCounts.merge(remap(entry.context(), inputToMergedMethodId), scale(entry.count(), weight), IprofProfileMerger::addCounts);
+            sampleCounts.merge(remap(entry.context(), inputToMergedMethodId), scale(entry.count(), weight), BigDecimal::add);
         }
         /*
          * Absence means that input did not record monitor behavior, not that it observed zero
@@ -268,7 +283,7 @@ final class IprofProfileMerger {
         for (MonitorEntry entry : profile.monitorEntries()) {
             long[] records = entry.records();
             for (int i = 0; i + 1 < records.length; i += 2) {
-                monitorCounts.merge(inputToMergedTypeId.get((int) records[i]), scaleObservedCount(records[i + 1], weight), IprofProfileMerger::addCounts);
+                monitorCounts.merge(inputToMergedTypeId.get((int) records[i]), scale(records[i + 1], weight), BigDecimal::add);
             }
         }
     }
@@ -311,44 +326,39 @@ final class IprofProfileMerger {
      * Adds conditional records, {@code [successorBci, successorIndex, count]} triples, to
      * {@code target} by arm, each count scaled by {@code weight}.
      */
-    private static void addConditionalRecords(Map<Arm, Long> target, long[] records, double weight) {
+    private static void addConditionalRecords(Map<Arm, BigDecimal> target, long[] records, BigDecimal weight) {
         for (int i = 0; i + 2 < records.length; i += PGOApplyProfilesPhase.CONDITIONAL_RECORD_SIZE) {
-            target.merge(new Arm(records[i], records[i + 1]), scale(records[i + 2], weight), IprofProfileMerger::addCounts);
+            target.merge(new Arm(records[i], records[i + 1]), scale(records[i + 2], weight), BigDecimal::add);
         }
     }
 
     /** The arm counts as conditional records, one triple per arm in insertion order. */
-    private static long[] toConditionalRecords(Map<Arm, Long> armCounts) {
+    private static long[] toConditionalRecords(Map<Arm, BigDecimal> armCounts) {
         long[] result = new long[armCounts.size() * PGOApplyProfilesPhase.CONDITIONAL_RECORD_SIZE];
         int i = 0;
-        for (Map.Entry<Arm, Long> entry : armCounts.entrySet()) {
+        for (Map.Entry<Arm, BigDecimal> entry : armCounts.entrySet()) {
             result[i++] = entry.getKey().successorBci();
             result[i++] = entry.getKey().successorIndex();
-            result[i++] = entry.getValue();
+            result[i++] = toCount(entry.getValue());
         }
         return result;
     }
 
-    /** {@link #scale}, but a count above 0 stays at least 1, so that a seen type is not lost. */
-    private static long scaleObservedCount(long count, double weight) {
-        long scaled = scale(count, weight);
-        return count > 0 ? Math.max(1, scaled) : scaled;
+    /** {@code count} times {@code weight}, exactly. */
+    private static BigDecimal scale(long count, BigDecimal weight) {
+        return BigDecimal.valueOf(count).multiply(weight);
     }
 
     /**
-     * {@code count} times {@code weight}, rounded. Weight 1 returns {@code count} as it is, because
-     * a long above 2^53 does not convert to a double exactly. A product that does not fit in a long
-     * is a format error.
+     * A merged scaled count rounded to the nearest integer, halves up. A count that does not fit
+     * in a long is a format error.
      */
-    private static long scale(long count, double weight) {
-        if (weight == 1.0) {
-            return count;
+    private static long toCount(BigDecimal scaled) {
+        try {
+            return scaled.setScale(0, RoundingMode.HALF_UP).longValueExact();
+        } catch (ArithmeticException exception) {
+            throw new IprofFormatException("Weighted profile count exceeds a signed 64-bit integer: " + scaled.toPlainString());
         }
-        double scaled = count * weight;
-        if (!Double.isFinite(scaled) || scaled > Long.MAX_VALUE) {
-            throw new IprofFormatException("Weighted profile count exceeds a signed 64-bit integer: " + count + " * " + weight);
-        }
-        return Math.round(scaled);
     }
 
     /** {@code left + right}; a sum that overflows a long is a format error. */
@@ -373,24 +383,24 @@ final class IprofProfileMerger {
         List<ConditionalEntry> conditionalEntries = new ArrayList<>();
         conditionalCounts.forEach((context, armCounts) -> conditionalEntries.add(new ConditionalEntry(context, toConditionalRecords(armCounts))));
         List<CallCountEntry> callCountEntries = new ArrayList<>();
-        callCounts.forEach((context, count) -> callCountEntries.add(new CallCountEntry(context, count)));
+        callCounts.forEach((context, count) -> callCountEntries.add(new CallCountEntry(context, toCount(count))));
         List<VirtualInvokeEntry> virtualInvokeEntries = new ArrayList<>();
         receiverCounts.forEach((context, typeCounts) -> {
             long[] records = new long[typeCounts.size() * IprofParser.VIRTUAL_INVOKE_RECORD_SIZE];
             int i = 0;
-            for (Map.Entry<Integer, Long> entry : typeCounts.entrySet()) {
+            for (Map.Entry<Integer, BigDecimal> entry : typeCounts.entrySet()) {
                 records[i++] = entry.getKey();
-                records[i++] = entry.getValue();
+                records[i++] = toCount(entry.getValue());
             }
             virtualInvokeEntries.add(new VirtualInvokeEntry(context, records));
         });
         List<SamplingEntry> samplingEntries = new ArrayList<>();
-        sampleCounts.forEach((context, count) -> samplingEntries.add(new SamplingEntry(context, count)));
+        sampleCounts.forEach((context, count) -> samplingEntries.add(new SamplingEntry(context, toCount(count))));
         long[] monitorRecords = new long[monitorCounts.size() * 2];
         int monitorIndex = 0;
-        for (Map.Entry<Integer, Long> entry : monitorCounts.entrySet()) {
+        for (Map.Entry<Integer, BigDecimal> entry : monitorCounts.entrySet()) {
             monitorRecords[monitorIndex++] = entry.getKey();
-            monitorRecords[monitorIndex++] = entry.getValue();
+            monitorRecords[monitorIndex++] = toCount(entry.getValue());
         }
         List<MonitorEntry> monitorEntries = monitorProfilesRecorded ? List.of(new MonitorEntry(monitorRecords)) : List.of();
         return new ParsedIprofProfile(version, typeNamesById, methodsById, conditionalEntries, callCountEntries, virtualInvokeEntries, samplingEntries,
