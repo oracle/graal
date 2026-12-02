@@ -177,6 +177,16 @@ public interface PGOProfilesLookup {
     }
 
     /**
+     * @return of the samples in {@link #getSampleCounts()}, those of stacks that continue beyond
+     *         their outermost frame because the sampler or the profile resolution cut them, by
+     *         stack; the outermost frame of such a stack is not an entry point. Empty if there
+     *         are none.
+     */
+    default Map<NodeSourcePosition, Long> getTruncatedSampleCounts() {
+        return Map.of();
+    }
+
+    /**
      *
      * @param category the profile category stored in the profile data.
      * @return {@code true} if the profiling data contains profiles of the given category,

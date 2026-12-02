@@ -509,7 +509,10 @@ public final class IprofWriter {
         return writer.appendArrayEnd();
     }
 
-    /** {@code samplingProfiles}: sampled call stacks innermost first with their sample counts. */
+    /**
+     * {@code samplingProfiles}: sampled call stacks innermost first with their sample counts; a
+     * stack that continues beyond its outermost frame has {@code "truncated": true}.
+     */
     private static void writeSamplingProfiles(JsonWriter writer, Metadata metadata, List<StackSampleRecorder.DecodedSample> stackSamples) throws IOException {
         writer.quote(IprofFormat.SAMPLING_PROFILES).appendFieldSeparator().appendArrayStart();
         boolean first = true;
@@ -520,7 +523,11 @@ public final class IprofWriter {
             first = false;
             ContextKey context = ContextKey.of(sample.context());
             writer.appendObjectStart().appendKeyValue(IprofFormat.CTX, context(metadata, context)).appendSeparator()
-                            .quote(IprofFormat.RECORDS).appendFieldSeparator().appendArrayStart().printValue(sample.count()).appendArrayEnd().appendObjectEnd();
+                            .quote(IprofFormat.RECORDS).appendFieldSeparator().appendArrayStart().printValue(sample.count()).appendArrayEnd();
+            if (sample.truncated()) {
+                writer.appendSeparator().quote(IprofFormat.TRUNCATED).appendFieldSeparator().printValue(true);
+            }
+            writer.appendObjectEnd();
         }
         writer.appendArrayEnd();
     }

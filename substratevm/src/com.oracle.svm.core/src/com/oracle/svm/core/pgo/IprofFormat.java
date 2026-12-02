@@ -65,6 +65,12 @@ public final class IprofFormat {
     /** Keys of an entry of a profile section. */
     public static final String CTX = "ctx";
     public static final String RECORDS = "records";
+    /**
+     * Optional key of a {@link #SAMPLING_PROFILES} entry, {@code true} if the stack continues
+     * beyond its outermost frame, so that this frame is not an entry point. A file without it
+     * holds complete stacks.
+     */
+    public static final String TRUNCATED = "truncated";
 
     /** Separators of a {@link #CTX} string. */
     public static final char FRAME_SEPARATOR = '<';

@@ -536,10 +536,10 @@ public final class PGOProfileUseFeature implements InternalFeature {
             ImageSingletons.add(PGOProfilesLookup.class, profilesLookup);
             reportResolution(profilesLookup.diagnostics());
             if (profilesLookup.getSampleCounts().isPresent()) {
-                samplingHotness = new SamplingHotness(profilesLookup.getSampleCounts().get());
+                samplingHotness = new SamplingHotness(profilesLookup.getSampleCounts().get(), profilesLookup.getTruncatedSampleCounts());
                 if (printStatistics()) {
-                    info("sampling hotness: %d samples over %d sampled methods (%d idle samples excluded)",
-                                    samplingHotness.nonIdleSamples(), samplingHotness.sampledMethodCount(), samplingHotness.idleSamples());
+                    info("sampling hotness: %d samples over %d sampled methods (%d idle samples excluded, %d samples of truncated stacks have no entry point at their outermost frame)",
+                                    samplingHotness.nonIdleSamples(), samplingHotness.sampledMethodCount(), samplingHotness.idleSamples(), samplingHotness.truncatedStackSamples());
                 }
                 if (Options.PGOInlineIntrinsicsInHotRoots.getValue() && !ImageSingletons.contains(IntrinsicInliningPolicy.class)) {
                     ImageSingletons.add(IntrinsicInliningPolicy.class, new HotRootIntrinsicInliningPolicy(samplingHotness, ProfiledInliningProvider.Options.PGOHotRootMinInclusiveShare.getValue()));

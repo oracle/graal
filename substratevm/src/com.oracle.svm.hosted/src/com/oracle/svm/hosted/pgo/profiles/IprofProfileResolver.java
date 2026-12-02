@@ -199,12 +199,13 @@ public final class IprofProfileResolver {
         VirtualInvokeDiagnostics virtualInvokeDiagnostics = resolveVirtualInvokeProfiles(profile, descriptorByMethodId, presentDescriptors, typesByDescriptor, virtualInvokeTable,
                         droppedEntries);
         Map<NodeSourcePosition, Long> sampleCounts = new HashMap<>();
+        Map<NodeSourcePosition, Long> truncatedSampleCounts = new HashMap<>();
         Map<String, HostedMethod> methodsBySampledName = methodsByDescriptor;
         if (!methodsByStackTraceName.isEmpty()) {
             methodsBySampledName = new HashMap<>(methodsByDescriptor);
             methodsByStackTraceName.forEach(methodsBySampledName::putIfAbsent);
         }
-        SamplingDiagnostics samplingDiagnostics = resolveSamplingProfiles(profile, descriptorByMethodId, methodsBySampledName, sampleCounts, droppedEntries);
+        SamplingDiagnostics samplingDiagnostics = resolveSamplingProfiles(profile, descriptorByMethodId, methodsBySampledName, sampleCounts, truncatedSampleCounts, droppedEntries);
         Map<PGOContext, Long> callCountsByContext = new HashMap<>();
         Map<String, Long> callCountsByMethod = new HashMap<>();
         Map<String, Long> entriesByMethod = new HashMap<>();
@@ -212,7 +213,7 @@ public final class IprofProfileResolver {
                         entriesByMethod, droppedEntries);
         PGODiagnostics diagnostics = new PGODiagnostics(profile.version(), conditionalDiagnostics, virtualInvokeDiagnostics, samplingDiagnostics, callCountDiagnostics,
                         ambiguousMethodCount, ambiguousTypeCount, droppedEntries == null ? List.of() : droppedEntries);
-        return new IprofProfilesLookup(conditionalTable, conditionalPrefixSums, virtualInvokeTable, sampleCounts, callCountsByMethod, callCountsByContext, entriesByMethod,
+        return new IprofProfilesLookup(conditionalTable, conditionalPrefixSums, virtualInvokeTable, sampleCounts, truncatedSampleCounts, callCountsByMethod, callCountsByContext, entriesByMethod,
                         diagnostics);
     }
 
@@ -447,12 +448,14 @@ public final class IprofProfileResolver {
      * @param descriptorByMethodId the descriptor of each method of the profile by its id
      * @param methodsByDescriptor the image's methods by descriptor and by sampled name
      * @param sampleCounts receives the count of each resolved stack
+     * @param truncatedSampleCounts receives, of those, the count of the samples of stacks that
+     *            continue beyond their outermost frame: stacks that the sampler or the resolver cut
      * @param droppedEntries if not {@code null}, receives a readable context of every dropped or
      *            cut stack
      * @return what the resolution found
      */
     private static SamplingDiagnostics resolveSamplingProfiles(ParsedIprofProfile profile, Map<Integer, String> descriptorByMethodId, Map<String, HostedMethod> methodsByDescriptor,
-                    Map<NodeSourcePosition, Long> sampleCounts, List<String> droppedEntries) {
+                    Map<NodeSourcePosition, Long> sampleCounts, Map<NodeSourcePosition, Long> truncatedSampleCounts, List<String> droppedEntries) {
         int resolved = 0;
         int truncated = 0;
         int unresolved = 0;
@@ -485,6 +488,10 @@ public final class IprofProfileResolver {
                 sampledMethods.add((AnalysisMethod) position.getMethod());
             }
             sampleCounts.merge(chain, entry.count(), Long::sum);
+            if (entry.truncated() || !complete) {
+                /* The outermost frame that is left is not an entry point of the stack. */
+                truncatedSampleCounts.merge(chain, entry.count(), Long::sum);
+            }
             if (complete) {
                 resolved++;
             } else {

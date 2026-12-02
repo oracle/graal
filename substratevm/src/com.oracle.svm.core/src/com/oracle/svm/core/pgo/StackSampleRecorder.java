@@ -71,9 +71,12 @@ import jdk.vm.ci.meta.MetaUtil;
  * raw address chains in a private native hash table (open addressing, an address arena, sample
  * counts); tables are linked into a global list when created and read at dump time, when addresses
  * are decoded into method/BCI frames including inlined frames. A table is never freed: when its
- * thread exits, it waits in a free list for the next thread that starts, which records into it
- * after the samples it already holds. So the tables take as much memory as the most threads that
- * ran at one time needed.
+ * thread exits, it waits in a free list for the next thread that attaches, which records into it
+ * after the samples it already holds. A table that is more than half full when its thread exits
+ * stays out of the free list, still in the list of all tables, so that a new thread never starts
+ * with a table that drops its samples; that thread gets a fresh table. So the tables take as much
+ * memory as the most threads that ran at one time needed, plus one table for each thread that
+ * filled its table.
  * <p>
  * Because the samples come from the very image that will be profiled, every frame resolves against
  * the same methods, unlike stacks recorded by another build.
@@ -85,16 +88,21 @@ public final class StackSampleRecorder implements ThreadListener {
         public static final RuntimeOptionKey<Long> PGOSamplingIntervalMillis = new RuntimeOptionKey<>(10L);
     }
 
-    /** Return addresses recorded per sample; deeper frames are truncated (outermost dropped). */
+    /**
+     * Return addresses recorded per sample; deeper frames are truncated (outermost dropped). A
+     * truncated sample ends with {@link #TRUNCATION_MARKER}, one entry more than this.
+     */
     private static final int MAX_FRAMES = 64;
+    /** Last entry of a truncated address chain: the frames after it are not recorded; never a code address. */
+    private static final long TRUNCATION_MARKER = 0;
 
     /*
      * Per-thread table layout (native memory, zero-initialized):
-     *   header: nextTable(8) samples(8) dropped(8) truncated(8) arenaUsed(8) nextFreeTable(8)
+     *   header: nextTable(8) samples(8) dropped(8) truncated(8) arenaUsed(8) nextFreeTable(8) distinctStacks(8)
      *   buckets[BUCKETS]: hash(4) length(4) count(8) arenaOffset(8)   = 24 bytes each
      *   arena[ARENA_LONGS]: recorded addresses
      */
-    private static final int HEADER_BYTES = 48;
+    private static final int HEADER_BYTES = 56;
     private static final int NEXT_OFFSET = 0;
     private static final int SAMPLES_OFFSET = 8;
     private static final int DROPPED_OFFSET = 16;
@@ -102,6 +110,8 @@ public final class StackSampleRecorder implements ThreadListener {
     private static final int ARENA_USED_OFFSET = 32;
     /** Link of the free list ({@link #FREE_TABLES}); the list of all tables uses {@link #NEXT_OFFSET}. */
     private static final int NEXT_FREE_OFFSET = 40;
+    /** Number of buckets in use. */
+    private static final int DISTINCT_OFFSET = 48;
     private static final int BUCKETS = 8192;
     private static final int BUCKET_BYTES = 24;
     private static final int BUCKET_HASH = 0;
@@ -110,9 +120,9 @@ public final class StackSampleRecorder implements ThreadListener {
     private static final int BUCKET_ARENA = 16;
     private static final int ARENA_LONGS = 65536;
     private static final int TABLE_BYTES = HEADER_BYTES + BUCKETS * BUCKET_BYTES + ARENA_LONGS * Long.BYTES;
-    /* Scratch for the current walk, right after the arena: addresses [0, MAX_FRAMES), truncated flag, length. */
+    /* Scratch for the current walk, right after the arena: addresses [0, MAX_FRAMES], truncated flag, length. */
     private static final int SCRATCH_OFFSET = TABLE_BYTES;
-    private static final int SCRATCH_TRUNCATED = SCRATCH_OFFSET + MAX_FRAMES * Long.BYTES;
+    private static final int SCRATCH_TRUNCATED = SCRATCH_OFFSET + (MAX_FRAMES + 1) * Long.BYTES;
     private static final int SCRATCH_LENGTH = SCRATCH_TRUNCATED + Long.BYTES;
     private static final int ALLOCATION_BYTES = SCRATCH_LENGTH + Long.BYTES;
 
@@ -138,8 +148,12 @@ public final class StackSampleRecorder implements ThreadListener {
     @Platforms(Platform.HOSTED_ONLY.class) //
     private static boolean requiresMethodSignatures;
 
-    /** Sampled code addresses that the dump found in no code info while it decoded the stacks. */
+    /** Sampled code addresses that are not in the code of the image while the dump decodes the stacks. */
     private static long unresolvedAddresses;
+    /** Samples that the decoding cut at an address outside the image code and kept as truncated stacks. */
+    private static long cutSamples;
+    /** Samples that the decoding discarded because their innermost address is outside the image code. */
+    private static long discardedSamples;
 
     private StackSampleRecorder() {
     }
@@ -215,6 +229,10 @@ public final class StackSampleRecorder implements ThreadListener {
 
     @Uninterruptible(reason = "Holds the free-list lock, which other threads take in uninterruptible code.")
     private static void returnFreeTable(Pointer table) {
+        if (table.readLong(DROPPED_OFFSET) > 0 || table.readLong(ARENA_USED_OFFSET) > ARENA_LONGS / 2 || table.readLong(DISTINCT_OFFSET) > BUCKETS / 2) {
+            /* Too full for another thread; it stays in the list of all tables, which the dump reads. */
+            return;
+        }
         lockFreeTables();
         table.writeWord(NEXT_FREE_OFFSET, FREE_TABLES.get().readWord(0));
         FREE_TABLES.get().writeWord(0, table);
@@ -293,6 +311,7 @@ public final class StackSampleRecorder implements ThreadListener {
                         table.writeLong(arenaBase + (int) (arenaUsed + i) * Long.BYTES, table.readLong(SCRATCH_OFFSET + i * Long.BYTES));
                     }
                     table.writeLong(ARENA_USED_OFFSET, arenaUsed + length);
+                    table.writeLong(DISTINCT_OFFSET, table.readLong(DISTINCT_OFFSET) + 1);
                     table.writeInt(bucket + BUCKET_HASH, hash);
                     table.writeInt(bucket + BUCKET_LENGTH, length);
                     table.writeLong(bucket + BUCKET_ARENA, arenaUsed);
@@ -328,6 +347,9 @@ public final class StackSampleRecorder implements ThreadListener {
             Pointer table = TABLE.get();
             int length = (int) table.readLong(SCRATCH_LENGTH);
             if (length >= MAX_FRAMES) {
+                /* More frames follow: mark the chain, so that its outermost frame is not taken for an entry point. */
+                table.writeLong(SCRATCH_OFFSET + length * Long.BYTES, TRUNCATION_MARKER);
+                table.writeLong(SCRATCH_LENGTH, length + 1);
                 table.writeLong(SCRATCH_TRUNCATED, 1);
                 return false;
             }
@@ -351,12 +373,26 @@ public final class StackSampleRecorder implements ThreadListener {
 
     // --- dump-time decoding -----------------------------------------------------------------
 
-    /** A decoded sample: its calling context, innermost frame first, and how often it was seen. */
-    public record DecodedSample(ProfileFrame[] context, long count) {
+    /**
+     * A decoded sample: its calling context, innermost frame first, and how often it was seen.
+     * {@code truncated} is set when the stack continues beyond its outermost frame, because the
+     * sampler recorded no more frames or a frame outside the code of the image cut the decoding;
+     * that outermost frame is then not an entry point.
+     */
+    public record DecodedSample(ProfileFrame[] context, long count, boolean truncated) {
+        /** A sample of a complete stack. */
+        public DecodedSample(ProfileFrame[] context, long count) {
+            this(context, count, false);
+        }
     }
 
-    /** What the sampler saw: {@code samples} counts the dropped and the truncated samples too. */
-    public record Statistics(long samples, long dropped, long truncated, long threads, long unresolvedAddresses, int decodedStacks) {
+    /**
+     * What the sampler saw: {@code samples} counts the dropped and the truncated samples too.
+     * {@code cutSamples} counts the samples that the decoding cut at a frame outside the code of the image
+     * (they are kept as truncated stacks) and {@code discardedSamples} those it dropped because the
+     * innermost frame is outside that code.
+     */
+    public record Statistics(long samples, long dropped, long truncated, long threads, long unresolvedAddresses, int decodedStacks, long cutSamples, long discardedSamples) {
     }
 
     /**
@@ -395,7 +431,7 @@ public final class StackSampleRecorder implements ThreadListener {
             dropped += table.readLong(DROPPED_OFFSET);
             truncated += table.readLong(TRUNCATED_OFFSET);
         }
-        return new Statistics(samples, dropped, truncated, SAMPLED_THREADS.get().readLong(0), unresolvedAddresses, decodedStacks);
+        return new Statistics(samples, dropped, truncated, SAMPLED_THREADS.get().readLong(0), unresolvedAddresses, decodedStacks, cutSamples, discardedSamples);
     }
 
     /**
@@ -404,7 +440,9 @@ public final class StackSampleRecorder implements ThreadListener {
      * identical decoded stacks from all threads are merged.
      */
     public static List<DecodedSample> decodeSamples() {
-        Map<List<ProfileFrame>, long[]> merged = new HashMap<>();
+        Map<DecodedStack, long[]> merged = new HashMap<>();
+        cutSamples = 0;
+        discardedSamples = 0;
         CodeInfoDecoder.FrameInfoCursor cursor = new CodeInfoDecoder.FrameInfoCursor();
         for (Pointer table = TABLES.get().readWord(0); table.isNonNull(); table = table.readWord(NEXT_OFFSET)) {
             int arenaBase = HEADER_BYTES + BUCKETS * BUCKET_BYTES;
@@ -416,30 +454,53 @@ public final class StackSampleRecorder implements ThreadListener {
                 }
                 long count = table.readLong(bucket + BUCKET_COUNT);
                 int arena = arenaBase + (int) table.readLong(bucket + BUCKET_ARENA) * Long.BYTES;
-                List<ProfileFrame> key = decode(cursor, table, arena, length);
+                DecodedStack key = decode(cursor, table, arena, length, count);
                 if (key != null) {
                     merged.computeIfAbsent(key, _ -> new long[1])[0] += count;
                 }
             }
         }
         List<DecodedSample> result = new ArrayList<>(merged.size());
-        merged.forEach((key, count) -> result.add(new DecodedSample(key.toArray(ProfileFrame[]::new), count[0])));
+        merged.forEach((key, count) -> result.add(new DecodedSample(key.frames().toArray(ProfileFrame[]::new), count[0], key.truncated())));
         result.sort((a, b) -> {
             int c = Long.compare(b.count(), a.count());
-            return c != 0 ? c : ProfileFrame.CONTEXT_ORDER.compare(a.context(), b.context());
+            c = c != 0 ? c : ProfileFrame.CONTEXT_ORDER.compare(a.context(), b.context());
+            return c != 0 ? c : Boolean.compare(a.truncated(), b.truncated());
         });
         return result;
     }
 
-    /** The frames of one recorded address chain, innermost first; null if nothing is left. */
-    private static List<ProfileFrame> decode(CodeInfoDecoder.FrameInfoCursor cursor, Pointer table, int arena, int length) {
+    /** The frames of a decoded stack, innermost first, and whether the stack continues beyond the outermost one. */
+    private record DecodedStack(List<ProfileFrame> frames, boolean truncated) {
+    }
+
+    /**
+     * The frames of one recorded address chain, innermost first; null if nothing is left. Only
+     * code of the image is decoded: the code info of runtime-compiled code can be freed, and its
+     * addresses reused, by the time the dump decodes them. A chain is cut at the first address
+     * outside the image code and the inner part is kept as a truncated stack; a chain whose
+     * innermost address is outside the image code is discarded. Both are counted, by samples.
+     */
+    private static DecodedStack decode(CodeInfoDecoder.FrameInfoCursor cursor, Pointer table, int arena, int length, long count) {
         List<ProfileFrame> frames = new ArrayList<>();
         boolean seenApplicationFrame = false;
+        boolean truncated = false;
         for (int i = 0; i < length; i++) {
-            CodePointer ip = Word.pointer(table.readLong(arena + i * Long.BYTES));
+            long address = table.readLong(arena + i * Long.BYTES);
+            if (address == TRUNCATION_MARKER) {
+                truncated = true;
+                break;
+            }
+            CodePointer ip = Word.pointer(address);
             CodeInfo info = CodeInfoTable.lookupImageCodeInfo(ip);
             if (info.isNull()) {
                 unresolvedAddresses++;
+                truncated = true;
+                if (frames.isEmpty()) {
+                    discardedSamples += count;
+                    return null;
+                }
+                cutSamples += count;
                 break;
             }
             cursor.initialize(info, ip, false);
@@ -456,7 +517,7 @@ public final class StackSampleRecorder implements ThreadListener {
                 frames.add(new ProfileFrame(methodDescriptor(className, frame.getSourceMethodName(), frame.getSourceMethodSignature()), frame.getBci()));
             }
         }
-        return frames.isEmpty() ? null : frames;
+        return frames.isEmpty() ? null : new DecodedStack(frames, truncated);
     }
 
     private static boolean isNativeImageRuntime(String className) {

@@ -161,8 +161,19 @@ public final class IprofParser {
      *
      * @param context the frames of the sampled stack, innermost first
      * @param count how many samples saw this stack
+     * @param truncated whether the stack continues beyond its outermost frame, so that this frame
+     *            is not an entry point; false in files without the {@code truncated} key
      */
-    public record SamplingEntry(List<ContextFrame> context, long count) {
+    public record SamplingEntry(List<ContextFrame> context, long count, boolean truncated) {
+        /**
+         * An entry of a complete stack.
+         *
+         * @param context the frames of the sampled stack, innermost first
+         * @param count how many samples saw this stack
+         */
+        public SamplingEntry(List<ContextFrame> context, long count) {
+            this(context, count, false);
+        }
     }
 
     /**
@@ -673,7 +684,11 @@ public final class IprofParser {
             if (count < 0) {
                 throw new IprofFormatException("Negative sample count for context '" + ctx + "'");
             }
-            result.add(new SamplingEntry(parseContext(ctx), count));
+            Object truncated = entry.get(IprofFormat.TRUNCATED);
+            if (truncated != null && !(truncated instanceof Boolean)) {
+                throw new IprofFormatException("Key '" + IprofFormat.TRUNCATED + "' of context '" + ctx + "' must be a JSON boolean");
+            }
+            result.add(new SamplingEntry(parseContext(ctx), count, Boolean.TRUE.equals(truncated)));
         }
         return result;
     }

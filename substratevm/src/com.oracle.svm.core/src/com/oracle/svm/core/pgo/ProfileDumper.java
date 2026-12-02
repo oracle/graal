@@ -197,7 +197,8 @@ public final class ProfileDumper {
             StackSampleRecorder.Statistics sampling = StackSampleRecorder.statistics(decodedStacks);
             Log.log().string("[PGO] stack samples=").signed(sampling.samples()).string(", threads=").signed(sampling.threads())
                             .string(", decoded stacks=").signed(sampling.decodedStacks()).string(", truncated=").signed(sampling.truncated())
-                            .string(", dropped=").signed(sampling.dropped()).string(", unresolved addresses=").signed(sampling.unresolvedAddresses()).newline();
+                            .string(", dropped=").signed(sampling.dropped()).string(", unresolved addresses=").signed(sampling.unresolvedAddresses())
+                            .string(", cut at code outside the image=").signed(sampling.cutSamples()).string(", discarded=").signed(sampling.discardedSamples()).newline();
         }
         if (TypeProfileRecorder.isEnabled()) {
             TypeProfileRecorder.Statistics types = TypeProfileRecorder.statistics();

@@ -88,6 +88,8 @@ public final class SamplingHotness {
     private final long nonIdleSamples;
     /** Samples whose innermost frame is an idle leaf; they count toward no method. */
     private final long idleSamples;
+    /** Samples of stacks that continue beyond their outermost frame, which is not an entry point for them. */
+    private final long truncatedStackSamples;
     /** The compilation roots that {@link #cursorFor} was asked about that have samples. */
     private final Set<AnalysisMethod> sampledRoots = ConcurrentHashMap.newKeySet();
     /** The compilation roots that {@link #cursorFor} was asked about that have no samples. */
@@ -100,7 +102,29 @@ public final class SamplingHotness {
      *            frame at its head, mapped to its sample count
      */
     public SamplingHotness(Map<NodeSourcePosition, Long> stackSamples) {
+        this(stackSamples, Map.of());
+    }
+
+    /**
+     * Builds the method-rooted trees and the self-time counts. The outermost frame of a stack that
+     * continues beyond it is not an entry point of that stack: the stack is added only under the
+     * methods of its inner frames. The samples still count toward the self and inclusive times.
+     *
+     * @param stackSamples the resolved {@code samplingProfiles}: each stack, with the outermost
+     *            frame at its head, mapped to its sample count
+     * @param truncatedStackSamples of those samples, the ones of stacks that continue beyond their
+     *            outermost frame, by stack
+     */
+    public SamplingHotness(Map<NodeSourcePosition, Long> stackSamples, Map<NodeSourcePosition, Long> truncatedStackSamples) {
         Map<List<NodeSourcePosition>, Long> stacks = new HashMap<>();
+        Map<List<NodeSourcePosition>, Long> truncatedStacks = new HashMap<>();
+        for (Map.Entry<NodeSourcePosition, Long> entry : truncatedStackSamples.entrySet()) {
+            List<NodeSourcePosition> outermostFirst = new ArrayList<>();
+            for (NodeSourcePosition position : entry.getKey()) {
+                outermostFirst.add(position);
+            }
+            truncatedStacks.merge(List.copyOf(outermostFirst), entry.getValue(), Long::sum);
+        }
         for (Map.Entry<NodeSourcePosition, Long> entry : stackSamples.entrySet()) {
             List<NodeSourcePosition> outermostFirst = new ArrayList<>();
             /*
@@ -120,24 +144,33 @@ public final class SamplingHotness {
         idleSamples = accounting.idleSamples();
 
         Map<NodeSourcePosition, Long> suffixes = new HashMap<>();
+        long truncatedSamples = 0;
         for (Map.Entry<List<NodeSourcePosition>, Long> entry : stacks.entrySet()) {
             List<NodeSourcePosition> outermostFirst = entry.getKey();
             if (isIdle(outermostFirst.getLast())) {
                 continue;
             }
+            long truncatedCount = Math.min(truncatedStacks.getOrDefault(outermostFirst, 0L), entry.getValue());
+            truncatedSamples += truncatedCount;
+            int start = 0;
             /*
              * Every frame's suffix (that frame down to the leaf) is a stack rooted at that frame, so
              * the stack's count is added once per frame; ParsedIprofProfile makes sure such sums fit.
              */
             for (List<NodeSourcePosition> suffixFrames : sampledSuffixes(outermostFirst)) {
+                long weight = suffixWeight(start++, entry.getValue(), truncatedCount);
+                if (weight == 0) {
+                    continue;
+                }
                 NodeSourcePosition suffix = null;
                 for (int i = suffixFrames.size() - 1; i >= 0; i--) {
                     NodeSourcePosition frame = suffixFrames.get(i);
                     suffix = new NodeSourcePosition(suffix, frame.getMethod(), frame.getBCI());
                 }
-                suffixes.merge(suffix, entry.getValue(), Long::sum);
+                suffixes.merge(suffix, weight, Long::sum);
             }
         }
+        this.truncatedStackSamples = truncatedSamples;
         methodRootedTree = new PrefixTree(suffixes);
     }
 
@@ -212,6 +245,20 @@ public final class SamplingHotness {
     }
 
     /**
+     * The samples that a stack adds to the suffix that starts at frame {@code start}. Only the
+     * samples of complete stacks start at the outermost frame, because that frame is not an entry
+     * point of a stack that continues beyond it.
+     *
+     * @param start the index of the suffix's first frame in the stack, outermost frame first
+     * @param count the samples of the stack
+     * @param truncatedCount of those, the samples of the stack as it continues beyond its outermost frame
+     * @return the samples that the suffix gets
+     */
+    static long suffixWeight(int start, long count, long truncatedCount) {
+        return start == 0 ? count - truncatedCount : count;
+    }
+
+    /**
      * Cursor for a compilation unit rooted at {@code method}. The inlining provider asks once per
      * decision, so the root is recorded in a set.
      *
@@ -277,6 +324,15 @@ public final class SamplingHotness {
      */
     public long idleSamples() {
         return idleSamples;
+    }
+
+    /**
+     * Non-idle samples of stacks that continue beyond their outermost frame.
+     *
+     * @return the number of such samples
+     */
+    public long truncatedStackSamples() {
+        return truncatedStackSamples;
     }
 
     /**

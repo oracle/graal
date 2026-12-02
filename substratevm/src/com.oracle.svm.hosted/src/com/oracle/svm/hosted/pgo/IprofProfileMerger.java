@@ -117,6 +117,8 @@ final class IprofProfileMerger {
     private final Map<List<ContextFrame>, Map<Integer, BigDecimal>> receiverCounts = new LinkedHashMap<>();
     /** The merged {@code samplingProfiles}: scaled sample count by merged stack. */
     private final Map<List<ContextFrame>, BigDecimal> sampleCounts = new LinkedHashMap<>();
+    /** Like {@link #sampleCounts}, for the stacks that continue beyond their outermost frame. */
+    private final Map<List<ContextFrame>, BigDecimal> truncatedSampleCounts = new LinkedHashMap<>();
     /** Monitor enters by merged type id, scaled and summed over the inputs. */
     private final Map<Integer, BigDecimal> monitorCounts = new LinkedHashMap<>();
     /** Whether every input has a {@code monitorProfiles} section; only then does the merge have one. */
@@ -273,7 +275,7 @@ final class IprofProfileMerger {
             }
         }
         for (SamplingEntry entry : profile.samplingEntries()) {
-            sampleCounts.merge(remap(entry.context(), inputToMergedMethodId), scale(entry.count(), weight), BigDecimal::add);
+            (entry.truncated() ? truncatedSampleCounts : sampleCounts).merge(remap(entry.context(), inputToMergedMethodId), scale(entry.count(), weight), BigDecimal::add);
         }
         /*
          * Absence means that input did not record monitor behavior, not that it observed zero
@@ -396,6 +398,7 @@ final class IprofProfileMerger {
         });
         List<SamplingEntry> samplingEntries = new ArrayList<>();
         sampleCounts.forEach((context, count) -> samplingEntries.add(new SamplingEntry(context, toCount(count))));
+        truncatedSampleCounts.forEach((context, count) -> samplingEntries.add(new SamplingEntry(context, toCount(count), true)));
         long[] monitorRecords = new long[monitorCounts.size() * 2];
         int monitorIndex = 0;
         for (Map.Entry<Integer, BigDecimal> entry : monitorCounts.entrySet()) {

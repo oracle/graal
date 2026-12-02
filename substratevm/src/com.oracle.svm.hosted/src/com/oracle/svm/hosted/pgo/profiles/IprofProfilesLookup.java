@@ -80,6 +80,8 @@ public final class IprofProfilesLookup implements PGOProfilesLookup {
     private volatile Map<PGOContext, long[]> conditionalPrefixSums;
     /** The stack samples ({@code samplingProfiles}): each resolved stack and its count. */
     private volatile Map<NodeSourcePosition, Long> sampleCounts;
+    /** Of {@link #sampleCounts}, the samples of stacks that continue beyond their outermost frame, by stack. */
+    private volatile Map<NodeSourcePosition, Long> truncatedSampleCounts;
     /** The call count of each method in the image by its descriptor, summed over all its contexts. */
     private volatile Map<String, Long> callCountsByMethod;
     /** The call count of each call edge, by context: the callee first, then its callers. */
@@ -176,6 +178,19 @@ public final class IprofProfilesLookup implements PGOProfilesLookup {
     IprofProfilesLookup(Map<PGOContext, long[]> conditionalData, Map<PGOContext, long[]> conditionalPrefixSums, Map<PGOContext, Map<AnalysisType, Long>> virtualInvokeData,
                     Map<NodeSourcePosition, Long> sampleCounts, Map<String, Long> callCountsByMethod, Map<PGOContext, Long> callCountsByContext, Map<String, Long> entriesByMethod,
                     PGODiagnostics diagnostics) {
+        this(conditionalData, conditionalPrefixSums, virtualInvokeData, sampleCounts, Map.of(), callCountsByMethod, callCountsByContext, entriesByMethod, diagnostics);
+    }
+
+    /**
+     * Like the constructor without {@code truncatedSampleCounts}.
+     *
+     * @param truncatedSampleCounts of {@code sampleCounts}, the samples of stacks that continue
+     *            beyond their outermost frame, by stack
+     */
+    IprofProfilesLookup(Map<PGOContext, long[]> conditionalData, Map<PGOContext, long[]> conditionalPrefixSums, Map<PGOContext, Map<AnalysisType, Long>> virtualInvokeData,
+                    Map<NodeSourcePosition, Long> sampleCounts, Map<NodeSourcePosition, Long> truncatedSampleCounts, Map<String, Long> callCountsByMethod,
+                    Map<PGOContext, Long> callCountsByContext, Map<String, Long> entriesByMethod, PGODiagnostics diagnostics) {
+        this.truncatedSampleCounts = Map.copyOf(truncatedSampleCounts);
         this.conditionalData = Map.copyOf(conditionalData);
         this.conditionalPrefixSums = Map.copyOf(conditionalPrefixSums);
         this.virtualInvokeData = Map.copyOf(virtualInvokeData);
@@ -243,6 +258,7 @@ public final class IprofProfilesLookup implements PGOProfilesLookup {
         conditionalPrefixSums = Map.of();
         virtualInvokeData = Map.of();
         sampleCounts = Map.of();
+        truncatedSampleCounts = Map.of();
         callCountsByMethod = Map.of();
         callCountsByContext = Map.of();
         entriesByMethod = Map.of();
@@ -687,6 +703,16 @@ public final class IprofProfilesLookup implements PGOProfilesLookup {
     public Optional<Map<NodeSourcePosition, Long>> getSampleCounts() {
         Map<NodeSourcePosition, Long> samples = sampleCounts;
         return !useStackSamples || samples.isEmpty() ? Optional.empty() : Optional.of(samples);
+    }
+
+    /**
+     * {@inheritDoc}
+     * <p>
+     * Empty when {@link #setUseStackSamples} turned the stack samples off.
+     */
+    @Override
+    public Map<NodeSourcePosition, Long> getTruncatedSampleCounts() {
+        return useStackSamples ? truncatedSampleCounts : Map.of();
     }
 
     @Override
