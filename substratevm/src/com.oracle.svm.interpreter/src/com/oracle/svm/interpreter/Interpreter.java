@@ -37,8 +37,10 @@ import static com.oracle.svm.espresso.classfile.Constants.JVM_ArrayType_Int;
 import static com.oracle.svm.espresso.classfile.Constants.JVM_ArrayType_Long;
 import static com.oracle.svm.espresso.classfile.Constants.JVM_ArrayType_Object;
 import static com.oracle.svm.espresso.classfile.Constants.JVM_ArrayType_Short;
-import static com.oracle.svm.interpreter.CachedInterpreterOperandStack.STATE_TOS_1;
-import static com.oracle.svm.interpreter.CachedInterpreterOperandStack.STATE_TOS_2;
+import static com.oracle.svm.interpreter.CachedInterpreterOperandStack.STATE_TOS_NARROW;
+import static com.oracle.svm.interpreter.CachedInterpreterOperandStack.STATE_TOS_NARROW_PAIR;
+import static com.oracle.svm.interpreter.CachedInterpreterOperandStack.STATE_TOS_WIDE;
+import static com.oracle.svm.interpreter.CachedInterpreterOperandStack.STATE_TOS_WIDE_PAIR;
 import static com.oracle.svm.interpreter.InterpreterOperandStack.STATE_DEBUGGING;
 import static com.oracle.svm.interpreter.InterpreterOperandStack.STATE_PROFILING;
 import static com.oracle.svm.interpreter.InterpreterOptions.InterpreterTraceSupport;
@@ -786,12 +788,12 @@ public final class Interpreter {
                                         @BytecodeInterpreterHandlerConfig.Argument.Field(name = "references")
                         }),
                         @BytecodeInterpreterHandlerConfig.Argument(expand = BytecodeInterpreterHandlerConfig.Argument.ExpansionKind.VIRTUAL, expandedType = CachedInterpreterOperandStack.class, fields = {
-                                        @BytecodeInterpreterHandlerConfig.Argument.Field(name = "state", templateVariable = STATE_TOS_2 + 1),
+                                        @BytecodeInterpreterHandlerConfig.Argument.Field(name = "state", templateVariable = STATE_TOS_WIDE_PAIR + 1),
                                         @BytecodeInterpreterHandlerConfig.Argument.Field(name = "tosPrimitive0", validWhen = "state", valid = {
-                                                        STATE_TOS_1, STATE_TOS_2
+                                                        STATE_TOS_NARROW, STATE_TOS_NARROW_PAIR, STATE_TOS_WIDE, STATE_TOS_WIDE_PAIR
                                         }),
                                         @BytecodeInterpreterHandlerConfig.Argument.Field(name = "tosPrimitive1", validWhen = "state", valid = {
-                                                        STATE_TOS_2
+                                                        STATE_TOS_NARROW_PAIR, STATE_TOS_WIDE_PAIR
                                         })
                         })
         })
@@ -1582,8 +1584,13 @@ public final class Interpreter {
                 case Long -> virtualStack.pushLong(frame, constant.asLong());
                 case Double -> virtualStack.pushDouble(frame, constant.asDouble());
                 case Object -> virtualStack.pushObject(frame, ((ReferenceConstant<?>) constant).getReferent());
-                default -> throw VMError.shouldNotReachHere("Unexpected constant kind " + constant.getJavaKind());
+                default -> throw unexpectedConstantKind(constant);
             }
+        }
+
+        @NeverInline("Keep unexpected constant diagnostics out of bytecode-handler stubs")
+        private static RuntimeException unexpectedConstantKind(JavaConstant constant) {
+            throw VMError.shouldNotReachHere("Unexpected constant kind " + constant.getJavaKind());
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
@@ -2260,6 +2267,7 @@ public final class Interpreter {
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = IASTORE, safepoint = false)
         private static long iastoreHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+            virtualStack.checkTopOperandKind(JavaKind.Int);
             Object receiver = virtualStack.peekObject(frame, -3);
             Object nonNullReceiver = nullCheck(receiver);
             int[] array = uncheckedCast(nonNullReceiver, int[].class);
@@ -2278,6 +2286,7 @@ public final class Interpreter {
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = LASTORE, safepoint = false)
         private static long lastoreHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+            virtualStack.checkTopOperandKind(JavaKind.Long);
             Object receiver = virtualStack.peekObject(frame, -4);
             Object nonNullReceiver = nullCheck(receiver);
             long[] array = uncheckedCast(nonNullReceiver, long[].class);
@@ -2297,6 +2306,7 @@ public final class Interpreter {
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = FASTORE, safepoint = false)
         private static long fastoreHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+            virtualStack.checkTopOperandKind(JavaKind.Float);
             Object receiver = virtualStack.peekObject(frame, -3);
             Object nonNullReceiver = nullCheck(receiver);
             float[] array = uncheckedCast(nonNullReceiver, float[].class);
@@ -2315,6 +2325,7 @@ public final class Interpreter {
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = DASTORE, safepoint = false)
         private static long dastoreHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+            virtualStack.checkTopOperandKind(JavaKind.Double);
             Object receiver = virtualStack.peekObject(frame, -4);
             Object nonNullReceiver = nullCheck(receiver);
             double[] array = uncheckedCast(nonNullReceiver, double[].class);
@@ -2334,6 +2345,7 @@ public final class Interpreter {
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = AASTORE, safepoint = false)
         private static long aastoreHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+            virtualStack.checkTopOperandKind(JavaKind.Object);
             Object receiver = virtualStack.peekObject(frame, -3);
             Object nonNullReceiver = nullCheck(receiver);
             Object[] array = uncheckedCast(nonNullReceiver, Object[].class);
@@ -2356,6 +2368,7 @@ public final class Interpreter {
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = BASTORE, safepoint = false)
         private static long bastoreHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+            virtualStack.checkTopOperandKind(JavaKind.Int);
             Object receiver = virtualStack.peekObject(frame, -3);
             Object nonNullReceiver = nullCheck(receiver);
             int index = virtualStack.peekInt(frame, -2);
@@ -2377,6 +2390,7 @@ public final class Interpreter {
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = QUICK_BASTORE, safepoint = false)
         private static long quickBastoreHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+            virtualStack.checkTopOperandKind(JavaKind.Int);
             Object receiver = virtualStack.peekObject(frame, -3);
             Object nonNullReceiver = nullCheck(receiver);
             byte[] byteArray = uncheckedCast(nonNullReceiver, byte[].class);
@@ -2396,6 +2410,7 @@ public final class Interpreter {
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = QUICK_ZASTORE, safepoint = false)
         private static long quickZastoreHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+            virtualStack.checkTopOperandKind(JavaKind.Int);
             Object receiver = virtualStack.peekObject(frame, -3);
             Object nonNullReceiver = nullCheck(receiver);
             boolean[] booleanArray = uncheckedCast(nonNullReceiver, boolean[].class);
@@ -2415,6 +2430,7 @@ public final class Interpreter {
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = CASTORE, safepoint = false)
         private static long castoreHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+            virtualStack.checkTopOperandKind(JavaKind.Int);
             Object receiver = virtualStack.peekObject(frame, -3);
             Object nonNullReceiver = nullCheck(receiver);
             char[] array = uncheckedCast(nonNullReceiver, char[].class);
@@ -2433,6 +2449,7 @@ public final class Interpreter {
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = SASTORE, safepoint = false)
         private static long sastoreHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+            virtualStack.checkTopOperandKind(JavaKind.Int);
             Object receiver = virtualStack.peekObject(frame, -3);
             Object nonNullReceiver = nullCheck(receiver);
             short[] array = uncheckedCast(nonNullReceiver, short[].class);
@@ -3265,6 +3282,7 @@ public final class Interpreter {
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = GETFIELD)
         private static long getfieldHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+            virtualStack.checkInstanceFieldReceiver(false);
             InterpreterResolvedJavaField resolvedJavaField = resolveField(frame, GETFIELD, frame.code, curBCI);
             assert !resolvedJavaField.isStatic();
             getField(frame, resolvedJavaField, virtualStack, resolvedJavaField.getJavaKind().getBasicType(), false, null);
@@ -3283,6 +3301,7 @@ public final class Interpreter {
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = QUICK_GETFIELD)
         private static long quickGetfieldHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+            virtualStack.checkInstanceFieldReceiver(false);
             InterpreterResolvedJavaField resolvedJavaField = getQuickenedJavaField(curBCI, frame);
             assert !resolvedJavaField.isStatic();
             getField(frame, resolvedJavaField, virtualStack, resolvedJavaField.getJavaKind().getBasicType(), false, null);
@@ -3300,6 +3319,7 @@ public final class Interpreter {
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = PUTFIELD)
         private static long putfieldHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+            virtualStack.checkInstanceFieldReceiver(true);
             InterpreterResolvedJavaField field = resolveField(frame, PUTFIELD, frame.code, curBCI);
             assert !field.isStatic();
             assert !field.isUnmaterializedConstant();
@@ -3318,6 +3338,7 @@ public final class Interpreter {
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = QUICK_PUTFIELD)
         private static long quickPutfieldHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+            virtualStack.checkInstanceFieldReceiver(true);
             InterpreterResolvedJavaField field = getQuickenedJavaField(curBCI, frame);
             assert !field.isStatic();
             assert !field.isUnmaterializedConstant();
@@ -3342,7 +3363,7 @@ public final class Interpreter {
                  * be retained until invocation returns. Boxing during preparation may safepoint
                  * between individual pops; this does not make argument preparation atomic.
                  */
-                virtualStack.popArguments(callerFrame, linkedInvoke.argumentKinds, calleeArgs, linkedInvoke.getAppendix(opcode));
+                virtualStack.popArguments(callerFrame, linkedInvoke.argumentKinds, calleeArgs, linkedInvoke.getAppendix(opcode), opcode != INVOKESTATIC);
             }
             byte receiverCheckKind = linkedInvoke.getReceiverCheckKind(opcode);
             if (linkedInvoke.hasReceiver(opcode)) {
@@ -3693,6 +3714,7 @@ public final class Interpreter {
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = MULTIANEWARRAY)
         private static long multianewarrayHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+            virtualStack.checkTopOperandKind(JavaKind.Int);
             long cpi = BytecodeStream.uncheckedReadCPI2(frame.code, curBCI);
             InterpreterResolvedJavaType multiArrayType = resolveType(frame, MULTIANEWARRAY, cpi);
             int allocatedDimensions = BytecodeStream.uncheckedReadUByte(frame.code, curBCI + 3);
