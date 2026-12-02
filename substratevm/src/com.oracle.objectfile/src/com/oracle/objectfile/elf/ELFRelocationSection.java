@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2013, 2020, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2013, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -29,11 +29,9 @@ import static java.lang.Math.toIntExact;
 
 import java.nio.ByteBuffer;
 import java.util.Arrays;
-import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.Map;
 
-import org.graalvm.collections.EconomicSet;
 import com.oracle.objectfile.BuildDependency;
 import com.oracle.objectfile.ElementImpl;
 import com.oracle.objectfile.LayoutDecision;
@@ -46,6 +44,7 @@ import com.oracle.objectfile.elf.ELFObjectFile.ELFSectionFlag;
 import com.oracle.objectfile.elf.ELFObjectFile.SectionType;
 import com.oracle.objectfile.io.AssemblyBuffer;
 import com.oracle.objectfile.io.OutputAssembler;
+import org.graalvm.collections.EconomicSet;
 
 public class ELFRelocationSection extends ELFSection {
 
@@ -60,18 +59,6 @@ public class ELFRelocationSection extends ELFSection {
         long offset; // location at which the relocation should be applied
         long info; // relocation type and symbol index
         long addend; // we only use this if we're a rela section, i.e. if withExplicitAddends
-
-        // used by getWrittenSize
-        EntryStruct() {
-        }
-
-        EntryStruct(long offset, long info, long addend) {
-            this.offset = offset;
-            this.info = info;
-            if (withExplicitAddends) {
-                this.addend = addend;
-            }
-        }
 
         void write(OutputAssembler oa) {
             switch (getOwner().getFileClass()) {
@@ -119,31 +106,108 @@ public class ELFRelocationSection extends ELFSection {
         long toLong();
     }
 
-    private static final int INITIAL_RELOCS_CAPACITY = 16;
+    /**
+     * Append-only storage for relocation records in fixed-size chunks of parallel arrays, so that
+     * no object is allocated per record and a full chunk is never copied. A record is a key
+     * {@code (offset << 32) | type}, an addend and a symbol.
+     */
+    private static final class RecordStore {
+        private static final int CHUNK_SHIFT = 12;
+        private static final int CHUNK_SIZE = 1 << CHUNK_SHIFT;
+        private static final int CHUNK_MASK = CHUNK_SIZE - 1;
+
+        private long[][] keys = new long[0][];
+        private long[][] addends = new long[0][];
+        private ELFSymtab.Entry[][] symbols = new ELFSymtab.Entry[0][];
+        private int size;
+
+        int size() {
+            return size;
+        }
+
+        void add(long key, long addend, ELFSymtab.Entry symbol) {
+            int index = size;
+            if (index == Integer.MAX_VALUE) {
+                throw new IllegalStateException("Too many relocation records");
+            }
+            int chunk = index >>> CHUNK_SHIFT;
+            if (chunk == keys.length) {
+                int newLength = Math.max(4, keys.length * 2);
+                keys = Arrays.copyOf(keys, newLength);
+                addends = Arrays.copyOf(addends, newLength);
+                symbols = Arrays.copyOf(symbols, newLength);
+            }
+            if (keys[chunk] == null) {
+                keys[chunk] = new long[CHUNK_SIZE];
+                addends[chunk] = new long[CHUNK_SIZE];
+                symbols[chunk] = new ELFSymtab.Entry[CHUNK_SIZE];
+            }
+            int slot = index & CHUNK_MASK;
+            keys[chunk][slot] = key;
+            addends[chunk][slot] = addend;
+            symbols[chunk][slot] = symbol;
+            size = index + 1;
+        }
+
+        long key(int index) {
+            return keys[index >>> CHUNK_SHIFT][index & CHUNK_MASK];
+        }
+
+        long addend(int index) {
+            return addends[index >>> CHUNK_SHIFT][index & CHUNK_MASK];
+        }
+
+        ELFSymtab.Entry symbol(int index) {
+            return symbols[index >>> CHUNK_SHIFT][index & CHUNK_MASK];
+        }
+
+        /** Binary search; only valid if the offsets of this store are strictly ascending. */
+        boolean containsOffset(long offset) {
+            int low = 0;
+            int high = size - 1;
+            while (low <= high) {
+                int mid = (low + high) >>> 1;
+                long midOffset = keyOffset(key(mid));
+                if (midOffset < offset) {
+                    low = mid + 1;
+                } else if (midOffset > offset) {
+                    high = mid - 1;
+                } else {
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+
+    private static long keyOffset(long key) {
+        return key >>> 32;
+    }
+
+    private static long keyType(long key) {
+        return key & 0xffffffffL;
+    }
 
     private final boolean withExplicitAddends;
     private final ELFSection relocated;
     private final ELFSymtab syms;
+
     /*
-     * The relocation records, in columnar form. A relocation section can hold millions
-     * of records. Columnar storage uses a small fraction of the space that map nodes,
-     * boxed primitives, and record-like objects would require. Records are kept sorted
-     * by offset; for equal offsets only the first added record is kept.
+     * Relocation records, emitted in ascending offset order; for a repeated offset the first record
+     * wins. Records whose offset is above every earlier offset go to main, which therefore stays
+     * sorted. Records below main's last offset go to late, in arrival order, until freeze() replaces
+     * late by its sorted records minus the repeated ones, when the size or the content of this
+     * section is first requested. A record at main's last offset is a repeat and is dropped at once.
      */
-    private int count = 0;
-    private long[] offsets = new long[INITIAL_RELOCS_CAPACITY];
-    private long[] addends = new long[INITIAL_RELOCS_CAPACITY];
-    private ELFSection[] sections;
-    private ELFRelocationMethod[] methods = new ELFRelocationMethod[INITIAL_RELOCS_CAPACITY];
-    private ELFSymtab.Entry[] symbols = new ELFSymtab.Entry[INITIAL_RELOCS_CAPACITY];
-    /** True if the records are sorted by offset and have unique offsets. */
-    private boolean sorted = true;
+    private final RecordStore main = new RecordStore();
+    private RecordStore late = new RecordStore();
+    private long mainLastOffset = -1;
+    private boolean frozen;
 
     ELFRelocationSection(ELFObjectFile owner, String name, ELFSection relocated, ELFSymtab syms, boolean withExplicitAddends) {
         owner.super(name, owner.getWordSizeInBytes(), withExplicitAddends ? SectionType.RELA : SectionType.REL, EnumSet.noneOf(ELFSectionFlag.class), -1);
         this.withExplicitAddends = withExplicitAddends;
         this.syms = syms;
-        this.sections = syms != null && isDynamic() ? new ELFSection[INITIAL_RELOCS_CAPACITY] : null;
         this.relocated = relocated; // may be null for rel(a?).dyn
         if (relocated == null) {
             assert syms == null || syms.isDynamic();
@@ -170,97 +234,65 @@ public class ELFRelocationSection extends ELFSection {
                 throw new IllegalStateException("Cannot create relocation without addend in .rela section");
             }
         }
-        if (count == offsets.length) {
-            int newLength = count * 2;
-            offsets = Arrays.copyOf(offsets, newLength);
-            addends = Arrays.copyOf(addends, newLength);
-            if (sections != null) {
-                sections = Arrays.copyOf(sections, newLength);
-            }
-            methods = Arrays.copyOf(methods, newLength);
-            symbols = Arrays.copyOf(symbols, newLength);
+        /* Records do not store the section: it is always the one we relocate. */
+        assert s == relocated : "relocation for section " + s.getName() + " added to " + getName();
+        if (frozen) {
+            throw new IllegalStateException("Relocation added to " + getName() + " after its size or content was decided");
         }
-        if (count > 0 && offset <= offsets[count - 1]) {
-            sorted = false;
+        if (offset < 0 || offset > Integer.MAX_VALUE) {
+            throw new IllegalArgumentException("Relocation offset out of range: " + offset);
         }
-        offsets[count] = offset;
-        addends[count] = addend;
-        if (sections != null) {
-            sections[count] = s;
+        /* Only the low 32 bits of the type are ever written (see getOrDecideContent). */
+        long key = (offset << 32) | (t.toLong() & 0xffffffffL);
+        if (offset > mainLastOffset) {
+            main.add(key, addend, sym);
+            mainLastOffset = offset;
+        } else if (offset < mainLastOffset) {
+            late.add(key, addend, sym);
         }
-        methods[count] = t;
-        symbols[count] = sym;
-        count++;
-    }
-
-    /** Returns the record indices ordered by offset, ties by index (i.e., a stable order). */
-    private int[] sortedOrder() {
-        int[] order = new int[count];
-        long maxOffset = 0;
-        for (int i = 0; i < count; i++) {
-            maxOffset = Math.max(maxOffset, offsets[i]);
-        }
-        int indexBits = 64 - Long.numberOfLeadingZeros(Math.max(count - 1, 1));
-        if (maxOffset >= 0 && 64 - Long.numberOfLeadingZeros(maxOffset) + indexBits < 63) {
-            /* Pack offset and index into one long to sort primitives without boxing. */
-            long[] keys = new long[count];
-            for (int i = 0; i < count; i++) {
-                keys[i] = (offsets[i] << indexBits) | i;
-            }
-            Arrays.sort(keys);
-            long indexMask = (1L << indexBits) - 1;
-            for (int k = 0; k < count; k++) {
-                order[k] = (int) (keys[k] & indexMask);
-            }
-        } else {
-            Integer[] boxed = new Integer[count];
-            for (int i = 0; i < count; i++) {
-                boxed[i] = i;
-            }
-            Arrays.sort(boxed, Comparator.comparingLong((Integer i) -> offsets[i]).thenComparingInt(i -> i));
-            for (int k = 0; k < count; k++) {
-                order[k] = boxed[k];
-            }
-        }
-        return order;
+        /* else: same offset as the last record of main, which came first and wins. */
     }
 
     /**
-     * Sorts the records by offset (stable) and removes records whose offset was already used by an
-     * earlier record, matching the semantics of a map keyed by offset with put-if-absent.
+     * Replaces late by its records in ascending offset order, keeping for each offset only the
+     * first record, and none if main has a record at that offset: main's record was added earlier,
+     * because late only receives offsets below an offset that main already holds. The records that
+     * are not emitted become garbage. If this fails, the table is left as it was.
      */
-    private void ensureSorted() {
-        if (sorted) {
+    private void freeze() {
+        if (frozen) {
             return;
         }
-        int[] order = sortedOrder();
-        long[] newOffsets = new long[count];
-        long[] newAddends = new long[count];
-        ELFSection[] newSections = sections != null ? new ELFSection[count] : null;
-        ELFRelocationMethod[] newMethods = new ELFRelocationMethod[count];
-        ELFSymtab.Entry[] newSymbols = new ELFSymtab.Entry[count];
-        int n = 0;
-        for (int k = 0; k < count; k++) {
-            int i = order[k];
-            if (n > 0 && newOffsets[n - 1] == offsets[i]) {
+        int lateSize = late.size();
+        if (lateSize == 0) {
+            frozen = true;
+            return;
+        }
+        long[] order = new long[lateSize];
+        for (int i = 0; i < lateSize; i++) {
+            order[i] = (keyOffset(late.key(i)) << 32) | i;
+        }
+        Arrays.sort(order);
+        RecordStore sorted = new RecordStore();
+        long previousOffset = -1;
+        for (long sortKey : order) {
+            long offset = sortKey >>> 32;
+            if (offset == previousOffset) {
                 continue;
             }
-            newOffsets[n] = offsets[i];
-            newAddends[n] = addends[i];
-            if (newSections != null) {
-                newSections[n] = sections[i];
+            previousOffset = offset;
+            if (!main.containsOffset(offset)) {
+                int index = (int) sortKey;
+                sorted.add(late.key(index), late.addend(index), late.symbol(index));
             }
-            newMethods[n] = methods[i];
-            newSymbols[n] = symbols[i];
-            n++;
         }
-        offsets = newOffsets;
-        addends = newAddends;
-        sections = newSections;
-        methods = newMethods;
-        symbols = newSymbols;
-        count = n;
-        sorted = true;
+        late = sorted;
+        frozen = true;
+    }
+
+    private int recordCount() {
+        freeze();
+        return Math.addExact(main.size(), late.size());
     }
 
     public boolean isDynamic() {
@@ -302,16 +334,12 @@ public class ELFRelocationSection extends ELFSection {
             LayoutDecision relocatedSectionContent = decisions.get(relocated).getDecision(LayoutDecision.Kind.CONTENT);
             deps.add(BuildDependency.createOrGet(ourContent,
                             relocatedSectionContent));
+            // so does our size: the first size request fixes the set of records (see freeze)
+            deps.add(BuildDependency.createOrGet(decisions.get(this).getDecision(LayoutDecision.Kind.SIZE), relocatedSectionContent));
         }
 
-        if (isDynamic()) {
-            EconomicSet<ELFSection> referenced = EconomicSet.create();
-            for (int i = 0; i < count; i++) {
-                referenced.add(sections[i]);
-            }
-            for (ELFSection es : referenced) {
-                deps.add(BuildDependency.createOrGet(ourContent, decisions.get(es).getDecision(LayoutDecision.Kind.VADDR)));
-            }
+        if (isDynamic() && relocated != null && (main.size() != 0 || late.size() != 0)) {
+            deps.add(BuildDependency.createOrGet(ourContent, decisions.get(relocated).getDecision(LayoutDecision.Kind.VADDR)));
         }
 
         return deps;
@@ -320,28 +348,52 @@ public class ELFRelocationSection extends ELFSection {
     @Override
     public byte[] getOrDecideContent(Map<Element, LayoutDecisionMap> alreadyDecided, byte[] contentHint) {
         /* We blat out our list of relocation records. */
-        ensureSorted();
-        OutputAssembler oa = AssemblyBuffer.createOutputAssembler(ByteBuffer.allocate(count * new EntryStruct().getWrittenSize()).order(getOwner().getByteOrder()));
-        for (int i = 0; i < count; i++) {
-            long offset = !isDynamic() ? offsets[i] : (int) alreadyDecided.get(sections[i]).getDecidedValue(LayoutDecision.Kind.VADDR) + offsets[i];
-            long info;
-            int symIndex = syms.indexOf(symbols[i]);
+        int count = recordCount();
+        byte[] content = new byte[Math.multiplyExact(count, new EntryStruct().getWrittenSize())];
+        OutputAssembler oa = AssemblyBuffer.createOutputAssembler(ByteBuffer.wrap(content).order(getOwner().getByteOrder()));
+        long offsetBase = 0;
+        if (count > 0 && isDynamic()) {
+            offsetBase = (int) alreadyDecided.get(relocated).getDecidedValue(LayoutDecision.Kind.VADDR);
+        }
+        EntryStruct record = new EntryStruct();
+        int mainSize = main.size();
+        int lateSize = late.size();
+        int mainIndex = 0;
+        int lateIndex = 0;
+        while (mainIndex < mainSize || lateIndex < lateSize) {
+            /* Both stores are ascending and their offsets are distinct. */
+            RecordStore store;
+            int index;
+            if (lateIndex == lateSize || (mainIndex < mainSize && main.key(mainIndex) < late.key(lateIndex))) {
+                store = main;
+                index = mainIndex++;
+            } else {
+                store = late;
+                index = lateIndex++;
+            }
+            long key = store.key(index);
+            int symIndex = syms.indexOf(store.symbol(index));
             assert symIndex >= 0 : "symbol not found";
             switch (getOwner().getFileClass()) {
                 case ELFCLASS32:
-                    info = ((symIndex << 8) & 0xffffffffL) + (methods[i].toLong() & 0xffL);
+                    record.info = ((symIndex << 8) & 0xffffffffL) + (keyType(key) & 0xffL);
                     break;
                 case ELFCLASS64:
-                    info = (((long) symIndex) << 32) + (methods[i].toLong() & 0xffffffffL);
+                    record.info = (((long) symIndex) << 32) + keyType(key);
                     break;
                 default:
                     throw new RuntimeException(getOwner().getFileClass().toString());
             }
-            new EntryStruct(offset, info, addends[i]).write(oa);
+            record.offset = offsetBase + keyOffset(key);
+            record.addend = store.addend(index);
+            record.write(oa);
         }
-        ByteBuffer buffer = oa.getBuffer();
-        assert !buffer.hasRemaining();
-        return buffer.array();
+        if (oa.pos() != content.length) {
+            /* The assembler would have moved to a new array if we had written past the end. */
+            throw new IllegalStateException("Wrote " + oa.pos() + " bytes of relocations into " + content.length + " for " + getName());
+        }
+        /* Unlike AssemblyBuffer.getBlob(), this does not copy the encoded records. */
+        return content;
     }
 
     @Override
@@ -351,8 +403,7 @@ public class ELFRelocationSection extends ELFSection {
 
     @Override
     public int getOrDecideSize(Map<Element, LayoutDecisionMap> alreadyDecided, int sizeHint) {
-        ensureSorted();
-        return count * (new EntryStruct().getWrittenSize());
+        return Math.multiplyExact(recordCount(), new EntryStruct().getWrittenSize());
     }
 
     @Override
