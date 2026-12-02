@@ -372,8 +372,41 @@ public class LateLockEliminationPhase extends Phase {
         }
     }
 
-    /// Checks all crossed definitions with one usage-edge budget. A dependency on a crossed
-    /// definition or an incomplete walk keeps the monitor enter at its original position.
+    /**
+     * Checks all crossed definitions with one usage-edge budget. A dependency on a crossed
+     * definition or an incomplete walk keeps the monitor enter at its original position.
+     * <p>
+     * In this example, the left path can keep the lock held. Copying the second enter onto the
+     * right path would make its {@link FrameState} depend on a fixed read that has yet to execute.
+     *
+     * <pre>
+     * Before coarsening                   After an incorrect copy
+     *
+     *        if (n == 0)                         if (n == 0)
+     *         /       \                           /       \
+     *       yes        no                       yes        no
+     *        |          |                        |          |
+     *     enter(o)      |                     enter(o)   E2': enter(o)
+     *     first body    |                     first body    |
+     *     exit(o)       |                     keep lock     |
+     *         \        /                          \        /
+     *            merge                               merge
+     *              |                                   |
+     *       v = read(field2)                    v = read(field2)
+     *              |                                   |
+     *         E2: enter(o)                        second body
+     *              |                                   |
+     *         second body                           exit(o)
+     *              |
+     *           exit(o)
+     *
+     * E2 --state--> S --local v--> v      E2' --state--> S --local v--> v
+     * </pre>
+     *
+     * The copy carries the same frame state {@code S}. Before the rewrite, the read dominates
+     * {@code E2}. After the rewrite, the read is downstream of {@code E2'} and cannot provide
+     * {@code v} there.
+     */
     private static boolean canCopyMonitorEnter(MonitorEnterNode enter, AbstractMergeNode merge) {
         // The merge has no usages. Definitions that strictly dominate it are available at
         // the predecessor ends, so only the fixed nodes between the merge and enter can
