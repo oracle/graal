@@ -32,9 +32,9 @@ import java.util.List;
 
 import org.junit.Test;
 
-import com.oracle.svm.core.hub.DynamicHubCompanion;
 import com.oracle.svm.core.jfr.JfrEvent;
 import com.oracle.svm.core.monitor.MonitorInflationCause;
+import com.oracle.svm.guest.staging.core.hub.DynamicHubCompanion;
 
 import jdk.graal.compiler.api.directives.GraalDirectives;
 import jdk.jfr.Recording;

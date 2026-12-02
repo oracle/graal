@@ -22,22 +22,19 @@
  * or visit www.oracle.com if you need additional information or have any
  * questions.
  */
-package com.oracle.svm.core.hub;
+package com.oracle.svm.guest.staging.core.hub;
 
 /**
- * Compiler intrinsic declarations that depend on the core-owned {@link DynamicHub} type.
- *
- * This declaration remains in core because {@link DynamicHub} is not yet guest-visible. GR-78110
- * tracks moving {@link DynamicHub} to guest staging; once that is complete, {@link #readHub(Object)}
- * can move to the guest-staging {@code KnownIntrinsics} declaration and this class can be removed.
+ * Provides access to the {@link DynamicHub} associated with type metadata.
  */
-public final class DynamicHubIntrinsics {
-    /** Prevents instantiation. */
-    private DynamicHubIntrinsics() {
+public interface DynamicHubProvider {
+
+    /** Unsigned 16-bit values encoded as shorts, matching the closed-world hub layout. */
+    record TypeCheckInfo(short start, short range, short slot) {
     }
 
-    /**
-     * Returns the hub of the given object.
-     */
-    public static native DynamicHub readHub(Object obj);
+    DynamicHub getHub();
+
+    /** The physical type-check constants associated with this type. */
+    TypeCheckInfo getTypeCheckInfo();
 }

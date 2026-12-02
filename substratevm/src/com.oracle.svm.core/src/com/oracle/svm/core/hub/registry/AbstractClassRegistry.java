@@ -30,7 +30,7 @@ import org.graalvm.collections.EconomicMap;
 import org.graalvm.nativeimage.Platform;
 import org.graalvm.nativeimage.Platforms;
 
-import com.oracle.svm.core.hub.DynamicHub;
+import com.oracle.svm.guest.staging.core.hub.DynamicHub;
 import com.oracle.svm.core.interpreter.InterpreterJNIFieldIds.InterpreterJNIStaticFieldId;
 import com.oracle.svm.core.interpreter.InterpreterJNIMethodIds.InterpreterJNIMethodId;
 import com.oracle.svm.espresso.classfile.descriptors.ByteSequence;

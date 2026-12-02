@@ -36,7 +36,7 @@ import org.graalvm.word.impl.Word;
 import com.oracle.svm.guest.staging.core.heap.ObjectReferenceVisitor;
 import com.oracle.svm.core.heap.ReferenceAccess;
 import com.oracle.svm.core.heap.RuntimeCodeCacheCleaner;
-import com.oracle.svm.core.hub.DynamicHub;
+import com.oracle.svm.guest.staging.core.hub.DynamicHub;
 import com.oracle.svm.guest.staging.util.PreallocatedExceptions;
 import com.oracle.svm.shared.util.DuplicatedInNativeCode;
 import com.oracle.svm.shared.Uninterruptible;
@@ -107,7 +107,7 @@ final class RuntimeCodeCacheReachabilityAnalyzer implements ObjectReferenceVisit
         if (space.isCompactingOldSpace() && !GCImpl.getGCImpl().isCompleteCollection()) {
             return true;
         }
-        Class<?> clazz = DynamicHub.toClass((DynamicHub) ohi.dynamicHubFromObjectHeader(header));
+        Class<?> clazz = DynamicHub.toClass(ohi.dynamicHubFromObjectHeader(header));
         return isAssumedReachable(clazz);
     }
 

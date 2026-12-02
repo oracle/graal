@@ -45,12 +45,12 @@ import com.oracle.svm.guest.staging.core.heap.ObjectReferenceVisitor;
 import com.oracle.svm.guest.staging.core.metaspace.Metaspace;
 import com.oracle.svm.core.heap.ReferenceAccess;
 import com.oracle.svm.core.heap.ReferenceInternals;
-import com.oracle.svm.core.hub.DynamicHub;
+import com.oracle.svm.guest.staging.core.hub.DynamicHub;
 import com.oracle.svm.core.hub.InteriorObjRefWalker;
-import com.oracle.svm.core.hub.LayoutEncoding;
+import com.oracle.svm.guest.staging.core.hub.LayoutEncoding;
 import com.oracle.svm.core.util.PointerUtils;
 import com.oracle.svm.guest.staging.log.Log;
-import com.oracle.svm.core.hub.DynamicHubIntrinsics;
+import com.oracle.svm.guest.staging.core.graal.KnownIntrinsics;
 import com.oracle.svm.shared.util.UnsignedUtils;
 
 import jdk.graal.compiler.api.directives.GraalDirectives;
@@ -278,7 +278,7 @@ public final class CardTable {
                 success &= CARD_TABLE_VERIFICATION_VISITOR.success;
                 CARD_TABLE_VERIFICATION_VISITOR.reset();
 
-                DynamicHub hub = DynamicHubIntrinsics.readHub(obj);
+                DynamicHub hub = KnownIntrinsics.readHub(obj);
                 if (hub.isReferenceInstanceClass()) {
                     // The referent field of java.lang.Reference is excluded from the reference
                     // map, so we need to verify it separately.

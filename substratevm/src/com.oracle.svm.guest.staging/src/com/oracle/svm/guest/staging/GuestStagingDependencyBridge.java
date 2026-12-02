@@ -26,9 +26,15 @@ package com.oracle.svm.guest.staging;
 
 import static com.oracle.svm.shared.Uninterruptible.CALLED_FROM_UNINTERRUPTIBLE_CODE;
 
+import java.io.InputStream;
 import java.io.PrintStream;
+import java.lang.reflect.Constructor;
 import java.lang.reflect.Executable;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.lang.reflect.Parameter;
+import java.lang.reflect.RecordComponent;
+import java.security.ProtectionDomain;
 
 import org.graalvm.nativeimage.ImageSingletons;
 import org.graalvm.nativeimage.MissingReflectionRegistrationError;
@@ -42,9 +48,13 @@ import org.graalvm.word.Pointer;
 import org.graalvm.word.UnsignedWord;
 
 import com.oracle.svm.guest.staging.core.c.NonmovableArray;
+import com.oracle.svm.guest.staging.core.hub.DynamicHub;
+import com.oracle.svm.guest.staging.configure.RuntimeDynamicAccessMetadata;
 import com.oracle.svm.guest.staging.log.Log;
 import com.oracle.svm.guest.staging.reflect.RuntimeConstantPool;
 import com.oracle.svm.shared.Uninterruptible;
+
+import jdk.internal.reflect.ReflectionFactory;
 
 /**
  * Temporary bridge for cutting builder-to-guest migration dependencies.
@@ -132,22 +142,6 @@ public interface GuestStagingDependencyBridge {
      * identity without a compiler implementation dependency.
      */
     LocationIdentity offHeapLocationIdentity();
-
-    /**
-     * Returns the canonical class object for {@code com.oracle.svm.core.hub.DynamicHub}.
-     * <p>
-     * Remove this method when DynamicHub moves to guest staging (GR-78110).
-     */
-    Class<?> dynamicHubClass();
-
-    /**
-     * Delegates to {@code com.oracle.svm.core.hub.DynamicHubIntrinsics.readHub(object)}.
-     * <p>
-     * Remove this method when DynamicHub and its hub-read intrinsic move to guest staging
-     * (GR-78110).
-     */
-    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
-    Object readHub(Object object);
 
     /**
      * Delegates to {@code com.oracle.svm.core.Isolates.isCurrentFirst()}.
@@ -290,6 +284,153 @@ public interface GuestStagingDependencyBridge {
      */
     boolean isRuntimeClassLoadingSupported();
 
+    /** Delegates {@code SubstrateOptions.useInterfaceHashing}; remove when the option becomes guest-owned. */
+    boolean useInterfaceHashing();
+
+    /**
+     * Delegates to {@code RuntimeInstanceReferenceMapSupport} to create or reuse the runtime
+     * reference map for {@code superHub}, preserving core storage, deduplication and encoding.
+     * Remove when runtime reference-map creation is guest-accessible.
+     */
+    int getOrCreateRuntimeReferenceMap(DynamicHub superHub, int monitorOffset, int[] declaredInstanceReferenceFieldOffsets);
+
+    /** Delegates {@code CremaSupport.getOrCreateArrayHub}; remove when that operation and its dependencies are guest-accessible. */
+    DynamicHub getOrCreateArrayHub(DynamicHub componentHub);
+
+    /** Delegates {@code CremaSupport.computeDeclaringClass}; remove when that operation and its dependencies are guest-accessible. */
+    Class<?> computeDeclaringClass(DynamicHub hub);
+
+    /** Delegates {@code CremaSupport.prepareAndVerify}; remove when that operation and its dependencies are guest-accessible. */
+    void prepareAndVerifyClass(DynamicHub hub);
+
+    /** Delegates {@code CremaSupport.executeClassInitializer}; remove when that operation and its dependencies are guest-accessible. */
+    void executeClassInitializer(DynamicHub hub);
+
+    /** Delegates {@code ClassRegistries.forName}; remove when the registry implementation is directly guest-accessible. */
+    Class<?> classForName(String name, ClassLoader loader) throws ClassNotFoundException;
+
+    /** Delegates {@code PredefinedClassesSupport.throwIfUnresolvable}; remove when the check and its dependencies are guest-accessible. */
+    void throwIfUnresolvable(Class<?> clazz, ClassLoader loader);
+
+    /** Performs the existing optional {@code AbstractRuntimeClassRegistry.traceMessage} load trace; remove when its tracing services are guest-accessible. */
+    void tracePredefinedClassLoad(String className, ClassLoader loader);
+
+    /** Delegates {@code Resources.createInputStream} with the already-resolved module and name; remove when core resource lookup is guest-accessible. */
+    InputStream createResourceInputStream(Module module, String resolvedName);
+
+    /** Delegates {@code SerializationSupport.isRegisteredForSerialization}; remove when that service is guest-accessible. */
+    boolean isRegisteredForSerialization(DynamicHub hub);
+
+    /** Delegates {@code AssertionsSupport.desiredAssertionStatus}; remove when assertion policy is guest-accessible. */
+    boolean desiredAssertionStatus(DynamicHub hub);
+
+    /** Uses {@code DynamicHubUtils.getReflectionFactory} and its existing substitution; remove when they are guest-accessible. */
+    ReflectionFactory getReflectionFactory();
+
+    /** Delegates {@code MetadataTracer.shouldTraceMetadata(metadata)}; remove when MetadataTracer is guest-accessible. */
+    boolean shouldTraceMetadata(RuntimeDynamicAccessMetadata metadata);
+
+    /** Delegates {@code MetadataTracer.shouldTraceMetadata(missing, preserved)}; remove when MetadataTracer is guest-accessible. */
+    boolean shouldTraceMetadata(boolean metadataMissing, boolean metadataPreserved);
+
+    /** Delegates {@code MissingRegistrationUtils.throwMissingRegistrationErrors}; remove when that policy becomes guest-accessible. */
+    boolean throwMissingRegistrationErrors();
+
+    /** Delegates {@code MissingReflectionRegistrationUtils.reportClassAccess}; remove when reporting is guest-accessible. */
+    void reportClassAccess(String className);
+
+    /** Delegates {@code MissingReflectionRegistrationUtils.reportClassQuery}; remove when reporting is guest-accessible. */
+    void reportClassQuery(Class<?> declaringClass, String methodName);
+
+    /** Delegates {@code MissingReflectionRegistrationUtils.reportFieldQuery}; remove when reporting is guest-accessible. */
+    void reportFieldQuery(Class<?> declaringClass, String fieldName);
+
+    /** Delegates {@code MissingReflectionRegistrationUtils.reportMethodQuery}; remove when reporting is guest-accessible. */
+    void reportMethodQuery(Class<?> declaringClass, String methodName, Class<?>[] parameterTypes);
+
+    /** Delegates {@code MetadataTracer.traceReflectionType}; remove when MetadataTracer is guest-accessible. */
+    void traceReflectionType(Class<?> clazz);
+
+    /** Delegates {@code MetadataTracer.traceReflectionArrayType}; remove when MetadataTracer is guest-accessible. */
+    void traceReflectionArrayType(Class<?> componentClass);
+
+    /**
+     * Traces field lookup, including negative status. Positive lookup traces the declaring type
+     * before the receiver type. Remove when this tracing path and its dependencies are guest-accessible.
+     */
+    void traceReflectionFieldLookup(Class<?> receiverClass, String fieldName, Field field, boolean publicOnly, boolean negative);
+
+    /**
+     * Traces method lookup, including negative status. Positive lookup traces the declaring type
+     * before the receiver type. Remove when this tracing path and its dependencies are guest-accessible.
+     */
+    void traceReflectionMethodLookup(Class<?> receiverClass, String methodName, Class<?>[] parameterTypes, Executable executable, boolean publicOnly, boolean negative);
+
+    /**
+     * Checks predefined-class membership during builder-context hub construction.
+     * This same-context build-time operation is removed when membership is directly accessible
+     * from the moved hub at that execution layer.
+     */
+    @Platforms(Platform.HOSTED_ONLY.class)
+    boolean isPredefinedClass(Class<?> hostedJavaClass);
+
+    /**
+     * Computes the compressed offset for a reference map during hosted initialization.
+     * Remove when the reference-map encoder is directly accessible to guest code.
+     */
+    @Platforms(Platform.HOSTED_ONLY.class)
+    int computeReferenceMapCompressedOffset(long currentLayerRefMapDataStart, int referenceMapIndex);
+
+    /**
+     * Returns the existing build-time class-loader resource policy.
+     * Remove when the option authority is directly accessible to the moved predicates.
+     */
+    @Platforms(Platform.HOSTED_ONLY.class)
+    boolean respectClassLoader();
+
+    /**
+     * Delegates to {@code com.oracle.svm.core.jdk.StackTraceUtils.getCallerClass(startSP, false)}.
+     * <p>
+     * Remove this method when caller-class lookup becomes directly available to guest/staging.
+     */
+    Class<?> getClassInitializationCallerClass(Pointer startSP);
+
+    /**
+     * Delegates to {@code com.oracle.svm.core.hub.PredefinedClassesSupport.loadClassIfNotLoaded}.
+     * <p>
+     * Remove this method when predefined-class loading becomes directly available to guest/staging.
+     */
+    boolean loadPredefinedClassIfNotLoaded(ClassLoader loader, ProtectionDomain protectionDomain, Class<?> clazz);
+
+    /**
+     * Delegates to {@code com.oracle.svm.core.thread.JavaThreads.VirtualThreadPinning.pinCurrentThreadIfVirtual()}.
+     * <p>
+     * Remove this method when virtual-thread pinning becomes directly available to guest/staging.
+     */
+    void pinCurrentThreadIfVirtual();
+
+    /**
+     * Delegates to {@code com.oracle.svm.core.thread.JavaThreads.VirtualThreadPinning.unpinCurrentThreadIfVirtual()}.
+     * <p>
+     * Remove this method when virtual-thread pinning becomes directly available to guest/staging.
+     */
+    void unpinCurrentThreadIfVirtual();
+
+    /**
+     * Delegates to {@code com.oracle.svm.core.thread.RecurringCallbackSupport.suspendCallbackTimer(reason)}.
+     * <p>
+     * Remove this method when recurring-callback timer control becomes directly available to guest/staging.
+     */
+    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
+    void suspendCallbackTimer(String reason);
+
+    /**
+     * Delegates to {@code com.oracle.svm.core.thread.RecurringCallbackSupport.resumeCallbackTimer()}.
+     * <p>
+     * Remove this method when recurring-callback timer control becomes directly available to guest/staging.
+     */
+    void resumeCallbackTimer();
+
     /**
      * Returns checked constant-pool access for a run-time-loaded class, or {@code null} when runtime
      * class loading is disabled or {@code clazz} is not runtime-loaded.
@@ -297,21 +438,6 @@ public interface GuestStagingDependencyBridge {
      * Remove this method when the constant-pool adapter and its Crema access move to guest/staging.
      */
     RuntimeConstantPool getRuntimeConstantPool(Class<?> clazz);
-
-    /**
-     * Delegates to {@code com.oracle.svm.core.hub.DynamicHub.fromClass(clazz).isLoaded()}.
-     * <p>
-     * Remove this method when DynamicHub and its loaded-state query move to guest staging
-     * (GR-78110).
-     */
-    boolean isClassLoaded(Class<?> clazz);
-
-    /**
-     * Delegates to {@code com.oracle.svm.core.hub.DynamicHub.fromClass(clazz).isReached()}.
-     * <p>
-     * Remove this method when the type-reached query is available directly to guest/staging.
-     */
-    boolean isTypeReached(Class<?> clazz);
 
     /**
      * Delegates to
@@ -369,9 +495,6 @@ public interface GuestStagingDependencyBridge {
      */
     void trimRuntimeState(RuntimeStateTrimConfig config);
 
-    /** Remove when {@code DynamicHub} moves to guest/staging. */
-    boolean isRuntimeLoadedClass(Class<?> clazz);
-
     /** Remove when parameter metadata conversion moves to guest/staging. */
     Parameter[] getRuntimeReflectParameters(Executable executable, Object parameterMetadata);
 
@@ -387,5 +510,29 @@ public interface GuestStagingDependencyBridge {
     /** Remove when layered-image reflection support moves to guest/staging. */
     @Platforms(Platform.HOSTED_ONLY.class)
     int currentImageLayerNumber();
+
+    /*
+     * Image-reflection lookup operations extracted from DynamicHub and provided by
+     * ImageReflectionMetadata. These operations take the hub directly and query runtime-world
+     * metadata rather than performing builder reflection over guest-owned class mirrors.
+     * <p>
+     * Remove this group when the corresponding complete image lookup implementation and its storage
+     * dependencies are directly accessible to guest/staging.
+     */
+    boolean isImageClassFlagSet(DynamicHub hub, int encoded, int mask);
+
+    int getImageClassAccessFlags(DynamicHub hub, int encoded, int modifiers);
+
+    RuntimeDynamicAccessMetadata getImageDynamicAccessMetadata(DynamicHub hub, int encoded);
+
+    RuntimeDynamicAccessMetadata getImageUnsafeAllocationMetadata(DynamicHub hub, int encoded);
+
+    Field[] getImageDeclaredFields(DynamicHub hub, int encoded, boolean publicOnly);
+
+    Method[] getImageDeclaredMethods(DynamicHub hub, int encoded, boolean publicOnly);
+
+    Constructor<?>[] getImageDeclaredConstructors(DynamicHub hub, int encoded, boolean publicOnly);
+
+    RecordComponent[] getImageRecordComponents(DynamicHub hub, int encoded);
 
 }

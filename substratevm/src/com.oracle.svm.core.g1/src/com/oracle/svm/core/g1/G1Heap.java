@@ -81,9 +81,9 @@ import com.oracle.svm.guest.staging.core.heap.ObjectVisitor;
 import com.oracle.svm.core.heap.ReferenceHandlerThread;
 import com.oracle.svm.guest.staging.core.heap.RuntimeCodeInfoGCSupport;
 import com.oracle.svm.core.heap.StoredContinuation;
-import com.oracle.svm.core.hub.DynamicHub;
+import com.oracle.svm.guest.staging.core.hub.DynamicHub;
 import com.oracle.svm.core.hub.DynamicHubUtils;
-import com.oracle.svm.core.hub.LayoutEncoding;
+import com.oracle.svm.guest.staging.core.hub.LayoutEncoding;
 import com.oracle.svm.guest.staging.core.metaspace.Metaspace;
 import com.oracle.svm.core.thread.PlatformThreads;
 import com.oracle.svm.core.thread.Safepoint;
@@ -612,7 +612,7 @@ public final class G1Heap extends Heap {
 
         if (objectHeader.isEncodedObjectHeader((Word) value)) {
             log.string("is the encoded object header for an object of type ");
-            DynamicHub hub = (DynamicHub) objectHeader.dynamicHubFromObjectHeader((Word) value);
+            DynamicHub hub = objectHeader.dynamicHubFromObjectHeader((Word) value);
             log.string(hub.getName());
             return true;
         }

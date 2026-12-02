@@ -27,9 +27,10 @@ package com.oracle.svm.guest.staging.core.graal.meta;
 import org.graalvm.nativeimage.ImageSingletons;
 import org.graalvm.word.impl.BarrieredAccess;
 
+import com.oracle.svm.guest.staging.core.hub.DynamicHub;
+import com.oracle.svm.guest.staging.core.hub.DynamicHubCompanion;
 import com.oracle.svm.guest.staging.core.heap.UnknownPrimitiveField;
 import com.oracle.svm.shared.BuildPhaseProvider;
-import com.oracle.svm.shared.ShouldBe;
 import com.oracle.svm.shared.meta.GuestFold;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.BuildtimeAccessOnly;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.NoLayeredCallbacks;
@@ -198,8 +199,7 @@ public class DynamicHubOffsets {
         return companionOffsets.additionalFlagsOffset;
     }
 
-    /* Restore the annotated receiver type when DynamicHub moves to guest staging (GR-78110). */
-    public static void writeObject(@ShouldBe(typeName = "com.oracle.svm.core.hub.DynamicHub") Object hub, int offset, Object value) {
+    public static void writeObject(DynamicHub hub, int offset, Object value) {
         if (offset < 0) {
             /* field removed by analysis */
             return;
@@ -207,8 +207,7 @@ public class DynamicHubOffsets {
         BarrieredAccess.writeObject(hub, offset, value);
     }
 
-    /* Restore the annotated receiver type when DynamicHub moves to guest staging (GR-78110). */
-    public static void writeInt(@ShouldBe(typeName = "com.oracle.svm.core.hub.DynamicHub") Object hub, int offset, int value) {
+    public static void writeInt(DynamicHub hub, int offset, int value) {
         if (offset < 0) {
             /* field removed by analysis */
             return;
@@ -216,8 +215,7 @@ public class DynamicHubOffsets {
         BarrieredAccess.writeInt(hub, offset, value);
     }
 
-    /* Restore the annotated receiver type when DynamicHub moves to guest staging (GR-78110). */
-    public static void writeShort(@ShouldBe(typeName = "com.oracle.svm.core.hub.DynamicHub") Object hub, int offset, short value) {
+    public static void writeShort(DynamicHub hub, int offset, short value) {
         if (offset < 0) {
             /* field removed by analysis */
             return;
@@ -225,8 +223,7 @@ public class DynamicHubOffsets {
         BarrieredAccess.writeShort(hub, offset, value);
     }
 
-    /* Restore the annotated receiver type when DynamicHub moves to guest staging (GR-78110). */
-    public static void writeChar(@ShouldBe(typeName = "com.oracle.svm.core.hub.DynamicHub") Object hub, int offset, char value) {
+    public static void writeChar(DynamicHub hub, int offset, char value) {
         if (offset < 0) {
             /* field removed by analysis */
             return;
@@ -234,8 +231,15 @@ public class DynamicHubOffsets {
         BarrieredAccess.writeChar(hub, offset, value);
     }
 
-    /* Restore DynamicHub and DynamicHubCompanion receiver types after they move to guest staging (GR-78110). */
-    public static void writeByte(Object hub, int offset, byte value) {
+    public static void writeByte(DynamicHub hub, int offset, byte value) {
+        if (offset < 0) {
+            /* field removed by analysis */
+            return;
+        }
+        BarrieredAccess.writeByte(hub, offset, value);
+    }
+
+    public static void writeByte(DynamicHubCompanion hub, int offset, byte value) {
         if (offset < 0) {
             /* field removed by analysis */
             return;

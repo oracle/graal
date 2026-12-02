@@ -22,17 +22,26 @@
  * or visit www.oracle.com if you need additional information or have any
  * questions.
  */
-package com.oracle.svm.core.hub;
+package com.oracle.svm.guest.staging.util;
 
-import com.oracle.svm.core.graal.meta.TypeCheckInfoProvider.TypeCheckInfo;
+import static com.oracle.svm.shared.Uninterruptible.CALLED_FROM_UNINTERRUPTIBLE_CODE;
+
+import com.oracle.svm.guest.staging.core.jdk.UninterruptibleUtils;
+import com.oracle.svm.shared.Uninterruptible;
 
 /**
- * Provides access to the {@link DynamicHub} associated with type metadata.
+ * Unsigned integer comparison utilities.
  */
-public interface DynamicHubProvider {
+public final class UnsignedMath {
 
-    DynamicHub getHub();
+    private UnsignedMath() {
+    }
 
-    /** The physical type-check constants associated with this type. */
-    TypeCheckInfo getTypeCheckInfo();
+    /**
+     * Returns whether {@code a} is at least {@code b} when interpreted as unsigned 32-bit integers.
+     */
+    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
+    public static boolean aboveOrEqual(int a, int b) {
+        return UninterruptibleUtils.Integer.compareUnsigned(a, b) >= 0;
+    }
 }

@@ -37,7 +37,7 @@ import com.oracle.svm.shared.AlwaysInline;
 import com.oracle.svm.shared.Uninterruptible;
 import com.oracle.svm.guest.staging.core.heap.Heap;
 import com.oracle.svm.guest.staging.core.heap.ObjectHeader;
-import com.oracle.svm.core.hub.DynamicHub;
+import com.oracle.svm.guest.staging.core.hub.DynamicHub;
 import com.oracle.svm.shared.util.VMError;
 
 import jdk.graal.compiler.api.directives.GraalDirectives;
@@ -89,9 +89,9 @@ public class WasmObjectHeader extends ObjectHeader {
 
     @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
     @Override
-    public Word encodeAsUnmanagedObjectHeader(Object hub) {
+    public Word encodeAsUnmanagedObjectHeader(DynamicHub hub) {
         // Headers in unmanaged memory don't need any GC-specific bits set
-        return encodeAsObjectHeader((DynamicHub) hub, false, false);
+        return encodeAsObjectHeader(hub, false, false);
     }
 
     @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
@@ -149,8 +149,8 @@ public class WasmObjectHeader extends ObjectHeader {
     }
 
     @Override
-    public Word encodeAsTLABObjectHeader(Object hub) {
-        return encodeAsObjectHeader((DynamicHub) hub, false, false);
+    public Word encodeAsTLABObjectHeader(DynamicHub hub) {
+        return encodeAsObjectHeader(hub, false, false);
     }
 
     @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)

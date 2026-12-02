@@ -40,13 +40,14 @@ import com.oracle.svm.core.code.RuntimeMetadataEncoding;
 import com.oracle.svm.guest.staging.configure.RuntimeDynamicAccessMetadata;
 import com.oracle.svm.guest.staging.reflect.RuntimeMetadataDecoder;
 import com.oracle.svm.core.util.ByteArrayReader;
+import com.oracle.svm.guest.staging.core.hub.DynamicHub;
 import com.oracle.svm.shared.singletons.MultiLayeredImageSingleton;
 import com.oracle.svm.shared.util.VMError;
 
 /**
  * Compact encoding for non-layered image reflection metadata.
  * <p>
- * The value stored in {@link DynamicHubCompanion#encodedReflectionMetadata} is a tagged encoded
+ * The value stored in {@code DynamicHubCompanion#encodedReflectionMetadata} is a tagged encoded
  * reference:
  * <ul>
  * <li>{@code 0}: no image reflection metadata is present.</li>
@@ -68,7 +69,7 @@ final class ImageReflectionMetadataEncoding {
     private static final int UNSAFE_ALLOCATED = 1 << 5;
     private static final int CLASS_FLAGS = 1 << 6;
 
-    /** Zero is the default value of {@link DynamicHubCompanion#encodedReflectionMetadata}. */
+    /** Zero is the default value of {@code DynamicHubCompanion#encodedReflectionMetadata}. */
     private static final int NO_REFLECTION_METADATA = 0;
     private static final int FIRST_REFLECTION_METADATA_INDEX = 1;
     private static final int INLINE_ENCODING = 1 << 31;

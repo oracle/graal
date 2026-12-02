@@ -35,7 +35,7 @@ import java.util.LongSummaryStatistics;
 import java.util.Map;
 import java.util.Set;
 
-import com.oracle.svm.core.hub.LayoutEncoding;
+import com.oracle.svm.guest.staging.core.hub.LayoutEncoding;
 import com.oracle.svm.guest.staging.log.Log;
 import com.oracle.svm.guest.staging.option.RuntimeOptionKey;
 import com.oracle.svm.shared.util.TimeUtils;

@@ -26,10 +26,15 @@ package com.oracle.svm.core.jdk;
 
 import static com.oracle.svm.shared.Uninterruptible.CALLED_FROM_UNINTERRUPTIBLE_CODE;
 
+import java.io.InputStream;
 import java.io.PrintStream;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Executable;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.lang.reflect.Parameter;
+import java.lang.reflect.RecordComponent;
+import java.security.ProtectionDomain;
 
 import org.graalvm.nativeimage.MissingReflectionRegistrationError;
 import org.graalvm.nativeimage.Platform;
@@ -50,6 +55,7 @@ import com.oracle.svm.core.Isolates;
 import com.oracle.svm.core.RuntimeStateTrimSupport;
 import com.oracle.svm.core.SubstrateOptions;
 import com.oracle.svm.core.util.NonmovableByteArrayReader;
+import com.oracle.svm.core.MissingRegistrationUtils;
 import com.oracle.svm.shared.AlwaysInline;
 import com.oracle.svm.core.annotate.TargetElement;
 import com.oracle.svm.core.configure.ConfigurationFiles;
@@ -57,10 +63,14 @@ import com.oracle.svm.core.graal.RuntimeCompilation;
 import com.oracle.svm.guest.staging.core.c.NonmovableArray;
 import com.oracle.svm.guest.staging.core.heap.Heap;
 import com.oracle.svm.core.heap.ReferenceAccess;
+import com.oracle.svm.core.heap.InstanceReferenceMapEncoder;
 import com.oracle.svm.core.headers.LibC;
-import com.oracle.svm.core.hub.DynamicHub;
-import com.oracle.svm.core.hub.DynamicHubIntrinsics;
+import com.oracle.svm.core.hub.DynamicHubUtils;
+import com.oracle.svm.core.hub.ImageReflectionMetadata;
+import com.oracle.svm.core.hub.PredefinedClassesSupport;
 import com.oracle.svm.core.hub.RuntimeClassLoading;
+import com.oracle.svm.core.hub.RuntimeInstanceReferenceMapSupport;
+import com.oracle.svm.core.hub.registry.ClassRegistries;
 import com.oracle.svm.core.hub.crema.CremaSupport;
 import com.oracle.svm.core.hub.registry.AbstractRuntimeClassRegistry;
 import com.oracle.svm.core.imagelayer.DynamicImageLayerInfo;
@@ -68,9 +78,15 @@ import com.oracle.svm.core.log.CoreLogSupport;
 import com.oracle.svm.core.log.FunctionPointerLogHandler;
 import com.oracle.svm.core.metadata.MetadataTracer;
 import com.oracle.svm.core.reflect.MissingReflectionRegistrationUtils;
+import com.oracle.svm.core.reflect.serialize.SerializationSupport;
 import com.oracle.svm.core.reflect.RuntimeConstantPoolImpl;
 import com.oracle.svm.core.reflect.RuntimeReflectionSupport;
+import com.oracle.svm.core.thread.JavaThreads;
+import com.oracle.svm.core.thread.RecurringCallbackSupport;
 import com.oracle.svm.guest.staging.GuestStagingDependencyBridge;
+import com.oracle.svm.guest.staging.core.hub.DynamicHub;
+import com.oracle.svm.guest.staging.configure.RuntimeDynamicAccessMetadata;
+import com.oracle.svm.guest.staging.jdk.InternalVMMethod;
 import com.oracle.svm.guest.staging.jdk.RuntimeSupport;
 import com.oracle.svm.guest.staging.log.Log;
 import com.oracle.svm.guest.staging.reflect.RuntimeConstantPool;
@@ -84,15 +100,48 @@ import com.oracle.svm.shared.singletons.traits.SingletonLayeredInstallationKind.
 import com.oracle.svm.shared.singletons.traits.SingletonTraits;
 import com.oracle.svm.shared.util.VMError;
 
+import jdk.internal.reflect.ReflectionFactory;
 import jdk.graal.compiler.nodes.NamedLocationIdentity;
 
 /**
  * Provides core implementations for runtime services that guest-staging code cannot yet access
- * directly.
+ * directly. The implementation's service-plumbing frames are hidden from exception stack traces.
  */
+@InternalVMMethod
 @AutomaticallyRegisteredImageSingleton(GuestStagingDependencyBridge.class)
 @SingletonTraits(access = AllAccess.class, layeredCallbacks = NoLayeredCallbacks.class, layeredInstallationKind = Duplicable.class)
 final class GuestStagingDependencyBridgeImpl implements GuestStagingDependencyBridge {
+
+    @Override
+    public Class<?> getClassInitializationCallerClass(Pointer startSP) {
+        return StackTraceUtils.getCallerClass(startSP, false);
+    }
+
+    @Override
+    public boolean loadPredefinedClassIfNotLoaded(ClassLoader loader, ProtectionDomain protectionDomain, Class<?> clazz) {
+        return PredefinedClassesSupport.loadClassIfNotLoaded(loader, protectionDomain, clazz);
+    }
+
+    @Override
+    public void pinCurrentThreadIfVirtual() {
+        JavaThreads.VirtualThreadPinning.pinCurrentThreadIfVirtual();
+    }
+
+    @Override
+    public void unpinCurrentThreadIfVirtual() {
+        JavaThreads.VirtualThreadPinning.unpinCurrentThreadIfVirtual();
+    }
+
+    @Override
+    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
+    public void suspendCallbackTimer(String reason) {
+        RecurringCallbackSupport.suspendCallbackTimer(reason);
+    }
+
+    @Override
+    public void resumeCallbackTimer() {
+        RecurringCallbackSupport.resumeCallbackTimer();
+    }
 
     @Override
     @Platforms(Platform.HOSTED_ONLY.class)
@@ -140,17 +189,6 @@ final class GuestStagingDependencyBridgeImpl implements GuestStagingDependencyBr
     @Override
     public LocationIdentity offHeapLocationIdentity() {
         return NamedLocationIdentity.OFF_HEAP_LOCATION;
-    }
-
-    @Override
-    public Class<?> dynamicHubClass() {
-        return DynamicHub.class;
-    }
-
-    @Override
-    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
-    public Object readHub(Object object) {
-        return DynamicHubIntrinsics.readHub(object);
     }
 
     @Override
@@ -255,6 +293,160 @@ final class GuestStagingDependencyBridgeImpl implements GuestStagingDependencyBr
     }
 
     @Override
+    public boolean useInterfaceHashing() {
+        return SubstrateOptions.useInterfaceHashing();
+    }
+
+    @Override
+    public int getOrCreateRuntimeReferenceMap(DynamicHub superHub, int monitorOffset, int[] declaredInstanceReferenceFieldOffsets) {
+        return RuntimeInstanceReferenceMapSupport.singleton().getOrCreateReferenceMap(superHub, monitorOffset, declaredInstanceReferenceFieldOffsets);
+    }
+
+    @Override
+    public DynamicHub getOrCreateArrayHub(DynamicHub componentHub) {
+        return CremaSupport.singleton().getOrCreateArrayHub(componentHub);
+    }
+
+    @Override
+    public Class<?> computeDeclaringClass(DynamicHub hub) {
+        return CremaSupport.singleton().computeDeclaringClass(hub);
+    }
+
+    @Override
+    public void prepareAndVerifyClass(DynamicHub hub) {
+        CremaSupport.singleton().prepareAndVerify(hub);
+    }
+
+    @Override
+    public void executeClassInitializer(DynamicHub hub) {
+        CremaSupport.singleton().executeClassInitializer(hub);
+    }
+
+    @Override
+    public Class<?> classForName(String name, ClassLoader loader) throws ClassNotFoundException {
+        return ClassRegistries.forName(name, loader);
+    }
+
+    @Override
+    public void throwIfUnresolvable(Class<?> clazz, ClassLoader loader) {
+        PredefinedClassesSupport.throwIfUnresolvable(clazz, loader);
+    }
+
+    @Override
+    public void tracePredefinedClassLoad(String className, ClassLoader loader) {
+        if (RuntimeClassLoading.Options.TraceClassLoading.getValue()) {
+            Log.log().string(AbstractRuntimeClassRegistry.traceMessage(className, loader, null, "load", "predefine")).newline();
+        }
+    }
+
+    @Override
+    public InputStream createResourceInputStream(Module module, String resolvedName) {
+        return Resources.createInputStream(module, resolvedName);
+    }
+
+    @Override
+    public boolean isRegisteredForSerialization(DynamicHub hub) {
+        return SerializationSupport.isRegisteredForSerialization(hub);
+    }
+
+    @Override
+    public boolean desiredAssertionStatus(DynamicHub hub) {
+        return AssertionsSupport.singleton().desiredAssertionStatus(hub);
+    }
+
+    @Override
+    public ReflectionFactory getReflectionFactory() {
+        return DynamicHubUtils.getReflectionFactory();
+    }
+
+    @Override
+    public boolean shouldTraceMetadata(RuntimeDynamicAccessMetadata metadata) {
+        return MetadataTracer.shouldTraceMetadata(metadata);
+    }
+
+    @Override
+    public boolean shouldTraceMetadata(boolean metadataMissing, boolean metadataPreserved) {
+        return MetadataTracer.shouldTraceMetadata(metadataMissing, metadataPreserved);
+    }
+
+    @Override
+    public boolean throwMissingRegistrationErrors() {
+        return MissingRegistrationUtils.throwMissingRegistrationErrors();
+    }
+
+    @Override
+    public void reportClassAccess(String className) {
+        MissingReflectionRegistrationUtils.reportClassAccess(className);
+    }
+
+    @Override
+    public void reportClassQuery(Class<?> declaringClass, String methodName) {
+        MissingReflectionRegistrationUtils.reportClassQuery(declaringClass, methodName);
+    }
+
+    @Override
+    public void reportFieldQuery(Class<?> declaringClass, String fieldName) {
+        MissingReflectionRegistrationUtils.reportFieldQuery(declaringClass, fieldName);
+    }
+
+    @Override
+    public void reportMethodQuery(Class<?> declaringClass, String methodName, Class<?>[] parameterTypes) {
+        MissingReflectionRegistrationUtils.reportMethodQuery(declaringClass, methodName, parameterTypes);
+    }
+
+    @Override
+    public void traceReflectionType(Class<?> clazz) {
+        MetadataTracer.singleton().traceReflectionType(clazz);
+    }
+
+    @Override
+    public void traceReflectionArrayType(Class<?> componentClass) {
+        MetadataTracer.singleton().traceReflectionArrayType(componentClass);
+    }
+
+    @Override
+    public void traceReflectionFieldLookup(Class<?> receiverClass, String fieldName, Field field, boolean publicOnly, boolean negative) {
+        ConfigurationMemberDeclaration declaration = publicOnly ? ConfigurationMemberDeclaration.PRESENT : ConfigurationMemberDeclaration.DECLARED;
+        if (field != null && !negative) {
+            // Register declaring type before receiver type, as the declaring type supplies lookup metadata.
+            MetadataTracer.singleton().traceReflectionType(field.getDeclaringClass());
+            MetadataTracer.singleton().traceReflectionType(receiverClass);
+        } else {
+            MetadataTracer.singleton().traceFieldAccess(receiverClass, fieldName, declaration);
+        }
+    }
+
+    @Override
+    public void traceReflectionMethodLookup(Class<?> receiverClass, String methodName, Class<?>[] parameterTypes, Executable executable, boolean publicOnly, boolean negative) {
+        ConfigurationMemberDeclaration declaration = publicOnly ? ConfigurationMemberDeclaration.PRESENT : ConfigurationMemberDeclaration.DECLARED;
+        if (executable != null && !negative) {
+            // Register declaring type before receiver type, as the declaring type supplies lookup metadata.
+            MetadataTracer.singleton().traceReflectionType(executable.getDeclaringClass());
+            MetadataTracer.singleton().traceReflectionType(receiverClass);
+        } else {
+            MetadataTracer.singleton().traceMethodAccess(receiverClass, methodName, SignatureUtil.toInternalSignature(parameterTypes), declaration);
+        }
+    }
+
+    @Override
+    @Platforms(Platform.HOSTED_ONLY.class)
+    public boolean isPredefinedClass(Class<?> hostedJavaClass) {
+        return PredefinedClassesSupport.isPredefined(hostedJavaClass);
+    }
+
+    @Override
+    @Platforms(Platform.HOSTED_ONLY.class)
+    public int computeReferenceMapCompressedOffset(long currentLayerRefMapDataStart, int referenceMapIndex) {
+        return InstanceReferenceMapEncoder.computeReferenceMapCompressedOffset(currentLayerRefMapDataStart, referenceMapIndex);
+    }
+
+    @Override
+    @Platforms(Platform.HOSTED_ONLY.class)
+    public boolean respectClassLoader() {
+        return ClassRegistries.respectClassLoader();
+    }
+
+    @Override
     public RuntimeConstantPool getRuntimeConstantPool(Class<?> clazz) {
         if (!RuntimeClassLoading.isSupported()) {
             return null;
@@ -264,16 +456,6 @@ final class GuestStagingDependencyBridgeImpl implements GuestStagingDependencyBr
             return null;
         }
         return new RuntimeConstantPoolImpl(CremaSupport.singleton().getConstantPool(hub));
-    }
-
-    @Override
-    public boolean isClassLoaded(Class<?> clazz) {
-        return DynamicHub.fromClass(clazz).isLoaded();
-    }
-
-    @Override
-    public boolean isTypeReached(Class<?> clazz) {
-        return DynamicHub.fromClass(clazz).isReached();
     }
 
     @Override
@@ -329,8 +511,43 @@ final class GuestStagingDependencyBridgeImpl implements GuestStagingDependencyBr
     }
 
     @Override
-    public boolean isRuntimeLoadedClass(Class<?> clazz) {
-        return DynamicHub.fromClass(clazz).isRuntimeLoaded();
+    public boolean isImageClassFlagSet(DynamicHub hub, int encoded, int mask) {
+        return ImageReflectionMetadata.isImageClassFlagSet(hub, encoded, mask);
+    }
+
+    @Override
+    public int getImageClassAccessFlags(DynamicHub hub, int encoded, int modifiers) {
+        return ImageReflectionMetadata.getImageClassAccessFlags(hub, encoded, modifiers);
+    }
+
+    @Override
+    public RuntimeDynamicAccessMetadata getImageDynamicAccessMetadata(DynamicHub hub, int encoded) {
+        return ImageReflectionMetadata.getImageDynamicAccessMetadata(hub, encoded);
+    }
+
+    @Override
+    public RuntimeDynamicAccessMetadata getImageUnsafeAllocationMetadata(DynamicHub hub, int encoded) {
+        return ImageReflectionMetadata.getImageUnsafeAllocationMetadata(hub, encoded);
+    }
+
+    @Override
+    public Field[] getImageDeclaredFields(DynamicHub hub, int encoded, boolean publicOnly) {
+        return ImageReflectionMetadata.getImageDeclaredFields(hub, encoded, publicOnly);
+    }
+
+    @Override
+    public Method[] getImageDeclaredMethods(DynamicHub hub, int encoded, boolean publicOnly) {
+        return ImageReflectionMetadata.getImageDeclaredMethods(hub, encoded, publicOnly);
+    }
+
+    @Override
+    public Constructor<?>[] getImageDeclaredConstructors(DynamicHub hub, int encoded, boolean publicOnly) {
+        return ImageReflectionMetadata.getImageDeclaredConstructors(hub, encoded, publicOnly);
+    }
+
+    @Override
+    public RecordComponent[] getImageRecordComponents(DynamicHub hub, int encoded) {
+        return ImageReflectionMetadata.getImageRecordComponents(hub, encoded);
     }
 
     @Override

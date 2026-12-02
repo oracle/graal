@@ -30,7 +30,7 @@ import com.oracle.svm.core.g1.G1Constants;
 import com.oracle.svm.core.g1.G1Heap;
 import com.oracle.svm.core.g1.nativelib.G1Library;
 import com.oracle.svm.core.gc.shared.graal.NativeGCAllocationSupport;
-import com.oracle.svm.core.hub.DynamicHub;
+import com.oracle.svm.guest.staging.core.hub.DynamicHub;
 import com.oracle.svm.shared.Uninterruptible;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.BuildtimeAccessOnly;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.DisallowLayered;

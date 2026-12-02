@@ -35,9 +35,9 @@ import com.oracle.svm.core.graal.jdk.SubstrateArraycopySnippets.SubstrateGeneric
 import com.oracle.svm.core.graal.meta.RuntimeConfiguration;
 import com.oracle.svm.core.graal.meta.SubstrateBasicLoweringProvider;
 import com.oracle.svm.core.graal.snippets.NodeLoweringProvider;
-import com.oracle.svm.core.hub.DynamicHub;
-import com.oracle.svm.core.hub.DynamicHubIntrinsics;
+import com.oracle.svm.guest.staging.core.graal.KnownIntrinsics;
 import com.oracle.svm.core.nodes.CodeSynchronizationNode;
+import com.oracle.svm.guest.staging.core.hub.DynamicHub;
 
 import jdk.graal.compiler.core.amd64.AMD64LoweringProviderMixin;
 import jdk.graal.compiler.core.common.spi.ForeignCallsProvider;
@@ -141,15 +141,15 @@ public class SubstrateAMD64LoweringProvider extends SubstrateBasicLoweringProvid
 
         @Override
         public boolean hubsEqual(Object nonNullSrc, Object nonNullDest) {
-            DynamicHub fromHub = DynamicHubIntrinsics.readHub(nonNullSrc);
-            DynamicHub toHub = DynamicHubIntrinsics.readHub(nonNullDest);
+            DynamicHub fromHub = KnownIntrinsics.readHub(nonNullSrc);
+            DynamicHub toHub = KnownIntrinsics.readHub(nonNullDest);
             return fromHub == toHub;
         }
 
         @Override
         public boolean layoutHelpersEqual(Object nonNullSrc, Object nonNullDest) {
-            DynamicHub fromHub = DynamicHubIntrinsics.readHub(nonNullSrc);
-            DynamicHub toHub = DynamicHubIntrinsics.readHub(nonNullDest);
+            DynamicHub fromHub = KnownIntrinsics.readHub(nonNullSrc);
+            DynamicHub toHub = KnownIntrinsics.readHub(nonNullDest);
             return fromHub.getLayoutEncoding() == toHub.getLayoutEncoding();
         }
 

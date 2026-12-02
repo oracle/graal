@@ -38,7 +38,7 @@ import org.graalvm.word.Pointer;
 import org.graalvm.word.UnsignedWord;
 
 import com.oracle.svm.shared.config.ObjectLayout;
-import com.oracle.svm.guest.staging.GuestStagingDependencyBridge;
+import com.oracle.svm.guest.staging.core.hub.DynamicHub;
 import com.oracle.svm.guest.staging.log.Log;
 import com.oracle.svm.guest.staging.option.NotifyGCRuntimeOptionKey;
 import com.oracle.svm.guest.staging.core.graal.KnownIntrinsics;
@@ -111,7 +111,7 @@ public abstract class Heap {
     /** Visits all loaded classes in the heap (see {@code PredefinedClassesSupport}). */
     public void visitLoadedClasses(Consumer<Class<?>> visitor) {
         for (Class<?> clazz : getClassesInImageHeap()) {
-            if (GuestStagingDependencyBridge.singleton().isClassLoaded(clazz)) {
+            if (DynamicHub.fromClass(clazz).isLoaded()) {
                 visitor.accept(clazz);
             }
         }

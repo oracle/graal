@@ -24,12 +24,11 @@
  */
 package com.oracle.svm.test.junit.nativeimage;
 
+import com.oracle.svm.guest.staging.core.hub.DynamicHub;
 import java.beans.Introspector;
 
 import org.junit.Assert;
 import org.junit.Test;
-
-import com.oracle.svm.core.hub.DynamicHub;
 
 /**
  * Checks that {@link Introspector} is initialized at build time even when JMX support is not

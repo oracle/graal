@@ -28,6 +28,8 @@ import static com.oracle.svm.shared.Uninterruptible.CALLED_FROM_UNINTERRUPTIBLE_
 
 import java.util.Arrays;
 import java.util.BitSet;
+import java.util.Collections;
+import java.util.Map;
 
 import org.graalvm.nativeimage.Platform;
 import org.graalvm.nativeimage.Platforms;
@@ -37,19 +39,29 @@ import com.oracle.svm.shared.AlwaysInline;
 import com.oracle.svm.core.SubstrateOptions;
 import com.oracle.svm.core.graal.meta.KnownOffsets;
 import com.oracle.svm.core.graal.snippets.OpenTypeWorldDispatchTableSnippets;
-import com.oracle.svm.guest.staging.hub.DynamicHubSupport;
-import com.oracle.svm.guest.staging.core.heap.InstanceReferenceMapDecoder.InstanceReferenceMap;
+import com.oracle.svm.core.imagelayer.ImageLayerBuildingSupport;
+import com.oracle.svm.guest.staging.core.hub.DynamicHub;
+import com.oracle.svm.guest.staging.core.hub.DynamicHubProvider;
 import com.oracle.svm.jvmci.shared.meta.SharedType;
 import com.oracle.svm.shared.Uninterruptible;
 import com.oracle.svm.shared.util.DuplicatedInNativeCode;
+import com.oracle.svm.util.GuestAccess;
+import com.oracle.svm.util.JVMCIReflectionUtil;
 
+import jdk.internal.reflect.ReflectionFactory;
 import jdk.graal.compiler.core.common.NumUtil;
 import jdk.graal.compiler.debug.GraalError;
+import jdk.vm.ci.meta.JavaConstant;
 import jdk.vm.ci.meta.ResolvedJavaType;
 
 /**
  * Contains utilities for interacting with DynamicHubs, such as converting vtable indexes to
  * dispatch table offsets and calculating metadata needed for typecheck computations.
+ * <p>
+ * Provides the integration between the hub representation and builder and compiler metadata.
+ * JVMCI-specific metadata access and build-time metadata installation belong here rather than on
+ * {@link DynamicHub}. Hub state and operations that do not require builder or compiler metadata
+ * belong in the guest implementation.
  */
 public final class DynamicHubUtils {
 
@@ -58,46 +70,83 @@ public final class DynamicHubUtils {
 
     @Platforms(Platform.HOSTED_ONLY.class)
     public static void setMetaType(DynamicHub hub, SharedType metaType) {
-        assert hub.getCompanion().metaType == null;
-        hub.getCompanion().metaType = (DynamicHubProvider) metaType;
+        assert hub.getCompanion().getMetaType() == null;
+        hub.getCompanion().setMetaType((DynamicHubProvider) metaType);
+    }
+
+    @Platforms(Platform.HOSTED_ONLY.class)
+    public static void setHubMetadata(DynamicHub hub, int enclosingMethodInfoIndex, int annotationsIndex, int typeAnnotationsIndex, int classesEncodingIndex, int permittedSubclassesEncodingIndex,
+                    int nestMembersEncodingIndex, int signersEncodingIndex) {
+        assert hub.getCompanion().getHubMetadata() == null;
+        hub.getCompanion().setHubMetadata(new ImageDynamicHubMetadata(enclosingMethodInfoIndex, annotationsIndex, typeAnnotationsIndex, classesEncodingIndex, permittedSubclassesEncodingIndex,
+                        nestMembersEncodingIndex, signersEncodingIndex));
+    }
+
+    @Platforms(Platform.HOSTED_ONLY.class)
+    public static void setReflectionMetadata(DynamicHub hub, int fieldsEncodingIndex, int methodsEncodingIndex, int constructorsEncodingIndex, int recordComponentsEncodingIndex,
+                    int dynamicAccessIndex,
+                    int unsafeAllocationIndex, int classFlags) {
+        assert hub.getCompanion().getReflectionMetadata() == null;
+        ImageReflectionMetadata reflectionMetadata = new ImageReflectionMetadata(fieldsEncodingIndex, methodsEncodingIndex, constructorsEncodingIndex, recordComponentsEncodingIndex,
+                        dynamicAccessIndex, unsafeAllocationIndex, classFlags);
+        if (ImageLayerBuildingSupport.buildingImageLayer()) {
+            LayeredReflectionMetadataSingleton.currentLayer().setReflectionMetadata(hub, reflectionMetadata);
+        } else {
+            hub.getCompanion().setEncodedReflectionMetadata(ImageReflectionMetadata.encode(fieldsEncodingIndex, methodsEncodingIndex, constructorsEncodingIndex, recordComponentsEncodingIndex,
+                            dynamicAccessIndex, unsafeAllocationIndex, classFlags, hub.getModifiers()));
+        }
+    }
+
+    @Platforms(Platform.HOSTED_ONLY.class)
+    public static void setEmptyAnnotationData(DynamicHub hub) {
+        assert hub.getCompanion().getAnnotationDataHosted() == null;
+        hub.getCompanion().setAnnotationDataHosted(EmptyAnnotationDataHolder.EMPTY_ANNOTATION_DATA);
+    }
+
+    @Platforms(Platform.HOSTED_ONLY.class)
+    private static Object createEmptyAnnotationData() {
+        GuestAccess access = GuestAccess.get();
+        var metaAccess = access.getProviders().getMetaAccess();
+        ResolvedJavaType annotationDataType = access.lookupType("java.lang.Class$AnnotationData");
+        var constructor = JVMCIReflectionUtil.getDeclaredConstructor(metaAccess, annotationDataType, Map.class, Map.class, int.class);
+        var emptyMapMethod = JVMCIReflectionUtil.getUniqueDeclaredMethod(metaAccess, access.lookupType(Collections.class), "emptyMap");
+        JavaConstant emptyMap = access.invokeStatic(emptyMapMethod);
+        return access.asHostObject(Object.class, access.invoke(constructor, null, emptyMap, emptyMap, JavaConstant.forInt(0)));
+    }
+
+    @Platforms(Platform.HOSTED_ONLY.class)
+    private static final class EmptyAnnotationDataHolder {
+        /** Shared cache for hubs whose runtime-visible annotation set is known to be empty. */
+        private static final Object EMPTY_ANNOTATION_DATA = createEmptyAnnotationData();
     }
 
     public static SharedType getMetaType(DynamicHub hub) {
-        return (SharedType) hub.getCompanion().metaType;
+        return (SharedType) hub.getCompanion().getMetaType();
     }
 
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
     public static ResolvedJavaType getInterpreterType(DynamicHub hub) {
-        return (ResolvedJavaType) hub.getCompanion().interpreterType;
+        return (ResolvedJavaType) hub.getCompanion().getInterpreterType();
     }
 
     public static void setInterpreterType(DynamicHub hub, ResolvedJavaType interpreterType) {
-        hub.getCompanion().interpreterType = (DynamicHubProvider) interpreterType;
+        hub.getCompanion().setInterpreterType((DynamicHubProvider) interpreterType);
+    }
+
+    /**
+     * Returns the JDK reflection factory through the existing core substitution.
+     * <p>
+     * The substitution remains package-private and owns the deliberate
+     * {@code soleInstance} access behavior. Remove this forwarding method when the
+     * reflection-factory substitution and its dependencies become directly accessible
+     * to guest-staging callers.
+     */
+    public static ReflectionFactory getReflectionFactory() {
+        return Target_jdk_internal_reflect_ReflectionFactory.getReflectionFactory();
     }
 
     public static DynamicHub getHub(SharedType type) {
         return ((DynamicHubProvider) type).getHub();
-    }
-
-    /**
-     * Temporary forwarding method while {@code DynamicHub} remains core-owned for GR-78110.
-     * Remove this wrapper and use {@link DynamicHubSupport#getInstanceReferenceMap(int)} from the
-     * migrated hub-taking API when {@code DynamicHub} moves to guest staging.
-     */
-    @AlwaysInline("GC performance")
-    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
-    public static InstanceReferenceMap getInstanceReferenceMap(DynamicHub hub) {
-        return DynamicHubSupport.getInstanceReferenceMap(hub.getReferenceMapCompressedOffset());
-    }
-
-    /**
-     * Temporary forwarding method while {@code DynamicHub} remains core-owned for GR-78110.
-     * Remove this wrapper and use {@link DynamicHubSupport#hasEmptyReferenceMap(int)} from the
-     * migrated hub-taking API when {@code DynamicHub} moves to guest staging.
-     */
-    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
-    public static boolean hasEmptyReferenceMap(DynamicHub hub) {
-        return DynamicHubSupport.hasEmptyReferenceMap(hub.getReferenceMapCompressedOffset());
     }
 
     // Constants for interface hashing

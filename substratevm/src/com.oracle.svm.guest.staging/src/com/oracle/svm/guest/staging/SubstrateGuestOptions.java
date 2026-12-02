@@ -115,6 +115,12 @@ public final class SubstrateGuestOptions {
         return InitializeVM.getValue();
     }
 
+    // Fold at the call site so analysis can prune Crema paths without inlining the bridge.
+    @GuestFold
+    public static boolean isRuntimeClassLoadingSupported() {
+        return GuestStagingDependencyBridge.singleton().isRuntimeClassLoadingSupported();
+    }
+
     private SubstrateGuestOptions() {
     }
 }

@@ -60,7 +60,7 @@ import jdk.vm.ci.meta.ResolvedJavaType;
  * because the corresponding {@link Class} might not be present in the host. (With Terminus, the
  * "host" might not be a HotSpot VM, but a native image itself that follows a closed-world
  * approach.) For code that is executed only at run time, reflection usage is ok. (Note that
- * run-time only code could, e.g., use {@link com.oracle.svm.core.hub.DynamicHub} instead of
+ * run-time only code could, e.g., use {@link com.oracle.svm.guest.staging.core.hub.DynamicHub} instead of
  * {@link java.lang.Class}. Although this is not required nor recommended in general, it can help
  * understanding which code is run-time only.)
  * <p>
@@ -109,7 +109,6 @@ public class VerifyReflectionUsage extends VerifyReflectionUsageBase {
                     clazz("com.oracle.svm.core.c.function.GraalIsolateHeader"),
                     clazz("com.oracle.svm.core.c.libc.LibCBase"),
                     clazz("com.oracle.svm.core.c.NonmovableArrays"),
-                    clazz("com.oracle.svm.core.classinitialization.ClassInitializationInfo"),
                     clazz("com.oracle.svm.core.code.FrameSourceInfo"),
                     clazz("com.oracle.svm.core.code.RuntimeMetadataDecoderImpl"),
                     clazz("com.oracle.svm.core.dcmd.DCmdArguments"),
@@ -196,6 +195,7 @@ public class VerifyReflectionUsage extends VerifyReflectionUsageBase {
                     clazz("com.oracle.svm.graal.isolated.IsolatedSpeculationLog"),
                     clazz("com.oracle.svm.graal.meta.SubstrateType"),
                     clazz("com.oracle.svm.graal.substitutions.Target_jdk_graal_compiler_debug_DebugContext_Immutable$ClearImmutableCache"),
+                    clazz("com.oracle.svm.guest.staging.core.classinitialization.ClassInitializationInfo"),
                     clazz("com.oracle.svm.guest.staging.option.RuntimeOptionsSupportImpl"),
                     clazz("com.oracle.svm.guest.staging.reflect.fieldaccessor.UnsafeFieldAccessorImpl"),
                     clazz("com.oracle.svm.guest.staging.reflect.RuntimeMetadataDecoder$ElementDescriptor"),

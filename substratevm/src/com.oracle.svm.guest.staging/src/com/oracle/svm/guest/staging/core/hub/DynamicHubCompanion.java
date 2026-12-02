@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2021, 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2021, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -22,7 +22,9 @@
  * or visit www.oracle.com if you need additional information or have any
  * questions.
  */
-package com.oracle.svm.core.hub;
+package com.oracle.svm.guest.staging.core.hub;
+
+import static com.oracle.svm.shared.Uninterruptible.CALLED_FROM_UNINTERRUPTIBLE_CODE;
 
 import java.lang.ref.SoftReference;
 import java.lang.reflect.Constructor;
@@ -32,15 +34,17 @@ import java.security.ProtectionDomain;
 import org.graalvm.nativeimage.Platform;
 import org.graalvm.nativeimage.Platforms;
 
-import com.oracle.svm.core.classinitialization.ClassInitializationInfo;
+import com.oracle.svm.guest.staging.BuilderImageLayerBuildingSupport;
+import com.oracle.svm.guest.staging.GuestStagingDependencyBridge;
 import com.oracle.svm.guest.staging.configure.RuntimeDynamicAccessMetadata;
+import com.oracle.svm.guest.staging.core.classinitialization.ClassInitializationInfo;
 import com.oracle.svm.guest.staging.core.heap.UnknownObjectField;
 import com.oracle.svm.guest.staging.core.heap.UnknownPrimitiveField;
 import com.oracle.svm.guest.staging.hub.ClassDefinitionInfo;
-import com.oracle.svm.core.imagelayer.ImageLayerBuildingSupport;
 import com.oracle.svm.guest.staging.layered.LayeredFieldValue;
 import com.oracle.svm.guest.staging.layered.LayeredFieldValueTransformer;
 import com.oracle.svm.shared.BuildPhaseProvider;
+import com.oracle.svm.shared.Uninterruptible;
 
 import jdk.internal.vm.annotation.Stable;
 import sun.reflect.annotation.AnnotationType;
@@ -127,16 +131,16 @@ public final class DynamicHubCompanion {
 
     /**
      * Metadata for querying the reflection data. When using layered images this field is always
-     * null and should not be queried. Instead, use {@link LayeredReflectionMetadataSingleton}.
+     * null and should not be queried. Instead, use {@code LayeredReflectionMetadataSingleton}.
      */
-    @UnknownObjectField(canBeNull = true, types = ImageReflectionMetadata.class, availability = BuildPhaseProvider.AfterCompilation.class) //
+    @UnknownObjectField(canBeNull = true, fullyQualifiedTypes = "com.oracle.svm.core.hub.ImageReflectionMetadata", availability = BuildPhaseProvider.AfterCompilation.class) //
     @Stable ReflectionMetadata reflectionMetadata;
 
     /** Encoded compact image reflection metadata for non-layered image classes. */
     @UnknownPrimitiveField(availability = BuildPhaseProvider.AfterCompilation.class) //
     @Stable int encodedReflectionMetadata;
 
-    @UnknownObjectField(canBeNull = true, types = ImageDynamicHubMetadata.class, availability = BuildPhaseProvider.AfterCompilation.class) //
+    @UnknownObjectField(canBeNull = true, fullyQualifiedTypes = "com.oracle.svm.core.hub.ImageDynamicHubMetadata", availability = BuildPhaseProvider.AfterCompilation.class) //
     @Stable DynamicHubMetadata hubMetadata;
 
     @Platforms(Platform.HOSTED_ONLY.class) //
@@ -144,7 +148,7 @@ public final class DynamicHubCompanion {
 
     /**
      * Classloader used for loading this class. Most classes have the correct class loader set
-     * already at image build time. {@link PredefinedClassesSupport Predefined classes} get their
+     * already at image build time. {@code PredefinedClassesSupport} predefined classes get their
      * classloader only at run time, before "loading" the field value is
      * {@link DynamicHub#NO_CLASS_LOADER}.
      */
@@ -179,7 +183,7 @@ public final class DynamicHubCompanion {
 
     static DynamicHubCompanion createAtRuntime(Module module, DynamicHub superHub, String sourceFileName, int modifiers,
                     ClassLoader classLoader, String simpleBinaryName, Object declaringClass, String signature, ClassDefinitionInfo info) {
-        assert RuntimeClassLoading.isSupported();
+        assert GuestStagingDependencyBridge.singleton().isRuntimeClassLoadingSupported();
         return new DynamicHubCompanion(module, superHub, sourceFileName, modifiers, classLoader, info.dynamicNest, simpleBinaryName, declaringClass, signature, info.classData, info.protectionDomain);
     }
 
@@ -199,11 +203,52 @@ public final class DynamicHubCompanion {
         this.protectionDomain = protectionDomain;
     }
 
-    public void setHubMetadata(RuntimeDynamicHubMetadata hubMetadata) {
+    public DynamicHubProvider getMetaType() {
+        return metaType;
+    }
+
+    @Platforms(Platform.HOSTED_ONLY.class)
+    public void setMetaType(DynamicHubProvider value) {
+        this.metaType = value;
+    }
+
+    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
+    public DynamicHubProvider getInterpreterType() {
+        return interpreterType;
+    }
+
+    public void setInterpreterType(DynamicHubProvider value) {
+        this.interpreterType = value;
+    }
+
+    public DynamicHubMetadata getHubMetadata() {
+        return hubMetadata;
+    }
+
+    public ReflectionMetadata getReflectionMetadata() {
+        return reflectionMetadata;
+    }
+
+    @Platforms(Platform.HOSTED_ONLY.class)
+    public void setEncodedReflectionMetadata(int value) {
+        encodedReflectionMetadata = value;
+    }
+
+    @Platforms(Platform.HOSTED_ONLY.class)
+    public Object getAnnotationDataHosted() {
+        return annotationData;
+    }
+
+    @Platforms(Platform.HOSTED_ONLY.class)
+    public void setAnnotationDataHosted(Object value) {
+        annotationData = value;
+    }
+
+    public void setHubMetadata(DynamicHubMetadata hubMetadata) {
         this.hubMetadata = hubMetadata;
     }
 
-    public void setReflectionMetadata(RuntimeReflectionMetadata reflectionMetadata) {
+    public void setReflectionMetadata(ReflectionMetadata reflectionMetadata) {
         this.reflectionMetadata = reflectionMetadata;
     }
 
@@ -219,7 +264,7 @@ public final class DynamicHubCompanion {
      */
     @Platforms(Platform.HOSTED_ONLY.class)
     static class ArrayHubTransformer extends LayeredFieldValueTransformer<DynamicHubCompanion> {
-        boolean appLayer = ImageLayerBuildingSupport.buildingApplicationLayer();
+        boolean appLayer = BuilderImageLayerBuildingSupport.buildingApplicationLayer();
 
         @Override
         public boolean isValueAvailable(DynamicHubCompanion receiver) {
@@ -260,7 +305,7 @@ public final class DynamicHubCompanion {
      */
     @Platforms(Platform.HOSTED_ONLY.class)
     static class JNIAccessibleFlagTransformer extends LayeredFieldValueTransformer<DynamicHubCompanion> {
-        boolean appLayer = ImageLayerBuildingSupport.buildingApplicationLayer();
+        boolean appLayer = BuilderImageLayerBuildingSupport.buildingApplicationLayer();
 
         @Override
         public boolean isValueAvailable(@SuppressWarnings("unused") DynamicHubCompanion receiver) {

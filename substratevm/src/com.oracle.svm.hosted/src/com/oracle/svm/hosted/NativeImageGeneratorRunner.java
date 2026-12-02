@@ -339,6 +339,7 @@ public class NativeImageGeneratorRunner {
             // Propagate --add-exports into the Espresso guest.
             // GR-73131 will make this non-Espresso specific.
             List<String> addExports = NativeImageClassLoaderOptions.AddExports.getValue(options).values();
+            addExports.add("java.base/jdk.internal.access=org.graalvm.nativeimage.guest.staging");
             addExports.add("java.base/jdk.internal.module=org.graalvm.nativeimage.shared");
             builder.vmOption("java.AddExports=" + String.join(File.pathSeparator, addExports));
 

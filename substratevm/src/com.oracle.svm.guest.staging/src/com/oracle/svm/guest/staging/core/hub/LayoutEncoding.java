@@ -22,12 +22,10 @@
  * or visit www.oracle.com if you need additional information or have any
  * questions.
  */
-package com.oracle.svm.core.hub;
+package com.oracle.svm.guest.staging.core.hub;
 
 import static com.oracle.svm.shared.Uninterruptible.CALLED_FROM_UNINTERRUPTIBLE_CODE;
 
-import org.graalvm.nativeimage.Platform;
-import org.graalvm.nativeimage.Platforms;
 import org.graalvm.word.Pointer;
 import org.graalvm.word.UnsignedWord;
 import org.graalvm.word.impl.Word;
@@ -37,15 +35,12 @@ import com.oracle.svm.shared.config.ObjectLayout;
 import com.oracle.svm.guest.staging.core.heap.Heap;
 import com.oracle.svm.guest.staging.core.heap.ObjectHeader;
 import com.oracle.svm.guest.staging.core.metaspace.Metaspace;
+import com.oracle.svm.guest.staging.core.graal.KnownIntrinsics;
 import com.oracle.svm.guest.staging.hub.HubType;
 import com.oracle.svm.guest.staging.hub.Hybrid;
+import com.oracle.svm.guest.staging.util.UnsignedMath;
 import com.oracle.svm.shared.util.DuplicatedInNativeCode;
 import com.oracle.svm.shared.Uninterruptible;
-import com.oracle.svm.shared.util.VMError;
-
-import jdk.graal.compiler.core.common.calc.UnsignedMath;
-import jdk.graal.compiler.nodes.java.ArrayLengthNode;
-import jdk.vm.ci.meta.ResolvedJavaType;
 
 /**
  * The layout encoding determines how the GC interprets an object. The following encodings are
@@ -106,73 +101,17 @@ public class LayoutEncoding {
         return ABSTRACT_VALUE;
     }
 
-    @Platforms(Platform.HOSTED_ONLY.class)
-    private static void guaranteeEncoding(ResolvedJavaType type, boolean expected, boolean actual, String description) {
-        if (actual != expected) {
-            throw VMError.shouldNotReachHere(description + ": expected to be " + expected + ". " +
-                            "This error is caused by an incorrect compact encoding of a type " +
-                            "(a class, array or a primitive). The error occurred with the following type, but also could be caused " +
-                            "by characteristics of the overall type hierarchy: " + type + ". Please report this problem and the " +
-                            "conditions in which it occurs and include any noteworthy characteristics of the type hierarchy and " +
-                            "architecture of the application and the libraries and frameworks it uses.");
-        }
-    }
-
-    @Platforms(Platform.HOSTED_ONLY.class)
-    public static int forPureInstance(ResolvedJavaType type, int size) {
-        guaranteeEncoding(type, true, size > LAST_SPECIAL_VALUE, "Instance type size must be above special values for encoding: " + size);
-        int encoding = forPureInstance(size);
-        guaranteeEncoding(type, true, isPureInstance(encoding), "Instance type encoding denotes an instance");
-        guaranteeEncoding(type, false, isArray(encoding) || isArrayLike(encoding), "Instance type encoding denotes an array-like object");
-        guaranteeEncoding(type, false, isHybrid(encoding), "Instance type encoding denotes a hybrid");
-        guaranteeEncoding(type, false, isObjectArray(encoding) || isArrayLikeWithObjectElements(encoding), "Instance type encoding denotes an object array");
-        guaranteeEncoding(type, false, isPrimitiveArray(encoding) || isArrayLikeWithPrimitiveElements(encoding), "Instance type encoding denotes a primitive array");
-        guaranteeEncoding(type, true, getPureInstanceAllocationSize(encoding).equal(Word.unsigned(size)), "Instance type encoding size matches type size");
-        return encoding;
-    }
-
     public static int forPureInstance(int size) {
         assert size > LAST_SPECIAL_VALUE;
         return size;
-    }
-
-    @Platforms(Platform.HOSTED_ONLY.class)
-    public static int forArray(ResolvedJavaType type, boolean objectElements, int arrayBaseOffset, int arrayIndexShift) {
-        return forArrayLike(type, false, objectElements, arrayBaseOffset, arrayIndexShift);
     }
 
     public static int forArray(boolean objectElements, int arrayBaseOffset, int arrayIndexShift) {
         return forArrayLike(false, objectElements, arrayBaseOffset, arrayIndexShift);
     }
 
-    @Platforms(Platform.HOSTED_ONLY.class)
-    public static int forHybrid(ResolvedJavaType type, boolean objectElements, int arrayBaseOffset, int arrayIndexShift) {
-        return forArrayLike(type, true, objectElements, arrayBaseOffset, arrayIndexShift);
-    }
-
-    @Platforms(Platform.HOSTED_ONLY.class)
-    public static int forDynamicHub(ResolvedJavaType type, int vtableOffset, int vtableIndexShift) {
-        return forArrayLike(type, true, false, vtableOffset, vtableIndexShift);
-    }
-
-    @Platforms(Platform.HOSTED_ONLY.class)
-    private static int forArrayLike(ResolvedJavaType type, boolean isHybrid, boolean objectElements, int arrayBaseOffset, int arrayIndexShift) {
-        assert isHybrid != type.isArray();
-        int encoding = forArrayLike(isHybrid, objectElements, arrayBaseOffset, arrayIndexShift);
-
-        guaranteeEncoding(type, true, isArrayLike(encoding), "Array-like object encoding denotes an array-like object");
-        guaranteeEncoding(type, !isHybrid, isArray(encoding), "Encoding denotes an array");
-        guaranteeEncoding(type, isHybrid, isHybrid(encoding), "Encoding denotes a hybrid");
-        guaranteeEncoding(type, false, isPureInstance(encoding), "Array-like object encoding denotes an instance type");
-        guaranteeEncoding(type, objectElements, isArrayLikeWithObjectElements(encoding), "Encoding denotes an array-like object with object elements");
-        guaranteeEncoding(type, !objectElements, isArrayLikeWithPrimitiveElements(encoding), "Encoding denotes an array-like object with primitive elements");
-        guaranteeEncoding(type, !isHybrid && objectElements, isObjectArray(encoding), "Encoding denotes an object array");
-        guaranteeEncoding(type, !isHybrid && !objectElements, isPrimitiveArray(encoding), "Encoding denotes a primitive array");
-        guaranteeEncoding(type, true, getArrayBaseOffset(encoding).equal(Word.unsigned(arrayBaseOffset)),
-                        "Encoding denotes a base offset of " + arrayBaseOffset + " (actual value: " + getArrayBaseOffset(encoding) + ')');
-        guaranteeEncoding(type, true, getArrayIndexShift(encoding) == arrayIndexShift,
-                        "Encoding denotes an index shift of " + arrayIndexShift + " (actual value: " + getArrayIndexShift(encoding) + ')');
-        return encoding;
+    public static int forHybrid(boolean objectElements, int arrayBaseOffset, int arrayIndexShift) {
+        return forArrayLike(true, objectElements, arrayBaseOffset, arrayIndexShift);
     }
 
     private static int forArrayLike(boolean isHybrid, boolean objectElements, int arrayBaseOffset, int arrayIndexShift) {
@@ -329,10 +268,10 @@ public class LayoutEncoding {
             return ol.getObjectHeaderIdentityHashOffset();
         }
 
-        DynamicHub hub = DynamicHubIntrinsics.readHub(obj);
+        DynamicHub hub = KnownIntrinsics.readHub(obj);
         int encoding = hub.getLayoutEncoding();
         if (ol.isIdentityHashFieldOptional() && isArrayLike(encoding)) {
-            long unalignedSize = getArrayElementOffset(encoding, ArrayLengthNode.arrayLength(obj)).rawValue();
+            long unalignedSize = getArrayElementOffset(encoding, KnownIntrinsics.readArrayLikeLength(obj)).rawValue();
             return (int) ol.getArrayIdentityHashOffset(unalignedSize);
         } else {
             return hub.getIdentityHashOffset();
@@ -380,10 +319,10 @@ public class LayoutEncoding {
     @AlwaysInline("Actual inlining decided by callers.")
     @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
     private static UnsignedWord getSizeFromObjectInline(Object obj, boolean withOptionalIdHashField) {
-        DynamicHub hub = DynamicHubIntrinsics.readHub(obj);
+        DynamicHub hub = KnownIntrinsics.readHub(obj);
         int encoding = hub.getLayoutEncoding();
         if (isArrayLike(encoding)) {
-            return getArraySize(encoding, ArrayLengthNode.arrayLength(obj), withOptionalIdHashField);
+            return getArraySize(encoding, KnownIntrinsics.readArrayLikeLength(obj), withOptionalIdHashField);
         } else {
             return getPureInstanceSize(hub, withOptionalIdHashField);
         }
@@ -426,12 +365,12 @@ public class LayoutEncoding {
     }
 
     public static boolean isArray(Object obj) {
-        final int encoding = DynamicHubIntrinsics.readHub(obj).getLayoutEncoding();
+        final int encoding = KnownIntrinsics.readHub(obj).getLayoutEncoding();
         return isArray(encoding);
     }
 
     public static boolean isArrayLike(Object obj) {
-        final int encoding = DynamicHubIntrinsics.readHub(obj).getLayoutEncoding();
+        final int encoding = KnownIntrinsics.readHub(obj).getLayoutEncoding();
         return isArrayLike(encoding);
     }
 }

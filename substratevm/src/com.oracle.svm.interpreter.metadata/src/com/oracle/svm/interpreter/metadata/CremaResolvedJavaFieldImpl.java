@@ -28,11 +28,10 @@ import java.util.Set;
 
 import org.graalvm.nativeimage.impl.ClassLoading;
 
-import com.oracle.svm.core.hub.DynamicHub;
+import com.oracle.svm.guest.staging.core.hub.DynamicHub;
 import com.oracle.svm.core.hub.DynamicHubUtils;
 import com.oracle.svm.core.hub.crema.CremaResolvedJavaField;
 import com.oracle.svm.core.hub.crema.CremaSupport;
-import com.oracle.svm.core.imagelayer.DynamicImageLayerInfo;
 import com.oracle.svm.espresso.classfile.ParserField;
 import com.oracle.svm.espresso.classfile.attributes.Attribute;
 import com.oracle.svm.espresso.classfile.attributes.ConstantValueAttribute;
@@ -63,7 +62,7 @@ public class CremaResolvedJavaFieldImpl extends InterpreterResolvedJavaField imp
                         offset,
                         /*- constantValue */ null,
                         /*- isWordStorage */ false);
-        this.layerNum = NumUtil.safeToByte(DynamicImageLayerInfo.CREMA_LAYER_ID);
+        this.layerNum = NumUtil.safeToByte(DynamicHub.CREMA_LAYER_ID);
         this.attributes = filterAttributes(f.getAttributes());
     }
 

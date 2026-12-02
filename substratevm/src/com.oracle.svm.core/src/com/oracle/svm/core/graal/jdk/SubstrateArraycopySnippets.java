@@ -36,11 +36,11 @@ import com.oracle.svm.core.JavaMemoryUtil;
 import com.oracle.svm.core.graal.meta.SubstrateForeignCallsProvider;
 import com.oracle.svm.core.graal.snippets.NodeLoweringProvider;
 import com.oracle.svm.core.graal.snippets.SubstrateTemplates;
-import com.oracle.svm.core.hub.DynamicHub;
-import com.oracle.svm.core.hub.LayoutEncoding;
-import com.oracle.svm.core.hub.DynamicHubIntrinsics;
+import com.oracle.svm.guest.staging.core.graal.KnownIntrinsics;
 import com.oracle.svm.core.snippets.SnippetRuntime;
 import com.oracle.svm.core.snippets.SnippetRuntime.SubstrateForeignCallDescriptor;
+import com.oracle.svm.guest.staging.core.hub.DynamicHub;
+import com.oracle.svm.guest.staging.core.hub.LayoutEncoding;
 import com.oracle.svm.guest.staging.snippets.SubstrateForeignCallTarget;
 import com.oracle.svm.core.util.ArrayUtil;
 
@@ -84,8 +84,8 @@ public final class SubstrateArraycopySnippets extends SubstrateTemplates impleme
         if (fromArray == null || toArray == null) {
             throw new NullPointerException();
         }
-        DynamicHub fromHub = DynamicHubIntrinsics.readHub(fromArray);
-        DynamicHub toHub = DynamicHubIntrinsics.readHub(toArray);
+        DynamicHub fromHub = KnownIntrinsics.readHub(fromArray);
+        DynamicHub toHub = KnownIntrinsics.readHub(toArray);
         int fromLayoutEncoding = fromHub.getLayoutEncoding();
 
         if (LayoutEncoding.isPrimitiveArray(fromLayoutEncoding)) {

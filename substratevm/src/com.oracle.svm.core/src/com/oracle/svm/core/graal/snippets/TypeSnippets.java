@@ -40,8 +40,8 @@ import com.oracle.svm.core.graal.code.SubstrateMetaAccessExtensionProvider;
 import com.oracle.svm.core.graal.meta.KnownOffsets;
 import com.oracle.svm.core.graal.meta.TypeCheckInfoProvider;
 import com.oracle.svm.core.graal.word.DynamicHubAccess;
-import com.oracle.svm.core.hub.DynamicHub;
 import com.oracle.svm.core.hub.DynamicHubUtils;
+import com.oracle.svm.guest.staging.core.hub.DynamicHub;
 import com.oracle.svm.jvmci.shared.meta.SharedType;
 import com.oracle.svm.shared.util.DuplicatedInNativeCode;
 

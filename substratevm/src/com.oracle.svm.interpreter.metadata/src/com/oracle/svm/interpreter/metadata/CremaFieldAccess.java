@@ -26,12 +26,12 @@ package com.oracle.svm.interpreter.metadata;
 
 import java.lang.reflect.Field;
 
-import com.oracle.svm.core.hub.DynamicHub;
 import com.oracle.svm.core.hub.DynamicHubUtils;
 import com.oracle.svm.core.hub.registry.SymbolsSupport;
 import com.oracle.svm.espresso.classfile.descriptors.Name;
 import com.oracle.svm.espresso.classfile.descriptors.Symbol;
 import com.oracle.svm.espresso.shared.meta.FieldAccess;
+import com.oracle.svm.guest.staging.core.hub.DynamicHub;
 
 public interface CremaFieldAccess extends WithModifiers, FieldAccess<InterpreterResolvedJavaType, InterpreterResolvedJavaMethod, InterpreterResolvedJavaField> {
     static InterpreterResolvedJavaField toJVMCI(Field field) {

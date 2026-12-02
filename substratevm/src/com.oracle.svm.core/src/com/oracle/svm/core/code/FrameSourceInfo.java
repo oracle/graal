@@ -29,9 +29,9 @@ import static com.oracle.svm.shared.Uninterruptible.CALLED_FROM_UNINTERRUPTIBLE_
 import java.lang.module.ModuleDescriptor;
 import java.util.Optional;
 
-import com.oracle.svm.core.hub.DynamicHub;
 import com.oracle.svm.core.jdk.JDKUtils;
 import com.oracle.svm.espresso.classfile.Constants;
+import com.oracle.svm.guest.staging.core.hub.DynamicHub;
 import com.oracle.svm.shared.Uninterruptible;
 
 import jdk.graal.compiler.nodes.FrameState;

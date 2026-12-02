@@ -29,8 +29,8 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.function.Function;
 
-import com.oracle.svm.core.hub.DynamicHub;
 import com.oracle.svm.core.hub.DynamicHubUtils;
+import com.oracle.svm.guest.staging.core.hub.DynamicHub;
 import com.oracle.svm.interpreter.metadata.BytecodeStream;
 import com.oracle.svm.interpreter.metadata.Bytecodes;
 import com.oracle.svm.interpreter.metadata.InterpreterResolvedJavaType;

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025, 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2025, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -22,7 +22,7 @@
  * or visit www.oracle.com if you need additional information or have any
  * questions.
  */
-package com.oracle.svm.core.hub;
+package com.oracle.svm.guest.staging.core.hub;
 
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
@@ -42,7 +42,7 @@ import com.oracle.svm.guest.staging.configure.RuntimeDynamicAccessMetadata;
 /// consult rich class metadata that exists at runtime.  In Native Image, metadata is much
 /// more controlled and often precomputed. This interface is an internal contract for objects
 /// that know how to provide that reflection data for a class represented as a [DynamicHub].
-interface ReflectionMetadata {
+public interface ReflectionMetadata {
     int getClassFlags();
 
     Field[] getDeclaredFields(DynamicHub declaringClass, boolean publicOnly, int layerNum);

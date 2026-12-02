@@ -48,4 +48,10 @@ public final class MemoryBarriers {
      * must be a non-null compile-time constant. Compiler-owned location semantics remain implicit.
      */
     public static native void memoryBarrier(BarrierKind kind);
+
+    /**
+     * Emits a final-field barrier as the end of a constructor and is intrinsified as
+     * {@code FinalFieldBarrierNode} by {@code SubstrateGraphBuilderPlugins}.
+     */
+    public static native void finalFieldBarrier(Object object);
 }

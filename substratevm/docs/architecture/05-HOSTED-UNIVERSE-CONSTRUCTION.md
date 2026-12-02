@@ -115,7 +115,7 @@ The normal hosted universe construction flow is:
 - [`HostedMetaAccess`](../../src/com.oracle.svm.hosted/src/com/oracle/svm/hosted/meta/HostedMetaAccess.java): hosted lookup facade that maps analysis or JVMCI elements to hosted elements.
 - [`UniverseBuilder`](../../src/com.oracle.svm.hosted/src/com/oracle/svm/hosted/meta/UniverseBuilder.java): single-threaded converter from sealed analysis metadata to hosted metadata.
 - [`TypeCheckBuilder`](../../src/com.oracle.svm.hosted/src/com/oracle/svm/hosted/meta/TypeCheckBuilder.java): computes type-check metadata for the hosted type hierarchy.
-- [`DynamicHub`](../../src/com.oracle.svm.core/src/com/oracle/svm/core/hub/DynamicHub.java): runtime type metadata object whose hosted layout is prepared during this phase.
+- [`DynamicHub`](../../src/com.oracle.svm.guest.staging/src/com/oracle/svm/guest/staging/core/hub/DynamicHub.java): runtime type metadata object whose hosted layout is prepared during this phase.
 - [`RuntimeConfiguration`](../../src/com.oracle.svm.core/src/com/oracle/svm/core/graal/meta/RuntimeConfiguration.java): backend/provider configuration for AOT compilation, graph parsing,
   snippets, foreign calls, and runtime metadata construction.
 - [`HostedProviders`](../../src/com.oracle.graal.pointsto/src/com/oracle/graal/pointsto/meta/HostedProviders.java): hosted compiler provider set used by AOT graph parsing and compilation.

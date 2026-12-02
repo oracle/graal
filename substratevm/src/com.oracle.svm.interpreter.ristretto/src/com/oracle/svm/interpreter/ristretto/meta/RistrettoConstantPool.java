@@ -27,10 +27,10 @@ package com.oracle.svm.interpreter.ristretto.meta;
 import java.lang.invoke.MethodHandle;
 import java.util.List;
 
-import com.oracle.svm.core.hub.DynamicHub;
 import com.oracle.svm.core.hub.DynamicHubUtils;
 import com.oracle.svm.core.hub.registry.SymbolsSupport;
 import com.oracle.svm.core.meta.SubstrateObjectConstant;
+import com.oracle.svm.guest.staging.core.hub.DynamicHub;
 import com.oracle.svm.interpreter.CallSiteLink;
 import com.oracle.svm.interpreter.CremaLinkResolver;
 import com.oracle.svm.interpreter.CremaRuntimeAccess;

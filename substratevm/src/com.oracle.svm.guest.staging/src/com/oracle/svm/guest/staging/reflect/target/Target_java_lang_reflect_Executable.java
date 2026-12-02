@@ -40,6 +40,7 @@ import com.oracle.svm.core.annotate.Substitute;
 import com.oracle.svm.core.annotate.TargetClass;
 import com.oracle.svm.core.annotate.TargetElement;
 import com.oracle.svm.guest.staging.GuestStagingDependencyBridge;
+import com.oracle.svm.guest.staging.core.hub.DynamicHub;
 import com.oracle.svm.guest.staging.layered.LayerIdComputer;
 import com.oracle.svm.guest.staging.reflect.RuntimeMetadataDecoder;
 import com.oracle.svm.shared.util.BasedOnJDKFile;
@@ -109,7 +110,7 @@ public final class Target_java_lang_reflect_Executable {
         }
         Executable executable = SubstrateUtil.cast(this, Executable.class);
         Class<?> declaringClass = executable.getDeclaringClass();
-        if (GuestStagingDependencyBridge.singleton().isRuntimeLoadedClass(declaringClass)) {
+        if (DynamicHub.fromClass(declaringClass).isRuntimeLoaded()) {
             return GuestStagingDependencyBridge.singleton().getRuntimeReflectParameters(executable, parameterMetadata);
         }
         /*

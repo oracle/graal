@@ -26,7 +26,7 @@
 package com.oracle.svm.interpreter;
 
 import com.oracle.svm.configure.ClassNameSupport;
-import com.oracle.svm.core.hub.DynamicHub;
+import com.oracle.svm.guest.staging.core.hub.DynamicHub;
 import com.oracle.svm.guest.staging.jdk.InternalVMMethod;
 import com.oracle.svm.shared.AlwaysInline;
 import com.oracle.svm.shared.NeverInline;

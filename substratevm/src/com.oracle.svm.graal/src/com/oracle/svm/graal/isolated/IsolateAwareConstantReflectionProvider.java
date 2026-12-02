@@ -36,12 +36,12 @@ import com.oracle.svm.core.graal.isolated.ClientIsolateThread;
 import com.oracle.svm.core.graal.isolated.IsolatedCompileClient;
 import com.oracle.svm.core.graal.isolated.IsolatedCompileContext;
 import com.oracle.svm.core.graal.meta.SubstrateMemoryAccessProvider;
-import com.oracle.svm.core.hub.DynamicHub;
 import com.oracle.svm.core.meta.SubstrateObjectConstant;
 import com.oracle.svm.graal.meta.SubstrateConstantReflectionProvider;
 import com.oracle.svm.graal.meta.SubstrateField;
 import com.oracle.svm.graal.meta.SubstrateMemoryAccessProviderImpl;
 import com.oracle.svm.graal.meta.SubstrateMetaAccess;
+import com.oracle.svm.guest.staging.core.hub.DynamicHub;
 
 import jdk.graal.compiler.core.common.CompressEncoding;
 import jdk.vm.ci.meta.Constant;

@@ -24,8 +24,8 @@
  */
 package com.oracle.svm.core.graal.meta;
 
-import com.oracle.svm.core.hub.DynamicHub;
 import com.oracle.svm.core.meta.SubstrateMethodRefStamp;
+import com.oracle.svm.guest.staging.core.hub.DynamicHub;
 
 import jdk.graal.compiler.core.common.type.AbstractPointerStamp;
 import jdk.graal.compiler.core.common.type.ObjectStamp;

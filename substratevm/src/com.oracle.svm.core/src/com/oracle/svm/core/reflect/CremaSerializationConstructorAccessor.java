@@ -27,9 +27,9 @@ package com.oracle.svm.core.reflect;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Modifier;
 
-import com.oracle.svm.core.hub.DynamicHub;
 import com.oracle.svm.core.hub.DynamicHubUtils;
 import com.oracle.svm.core.hub.crema.CremaSupport;
+import com.oracle.svm.guest.staging.core.hub.DynamicHub;
 
 import jdk.vm.ci.meta.ResolvedJavaMethod;
 

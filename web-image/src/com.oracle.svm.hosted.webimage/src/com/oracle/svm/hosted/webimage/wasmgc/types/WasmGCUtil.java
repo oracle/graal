@@ -28,8 +28,8 @@ package com.oracle.svm.hosted.webimage.wasmgc.types;
 import java.util.List;
 
 import com.oracle.graal.pointsto.meta.HostedProviders;
-import com.oracle.svm.core.hub.DynamicHub;
 import com.oracle.svm.core.meta.SubstrateMethodRefStamp;
+import com.oracle.svm.guest.staging.core.hub.DynamicHub;
 import com.oracle.svm.hosted.webimage.wasm.ast.FunctionTypeDescriptor;
 import com.oracle.svm.hosted.webimage.wasm.ast.TypeUse;
 import com.oracle.svm.hosted.webimage.wasm.ast.id.WasmId;

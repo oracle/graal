@@ -96,7 +96,7 @@ public class WasmGCBuilder {
     }
 
     /**
-     * Reads {@link com.oracle.svm.core.hub.DynamicHub} from object.
+     * Reads {@link com.oracle.svm.guest.staging.core.hub.DynamicHub} from object.
      */
     public Instruction getHub(Instruction objectStruct) {
         WasmId.StructType baseObjectId = providers.util().getJavaLangObjectId();

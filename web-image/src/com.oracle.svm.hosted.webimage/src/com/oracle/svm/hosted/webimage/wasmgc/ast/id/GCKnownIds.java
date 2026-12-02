@@ -75,7 +75,7 @@ public class GCKnownIds extends KnownIds {
     public final WasmId.StructType baseArrayType;
 
     /**
-     * Field storing the {@link com.oracle.svm.core.hub.DynamicHub} of the object.
+     * Field storing the {@link com.oracle.svm.guest.staging.core.hub.DynamicHub} of the object.
      * <p>
      * This field is added to all struct definitions.
      */
@@ -89,7 +89,7 @@ public class GCKnownIds extends KnownIds {
     public final WebImageWasmGCIds.InternalField identityHashCodeField;
 
     /**
-     * Custom field in {@link com.oracle.svm.core.hub.DynamicHub} containing an array that is used
+     * Custom field in {@link com.oracle.svm.guest.staging.core.hub.DynamicHub} containing an array that is used
      * for offset-based field accesses.
      * <p>
      * It's an i32 array and the actual
@@ -102,27 +102,27 @@ public class GCKnownIds extends KnownIds {
     public final WasmId.ArrayType accessDispatchFieldType;
 
     /**
-     * Custom field of {@link com.oracle.svm.core.hub.DynamicHub} storing the class's vtable.
+     * Custom field of {@link com.oracle.svm.guest.staging.core.hub.DynamicHub} storing the class's vtable.
      */
     public final WasmId.Field vtableField;
     public final WasmId.ArrayType vtableFieldType;
 
     /**
-     * Custom field of {@link com.oracle.svm.core.hub.DynamicHub} storing the class's closed type
+     * Custom field of {@link com.oracle.svm.guest.staging.core.hub.DynamicHub} storing the class's closed type
      * world type check slots.
      */
     public final WasmId.Field typeCheckSlotsField;
     public final WasmId.ArrayType typeCheckSlotsFieldType;
 
     /**
-     * Custom field of {@link com.oracle.svm.core.hub.DynamicHub} storing a function pointer that
+     * Custom field of {@link com.oracle.svm.guest.staging.core.hub.DynamicHub} storing a function pointer that
      * allocates an uninitialized object.
      */
     public final WasmId.Field newInstanceField;
     public final WasmId.FuncType newInstanceFieldType;
 
     /**
-     * Custom field of {@link com.oracle.svm.core.hub.DynamicHub} storing a function pointer that
+     * Custom field of {@link com.oracle.svm.guest.staging.core.hub.DynamicHub} storing a function pointer that
      * clones an object of that type.
      */
     public final WasmId.Field cloneField;

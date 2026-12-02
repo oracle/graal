@@ -24,6 +24,7 @@
  */
 package com.oracle.svm.core;
 
+import com.oracle.svm.guest.staging.core.hub.LayoutEncoding;
 import com.oracle.svm.shared.config.ObjectLayout;
 import com.oracle.svm.guest.staging.core.IntrinsicCandidate;
 import com.oracle.svm.guest.staging.core.UnmanagedMemoryUtil;
@@ -32,7 +33,6 @@ import org.graalvm.word.Pointer;
 import org.graalvm.word.UnsignedWord;
 import org.graalvm.word.impl.Word;
 
-import com.oracle.svm.core.hub.LayoutEncoding;
 import com.oracle.svm.shared.util.VMError;
 
 import org.graalvm.word.impl.BarrieredAccess;

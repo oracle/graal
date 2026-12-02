@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025, 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2025, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -30,12 +30,16 @@ import java.util.List;
 import com.oracle.svm.core.hub.crema.CremaResolvedJavaType;
 import com.oracle.svm.core.hub.crema.CremaSupport;
 import com.oracle.svm.core.interpreter.InterpreterSupport;
+import com.oracle.svm.guest.staging.core.hub.DynamicHub;
+import com.oracle.svm.guest.staging.core.hub.DynamicHubMetadata;
 
 import jdk.vm.ci.meta.JavaType;
 import jdk.vm.ci.meta.ResolvedJavaType;
 import jdk.vm.ci.meta.UnresolvedJavaType;
 
 public final class RuntimeDynamicHubMetadata implements DynamicHubMetadata {
+
+    private static final Class<?>[] EMPTY_CLASS_ARRAY = new Class<?>[0];
 
     private final CremaResolvedJavaType type;
 
@@ -59,9 +63,13 @@ public final class RuntimeDynamicHubMetadata implements DynamicHubMetadata {
         return signers.clone();
     }
 
-    public void setSigners(Object[] signers) {
-        assert this.signers == null : "setSigners should only be called once";
-        this.signers = signers;
+    @Override
+    public void setSigners(DynamicHub declaringClass, Object[] signers) {
+        assert !declaringClass.isPrimitive();
+        if (!declaringClass.hubIsArray()) {
+            assert this.signers == null : "setSigners should only be called once";
+            this.signers = signers;
+        }
     }
 
     @Override
@@ -83,7 +91,7 @@ public final class RuntimeDynamicHubMetadata implements DynamicHubMetadata {
                 declaredClasses.add(declaredClass);
             }
         }
-        return declaredClasses.toArray(DynamicHub.EMPTY_CLASS_ARRAY);
+        return declaredClasses.toArray(EMPTY_CLASS_ARRAY);
     }
 
     @Override
@@ -95,7 +103,7 @@ public final class RuntimeDynamicHubMetadata implements DynamicHubMetadata {
                 nestMembers.add(nestMemberClass);
             }
         }
-        return nestMembers.toArray(DynamicHub.EMPTY_CLASS_ARRAY);
+        return nestMembers.toArray(EMPTY_CLASS_ARRAY);
     }
 
     @Override
@@ -108,7 +116,7 @@ public final class RuntimeDynamicHubMetadata implements DynamicHubMetadata {
                 permittedSubClasses.add(permittedSubClass);
             }
         }
-        return permittedSubClasses.toArray(DynamicHub.EMPTY_CLASS_ARRAY);
+        return permittedSubClasses.toArray(EMPTY_CLASS_ARRAY);
     }
 
     private static Class<?> toClassOrNull(JavaType javaType, ResolvedJavaType accessingType) {
@@ -119,7 +127,8 @@ public final class RuntimeDynamicHubMetadata implements DynamicHubMetadata {
         }
     }
 
-    public Class<?> getNestHost() {
+    @Override
+    public Class<?> getNestHost(DynamicHub declaringClass) {
         return InterpreterSupport.singleton().toClass(type.getNestHost());
     }
 }

@@ -32,14 +32,15 @@ import org.graalvm.word.LocationIdentity;
 import org.graalvm.word.Pointer;
 import org.graalvm.word.impl.Word;
 
+import com.oracle.svm.guest.staging.GuestStagingDependencyBridge;
 import com.oracle.svm.shared.AlwaysInline;
 import com.oracle.svm.shared.ShouldBe;
 import com.oracle.svm.shared.Uninterruptible;
 import com.oracle.svm.shared.config.ObjectLayout;
 import com.oracle.svm.shared.meta.GuestFold;
-import com.oracle.svm.guest.staging.GuestStagingDependencyBridge;
-import com.oracle.svm.guest.staging.core.metaspace.Metaspace;
 import com.oracle.svm.guest.staging.core.graal.KnownIntrinsics;
+import com.oracle.svm.guest.staging.core.hub.DynamicHub;
+import com.oracle.svm.guest.staging.core.metaspace.Metaspace;
 
 /**
  * An object header is a reference-sized collection of bits in each object instance. The object
@@ -49,9 +50,6 @@ import com.oracle.svm.guest.staging.core.graal.KnownIntrinsics;
  *
  * During garbage collection, the object header may hold a forwarding reference to the new location
  * of this instance if the object has been moved by the collector.
- * <p>
- * GR-78110 tracks restoring the annotated types when the required declarations become visible from
- * guest staging.
  */
 public abstract class ObjectHeader {
     protected static final String INLINE_INITIALIZE_HEADER_INIT_REASON = "Methods that write to INIT_LOCATION must be inlined into a caller that emits an ALLOCATION_INIT barrier.";
@@ -69,16 +67,16 @@ public abstract class ObjectHeader {
      * Returns an encoded hub pointer that can be used when writing the object header of an image
      * heap object. Note that the returned value is not necessarily the full object header.
      * <p>
-     * Restore the annotated parameter type when ImageHeapObject and ImageHeapPartition move to
-     * shared code (GR-78110).
+     * The object parameter should become {@code ImageHeapObject} when {@code ImageHeapObject} and
+     * {@code ImageHeapPartition} move to shared code (GR-78110).
      */
     public abstract long encodeHubPointerForImageHeap(@ShouldBe(typeName = "com.oracle.svm.core.image.ImageHeapObject") Object obj, long hubOffsetFromHeapBase);
 
-    public abstract Word encodeAsTLABObjectHeader(@ShouldBe(typeName = "com.oracle.svm.core.hub.DynamicHub") Object hub);
+    public abstract Word encodeAsTLABObjectHeader(DynamicHub hub);
 
     /**
      * Compute an object header of a TLAB object from the offset of the {@code DynamicHub} from the
-     * heap base. This is similar to {@link #encodeAsTLABObjectHeader(Object)}, the difference
+     * heap base. This is similar to {@link #encodeAsTLABObjectHeader(DynamicHub)}, the difference
      * is that the other method works at runtime with a {@code DynamicHub} object, while this method
      * works at build time.
      */
@@ -90,26 +88,26 @@ public abstract class ObjectHeader {
      */
     public abstract int constantHeaderSize();
 
-    public abstract Word encodeAsUnmanagedObjectHeader(@ShouldBe(typeName = "com.oracle.svm.core.hub.DynamicHub") Object hub);
+    public abstract Word encodeAsUnmanagedObjectHeader(DynamicHub hub);
 
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
     public abstract void verifyDynamicHubOffset(long offsetFromHeapBase);
 
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
-    public boolean verifyDynamicHubOffset(@ShouldBe(typeName = "com.oracle.svm.core.hub.DynamicHub") Object hub) {
+    public boolean verifyDynamicHubOffset(DynamicHub hub) {
         long offsetFromHeapBase = Word.objectToUntrackedPointer(hub).subtract(KnownIntrinsics.heapBase()).rawValue();
         verifyDynamicHubOffset(offsetFromHeapBase);
         return true;
     }
 
     @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
-    public @ShouldBe(typeName = "com.oracle.svm.core.hub.DynamicHub") Object dynamicHubFromObjectHeader(Word header) {
-        return extractPotentialDynamicHubFromHeader(header).toObject();
+    public DynamicHub dynamicHubFromObjectHeader(Word header) {
+        return (DynamicHub) extractPotentialDynamicHubFromHeader(header).toObject();
     }
 
     @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
-    public static @ShouldBe(typeName = "com.oracle.svm.core.hub.DynamicHub") Object readDynamicHubFromObject(Object o) {
-        return GuestStagingDependencyBridge.singleton().readHub(o);
+    public static DynamicHub readDynamicHubFromObject(Object o) {
+        return KnownIntrinsics.readHub(o);
     }
 
     @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
@@ -119,7 +117,7 @@ public abstract class ObjectHeader {
     public abstract Word readHeaderFromObject(Object o);
 
     @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
-    public @ShouldBe(typeName = "com.oracle.svm.core.hub.DynamicHub") Object readDynamicHubFromPointer(Pointer ptr) {
+    public DynamicHub readDynamicHubFromPointer(Pointer ptr) {
         Word header = readHeaderFromPointer(ptr);
         return dynamicHubFromObjectHeader(header);
     }
@@ -181,14 +179,9 @@ public abstract class ObjectHeader {
     private boolean isDynamicHub(Pointer potentialDynamicHub) {
         if (Heap.getHeap().isInImageHeap(potentialDynamicHub) || Metaspace.singleton().isInAllocatedMemory(potentialDynamicHub)) {
             Pointer potentialHubOfDynamicHub = readPotentialDynamicHubFromPointer(potentialDynamicHub);
-            return potentialHubOfDynamicHub.equal(Word.objectToUntrackedPointer(dynamicHubClass()));
+            return potentialHubOfDynamicHub.equal(Word.objectToUntrackedPointer(DynamicHub.class));
         }
         return false;
-    }
-
-    @GuestFold
-    private static Class<?> dynamicHubClass() {
-        return GuestStagingDependencyBridge.singleton().dynamicHubClass();
     }
 
     @GuestFold

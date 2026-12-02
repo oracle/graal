@@ -66,7 +66,7 @@ public class WasmGCUnsafeSupport {
      * base objects.
      * <p>
      * Unsafe accesses for static fields work the same as for instance fields. These base objects
-     * will have a custom {@link com.oracle.svm.core.hub.DynamicHub} with a custom dispatch access
+     * will have a custom {@link com.oracle.svm.guest.staging.core.hub.DynamicHub} with a custom dispatch access
      * array, pointing to access functions for static fields at certain offsets. It's as if the
      * static fields are instance fields of these base objects. If these objects were array types,
      * unsafe accesses on them would use the unsafe access mechanism of arrays, which does not use

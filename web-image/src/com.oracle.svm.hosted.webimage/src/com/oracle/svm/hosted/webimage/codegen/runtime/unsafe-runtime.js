@@ -73,13 +73,13 @@ function getArrayBaseOffset(encoding) {
 }
 
 function getArrayIndexScale(encoding) {
-    return $t["com.oracle.svm.core.hub.LayoutEncoding"].$m["getArrayIndexScale"](encoding);
+    return $t["com.oracle.svm.guest.staging.core.hub.LayoutEncoding"].$m["getArrayIndexScale"](encoding);
 }
 
 function getLayoutEncoding(object) {
     const dynamic_hub = object.hub;
     // call in java field layout encoding
-    return dynamic_hub.$t["com.oracle.svm.core.hub.DynamicHub"].$f["layoutEncoding"];
+    return dynamic_hub.$t["com.oracle.svm.guest.staging.core.hub.DynamicHub"].$f["layoutEncoding"];
 }
 
 /**

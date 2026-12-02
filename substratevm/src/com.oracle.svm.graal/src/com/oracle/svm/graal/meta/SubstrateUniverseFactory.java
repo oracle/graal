@@ -25,7 +25,6 @@
 package com.oracle.svm.graal.meta;
 
 import com.oracle.graal.pointsto.meta.AnalysisType;
-import com.oracle.svm.core.hub.DynamicHub;
 import org.graalvm.nativeimage.Platform;
 import org.graalvm.nativeimage.Platforms;
 
@@ -33,6 +32,7 @@ import com.oracle.graal.pointsto.meta.AnalysisField;
 import com.oracle.graal.pointsto.meta.AnalysisMethod;
 import com.oracle.svm.core.code.ImageCodeInfo;
 import com.oracle.svm.core.util.HostedStringDeduplication;
+import com.oracle.svm.guest.staging.core.hub.DynamicHub;
 
 /**
  * Factory for creating method and field objects that are used for JIT compilation at image run

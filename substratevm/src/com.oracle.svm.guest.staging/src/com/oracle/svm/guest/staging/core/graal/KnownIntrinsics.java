@@ -28,6 +28,7 @@ import org.graalvm.nativeimage.IsolateThread;
 import org.graalvm.nativeimage.c.function.CodePointer;
 import org.graalvm.word.Pointer;
 
+import com.oracle.svm.guest.staging.core.hub.DynamicHub;
 import com.oracle.svm.shared.NeverInline;
 
 /**
@@ -131,6 +132,14 @@ public class KnownIntrinsics {
     public static native <T> T castExact(Object object, Class<T> clazz);
 
     /**
+     * Ensures that the given class is initialized. Intrinsified as {@code EnsureClassInitializedNode}
+     * by {@code SubstrateGraphBuilderPlugins}.
+     *
+     * @throws NullPointerException if {@code clazz} is null
+     */
+    public static native void ensureClassInitialized(Class<?> clazz);
+
+    /**
      * Allocates an instance like {@link jdk.internal.misc.Unsafe#allocateInstance}, but assumes the
      * caller already performed the class validation that unsafe allocation normally requires. This
      * intrinsic does not check that {@code hub} is an instance class, is registered for unsafe
@@ -149,4 +158,15 @@ public class KnownIntrinsics {
      * array of the desired class is registered for reflection.
      */
     public static native Object unvalidatedNewArray(Class<?> componentType, int length) throws NegativeArraySizeException;
+
+    /**
+     * Reads the length of an array or hybrid object's array part. The caller must ensure that the
+     * object is non-null and has an array-like layout.
+     */
+    public static native int readArrayLikeLength(Object object);
+
+    /**
+     * Returns the hub of the given object.
+     */
+    public static native DynamicHub readHub(Object obj);
 }

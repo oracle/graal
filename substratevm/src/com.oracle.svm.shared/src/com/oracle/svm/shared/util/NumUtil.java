@@ -49,6 +49,27 @@ public class NumUtil {
         return (int) l == l;
     }
 
+    /**
+     * Determines if a given {@code int} value is the range of unsigned byte values.
+     */
+    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
+    public static boolean isUByte(int x) {
+        return (x & 0xff) == x;
+    }
+
+    /**
+     * Determines if a given {@code long} value is the range of signed short values.
+     */
+    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
+    public static boolean isShort(long x) {
+        return (short) x == x;
+    }
+
+    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
+    public static boolean isUShort(int s) {
+        return s == (s & 0xFFFF);
+    }
+
     /** Determines if a value is in the range of signed byte values. */
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
     public static boolean isByte(long value) {
@@ -65,6 +86,25 @@ public class NumUtil {
     public static int safeToInt(long v) {
         assert isInt(v);
         return (int) v;
+    }
+
+    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
+    public static byte safeToUByte(int v) {
+        assert isUByte(v);
+        return (byte) v;
+    }
+
+    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
+    public static short safeToUShort(int v) {
+        assert isUShort(v);
+        return (short) v;
+    }
+
+    public static short safeToShortAE(long v) {
+        if (!isShort(v)) {
+            throw new ArithmeticException(String.format("%s is not a short", v));
+        }
+        return (short) v;
     }
 
     /** Converts a signed byte value to its byte representation. */

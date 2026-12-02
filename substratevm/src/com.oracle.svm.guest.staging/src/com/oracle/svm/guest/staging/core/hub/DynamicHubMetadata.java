@@ -23,9 +23,10 @@
  * questions.
  */
 
-package com.oracle.svm.core.hub;
+package com.oracle.svm.guest.staging.core.hub;
 
-interface DynamicHubMetadata {
+/** Typed metadata operations associated with a {@link DynamicHub}. */
+public interface DynamicHubMetadata {
 
     /**
      * @return null or a value compatible with {@code java.lang.Class.EnclosingMethodInfo(Object[])}
@@ -41,6 +42,18 @@ interface DynamicHubMetadata {
     Class<?>[] getDeclaredClasses(DynamicHub declaringClass);
 
     Class<?>[] getNestMembers(DynamicHub declaringClass);
+
+    /**
+     * Returns the nest host for {@code declaringClass}. Image metadata already has this value
+     * cached on the hub; an uncached lookup is only supported for runtime-loaded classes.
+     */
+    Class<?> getNestHost(DynamicHub declaringClass);
+
+    /**
+     * Sets the signers for {@code declaringClass}. Runtime metadata stores signers for non-array
+     * classes; image metadata cannot be changed at run time.
+     */
+    void setSigners(DynamicHub declaringClass, Object[] signers);
 
     /**
      * Returns the permitted subclasses for {@code declaringClass}.

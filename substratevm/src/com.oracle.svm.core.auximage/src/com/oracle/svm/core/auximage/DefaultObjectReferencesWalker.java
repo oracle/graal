@@ -28,7 +28,7 @@ import java.lang.ref.Reference;
 
 import com.oracle.svm.core.heap.ReferenceInternals;
 import com.oracle.svm.core.hub.InteriorObjRefWalker;
-import com.oracle.svm.core.hub.DynamicHubIntrinsics;
+import com.oracle.svm.guest.staging.core.graal.KnownIntrinsics;
 
 import jdk.graal.compiler.core.common.NumUtil;
 
@@ -37,7 +37,7 @@ final class DefaultObjectReferencesWalker implements ObjectReferencesWalker {
     @Override
     public void walkReferencesOf(Object obj, ObjectReferencesWalkerVisitor visitor) {
         InteriorObjRefWalker.walkObject(obj, visitor);
-        if (DynamicHubIntrinsics.readHub(obj).isReferenceInstanceClass()) {
+        if (KnownIntrinsics.readHub(obj).isReferenceInstanceClass()) {
             int offset = NumUtil.safeToInt(ReferenceInternals.getReferentFieldOffset());
             visitor.visitReferenceObjectReferent(obj, offset, true, ReferenceInternals.getReferent((Reference<?>) obj));
         }

@@ -34,8 +34,6 @@ import com.oracle.svm.jvmci.shared.meta.SharedMethod;
 
 @Platforms(Platform.HOSTED_ONLY.class)
 public abstract class DynamicImageLayerInfo {
-    public static final int CREMA_LAYER_ID = Byte.MAX_VALUE;
-
     private final int layerNumber;
     public final int nextLayerNumber;
     public final int numLayers;

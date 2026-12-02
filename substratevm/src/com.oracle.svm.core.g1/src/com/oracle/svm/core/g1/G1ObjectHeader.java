@@ -36,7 +36,7 @@ import org.graalvm.word.impl.Word;
 import com.oracle.svm.core.SubstrateOptions;
 import com.oracle.svm.shared.config.ObjectLayout;
 import com.oracle.svm.guest.staging.core.heap.ObjectHeader;
-import com.oracle.svm.core.hub.DynamicHub;
+import com.oracle.svm.guest.staging.core.hub.DynamicHub;
 import com.oracle.svm.guest.staging.core.graal.KnownIntrinsics;
 import com.oracle.svm.shared.AlwaysInline;
 import com.oracle.svm.shared.Uninterruptible;
@@ -97,8 +97,8 @@ public class G1ObjectHeader extends ObjectHeader {
     }
 
     @Override
-    public Word encodeAsTLABObjectHeader(Object hub) {
-        return encodeAsObjectHeader((DynamicHub) hub);
+    public Word encodeAsTLABObjectHeader(DynamicHub hub) {
+        return encodeAsObjectHeader(hub);
     }
 
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
@@ -179,8 +179,8 @@ public class G1ObjectHeader extends ObjectHeader {
 
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
     @Override
-    public Word encodeAsUnmanagedObjectHeader(Object hub) {
-        return encodeAsObjectHeader((DynamicHub) hub);
+    public Word encodeAsUnmanagedObjectHeader(DynamicHub hub) {
+        return encodeAsObjectHeader(hub);
     }
 
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)

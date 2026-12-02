@@ -27,8 +27,7 @@ package com.oracle.svm.core.graal.nodes;
 
 import java.util.Objects;
 
-import com.oracle.svm.core.hub.DynamicHub;
-
+import com.oracle.svm.guest.staging.core.hub.DynamicHub;
 import jdk.vm.ci.meta.JavaConstant;
 import jdk.vm.ci.meta.JavaKind;
 import jdk.vm.ci.meta.VMConstant;

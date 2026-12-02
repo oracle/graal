@@ -22,12 +22,9 @@
  * or visit www.oracle.com if you need additional information or have any
  * questions.
  */
-package com.oracle.svm.core.hub;
+package com.oracle.svm.guest.staging.core.hub;
 
-import static com.oracle.svm.configure.config.ConfigurationMemberInfo.ConfigurationMemberDeclaration;
-import static com.oracle.svm.core.MissingRegistrationUtils.throwMissingRegistrationErrors;
 import static com.oracle.svm.core.annotate.TargetElement.CONSTRUCTOR_NAME;
-import static com.oracle.svm.core.hub.registry.AbstractRuntimeClassRegistry.UNINITIALIZED_DECLARING_CLASS_SENTINEL;
 import static com.oracle.svm.guest.staging.core.graal.meta.DynamicHubOffsets.writeByte;
 import static com.oracle.svm.guest.staging.core.graal.meta.DynamicHubOffsets.writeInt;
 import static com.oracle.svm.guest.staging.core.graal.meta.DynamicHubOffsets.writeObject;
@@ -45,9 +42,6 @@ import static com.oracle.svm.guest.staging.reflect.RuntimeMetadataDecoder.ALL_PE
 import static com.oracle.svm.guest.staging.reflect.RuntimeMetadataDecoder.ALL_RECORD_COMPONENTS_FLAG;
 import static com.oracle.svm.guest.staging.reflect.RuntimeMetadataDecoder.ALL_SIGNERS_FLAG;
 import static com.oracle.svm.guest.staging.reflect.RuntimeMetadataDecoder.CLASS_ACCESS_FLAGS_MASK;
-import static com.oracle.svm.guest.staging.reflect.RuntimeMetadataDecoder.NO_DATA;
-import static com.oracle.svm.espresso.classfile.Constants.ACC_ANNOTATION;
-import static com.oracle.svm.espresso.classfile.Constants.ACC_ENUM;
 import static com.oracle.svm.shared.Uninterruptible.CALLED_FROM_UNINTERRUPTIBLE_CODE;
 import static com.oracle.svm.shared.util.NumUtil.safeToByte;
 
@@ -63,7 +57,6 @@ import java.lang.ref.SoftReference;
 import java.lang.reflect.AccessFlag;
 import java.lang.reflect.AnnotatedElement;
 import java.lang.reflect.AnnotatedType;
-import java.lang.reflect.ClassFileFormatVersion;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Executable;
 import java.lang.reflect.Field;
@@ -81,18 +74,14 @@ import java.security.ProtectionDomain;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
-import java.util.Collections;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.StringJoiner;
-import java.util.function.BiFunction;
-import java.util.function.IntFunction;
+import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
-import org.graalvm.collections.EconomicSet;
 import org.graalvm.nativeimage.AnnotationAccess;
 import org.graalvm.nativeimage.ImageSingletons;
 import org.graalvm.nativeimage.Platform;
@@ -100,9 +89,6 @@ import org.graalvm.nativeimage.Platforms;
 import org.graalvm.nativeimage.impl.ClassLoadingSupport;
 import org.graalvm.nativeimage.impl.InternalPlatform.NATIVE_ONLY;
 
-import com.oracle.svm.configure.config.SignatureUtil;
-import com.oracle.svm.core.AssertionsSupport;
-import com.oracle.svm.core.SubstrateOptions;
 import com.oracle.svm.core.annotate.Alias;
 import com.oracle.svm.core.annotate.Delete;
 import com.oracle.svm.core.annotate.InjectAccessors;
@@ -111,80 +97,56 @@ import com.oracle.svm.core.annotate.RecomputeFieldValue;
 import com.oracle.svm.core.annotate.Substitute;
 import com.oracle.svm.core.annotate.TargetClass;
 import com.oracle.svm.core.annotate.TargetElement;
-import com.oracle.svm.core.classinitialization.ClassInitializationInfo;
-import com.oracle.svm.core.classinitialization.EnsureClassInitializedNode;
+import com.oracle.svm.espresso.classfile.JavaKind;
+import com.oracle.svm.guest.staging.core.classinitialization.ClassInitializationInfo;
 import com.oracle.svm.shared.config.ObjectLayout;
-import com.oracle.svm.core.config.ObjectLayoutCompilerSupport;
+import com.oracle.svm.guest.staging.GuestStagingDependencyBridge;
+import com.oracle.svm.guest.staging.SubstrateGuestOptions;
 import com.oracle.svm.guest.staging.configure.RuntimeDynamicAccessMetadata;
+import com.oracle.svm.guest.staging.core.graal.KnownIntrinsics;
 import com.oracle.svm.guest.staging.core.graal.meta.DynamicHubOffsets;
+import com.oracle.svm.guest.staging.core.graal.MemoryBarriers;
+import com.oracle.svm.guest.staging.core.graal.MemoryBarriers.BarrierKind;
 import com.oracle.svm.guest.staging.core.heap.Heap;
 import com.oracle.svm.guest.staging.core.heap.InstanceReferenceMapDecoder.InstanceReferenceMap;
-import com.oracle.svm.core.heap.InstanceReferenceMapEncoder;
 import com.oracle.svm.guest.staging.core.heap.ReferenceMapIndex;
 import com.oracle.svm.guest.staging.hub.ClassDefinitionInfo;
-import com.oracle.svm.core.hub.crema.CremaSupport;
-import com.oracle.svm.core.hub.registry.AbstractRuntimeClassRegistry;
-import com.oracle.svm.core.hub.registry.ClassRegistries;
-import com.oracle.svm.core.imagelayer.DynamicImageLayerInfo;
-import com.oracle.svm.core.imagelayer.ImageLayerBuildingSupport;
-import com.oracle.svm.core.jdk.Resources;
-import com.oracle.svm.core.metadata.MetadataTracer;
+import com.oracle.svm.guest.staging.BuilderImageLayerBuildingSupport;
 import com.oracle.svm.guest.staging.core.metaspace.Metaspace;
-import com.oracle.svm.core.reflect.CremaSerializationConstructorAccessor;
-import com.oracle.svm.core.reflect.MissingReflectionRegistrationUtils;
 import com.oracle.svm.guest.staging.reflect.RuntimeMetadataDecoder;
 import com.oracle.svm.guest.staging.reflect.ConstantPoolProvider;
 import com.oracle.svm.guest.staging.reflect.ReflectionModifiers;
-import com.oracle.svm.core.reflect.serialize.SerializationSupport;
 import com.oracle.svm.guest.staging.reflect.target.Target_java_lang_reflect_AccessibleObject;
-import com.oracle.svm.guest.staging.reflect.target.Target_java_lang_reflect_Constructor;
 import com.oracle.svm.guest.staging.reflect.target.Target_jdk_internal_reflect_ConstantPool;
-import com.oracle.svm.guest.staging.reflect.target.Target_jdk_internal_reflect_ConstructorAccessor;
 import com.oracle.svm.guest.staging.core.heap.UnknownObjectField;
 import com.oracle.svm.guest.staging.core.heap.UnknownPrimitiveField;
 import com.oracle.svm.guest.staging.hub.HubType;
 import com.oracle.svm.guest.staging.hub.Hybrid;
 import com.oracle.svm.guest.staging.hub.ReferenceType;
 import com.oracle.svm.guest.staging.jdk.ProtectionDomainSupport;
-import com.oracle.svm.guest.staging.log.Log;
 import com.oracle.svm.guest.staging.meta.MethodRef;
-import com.oracle.svm.guest.staging.reflect.fieldaccessor.UnsafeFieldAccessorFactory;
 import com.oracle.svm.guest.staging.util.LazyFinalReference;
-import com.oracle.svm.sdk.staging.layeredimage.LayeredCompilationBehavior;
-import com.oracle.svm.sdk.staging.layeredimage.LayeredCompilationBehavior.Behavior;
 import com.oracle.svm.shared.AlwaysInline;
 import com.oracle.svm.shared.BuildPhaseProvider.AfterHeapLayout;
 import com.oracle.svm.shared.BuildPhaseProvider.AfterHostedUniverse;
 import com.oracle.svm.shared.NeverInline;
+import com.oracle.svm.shared.SharedIntrinsics;
+import com.oracle.svm.shared.SuppressFBWarnings;
 import com.oracle.svm.shared.Uninterruptible;
 import com.oracle.svm.shared.singletons.MultiLayeredImageSingleton;
 import com.oracle.svm.shared.util.BasedOnJDKFile;
+import com.oracle.svm.shared.util.JavaKindUtil;
+import com.oracle.svm.shared.util.NumUtil;
 import com.oracle.svm.shared.util.ReflectionUtil;
 import com.oracle.svm.shared.util.ReflectionUtil.ReflectionUtilError;
 import com.oracle.svm.shared.util.SubstrateUtil;
 import com.oracle.svm.shared.util.VMError;
-import com.oracle.svm.util.GuestAccess;
-import com.oracle.svm.util.GuestAnnotationAccess;
-import com.oracle.svm.util.JVMCIReflectionUtil;
 
-import jdk.graal.compiler.api.directives.GraalDirectives;
-import jdk.graal.compiler.core.common.NumUtil;
-import jdk.graal.compiler.core.common.SuppressFBWarnings;
-import jdk.graal.compiler.nodes.extended.MembarNode;
-import jdk.graal.compiler.nodes.extended.MembarNode.FenceKind;
-import jdk.graal.compiler.nodes.java.FinalFieldBarrierNode;
-import jdk.graal.compiler.replacements.ReplacementsUtil;
-import jdk.internal.access.JavaLangReflectAccess;
 import jdk.internal.access.SharedSecrets;
 import jdk.internal.misc.Unsafe;
 import jdk.internal.reflect.CallerSensitive;
 import jdk.internal.reflect.CallerSensitiveAdapter;
-import jdk.internal.reflect.ConstructorAccessor;
-import jdk.internal.reflect.FieldAccessor;
 import jdk.internal.reflect.ReflectionFactory;
-import jdk.vm.ci.meta.JavaConstant;
-import jdk.vm.ci.meta.JavaKind;
-import jdk.vm.ci.meta.ResolvedJavaType;
 import sun.reflect.annotation.AnnotationType;
 import sun.reflect.generics.factory.GenericsFactory;
 import sun.reflect.generics.repository.ClassRepository;
@@ -210,26 +172,31 @@ import sun.reflect.generics.repository.ClassRepository;
 @SuppressFBWarnings(value = "Se", justification = "DynamicHub must implement Serializable for compatibility with java.lang.Class, not because of actual serialization")
 public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Type, GenericDeclaration, Serializable, TypeDescriptor.OfField<DynamicHub>, Constable {
 
+    // Keep the JDK's package-private visibility so Class.getFields() does not expose this field.
     @Substitute //
     static final Class<?>[] EMPTY_CLASS_ARRAY = new Class<?>[0];
 
-    /** Shared cache for hubs whose runtime-visible annotation set is known to be empty. */
-    @Platforms(Platform.HOSTED_ONLY.class) //
-    private static final Object EMPTY_ANNOTATION_DATA = createEmptyAnnotationData();
-
-    @Platforms(Platform.HOSTED_ONLY.class)
-    private static Object createEmptyAnnotationData() {
-        GuestAccess access = GuestAccess.get();
-        var metaAccess = access.getProviders().getMetaAccess();
-        ResolvedJavaType annotationDataType = access.lookupType("java.lang.Class$AnnotationData");
-        var constructor = JVMCIReflectionUtil.getDeclaredConstructor(metaAccess, annotationDataType, Map.class, Map.class, int.class);
-        var emptyMapMethod = JVMCIReflectionUtil.getUniqueDeclaredMethod(metaAccess, access.lookupType(Collections.class), "emptyMap");
-        JavaConstant emptyMap = access.invokeStatic(emptyMapMethod);
-        return access.asHostObject(Object.class, access.invoke(constructor, null, emptyMap, emptyMap, JavaConstant.forInt(0)));
-    }
+    public static final int CREMA_LAYER_ID = Byte.MAX_VALUE;
+    public static final Object UNINITIALIZED_DECLARING_CLASS_SENTINEL = new Object();
 
     /** Marker value for {@link DynamicHubCompanion#classLoader}. */
     static final Object NO_CLASS_LOADER = new Object();
+
+    @Platforms(Platform.HOSTED_ONLY.class)
+    public static final class RespectsClassLoader implements BooleanSupplier {
+        @Override
+        public boolean getAsBoolean() {
+            return GuestStagingDependencyBridge.singleton().respectClassLoader();
+        }
+    }
+
+    @Platforms(Platform.HOSTED_ONLY.class)
+    public static final class IgnoresClassLoader implements BooleanSupplier {
+        @Override
+        public boolean getAsBoolean() {
+            return !GuestStagingDependencyBridge.singleton().respectClassLoader();
+        }
+    }
 
     @Platforms(Platform.HOSTED_ONLY.class) //
     private final Class<?> hostedJavaClass;
@@ -358,8 +325,8 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
 
     /**
      * Hash table used for interface type checks and itable lookups under open type world if
-     * {@link SubstrateOptions#useInterfaceHashing()} is enabled. Each entry contains an interface
-     * ID and its itable byte offset; see {@link DynamicHubUtils#HASHING_ITABLE_SHIFT}. This array
+     * {@code SubstrateOptions.useInterfaceHashing()} is enabled. Each entry contains an interface
+     * ID and its itable byte offset; see {@code DynamicHubUtils.HASHING_ITABLE_SHIFT}. This array
      * may be used by the garbage collector and therefore needs to live in the image heap or
      * {@link Metaspace}.
      */
@@ -368,9 +335,9 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
 
     /**
      * Hashing parameter used for interface hashing under open type world if
-     * {@link SubstrateOptions#useInterfaceHashing()} is enabled. With PEXT, this is the bit selection
+     * {@code SubstrateOptions.useInterfaceHashing()} is enabled. With PEXT, this is the bit selection
      * mask; otherwise it packs a shift and mask. All hubs use the same image-wide format, including
-     * runtime-loaded hubs. See {@link DynamicHubUtils#hash(int, int)}.
+     * runtime-loaded hubs. See {@code DynamicHubUtils.hash(int, int)}.
      */
     @UnknownPrimitiveField(availability = AfterHostedUniverse.class)//
     private int openTypeWorldInterfaceHashParam;
@@ -450,7 +417,7 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
     /**
      * A compressed offset, relative to the heap base, that points to the
      * {@link InstanceReferenceMap} for this hub (see
-     * {@link DynamicHubUtils#getInstanceReferenceMap}).
+     * {@link com.oracle.svm.guest.staging.hub.DynamicHubSupport#getInstanceReferenceMap(DynamicHub)}).
      */
     @UnknownPrimitiveField(availability = AfterHeapLayout.class)//
     private int referenceMapCompressedOffset = -1;
@@ -499,12 +466,13 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
         this.referenceType = referenceType.getValue();
         this.componentType = componentHub;
 
-        assert layerId < DynamicImageLayerInfo.CREMA_LAYER_ID;
+        assert layerId < CREMA_LAYER_ID;
         this.layerId = safeToByte(layerId);
 
         this.flags = flags;
 
-        Object loader = PredefinedClassesSupport.isPredefined(hostedJavaClass) ? NO_CLASS_LOADER : classLoader;
+        GuestStagingDependencyBridge bridge = GuestStagingDependencyBridge.singleton();
+        Object loader = bridge.isPredefinedClass(hostedJavaClass) ? NO_CLASS_LOADER : classLoader;
         Object classData = SharedSecrets.getJavaLangAccess().classData(hostedJavaClass);
         this.companion = DynamicHubCompanion.createHosted(hostedJavaClass.getModule(), superType, sourceFileName,
                         modifiers, loader, nestHost, simpleBinaryName, declaringClass, signature, classData, this);
@@ -542,7 +510,7 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
                     int afterFieldsOffset,
                     boolean valueBased,
                     ClassDefinitionInfo info) {
-        VMError.guarantee(RuntimeClassLoading.isSupported());
+        VMError.guarantee(SubstrateGuestOptions.isRuntimeClassLoadingSupported());
 
         boolean isInterface = isFlagSet(flags, IS_INTERFACE_FLAG_BIT);
         DynamicHub metadataSuperHub = superHub;
@@ -583,9 +551,9 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
         ObjectLayout ol = ObjectLayout.singleton();
         if (componentHub != null) {
             // array
-            JavaKind componentKind = JavaKind.fromJavaClass(DynamicHub.toClass(componentHub));
-            boolean isObject = (componentKind == JavaKind.Object);
-            layoutEncoding = LayoutEncoding.forArray(isObject, ObjectLayoutCompilerSupport.getArrayBaseOffset(ol, componentKind), ObjectLayoutCompilerSupport.getArrayIndexShift(ol, componentKind));
+            JavaKind componentKind = JavaKindUtil.fromJavaClass(toClass(componentHub));
+            boolean isObject = componentKind == JavaKind.Object;
+            layoutEncoding = LayoutEncoding.forArray(isObject, ol.getArrayBaseOffset(componentKind), ol.getArrayIndexShift(componentKind));
             if (ol.isIdentityHashFieldInObjectHeader() || ol.isIdentityHashFieldAtTypeSpecificOffset()) {
                 identityHashOffset = NumUtil.safeToInt(ol.getObjectHeaderIdentityHashOffset());
             }
@@ -644,12 +612,12 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
 
         Metaspace metaspace = Metaspace.singleton();
         VMError.guarantee(metaspace.isInAddressSpace(openTypeWorldTypeCheckSlots), "openTypeWorldTypeCheckSlots must have already been copied to the metaspace");
-        VMError.guarantee(openTypeWorldInterfaceHashTable == null ? !SubstrateOptions.useInterfaceHashing() : metaspace.isInAddressSpace(openTypeWorldInterfaceHashTable),
+        VMError.guarantee(openTypeWorldInterfaceHashTable == null ? !GuestStagingDependencyBridge.singleton().useInterfaceHashing() : metaspace.isInAddressSpace(openTypeWorldInterfaceHashTable),
                         "openTypeWorldInterfaceHashTable must be in metaspace, or null when interface hashing is disabled");
 
         /* Allocate the hub in the metaspace. */
-        DynamicHub hub = (DynamicHub) metaspace.allocateDynamicHub(vTableEntries);
-        int referenceMapCompressedOffset = RuntimeInstanceReferenceMapSupport.singleton().getOrCreateReferenceMap(metadataSuperHub, monitorOffset, declaredInstanceReferenceFieldOffsets);
+        DynamicHub hub = metaspace.allocateDynamicHub(vTableEntries);
+        int referenceMapCompressedOffset = GuestStagingDependencyBridge.singleton().getOrCreateRuntimeReferenceMap(metadataSuperHub, monitorOffset, declaredInstanceReferenceFieldOffsets);
 
         /* Write fields in defining order. */
         writeObject(hub, dynamicHubOffsets.getNameOffset(), name.intern());
@@ -678,9 +646,9 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
         writeObject(hub, dynamicHubOffsets.getComponentTypeOffset(), componentHub);
 
         writeInt(hub, dynamicHubOffsets.getReferenceMapCompressedOffsetOffset(), referenceMapCompressedOffset);
-        writeByte(hub, dynamicHubOffsets.getLayerIdOffset(), safeToByte(DynamicImageLayerInfo.CREMA_LAYER_ID));
+        writeByte(hub, dynamicHubOffsets.getLayerIdOffset(), safeToByte(CREMA_LAYER_ID));
 
-        if ((modifiers & ACC_ENUM) != 0 && DynamicHub.toClass(superHub) == Enum.class) {
+        if ((modifiers & AccessFlag.ENUM.mask()) != 0 && DynamicHub.toClass(superHub) == Enum.class) {
             companion.enumConstantsReference = new LazyFinalReference<>(hub.new EnumConstantsSupplier());
         } else {
             companion.enumConstantsReference = null;
@@ -713,18 +681,18 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
      * The {@link #companion} field must be assigned last during initialization, as it determines
      * when a class is regarded as loaded (see {@link #isLoaded()}). Once {@code isLoaded()} returns
      * {@code true}, it is essential that other threads observe consistent and fully initialized
-     * values for every field (ensured by the {@link FenceKind#STORE_STORE} barrier).
+     * values for every field (ensured by the {@link BarrierKind#STORE_STORE} barrier).
      *
      * This guarantee is particularly important for scenarios where code may access newly-allocated
      * {@code DynamicHub}s that might not be fully initialized yet (for example, during heap
      * dumping).
      */
     private static DynamicHub finishInitialization(DynamicHub hub, DynamicHubCompanion companion) {
-        MembarNode.memoryBarrier(FenceKind.STORE_STORE);
+        MemoryBarriers.memoryBarrier(BarrierKind.STORE_STORE);
         writeObject(hub, DynamicHubOffsets.singleton().getCompanionOffset(), companion);
 
         /* Emit a final field barrier as if we executed a normal constructor. */
-        FinalFieldBarrierNode.finalFieldBarrier(hub);
+        MemoryBarriers.finalFieldBarrier(hub);
         return hub;
     }
 
@@ -874,15 +842,14 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
     }
 
     /**
-     * Keep these supplier factories visible to runtime analysis and pinned to the initial layer so
-     * their lambda types are available when enum metadata is populated in an extension layer.
+     * Keep these supplier factories visible to runtime analysis so their lambda types are available
+     * when enum metadata is populated in an extension layer. InitialLayerFeature registers these
+     * methods and getClasses() as pinned to the initial layer.
      */
-    @LayeredCompilationBehavior(Behavior.PINNED_TO_INITIAL_LAYER)
     private static Supplier<Object> createEnumConstantsSupplier(Method values) {
         return () -> initEnumConstantsAtRuntime(values);
     }
 
-    @LayeredCompilationBehavior(Behavior.PINNED_TO_INITIAL_LAYER)
     private static Supplier<Object> createEnumConstantsErrorSupplier(String message) {
         return () -> throwNoClassDefFoundErrorAtRuntime(message);
     }
@@ -892,40 +859,12 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
         return companion.signature;
     }
 
-    @Platforms(Platform.HOSTED_ONLY.class)
-    public void setHubMetadata(int enclosingMethodInfoIndex, int annotationsIndex, int typeAnnotationsIndex, int classesEncodingIndex, int permittedSubclassesEncodingIndex,
-                    int nestMembersEncodingIndex, int signersEncodingIndex) {
-        assert companion.hubMetadata == null;
-        companion.hubMetadata = new ImageDynamicHubMetadata(enclosingMethodInfoIndex, annotationsIndex, typeAnnotationsIndex, classesEncodingIndex, permittedSubclassesEncodingIndex,
-                        nestMembersEncodingIndex, signersEncodingIndex);
-    }
-
-    @Platforms(Platform.HOSTED_ONLY.class)
-    public void setEmptyAnnotationData() {
-        assert companion.annotationData == null;
-        companion.annotationData = EMPTY_ANNOTATION_DATA;
-    }
-
     private DynamicHubMetadata hubMetadata() {
         return companion.hubMetadata;
     }
 
-    @Platforms(Platform.HOSTED_ONLY.class)
-    public void setReflectionMetadata(int fieldsEncodingIndex, int methodsEncodingIndex, int constructorsEncodingIndex, int recordComponentsEncodingIndex, int dynamicAccessIndex,
-                    int unsafeAllocationIndex, int classFlags) {
-        assert companion.reflectionMetadata == null;
-        ImageReflectionMetadata reflectionMetadata = new ImageReflectionMetadata(fieldsEncodingIndex, methodsEncodingIndex, constructorsEncodingIndex, recordComponentsEncodingIndex,
-                        dynamicAccessIndex, unsafeAllocationIndex, classFlags);
-        if (ImageLayerBuildingSupport.buildingImageLayer()) {
-            LayeredReflectionMetadataSingleton.currentLayer().setReflectionMetadata(this, reflectionMetadata);
-        } else {
-            companion.encodedReflectionMetadata = ImageReflectionMetadata.encode(fieldsEncodingIndex, methodsEncodingIndex, constructorsEncodingIndex, recordComponentsEncodingIndex,
-                            dynamicAccessIndex, unsafeAllocationIndex, classFlags, getModifiers());
-        }
-    }
-
     private int encodedReflectionMetadata() {
-        assert !ImageLayerBuildingSupport.buildingImageLayer() : "The non-layered reflection metadata should never be accessed in a layered context";
+        assert !BuilderImageLayerBuildingSupport.buildingImageLayer() : "The non-layered reflection metadata should never be accessed in a layered context";
         return companion.encodedReflectionMetadata;
     }
 
@@ -935,27 +874,18 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
         }
         RuntimeDynamicAccessMetadata dynamicAccessMetadata = getDynamicAccessMetadata();
         boolean classFlagSet = isClassFlagSet(mask);
-        if (MetadataTracer.enabled() && MetadataTracer.shouldTraceMetadata(!classFlagSet, dynamicAccessMetadata != null && dynamicAccessMetadata.isPreserved())) {
-            MetadataTracer.singleton().traceReflectionType(toClass(this));
+        GuestStagingDependencyBridge bridge = GuestStagingDependencyBridge.singleton();
+        if (bridge.isMetadataTracingEnabled() && bridge.shouldTraceMetadata(!classFlagSet, dynamicAccessMetadata != null && dynamicAccessMetadata.isPreserved())) {
+            bridge.traceReflectionType(toClass(this));
         }
-        if (throwMissingRegistrationErrors() && !(classFlagSet && dynamicAccessMetadata != null && dynamicAccessMetadata.satisfied())) {
-            MissingReflectionRegistrationUtils.reportClassQuery(DynamicHub.toClass(this), methodName);
+        if (bridge.throwMissingRegistrationErrors() && !(classFlagSet && dynamicAccessMetadata != null && dynamicAccessMetadata.satisfied())) {
+            bridge.reportClassQuery(DynamicHub.toClass(this), methodName);
         }
     }
 
     private boolean isClassFlagSet(int mask) {
-        if (ImageLayerBuildingSupport.buildingImageLayer()) {
-            for (var reflectionMetadata : LayeredReflectionMetadataSingleton.singletons()) {
-                ReflectionMetadata metadata = reflectionMetadata.getReflectionMetadata(this);
-                if (metadata != null && (metadata.getClassFlags() & mask) != 0) {
-                    return true;
-                }
-            }
-            return false;
-        } else {
-            int encodedMetadata = encodedReflectionMetadata();
-            return ImageReflectionMetadata.hasMetadata(encodedMetadata) && (ImageReflectionMetadata.getClassFlags(encodedMetadata, 0) & mask) != 0;
-        }
+        int encoded = BuilderImageLayerBuildingSupport.buildingImageLayer() ? 0 : encodedReflectionMetadata();
+        return GuestStagingDependencyBridge.singleton().isImageClassFlagSet(this, encoded, mask);
     }
 
     /** Executed at runtime. */
@@ -993,7 +923,7 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
     }
 
     public void ensureInitialized() {
-        EnsureClassInitializedNode.ensureClassInitialized(toClass(this));
+        KnownIntrinsics.ensureClassInitialized(toClass(this));
     }
 
     @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
@@ -1080,8 +1010,8 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
         }
 
         int result = identityHashOffset;
-        if (GraalDirectives.inIntrinsic()) {
-            ReplacementsUtil.dynamicAssert(result > 0, "must have an identity hash field");
+        if (SharedIntrinsics.inIntrinsic()) {
+            SharedIntrinsics.dynamicAssert(result > 0, "must have an identity hash field");
         } else {
             assert result > 0 : "must have an identity hash field";
         }
@@ -1104,7 +1034,7 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
      * particular it should be used when reflection metadata validation should be performed.
      * <p>
      * If this returns {@code null}, in cases where runtime class loading is
-     * {@linkplain RuntimeClassLoading#isSupported supported}, {@link #getOrCreateArrayHub} can be
+     * {@code RuntimeClassLoading.isSupported()}, {@link #getOrCreateArrayHub} can be
      * used to create the array hub. In that case, the return value of {@link #getOrCreateArrayHub}
      * must be used since this may in some cases continue to return {@code null}.
      */
@@ -1114,8 +1044,8 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
 
     public DynamicHub getOrCreateArrayHub() {
         DynamicHub arrayHub = getArrayHub();
-        if (RuntimeClassLoading.isSupported() && arrayHub == null) {
-            arrayHub = CremaSupport.singleton().getOrCreateArrayHub(this);
+        if (SubstrateGuestOptions.isRuntimeClassLoadingSupported() && arrayHub == null) {
+            arrayHub = GuestStagingDependencyBridge.singleton().getOrCreateArrayHub(this);
             assert arrayHub != null;
         }
         return arrayHub;
@@ -1136,9 +1066,8 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
     public void initializeReferenceMapCompressedOffset(long currentLayerRefMapDataStart) {
         assert referenceMapCompressedOffset == -1;
         assert ReferenceMapIndex.denotesValidReferenceMap(referenceMapIndex);
-
         if (Platform.includedIn(NATIVE_ONLY.class)) {
-            this.referenceMapCompressedOffset = InstanceReferenceMapEncoder.computeReferenceMapCompressedOffset(currentLayerRefMapDataStart, referenceMapIndex);
+            this.referenceMapCompressedOffset = GuestStagingDependencyBridge.singleton().computeReferenceMapCompressedOffset(currentLayerRefMapDataStart, referenceMapIndex);
         } else {
             /* Remove once a heap base is supported, see GR-68847. */
             this.referenceMapCompressedOffset = referenceMapIndex;
@@ -1146,8 +1075,8 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
     }
 
     /**
-     * The identifier of the {@linkplain com.oracle.svm.core.imagelayer.ImageLayerBuildingSupport
-     * layer} that introduces this type which is an index into the array returned by
+     * The identifier of the {@code ImageLayerBuildingSupport} layer that introduces this type,
+     * which is an index into the array returned by
      * {@link MultiLayeredImageSingleton#getAllLayers}.
      */
     @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
@@ -1184,20 +1113,8 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
 
     private RuntimeDynamicAccessMetadata canUnsafeAllocate() {
         if (companion.canUnsafeAllocate == null) {
-            RuntimeDynamicAccessMetadata unsafeAllocationMetadata = null;
-            if (ImageLayerBuildingSupport.buildingImageLayer()) {
-                var singletons = LayeredReflectionMetadataSingleton.singletons();
-                for (int i = 0; i < singletons.length; ++i) {
-                    ImageReflectionMetadata reflectionMetadata = singletons[i].getReflectionMetadata(this);
-                    if (reflectionMetadata != null && reflectionMetadata.unsafeAllocatedIndex != NO_DATA) {
-                        unsafeAllocationMetadata = reflectionMetadata.getUnsafeAllocationMetadata(this, i);
-                        break;
-                    }
-                }
-            } else {
-                unsafeAllocationMetadata = ImageReflectionMetadata.getUnsafeAllocationMetadata(encodedReflectionMetadata(), layerId);
-            }
-            companion.canUnsafeAllocate = unsafeAllocationMetadata;
+            int encoded = BuilderImageLayerBuildingSupport.buildingImageLayer() ? 0 : encodedReflectionMetadata();
+            companion.canUnsafeAllocate = GuestStagingDependencyBridge.singleton().getImageUnsafeAllocationMetadata(this, encoded);
         }
         return companion.canUnsafeAllocate;
     }
@@ -1328,29 +1245,17 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
     }
 
     public int getClassAccessFlags() {
-        if (ImageLayerBuildingSupport.buildingImageLayer()) {
-            int classAccessFlags = 0;
-            for (var reflectionMetadataSingleton : LayeredReflectionMetadataSingleton.singletons()) {
-                ImageReflectionMetadata reflectionMetadata = reflectionMetadataSingleton.getReflectionMetadata(this);
-                classAccessFlags |= reflectionMetadata != null ? (reflectionMetadata.classFlags & CLASS_ACCESS_FLAGS_MASK) : companion.modifiers;
-            }
-            return classAccessFlags;
+        if (BuilderImageLayerBuildingSupport.buildingImageLayer()) {
+            return GuestStagingDependencyBridge.singleton().getImageClassAccessFlags(this, 0, companion.modifiers);
         } else if (isRuntimeLoaded()) {
             return getClassAccessFlags(companion.reflectionMetadata);
         } else {
-            return getClassAccessFlags(encodedReflectionMetadata());
+            return GuestStagingDependencyBridge.singleton().getImageClassAccessFlags(this, encodedReflectionMetadata(), companion.modifiers);
         }
     }
 
     private int getClassAccessFlags(ReflectionMetadata reflectionMetadata) {
         return reflectionMetadata != null ? (reflectionMetadata.getClassFlags() & CLASS_ACCESS_FLAGS_MASK) : companion.modifiers;
-    }
-
-    private int getClassAccessFlags(int encodedReflectionMetadata) {
-        if (ImageReflectionMetadata.hasMetadata(encodedReflectionMetadata)) {
-            return ImageReflectionMetadata.getClassFlags(encodedReflectionMetadata, companion.modifiers) & CLASS_ACCESS_FLAGS_MASK;
-        }
-        return companion.modifiers;
     }
 
     @Substitute
@@ -1381,7 +1286,7 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
     @Substitute
     private boolean isAnnotation() {
         // Extending Annotation alone does not make an interface an annotation type.
-        return (getModifiers() & ACC_ANNOTATION) != 0;
+        return (getModifiers() & AccessFlag.ANNOTATION.mask()) != 0;
     }
 
     @Substitute
@@ -1390,7 +1295,7 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
             return false;
         }
         if (isRuntimeLoaded()) {
-            return (getModifiers() & ACC_ENUM) != 0;
+            return (getModifiers() & AccessFlag.ENUM.mask()) != 0;
         }
         /*
          * We do not do the check "this.getModifiers() & ENUM) != 0" because we do not have the full
@@ -1416,15 +1321,15 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
 
     @Substitute
     @CallerSensitive
-    @TargetElement(name = "getResourceAsStream", onlyWith = ClassRegistries.IgnoresClassLoader.class)
+    @TargetElement(name = "getResourceAsStream", onlyWith = IgnoresClassLoader.class)
     public InputStream getResourceAsStreamSubstitution(String resourceName) {
         String resolvedName = resolveName(resourceName);
-        return Resources.createInputStream(companion.module, resolvedName);
+        return GuestStagingDependencyBridge.singleton().createResourceInputStream(companion.module, resolvedName);
     }
 
     @KeepOriginal
     @CallerSensitive
-    @TargetElement(name = "getResourceAsStream", onlyWith = ClassRegistries.RespectsClassLoader.class)
+    @TargetElement(name = "getResourceAsStream", onlyWith = RespectsClassLoader.class)
     public native InputStream getResourceAsStreamOriginal(String resourceName);
 
     @KeepOriginal
@@ -1441,17 +1346,15 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
     }
 
     @KeepOriginal
-    native ClassLoader getClassLoader0();
+    public native ClassLoader getClassLoader0();
 
     public boolean isLoaded() {
         return companion != null && companion.classLoader != NO_CLASS_LOADER;
     }
 
-    void setClassLoaderAtRuntime(ClassLoader loader) {
+    public void setClassLoaderAtRuntime(ClassLoader loader) {
         VMError.guarantee(companion.classLoader == NO_CLASS_LOADER && loader != NO_CLASS_LOADER);
-        if (RuntimeClassLoading.Options.TraceClassLoading.getValue()) {
-            Log.log().string(AbstractRuntimeClassRegistry.traceMessage(getName(), loader, null, "load", "predefine")).newline();
-        }
+        GuestStagingDependencyBridge.singleton().tracePredefinedClassLoad(getName(), loader);
         companion.classLoader = loader;
     }
 
@@ -1509,14 +1412,14 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
         if (isBuildTimeLinked()) {
             return true;
         }
-        if (RuntimeClassLoading.isSupported()) {
+        if (SubstrateGuestOptions.isRuntimeClassLoadingSupported()) {
             return getClassInitializationInfo().isLinked();
         }
         return false;
     }
 
     public boolean isRegisteredForSerialization() {
-        return SerializationSupport.isRegisteredForSerialization(this);
+        return GuestStagingDependencyBridge.singleton().isRegisteredForSerialization(this);
     }
 
     @KeepOriginal
@@ -1540,13 +1443,13 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
         if (declaringClass == null) {
             return null;
         } else if (declaringClass instanceof Class) {
-            PredefinedClassesSupport.throwIfUnresolvable((Class<?>) declaringClass, getClassLoader0());
+            GuestStagingDependencyBridge.singleton().throwIfUnresolvable((Class<?>) declaringClass, getClassLoader0());
             return (Class<?>) declaringClass;
         } else if (declaringClass == UNINITIALIZED_DECLARING_CLASS_SENTINEL) {
-            if (!RuntimeClassLoading.isSupported()) {
+            if (!SubstrateGuestOptions.isRuntimeClassLoadingSupported()) {
                 throw VMError.shouldNotReachHere("UNINITIALIZED_DECLARING_CLASS_SENTINEL but no runtime class loading");
             }
-            companion.declaringClass = CremaSupport.singleton().computeDeclaringClass(this);
+            companion.declaringClass = GuestStagingDependencyBridge.singleton().computeDeclaringClass(this);
             VMError.guarantee(companion.declaringClass != UNINITIALIZED_DECLARING_CLASS_SENTINEL);
             return getDeclaringClass0();
         } else if (declaringClass instanceof LinkageError) {
@@ -1634,21 +1537,8 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
 
     public RuntimeDynamicAccessMetadata getDynamicAccessMetadata() {
         if (companion.dynamicAccess == null) {
-            RuntimeDynamicAccessMetadata dynamicAccessMetadata = null;
-            if (ImageLayerBuildingSupport.buildingImageLayer()) {
-                var singletons = LayeredReflectionMetadataSingleton.singletons();
-                for (int i = 0; i < singletons.length; ++i) {
-                    var metadataSingleton = singletons[i];
-                    ImageReflectionMetadata reflectionMetadata = metadataSingleton.getReflectionMetadata(this);
-                    if (reflectionMetadata != null && reflectionMetadata.dynamicAccessIndex != NO_DATA) {
-                        dynamicAccessMetadata = reflectionMetadata.getDynamicAccessMetadata(this, i);
-                        break;
-                    }
-                }
-            } else {
-                dynamicAccessMetadata = ImageReflectionMetadata.getDynamicAccessMetadata(encodedReflectionMetadata(), layerId);
-            }
-            companion.dynamicAccess = dynamicAccessMetadata;
+            int encoded = BuilderImageLayerBuildingSupport.buildingImageLayer() ? 0 : encodedReflectionMetadata();
+            companion.dynamicAccess = GuestStagingDependencyBridge.singleton().getImageDynamicAccessMetadata(this, encoded);
         }
         return companion.dynamicAccess;
     }
@@ -1679,16 +1569,17 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
     }
 
     private void checkField(String fieldName, Field field, boolean publicOnly) throws NoSuchFieldException {
-        boolean throwMissingErrors = throwMissingRegistrationErrors();
+        GuestStagingDependencyBridge bridge = GuestStagingDependencyBridge.singleton();
+        boolean throwMissingErrors = bridge.throwMissingRegistrationErrors();
         Class<?> clazz = DynamicHub.toClass(this);
 
         if (field == null) {
             boolean allFieldsRegistered = allElementsRegistered(publicOnly, ALL_DECLARED_FIELDS_FLAG, ALL_FIELDS_FLAG);
-            if (MetadataTracer.enabled() && MetadataTracer.shouldTraceMetadata(!allFieldsRegistered, isPreserved())) {
+            if (bridge.isMetadataTracingEnabled() && bridge.shouldTraceMetadata(!allFieldsRegistered, isPreserved())) {
                 traceFieldLookup(fieldName, field, publicOnly);
             }
             if (throwMissingErrors && !allFieldsRegistered) {
-                MissingReflectionRegistrationUtils.reportFieldQuery(clazz, fieldName);
+                bridge.reportFieldQuery(clazz, fieldName);
             }
             /*
              * If getDeclaredFields (or getFields for a public field) is registered, we know for
@@ -1702,11 +1593,11 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
             boolean hiding = decoder.isHiding(fieldModifiers);
             RuntimeDynamicAccessMetadata dynamicAccessMetadata = getDynamicAccessMetadata(field);
             boolean metadataRegisteredForReplay = negative || (dynamicAccessMetadata != null && dynamicAccessMetadata.isPreserved());
-            if (MetadataTracer.enabled() && MetadataTracer.shouldTraceMetadata(dynamicAccessMetadata == null, metadataRegisteredForReplay)) {
+            if (bridge.isMetadataTracingEnabled() && bridge.shouldTraceMetadata(dynamicAccessMetadata == null, metadataRegisteredForReplay)) {
                 traceFieldLookup(fieldName, field, publicOnly, negative);
             }
             if (throwMissingErrors && (hiding || (dynamicAccessMetadata != null && !dynamicAccessMetadata.queryConditions().satisfied()))) {
-                MissingReflectionRegistrationUtils.reportFieldQuery(clazz, fieldName);
+                bridge.reportFieldQuery(clazz, fieldName);
             }
             if (negative || hiding) {
                 throw new NoSuchFieldException(fieldName);
@@ -1719,16 +1610,7 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
     }
 
     private void traceFieldLookup(String fieldName, Field field, boolean publicOnly, boolean negative) {
-        ConfigurationMemberDeclaration declaration = publicOnly ? ConfigurationMemberDeclaration.PRESENT : ConfigurationMemberDeclaration.DECLARED;
-        if (field != null && !negative) {
-            // register declaring type (registers all fields for lookup)
-            MetadataTracer.singleton().traceReflectionType(field.getDeclaringClass());
-            // register receiver type
-            MetadataTracer.singleton().traceReflectionType(toClass(this));
-        } else {
-            // register receiver type and negative field query
-            MetadataTracer.singleton().traceFieldAccess(toClass(this), fieldName, declaration);
-        }
+        GuestStagingDependencyBridge.singleton().traceReflectionFieldLookup(toClass(this), fieldName, field, publicOnly, negative);
     }
 
     @Substitute
@@ -1764,7 +1646,8 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
      * @return true if the method exists and is visible, false if missing (NoSuchMethodException).
      */
     private boolean checkExecutableExists(String methodName, Class<?>[] parameterTypes, Executable method, boolean publicOnly) {
-        boolean throwMissingErrors = throwMissingRegistrationErrors();
+        GuestStagingDependencyBridge bridge = GuestStagingDependencyBridge.singleton();
+        boolean throwMissingErrors = bridge.throwMissingRegistrationErrors();
         Class<?> clazz = DynamicHub.toClass(this);
 
         if (method == null) {
@@ -1773,11 +1656,11 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
             int allPublicFlag = isConstructor ? ALL_CONSTRUCTORS_FLAG : ALL_METHODS_FLAG;
             boolean allExecutablesRegistered = allElementsRegistered(publicOnly, allDeclaredFlag, allPublicFlag);
             boolean missingMetadata = !allExecutablesRegistered && !(isConstructor && isInterface());
-            if (MetadataTracer.enabled() && MetadataTracer.shouldTraceMetadata(missingMetadata, isPreserved())) {
+            if (bridge.isMetadataTracingEnabled() && bridge.shouldTraceMetadata(missingMetadata, isPreserved())) {
                 traceMethodLookup(methodName, parameterTypes, method, publicOnly);
             }
             if (throwMissingErrors && missingMetadata) {
-                MissingReflectionRegistrationUtils.reportMethodQuery(clazz, methodName, parameterTypes);
+                bridge.reportMethodQuery(clazz, methodName, parameterTypes);
             }
             /*
              * If getDeclaredMethods (or getMethods for a public method) is registered, we know for
@@ -1794,11 +1677,11 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
             boolean hiding = decoder.isHiding(methodModifiers);
             RuntimeDynamicAccessMetadata dynamicAccessMetadata = getDynamicAccessMetadata(method);
             boolean metadataRegisteredForReplay = negative || (dynamicAccessMetadata != null && dynamicAccessMetadata.isPreserved());
-            if (MetadataTracer.enabled() && MetadataTracer.shouldTraceMetadata(dynamicAccessMetadata == null, metadataRegisteredForReplay)) {
+            if (bridge.isMetadataTracingEnabled() && bridge.shouldTraceMetadata(dynamicAccessMetadata == null, metadataRegisteredForReplay)) {
                 traceMethodLookup(methodName, parameterTypes, method, publicOnly, negative);
             }
             if (throwMissingErrors && (hiding || (dynamicAccessMetadata != null && !dynamicAccessMetadata.queryConditions().satisfied()))) {
-                MissingReflectionRegistrationUtils.reportMethodQuery(clazz, methodName, parameterTypes);
+                bridge.reportMethodQuery(clazz, methodName, parameterTypes);
             }
             return !(negative || hiding);
         }
@@ -1809,16 +1692,7 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
     }
 
     private void traceMethodLookup(String methodName, Class<?>[] parameterTypes, Executable method, boolean publicOnly, boolean negative) {
-        ConfigurationMemberDeclaration declaration = publicOnly ? ConfigurationMemberDeclaration.PRESENT : ConfigurationMemberDeclaration.DECLARED;
-        if (method != null && !negative) {
-            // register declaring type (registers all methods for lookup)
-            MetadataTracer.singleton().traceReflectionType(method.getDeclaringClass());
-            // register receiver type
-            MetadataTracer.singleton().traceReflectionType(toClass(this));
-        } else {
-            // register receiver type and negative method query
-            MetadataTracer.singleton().traceMethodAccess(toClass(this), methodName, SignatureUtil.toInternalSignature(parameterTypes), declaration);
-        }
+        GuestStagingDependencyBridge.singleton().traceReflectionMethodLookup(toClass(this), methodName, parameterTypes, method, publicOnly, negative);
     }
 
     private boolean allElementsRegistered(boolean publicOnly, int allDeclaredElementsFlag, int allPublicElementsFlag) {
@@ -1844,7 +1718,6 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
 
     @Substitute
     @SuppressWarnings("deprecation")
-    @LayeredCompilationBehavior(Behavior.PINNED_TO_INITIAL_LAYER)
     public Class<?>[] getClasses() {
         checkClassFlag(ALL_CLASSES_FLAG, "getClasses");
 
@@ -1942,26 +1815,11 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
         if (isRuntimeLoaded()) {
             return companion.reflectionMetadata.getRecordComponents(this, getLayerId());
         }
-        if (ImageLayerBuildingSupport.buildingImageLayer()) {
-            LayeredReflectionMetadataSingleton[] singletons = LayeredReflectionMetadataSingleton.singletons();
-            for (int layerNum = singletons.length - 1; layerNum >= 0; --layerNum) {
-                ImageReflectionMetadata reflectionMetadata = singletons[layerNum].getReflectionMetadata(this);
-                if (reflectionMetadata != null && reflectionMetadata.recordComponentsEncodingIndex != NO_DATA) {
-                    return ImageSingletons.lookup(RuntimeMetadataDecoder.class).parseRecordComponents(DynamicHub.toClass(this), reflectionMetadata.recordComponentsEncodingIndex, layerNum);
-                }
-            }
-            /* See ReflectionDataBuilder.buildRecordComponents() for details. */
-            throw recordsNotAvailable(this);
-        }
-        int encodedReflectionMetadata = encodedReflectionMetadata();
-        if (!ImageReflectionMetadata.hasMetadata(encodedReflectionMetadata)) {
-            /* See ReflectionDataBuilder.buildRecordComponents() for details. */
-            throw recordsNotAvailable(this);
-        }
-        return ImageReflectionMetadata.getRecordComponents(encodedReflectionMetadata, this, 0);
+        int encodedReflectionMetadata = BuilderImageLayerBuildingSupport.buildingImageLayer() ? 0 : encodedReflectionMetadata();
+        return GuestStagingDependencyBridge.singleton().getImageRecordComponents(this, encodedReflectionMetadata);
     }
 
-    static RuntimeException recordsNotAvailable(DynamicHub declaringClass) {
+    public static RuntimeException recordsNotAvailable(DynamicHub declaringClass) {
         return VMError.unsupportedFeature("Record components not available for record class " + declaringClass.getTypeName() + ". " +
                         "All record component accessor methods of this record class must be included in the reflection configuration at image build time, then this method can be called.");
     }
@@ -1971,7 +1829,7 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
 
     @Substitute
     private static ReflectionFactory getReflectionFactory() {
-        return Target_jdk_internal_reflect_ReflectionFactory.getReflectionFactory();
+        return GuestStagingDependencyBridge.singleton().getReflectionFactory();
     }
 
     @KeepOriginal
@@ -2096,7 +1954,7 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
         if (name.contains("/")) {
             throw new ClassNotFoundException(name);
         }
-        Class<?> result = ClassRegistries.forName(name, loader);
+        Class<?> result = GuestStagingDependencyBridge.singleton().classForName(name, loader);
         if (initialize) {
             DynamicHub.fromClass(result).ensureInitialized();
         }
@@ -2122,7 +1980,7 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
 
     private boolean isHybrid() {
         if (SubstrateUtil.HOSTED) {
-            return GuestAnnotationAccess.isAnnotationPresent(GuestAccess.get().lookupType(hostedJavaClass), Hybrid.class);
+            return AnnotationAccess.isAnnotationPresent(hostedJavaClass, Hybrid.class);
         } else {
             return LayoutEncoding.isHybrid(getLayoutEncoding());
         }
@@ -2193,7 +2051,7 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
         return companion.protectionDomain;
     }
 
-    void setProtectionDomainAtRuntime(ProtectionDomain protectionDomain) {
+    public void setProtectionDomainAtRuntime(ProtectionDomain protectionDomain) {
         VMError.guarantee(companion.protectionDomain == null && protectionDomain != null);
         companion.protectionDomain = protectionDomain;
     }
@@ -2270,14 +2128,13 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
     public Class<?> getNestHost() {
         if (companion.nestHost != null) {
             return companion.nestHost;
-        } else if (RuntimeClassLoading.isSupported()) {
+        } else if (SubstrateGuestOptions.isRuntimeClassLoadingSupported()) {
             /*
              * The nest host is only ever initially null for runtime loaded dynamic hubs, since for
              * hosted Dynamic hubs, the nest host is determined during creation. Hence, we know that
              * in this branch, we're dealing with a Crema dynamic hub.
              */
-            assert hubMetadata() instanceof RuntimeDynamicHubMetadata;
-            return companion.nestHost = ((RuntimeDynamicHubMetadata) hubMetadata()).getNestHost();
+            return companion.nestHost = hubMetadata().getNestHost(this);
         } else {
             throw VMError.shouldNotReachHere("Nest host should only be uninitialized for runtime loaded classes.");
         }
@@ -2307,23 +2164,24 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
         boolean followReflectionConfiguration = ClassLoadingSupport.singleton().followReflectionConfiguration();
         DynamicHub arrayHub = getArrayHub();
         RuntimeDynamicAccessMetadata dynamicAccessMetadata = arrayHub != null ? arrayHub.getDynamicAccessMetadata() : null;
-        if (MetadataTracer.enabled() && MetadataTracer.shouldTraceMetadata(dynamicAccessMetadata)) {
-            MetadataTracer.singleton().traceReflectionArrayType(clazz);
+        GuestStagingDependencyBridge bridge = GuestStagingDependencyBridge.singleton();
+        if (bridge.isMetadataTracingEnabled() && bridge.shouldTraceMetadata(dynamicAccessMetadata)) {
+            bridge.traceReflectionArrayType(clazz);
         }
         // this access is validated even if the array hub exists
-        if (RuntimeClassLoading.isSupported()) {
-            if (throwMissingRegistrationErrors() &&
+        if (SubstrateGuestOptions.isRuntimeClassLoadingSupported()) {
+            if (bridge.throwMissingRegistrationErrors() &&
                             followReflectionConfiguration &&
                             (dynamicAccessMetadata == null || !dynamicAccessMetadata.satisfied())) {
-                MissingReflectionRegistrationUtils.reportClassAccess(getTypeName() + "[]");
+                bridge.reportClassAccess(getTypeName() + "[]");
             }
         } else {
-            if (followReflectionConfiguration && (arrayHub == null || (throwMissingRegistrationErrors() &&
+            if (followReflectionConfiguration && (arrayHub == null || (bridge.throwMissingRegistrationErrors() &&
                             (dynamicAccessMetadata == null || !dynamicAccessMetadata.satisfied())))) {
-                MissingReflectionRegistrationUtils.reportClassAccess(getTypeName() + "[]");
+                bridge.reportClassAccess(getTypeName() + "[]");
             }
         }
-        if (RuntimeClassLoading.isSupported() && arrayHub == null) {
+        if (SubstrateGuestOptions.isRuntimeClassLoadingSupported() && arrayHub == null) {
             arrayHub = getOrCreateArrayHub();
             assert arrayHub != null;
         }
@@ -2377,11 +2235,9 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
 
     @Substitute
     private void setSigners(Object[] signers) {
-        if (hubMetadata() instanceof RuntimeDynamicHubMetadata runtimeDynamicHubMetadata) {
-            assert !isPrimitive();
-            if (!hubIsArray()) {
-                runtimeDynamicHubMetadata.setSigners(signers);
-            }
+        DynamicHubMetadata metadata = hubMetadata();
+        if (metadata != null) {
+            metadata.setSigners(this, signers);
             return;
         }
         throw VMError.unsupportedFeature("Class metadata cannot be changed at run time");
@@ -2420,7 +2276,7 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
             }
             return new Target_jdk_internal_reflect_ConstantPool(layerId, DynamicHub.toClass(this));
         }
-        if (ImageLayerBuildingSupport.buildingImageLayer()) {
+        if (BuilderImageLayerBuildingSupport.buildingImageLayer()) {
             return ConstantPoolProvider.singletons()[layerId].getConstantPool();
         } else {
             return null;
@@ -2429,10 +2285,13 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
 
     @Substitute
     private Field[] getDeclaredFields0(boolean publicOnly) {
-        if (!ImageLayerBuildingSupport.buildingImageLayer() && !isRuntimeLoaded()) {
-            return ImageReflectionMetadata.getDeclaredFields(encodedReflectionMetadata(), this, publicOnly, 0);
+        if (BuilderImageLayerBuildingSupport.buildingImageLayer()) {
+            return GuestStagingDependencyBridge.singleton().getImageDeclaredFields(this, 0, publicOnly);
+        } else if (isRuntimeLoaded()) {
+            return getDeclaredFields0(publicOnly, companion.reflectionMetadata, getLayerId());
+        } else {
+            return GuestStagingDependencyBridge.singleton().getImageDeclaredFields(this, encodedReflectionMetadata(), publicOnly);
         }
-        return getElements((reflectionMetadata, layerNum) -> getDeclaredFields0(publicOnly, reflectionMetadata, layerNum), Field[]::new);
     }
 
     private Field[] getDeclaredFields0(boolean publicOnly, ReflectionMetadata reflectionMetadata, int layerNum) {
@@ -2444,10 +2303,13 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
 
     @Substitute
     private Method[] getDeclaredMethods0(boolean publicOnly) {
-        if (!ImageLayerBuildingSupport.buildingImageLayer() && !isRuntimeLoaded()) {
-            return ImageReflectionMetadata.getDeclaredMethods(encodedReflectionMetadata(), this, publicOnly, 0);
+        if (BuilderImageLayerBuildingSupport.buildingImageLayer()) {
+            return GuestStagingDependencyBridge.singleton().getImageDeclaredMethods(this, 0, publicOnly);
+        } else if (isRuntimeLoaded()) {
+            return getDeclaredMethods0(publicOnly, companion.reflectionMetadata, getLayerId());
+        } else {
+            return GuestStagingDependencyBridge.singleton().getImageDeclaredMethods(this, encodedReflectionMetadata(), publicOnly);
         }
-        return getElements((reflectionMetadata, layerNum) -> getDeclaredMethods0(publicOnly, reflectionMetadata, layerNum), Method[]::new);
     }
 
     private Method[] getDeclaredMethods0(boolean publicOnly, ReflectionMetadata reflectionMetadata, int layerNum) {
@@ -2459,10 +2321,13 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
 
     @Substitute
     private Constructor<?>[] getDeclaredConstructors0(boolean publicOnly) {
-        if (!ImageLayerBuildingSupport.buildingImageLayer() && !isRuntimeLoaded()) {
-            return ImageReflectionMetadata.getDeclaredConstructors(encodedReflectionMetadata(), this, publicOnly, 0);
+        if (BuilderImageLayerBuildingSupport.buildingImageLayer()) {
+            return GuestStagingDependencyBridge.singleton().getImageDeclaredConstructors(this, 0, publicOnly);
+        } else if (isRuntimeLoaded()) {
+            return getDeclaredConstructors0(publicOnly, companion.reflectionMetadata, getLayerId());
+        } else {
+            return GuestStagingDependencyBridge.singleton().getImageDeclaredConstructors(this, encodedReflectionMetadata(), publicOnly);
         }
-        return getElements((reflectionMetadata, layerNum) -> getDeclaredConstructors0(publicOnly, reflectionMetadata, layerNum), Constructor<?>[]::new);
     }
 
     private Constructor<?>[] getDeclaredConstructors0(boolean publicOnly, ReflectionMetadata reflectionMetadata, int layerNum) {
@@ -2484,7 +2349,7 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
     @Substitute
     private static boolean desiredAssertionStatus0(Class<?> clazz) {
         DynamicHub hub = DynamicHub.fromClass(clazz);
-        return AssertionsSupport.singleton().desiredAssertionStatus(hub);
+        return GuestStagingDependencyBridge.singleton().desiredAssertionStatus(hub);
     }
 
     @Delete
@@ -2639,7 +2504,7 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
 
     @AlwaysInline("Ensure branches are eliminated when it's not supported")
     public boolean isRuntimeLoaded() {
-        return RuntimeClassLoading.isSupported() && getLayerId() == DynamicImageLayerInfo.CREMA_LAYER_ID;
+        return SubstrateGuestOptions.isRuntimeClassLoadingSupported() && getLayerId() == CREMA_LAYER_ID;
     }
 
     private static final class ReflectionDataAccessors {
@@ -2696,20 +2561,6 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
         }
     }
 
-    private <T> T[] getElements(BiFunction<ReflectionMetadata, Integer, T[]> elementsAccessor, IntFunction<T[]> generator) {
-        if (ImageLayerBuildingSupport.buildingImageLayer()) {
-            EconomicSet<T> elements = EconomicSet.create();
-            var layeredReflectionMetadata = LayeredReflectionMetadataSingleton.singletons();
-            for (int layerNum = layeredReflectionMetadata.length - 1; layerNum >= 0; layerNum--) {
-                T[] layerElements = elementsAccessor.apply(layeredReflectionMetadata[layerNum].getReflectionMetadata(this), layerNum);
-                elements.addAll(Arrays.asList(layerElements));
-            }
-            return elements.toArray(generator.apply(elements.size()));
-        } else {
-            assert isRuntimeLoaded();
-            return elementsAccessor.apply(companion.reflectionMetadata, getLayerId());
-        }
-    }
 }
 
 @TargetClass(className = "java.lang.Class", innerClass = "ReflectionData")
@@ -2718,108 +2569,6 @@ final class Target_java_lang_Class_ReflectionData<T> {
     @Alias //
     static String NULL_SENTINEL;
     // Checkstyle: resume
-}
-
-@TargetClass(value = jdk.internal.reflect.ReflectionFactory.class)
-final class Target_jdk_internal_reflect_ReflectionFactory {
-
-    @Alias //
-    private static ReflectionFactory soleInstance;
-
-    @Alias //
-    JavaLangReflectAccess langReflectAccess;
-
-    /**
-     * This substitution eliminates the SecurityManager check in the original method, which would
-     * make some build-time verifications fail.
-     */
-    @Substitute
-    public static ReflectionFactory getReflectionFactory() {
-        return soleInstance;
-    }
-
-    /**
-     * Do not use the field handle based field accessor our own {@link UnsafeFieldAccessorFactory}.
-     * It takes effect when {@code Target_java_lang_reflect_Field#fieldAccessor} is recomputed at
-     * runtime. See also GR-39586 and GR-46732.
-     */
-    @Substitute
-    public FieldAccessor newFieldAccessor(Field field0, boolean override) {
-        Field field = field0;
-        Field root = langReflectAccess.getRoot(field);
-        if (root != null) {
-            // FieldAccessor will use the root unless the modifiers have
-            // been overridden
-            if (root.getModifiers() == field.getModifiers() || !override) {
-                field = root;
-            }
-        }
-        boolean isFinal = Modifier.isFinal(field.getModifiers());
-        boolean isReadOnly = isFinal && (!override || langReflectAccess.isTrustedFinalField(field));
-        return UnsafeFieldAccessorFactory.newFieldAccessor(field, isReadOnly);
-    }
-
-    @Substitute
-    private Constructor<?> generateConstructor(Class<?> cl, Constructor<?> constructorToCall) {
-        ConstructorAccessor acc;
-        if (!Target_jdk_internal_reflect_MethodHandleAccessorFactory.constructorInSuperclass(cl, constructorToCall)) {
-            throw new UnsupportedOperationException(constructorToCall + " not a superclass of " + cl.getName());
-        }
-        /*
-         * Build-time serialization accessors are keyed by the target class and the first
-         * non-serializable superclass whose constructor must run. Runtime-loaded Crema classes are
-         * not in that build-time table. Crema can allocate the serialization target, then execute
-         * the selected superclass constructor directly. Other serialization constructors still use
-         * the normal registration checks and accessor lookup.
-         *
-         * RuntimeClassLoading.isSupported() folds during analysis. When it is false, the accessor
-         * allocation disappears before ConstructorAccessor.newInstance virtual dispatch can treat
-         * CremaSerializationConstructorAccessor.newInstance as reachable.
-         */
-        Class<?> constructorClass = constructorToCall.getDeclaringClass();
-        boolean runtimeClassLoadingSupported = RuntimeClassLoading.isSupported();
-        if (runtimeClassLoadingSupported && DynamicHub.fromClass(cl).isRuntimeLoaded()) {
-            acc = new CremaSerializationConstructorAccessor(cl, constructorToCall);
-        } else {
-            acc = (ConstructorAccessor) SerializationSupport.getRuntimeSerializationConstructorAccessor(cl, constructorClass);
-        }
-        /*
-         * Unlike other root constructors, this constructor is not copied for mutation but directly
-         * mutated, as it is not cached. To cache this constructor, setAccessible call must be done
-         * on a copy and return that copy instead.
-         */
-        Constructor<?> ctor = langReflectAccess.newConstructorWithAccessor(constructorToCall, acc);
-        /*
-         * Runtime-created serialization constructors need the same accessor indirection as
-         * image-built reflection metadata. The JDK-private constructorAccessor field is not enough
-         * for the substituted Constructor.newInstance path, which falls back to the injected
-         * metadata accessor when the direct accessor is not visible to SubstrateVM.
-         */
-        SubstrateUtil.cast(ctor, Target_java_lang_reflect_Constructor.class).constructorAccessorFromMetadata = SubstrateUtil.cast(acc, Target_jdk_internal_reflect_ConstructorAccessor.class);
-        ctor.setAccessible(true);
-        return ctor;
-    }
-
-    @Substitute
-    @SuppressWarnings("static-method")
-    private ClassFileFormatVersion classFileFormatVersion(@SuppressWarnings("unused") Class<?> cl) {
-        /* We don't have this information for our classes. */
-        return null;
-    }
-}
-
-@TargetClass(className = "jdk.internal.reflect.MethodHandleAccessorFactory")
-final class Target_jdk_internal_reflect_MethodHandleAccessorFactory {
-    @Alias //
-    static native boolean constructorInSuperclass(Class<?> cl, Constructor<?> constructorToCall);
-}
-
-/**
- * Ensure that we are not accidentally using the method handle based constructor accessor.
- */
-@Delete
-@TargetClass(className = "jdk.internal.reflect.DirectConstructorHandleAccessor")
-final class Target_jdk_internal_reflect_DirectConstructorHandleAccessor {
 }
 
 @TargetClass(className = "java.lang.Class", innerClass = "EnclosingMethodInfo")
