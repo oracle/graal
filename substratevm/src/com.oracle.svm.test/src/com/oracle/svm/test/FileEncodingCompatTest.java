@@ -104,12 +104,12 @@ public class FileEncodingCompatTest {
         String fileEncoding = System.getProperty("file.encoding");
         Assert.assertNotNull("native.encoding must be initialized", nativeEncoding);
         Assert.assertNotNull("native.encoding must identify a charset included in the image", LocalizationSupport.lookupCharset(nativeEncoding));
-        Assert.assertEquals(StandardCharsets.UTF_8.name(), LocalizationSupport.canonicalizeCharsetName("UTF8"));
+        Assert.assertEquals(StandardCharsets.UTF_8.name(), Charset.forName("UTF8").name());
         if (LINUX.equals(System.getProperty("os.name")) && C_LOCALE.equals(System.getenv("LC_ALL"))) {
-            Assert.assertEquals(StandardCharsets.US_ASCII.name(), LocalizationSupport.canonicalizeCharsetName(nativeEncoding));
+            Assert.assertEquals(StandardCharsets.US_ASCII.name(), Charset.forName(nativeEncoding).name());
         }
         Assert.assertNotEquals("file.encoding must be resolved before application startup", FILE_ENCODING_COMPAT, fileEncoding);
         Assert.assertEquals(nativeEncoding, fileEncoding);
-        Assert.assertEquals(LocalizationSupport.canonicalizeCharsetName(fileEncoding), Charset.defaultCharset().name());
+        Assert.assertEquals(Charset.forName(fileEncoding).name(), Charset.defaultCharset().name());
     }
 }
