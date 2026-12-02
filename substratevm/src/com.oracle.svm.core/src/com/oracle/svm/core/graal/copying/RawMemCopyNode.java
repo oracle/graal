@@ -36,9 +36,9 @@ import jdk.graal.compiler.core.common.type.StampFactory;
 import jdk.graal.compiler.graph.NodeClass;
 import jdk.graal.compiler.nodeinfo.NodeCycles;
 import jdk.graal.compiler.nodeinfo.NodeInfo;
-import jdk.graal.compiler.nodes.FixedWithNextNode;
 import jdk.graal.compiler.nodes.NamedLocationIdentity;
 import jdk.graal.compiler.nodes.ValueNode;
+import jdk.graal.compiler.nodes.memory.AbstractMemoryCheckpoint;
 import jdk.graal.compiler.nodes.memory.MemoryAccess;
 import jdk.graal.compiler.nodes.memory.MemoryKill;
 import jdk.graal.compiler.nodes.memory.SingleMemoryKill;
@@ -69,7 +69,7 @@ import org.graalvm.word.impl.Word;
  * @see RawObjectMemCopyNode
  */
 @NodeInfo(size = SIZE_256, cycles = NodeCycles.CYCLES_UNKNOWN, allowedUsageTypes = {Memory})
-public class RawMemCopyNode extends FixedWithNextNode implements LIRLowerable, MemoryAccess, SingleMemoryKill {
+public class RawMemCopyNode extends AbstractMemoryCheckpoint implements LIRLowerable, MemoryAccess, SingleMemoryKill {
 
     public static final NodeClass<RawMemCopyNode> TYPE = NodeClass.create(RawMemCopyNode.class);
     private final boolean disjoint;
