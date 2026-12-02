@@ -980,7 +980,9 @@ def pgo_profile_counts_task(extra_image_args=None):
 
     The workload's own ProfileCountsWorkload.Bytecode reads its class file and tells the check the
     descriptor and the calls of each method and which counter the code at each successor of a branch
-    or switch updates, so the check does not depend on how javac lays out the code.
+    or switch updates, so the check does not depend on how javac lays out the code. The stack samples
+    of a spin depend on how much time the machine gives it, so a run with too few is repeated, up to
+    three runs; the other counts are exact.
     """
     test_dir = join(suite.dir, 'src', 'native-image-tests', 'pgo')
     output_dir = join(svmbuild_dir(), 'pgo-profile-counts')
@@ -1015,12 +1017,35 @@ def pgo_profile_counts_task(extra_image_args=None):
     with native_image_context(IMAGE_ASSERTION_FLAGS) as native_image:
         native_image(['-cp', output_dir, '-o', image, '--pgo-instrument', workload] + (extra_image_args or []))
 
-    lines = []
-    # Sampling every millisecond gives the spin many samples, and makes a dump that samples itself show up.
-    mx.run([image, '-XX:ProfilesDumpFile=' + profile_path, '-XX:PGOSamplingIntervalMillis=1'], out=lambda line: lines.append(line.rstrip()))
-    counted = {parts[1]: int(parts[2]) for parts in (line.split() for line in lines) if len(parts) == 3 and parts[0] == 'count'}
-    with open(profile_path, encoding='utf-8') as fp:
-        profile = json.load(fp)
+    def samples_in_spins(profile):
+        """The stack samples of each spin by name, whatever their callers: in sampleLeaf under main and under threadWork, and in spinIntLoop."""
+        type_names = {t['id']: t['name'] for t in profile['types']}
+        names = {m['id']: m['name'] for m in profile['methods'] if type_names.get(m['signature'][0]) == workload}
+        samples = {'main': 0, 'threadWork': 0, 'spinIntLoop': 0}
+        for entry in profile.get('samplingProfiles', []):
+            frame_names = [names.get(int(frame.split(':')[0])) for frame in entry['ctx'].split('<')]
+            if 'spinIntLoop' in frame_names:
+                samples['spinIntLoop'] += entry['records'][0]
+            elif 'sampleLeaf' in frame_names:
+                samples['threadWork' if 'threadWork' in frame_names else 'main'] += entry['records'][0]
+        return samples
+
+    # One sample a millisecond would give each spin spinMillis samples, but a busy machine runs a spin for less time than that.
+    # Two samples are enough: a spin in a loop without safepoint polls gets at most one, at the first poll after the loop.
+    # A run whose spins have fewer is repeated, up to three runs, and the checks below read the profile of the last run.
+    minimum = 2
+    runs = 3
+    for run in range(1, runs + 1):
+        lines = []
+        # Sampling every millisecond gives the spin many samples, and makes a dump that samples itself show up.
+        mx.run([image, '-XX:ProfilesDumpFile=' + profile_path, '-XX:PGOSamplingIntervalMillis=1'], out=lines.append)
+        counted = {parts[1]: int(parts[2]) for parts in (line.split() for line in lines) if len(parts) == 3 and parts[0] == 'count'}
+        with open(profile_path, encoding='utf-8') as fp:
+            profile = json.load(fp)
+        spins = samples_in_spins(profile)
+        if min(spins.values()) >= minimum:
+            break
+        mx.log('pgo profile counts: run ' + str(run) + ' of ' + str(runs) + ' has fewer than ' + str(minimum) + ' stack samples in a spin: ' + str(spins))
 
     def expect(what, found, expected):
         if found != expected:
@@ -1167,9 +1192,6 @@ def pgo_profile_counts_task(extra_image_args=None):
         if context[leaf + 1:leaf + 3] != chain or root is None:
             fail('a stack sample in sampleLeaf has the wrong callers: ' + readable(context))
         spin_samples[root] += entry['records'][0]
-    # One sample a millisecond would give each spin spinMillis samples, but a busy machine runs a spin for less time than that.
-    # Two samples are enough: a spin in a loop without safepoint polls gets at most one, at the first poll after the loop.
-    minimum = 2
     if any(samples < minimum for samples in spin_samples.values()):
         fail('the spin has ' + str(spin_samples) + ' stack samples with its full call chain, fewer than ' + str(minimum) + ' on a thread')
     mx.log('pgo profile counts: stack samples of the spin with its full call chain: ' + str(spin_samples))
