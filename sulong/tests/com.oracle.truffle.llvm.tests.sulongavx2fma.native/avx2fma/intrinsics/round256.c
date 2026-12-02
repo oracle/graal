@@ -27,41 +27,50 @@
  * NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED
  * OF THE POSSIBILITY OF SUCH DAMAGE.
  */
-#include <assert.h>
 #include <immintrin.h>
 
+#include "printbits.h"
+
 /* exercises llvm.x86.avx.round.pd.256/ps.256 and llvm.x86.sse41.round.ps, including
- * nearest-even halfway behavior, which distinguishes rint from round */
+ * nearest-even halfway behavior, which distinguishes rint from round. Every rounded lane is
+ * printed as a raw bit pattern -- which also captures the sign of a zero result -- so the
+ * expected values come from the native reference run rather than from constants in the test. */
+
+/* The inputs are volatile so the rounding intrinsics really run instead of being constant
+ * folded. */
+static volatile double in_d[4] = {2.3, -2.3, 2.5, -1.5};
+static volatile float in_f[8] = {3.2f, -3.2f, 7.7f, -7.7f, 1.5f, -1.5f, 0.5f, -0.5f};
+static volatile float in_s[4] = {1.2f, -1.2f, 2.5f, -2.5f};
 
 int main() {
-    __m256d a = _mm256_set_pd(-1.5, 2.5, -2.3, 2.3);
+    __m256d a = _mm256_set_pd(in_d[3], in_d[2], in_d[1], in_d[0]);
     double out[4];
 
     _mm256_storeu_pd(out, _mm256_round_pd(a, _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC));
-    assert(out[0] == 2.0 && out[1] == -2.0 && out[2] == 2.0 && out[3] == -2.0);
+    pdv("round_pd256_nearest", out, 4);
 
     _mm256_storeu_pd(out, _mm256_floor_pd(a));
-    assert(out[0] == 2.0 && out[1] == -3.0 && out[2] == 2.0 && out[3] == -2.0);
+    pdv("floor_pd256", out, 4);
 
     _mm256_storeu_pd(out, _mm256_ceil_pd(a));
-    assert(out[0] == 3.0 && out[1] == -2.0 && out[2] == 3.0 && out[3] == -1.0);
+    pdv("ceil_pd256", out, 4);
 
     _mm256_storeu_pd(out, _mm256_round_pd(a, _MM_FROUND_TO_ZERO | _MM_FROUND_NO_EXC));
-    assert(out[0] == 2.0 && out[1] == -2.0 && out[2] == 2.0 && out[3] == -1.0);
+    pdv("round_pd256_tozero", out, 4);
 
-    __m256 b = _mm256_set_ps(-0.5f, 0.5f, -1.5f, 1.5f, -7.7f, 7.7f, -3.2f, 3.2f);
+    __m256 b = _mm256_set_ps(in_f[7], in_f[6], in_f[5], in_f[4],
+                             in_f[3], in_f[2], in_f[1], in_f[0]);
     float outf[8];
 
     _mm256_storeu_ps(outf, _mm256_round_ps(b, _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC));
-    assert(outf[0] == 3.0f && outf[1] == -3.0f && outf[2] == 8.0f && outf[3] == -8.0f);
-    assert(outf[4] == 2.0f && outf[5] == -2.0f && outf[6] == 0.0f && outf[7] == -0.0f);
+    pfv("round_ps256_nearest", outf, 8);
 
-    __m128 c = _mm_set_ps(-2.5f, 2.5f, -1.2f, 1.2f);
+    __m128 c = _mm_set_ps(in_s[3], in_s[2], in_s[1], in_s[0]);
     float outs[4];
     _mm_storeu_ps(outs, _mm_round_ps(c, _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC));
-    assert(outs[0] == 1.0f && outs[1] == -1.0f && outs[2] == 2.0f && outs[3] == -2.0f);
+    pfv("round_ps128_nearest", outs, 4);
     _mm_storeu_ps(outs, _mm_floor_ps(c));
-    assert(outs[0] == 1.0f && outs[1] == -2.0f && outs[2] == 2.0f && outs[3] == -3.0f);
+    pfv("floor_ps128", outs, 4);
 
     return 0;
 }

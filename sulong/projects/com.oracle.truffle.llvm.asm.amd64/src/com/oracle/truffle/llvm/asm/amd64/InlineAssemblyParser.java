@@ -143,8 +143,8 @@ public class InlineAssemblyParser extends Parser {
 		T__545=546, T__546=547, T__547=548, T__548=549, T__549=550, T__550=551, 
 		T__551=552, T__552=553, T__553=554, T__554=555, T__555=556, T__556=557, 
 		T__557=558, T__558=559, T__559=560, T__560=561, T__561=562, T__562=563, 
-		T__563=564, IDENT=565, BIN_NUMBER=566, HEX_NUMBER=567, NUMBER=568, WS=569, 
-		COMMENT=570, LINE_COMMENT=571;
+		T__563=564, T__564=565, T__565=566, IDENT=567, BIN_NUMBER=568, HEX_NUMBER=569, 
+		NUMBER=570, WS=571, COMMENT=572, LINE_COMMENT=573;
 	public static final int
 		RULE_inline_assembly = 0, RULE_prefix = 1, RULE_assembly_instruction = 2, 
 		RULE_fma_op = 3, RULE_int_value = 4, RULE_jump = 5, RULE_directive = 6, 
@@ -181,77 +181,78 @@ public class InlineAssemblyParser extends Parser {
 			"'cmc'", "'lahf'", "'popf'", "'popfw'", "'pushf'", "'pushfw'", "'sahf'", 
 			"'stc'", "'std'", "'sti'", "'nop'", "'rdtsc'", "'cpuid'", "'xgetbv'", 
 			"'ud2'", "'mfence'", "'lfence'", "'sfence'", "'hlt'", "'syscall'", "'stosb'", 
-			"'stosw'", "'stosd'", "'stosq'", "'pause'", "'idivb'", "'imulb'", "'idivw'", 
-			"'imulw'", "'idivl'", "'imull'", "'idivq'", "'imulq'", "'idiv'", "'imul'", 
-			"'incb'", "'decb'", "'negb'", "'notb'", "'divb'", "'mulb'", "'incw'", 
-			"'decw'", "'negw'", "'notw'", "'divw'", "'mulw'", "'pushw'", "'popw'", 
-			"'incl'", "'decl'", "'negl'", "'notl'", "'divl'", "'mull'", "'bswapl'", 
-			"'pushl'", "'popl'", "'incq'", "'decq'", "'negq'", "'notq'", "'divq'", 
-			"'mulq'", "'bswapq'", "'pushq'", "'popq'", "'inc'", "'dec'", "'neg'", 
-			"'not'", "'bswap'", "'rdrand'", "'rdseed'", "'seta'", "'setae'", "'setb'", 
-			"'setbe'", "'setc'", "'sete'", "'setg'", "'setge'", "'setl'", "'setle'", 
-			"'setna'", "'setnae'", "'setnb'", "'setnbe'", "'setnc'", "'setne'", "'setng'", 
-			"'setnge'", "'setnl'", "'setnle'", "'setno'", "'setnp'", "'setns'", "'setnz'", 
-			"'seto'", "'setp'", "'setpe'", "'setpo'", "'sets'", "'setz'", "'fstcw'", 
-			"'push'", "'pop'", "'cmpxchg8b'", "'cmpxchg16b'", "'fnstcw'", "'fldcw'", 
-			"'movb'", "'xaddb'", "'xchgb'", "'adcb'", "'addb'", "'cmpb'", "'sbbb'", 
-			"'subb'", "'andb'", "'orb'", "'xorb'", "'rclb'", "'rcrb'", "'rolb'", 
-			"'rorb'", "'salb'", "'sarb'", "'shlb'", "'shrb'", "'testb'", "'cmpxchgb'", 
-			"'cmovaw'", "'cmovaew'", "'cmovbw'", "'cmovbew'", "'cmovcw'", "'cmovew'", 
-			"'cmovgw'", "'cmovgew'", "'cmovlw'", "'cmovlew'", "'cmovnaw'", "'cmovnaew'", 
-			"'cmovnbw'", "'cmovnbew'", "'cmovncw'", "'cmovnew'", "'cmovngw'", "'cmovngew'", 
-			"'cmovnlw'", "'cmovnlew'", "'cmovnow'", "'cmovnpw'", "'cmovnsw'", "'cmovnzw'", 
-			"'cmovow'", "'cmovpw'", "'cmovpew'", "'cmovpow'", "'cmovsw'", "'cmovzw'", 
-			"'cmpxchgw'", "'movw'", "'xaddw'", "'xchgw'", "'adcw'", "'addw'", "'cmpw'", 
-			"'sbbw'", "'subw'", "'andw'", "'orw'", "'xorw'", "'testw'", "'bsfw'", 
-			"'bsrw'", "'btw'", "'btcw'", "'btrw'", "'btsw'", "'rclw'", "'rcrw'", 
-			"'rolw'", "'rorw'", "'salw'", "'sarw'", "'shlw'", "'shrw'", "'movsbw'", 
-			"'movzbw'", "'cmoval'", "'cmovael'", "'cmovbl'", "'cmovbel'", "'cmovcl'", 
-			"'cmovel'", "'cmovgl'", "'cmovgel'", "'cmovll'", "'cmovlel'", "'cmovnal'", 
-			"'cmovnael'", "'cmovnbl'", "'cmovnbel'", "'cmovncl'", "'cmovnel'", "'cmovngl'", 
-			"'cmovngel'", "'cmovnll'", "'cmovnlel'", "'cmovnol'", "'cmovnpl'", "'cmovnsl'", 
-			"'cmovnzl'", "'cmovol'", "'cmovpl'", "'cmovpel'", "'cmovpol'", "'cmovsl'", 
-			"'cmovzl'", "'cmpxchgl'", "'movl'", "'xaddl'", "'xchgl'", "'adcl'", "'addl'", 
-			"'cmpl'", "'sbbl'", "'subl'", "'andl'", "'orl'", "'xorl'", "'testl'", 
-			"'bsfl'", "'bsrl'", "'btl'", "'btcl'", "'btrl'", "'btsl'", "'rcll'", 
-			"'rcrl'", "'roll'", "'rorl'", "'sall'", "'sarl'", "'shll'", "'shrl'", 
-			"'movsbl'", "'movswl'", "'movzbl'", "'movzwl'", "'cmovaq'", "'cmovaeq'", 
-			"'cmovbq'", "'cmovbeq'", "'cmovcq'", "'cmoveq'", "'cmovgq'", "'cmovgeq'", 
-			"'cmovlq'", "'cmovleq'", "'cmovnaq'", "'cmovnaeq'", "'cmovnbq'", "'cmovnbeq'", 
-			"'cmovncq'", "'cmovneq'", "'cmovngq'", "'cmovngeq'", "'cmovnlq'", "'cmovnleq'", 
-			"'cmovnoq'", "'cmovnpq'", "'cmovnsq'", "'cmovnzq'", "'cmovoq'", "'cmovpq'", 
-			"'cmovpeq'", "'cmovpoq'", "'cmovsq'", "'cmovzq'", "'cmpxchgq'", "'movq'", 
-			"'xaddq'", "'xchgq'", "'adcq'", "'addq'", "'cmpq'", "'sbbq'", "'subq'", 
-			"'andq'", "'orq'", "'xorq'", "'testq'", "'bsfq'", "'bsrq'", "'btq'", 
-			"'btcq'", "'btrq'", "'btsq'", "'rclq'", "'rcrq'", "'rolq'", "'rorq'", 
-			"'salq'", "'sarq'", "'shlq'", "'shrq'", "'movsbq'", "'movzbq'", "'movswq'", 
-			"'movzwq'", "'movslq'", "'cmova'", "'cmovae'", "'cmovb'", "'cmovbe'", 
-			"'cmovc'", "'cmove'", "'cmovg'", "'cmovge'", "'cmovl'", "'cmovle'", "'cmovna'", 
-			"'cmovnae'", "'cmovnb'", "'cmovnbe'", "'cmovnc'", "'cmovne'", "'cmovng'", 
-			"'cmovnge'", "'cmovnl'", "'cmovnle'", "'cmovno'", "'cmovnp'", "'cmovns'", 
-			"'cmovnz'", "'cmovo'", "'cmovp'", "'cmovpe'", "'cmovpo'", "'cmovs'", 
-			"'cmovz'", "'cmpxchg'", "'pmovmskb'", "'mov'", "'xadd'", "'xchg'", "'adc'", 
-			"'add'", "'cmp'", "'div'", "'mul'", "'sbb'", "'sub'", "'and'", "'or'", 
-			"'xor'", "'rcl'", "'rcr'", "'rol'", "'ror'", "'sal'", "'sar'", "'shl'", 
-			"'shr'", "'lea'", "'bsf'", "'bsr'", "'minps'", "'minpd'", "'maxps'", 
-			"'maxpd'", "':'", "'('", "')'", "'%ah'", "'%al'", "'%bh'", "'%bl'", "'%ch'", 
-			"'%cl'", "'%dh'", "'%dl'", "'%r0l'", "'%r1l'", "'%r2l'", "'%r3l'", "'%r4l'", 
-			"'%r5l'", "'%r6l'", "'%r7l'", "'%r8l'", "'%r9l'", "'%r10l'", "'%r11l'", 
-			"'%r12l'", "'%r13l'", "'%r14l'", "'%r15l'", "'%ax'", "'%bx'", "'%cx'", 
-			"'%dx'", "'%si'", "'%di'", "'%bp'", "'%sp'", "'%r0w'", "'%r1w'", "'%r2w'", 
-			"'%r3w'", "'%r4w'", "'%r5w'", "'%r6w'", "'%r7w'", "'%r8w'", "'%r9w'", 
-			"'%r10w'", "'%r11w'", "'%r12w'", "'%r13w'", "'%r14w'", "'%r15w'", "'%eax'", 
-			"'%ebx'", "'%ecx'", "'%edx'", "'%esi'", "'%edi'", "'%ebp'", "'%esp'", 
-			"'%r0d'", "'%r1d'", "'%r2d'", "'%r3d'", "'%r4d'", "'%r5d'", "'%r6d'", 
-			"'%r7d'", "'%r8d'", "'%r9d'", "'%r10d'", "'%r11d'", "'%r12d'", "'%r13d'", 
-			"'%r14d'", "'%r15d'", "'%rax'", "'%rbx'", "'%rcx'", "'%rdx'", "'%rsp'", 
-			"'%rbp'", "'%rsi'", "'%rdi'", "'%r0'", "'%r1'", "'%r2'", "'%r3'", "'%r4'", 
-			"'%r5'", "'%r6'", "'%r7'", "'%r8'", "'%r9'", "'%r10'", "'%r11'", "'%r12'", 
-			"'%r13'", "'%r14'", "'%r15'", "'%xmm0'", "'%xmm1'", "'%xmm2'", "'%xmm3'", 
-			"'%xmm4'", "'%xmm5'", "'%xmm6'", "'%xmm7'", "'%xmm8'", "'%xmm9'", "'%xmm10'", 
-			"'%xmm11'", "'%xmm12'", "'%xmm13'", "'%xmm14'", "'%xmm15'", "'%cs'", 
-			"'%ds'", "'%es'", "'%fs'", "'%gs'", "'%ss'", "'$$'", "'$'", "'{'", "'b'", 
-			"'h'", "'w'", "'k'", "'q'", "'}'"
+			"'stosw'", "'stosd'", "'stosq'", "'pause'", "'vzeroupper'", "'vzeroall'", 
+			"'idivb'", "'imulb'", "'idivw'", "'imulw'", "'idivl'", "'imull'", "'idivq'", 
+			"'imulq'", "'idiv'", "'imul'", "'incb'", "'decb'", "'negb'", "'notb'", 
+			"'divb'", "'mulb'", "'incw'", "'decw'", "'negw'", "'notw'", "'divw'", 
+			"'mulw'", "'pushw'", "'popw'", "'incl'", "'decl'", "'negl'", "'notl'", 
+			"'divl'", "'mull'", "'bswapl'", "'pushl'", "'popl'", "'incq'", "'decq'", 
+			"'negq'", "'notq'", "'divq'", "'mulq'", "'bswapq'", "'pushq'", "'popq'", 
+			"'inc'", "'dec'", "'neg'", "'not'", "'bswap'", "'rdrand'", "'rdseed'", 
+			"'seta'", "'setae'", "'setb'", "'setbe'", "'setc'", "'sete'", "'setg'", 
+			"'setge'", "'setl'", "'setle'", "'setna'", "'setnae'", "'setnb'", "'setnbe'", 
+			"'setnc'", "'setne'", "'setng'", "'setnge'", "'setnl'", "'setnle'", "'setno'", 
+			"'setnp'", "'setns'", "'setnz'", "'seto'", "'setp'", "'setpe'", "'setpo'", 
+			"'sets'", "'setz'", "'fstcw'", "'push'", "'pop'", "'cmpxchg8b'", "'cmpxchg16b'", 
+			"'fnstcw'", "'fldcw'", "'movb'", "'xaddb'", "'xchgb'", "'adcb'", "'addb'", 
+			"'cmpb'", "'sbbb'", "'subb'", "'andb'", "'orb'", "'xorb'", "'rclb'", 
+			"'rcrb'", "'rolb'", "'rorb'", "'salb'", "'sarb'", "'shlb'", "'shrb'", 
+			"'testb'", "'cmpxchgb'", "'cmovaw'", "'cmovaew'", "'cmovbw'", "'cmovbew'", 
+			"'cmovcw'", "'cmovew'", "'cmovgw'", "'cmovgew'", "'cmovlw'", "'cmovlew'", 
+			"'cmovnaw'", "'cmovnaew'", "'cmovnbw'", "'cmovnbew'", "'cmovncw'", "'cmovnew'", 
+			"'cmovngw'", "'cmovngew'", "'cmovnlw'", "'cmovnlew'", "'cmovnow'", "'cmovnpw'", 
+			"'cmovnsw'", "'cmovnzw'", "'cmovow'", "'cmovpw'", "'cmovpew'", "'cmovpow'", 
+			"'cmovsw'", "'cmovzw'", "'cmpxchgw'", "'movw'", "'xaddw'", "'xchgw'", 
+			"'adcw'", "'addw'", "'cmpw'", "'sbbw'", "'subw'", "'andw'", "'orw'", 
+			"'xorw'", "'testw'", "'bsfw'", "'bsrw'", "'btw'", "'btcw'", "'btrw'", 
+			"'btsw'", "'rclw'", "'rcrw'", "'rolw'", "'rorw'", "'salw'", "'sarw'", 
+			"'shlw'", "'shrw'", "'movsbw'", "'movzbw'", "'cmoval'", "'cmovael'", 
+			"'cmovbl'", "'cmovbel'", "'cmovcl'", "'cmovel'", "'cmovgl'", "'cmovgel'", 
+			"'cmovll'", "'cmovlel'", "'cmovnal'", "'cmovnael'", "'cmovnbl'", "'cmovnbel'", 
+			"'cmovncl'", "'cmovnel'", "'cmovngl'", "'cmovngel'", "'cmovnll'", "'cmovnlel'", 
+			"'cmovnol'", "'cmovnpl'", "'cmovnsl'", "'cmovnzl'", "'cmovol'", "'cmovpl'", 
+			"'cmovpel'", "'cmovpol'", "'cmovsl'", "'cmovzl'", "'cmpxchgl'", "'movl'", 
+			"'xaddl'", "'xchgl'", "'adcl'", "'addl'", "'cmpl'", "'sbbl'", "'subl'", 
+			"'andl'", "'orl'", "'xorl'", "'testl'", "'bsfl'", "'bsrl'", "'btl'", 
+			"'btcl'", "'btrl'", "'btsl'", "'rcll'", "'rcrl'", "'roll'", "'rorl'", 
+			"'sall'", "'sarl'", "'shll'", "'shrl'", "'movsbl'", "'movswl'", "'movzbl'", 
+			"'movzwl'", "'cmovaq'", "'cmovaeq'", "'cmovbq'", "'cmovbeq'", "'cmovcq'", 
+			"'cmoveq'", "'cmovgq'", "'cmovgeq'", "'cmovlq'", "'cmovleq'", "'cmovnaq'", 
+			"'cmovnaeq'", "'cmovnbq'", "'cmovnbeq'", "'cmovncq'", "'cmovneq'", "'cmovngq'", 
+			"'cmovngeq'", "'cmovnlq'", "'cmovnleq'", "'cmovnoq'", "'cmovnpq'", "'cmovnsq'", 
+			"'cmovnzq'", "'cmovoq'", "'cmovpq'", "'cmovpeq'", "'cmovpoq'", "'cmovsq'", 
+			"'cmovzq'", "'cmpxchgq'", "'movq'", "'xaddq'", "'xchgq'", "'adcq'", "'addq'", 
+			"'cmpq'", "'sbbq'", "'subq'", "'andq'", "'orq'", "'xorq'", "'testq'", 
+			"'bsfq'", "'bsrq'", "'btq'", "'btcq'", "'btrq'", "'btsq'", "'rclq'", 
+			"'rcrq'", "'rolq'", "'rorq'", "'salq'", "'sarq'", "'shlq'", "'shrq'", 
+			"'movsbq'", "'movzbq'", "'movswq'", "'movzwq'", "'movslq'", "'cmova'", 
+			"'cmovae'", "'cmovb'", "'cmovbe'", "'cmovc'", "'cmove'", "'cmovg'", "'cmovge'", 
+			"'cmovl'", "'cmovle'", "'cmovna'", "'cmovnae'", "'cmovnb'", "'cmovnbe'", 
+			"'cmovnc'", "'cmovne'", "'cmovng'", "'cmovnge'", "'cmovnl'", "'cmovnle'", 
+			"'cmovno'", "'cmovnp'", "'cmovns'", "'cmovnz'", "'cmovo'", "'cmovp'", 
+			"'cmovpe'", "'cmovpo'", "'cmovs'", "'cmovz'", "'cmpxchg'", "'pmovmskb'", 
+			"'mov'", "'xadd'", "'xchg'", "'adc'", "'add'", "'cmp'", "'div'", "'mul'", 
+			"'sbb'", "'sub'", "'and'", "'or'", "'xor'", "'rcl'", "'rcr'", "'rol'", 
+			"'ror'", "'sal'", "'sar'", "'shl'", "'shr'", "'lea'", "'bsf'", "'bsr'", 
+			"'minps'", "'minpd'", "'maxps'", "'maxpd'", "':'", "'('", "')'", "'%ah'", 
+			"'%al'", "'%bh'", "'%bl'", "'%ch'", "'%cl'", "'%dh'", "'%dl'", "'%r0l'", 
+			"'%r1l'", "'%r2l'", "'%r3l'", "'%r4l'", "'%r5l'", "'%r6l'", "'%r7l'", 
+			"'%r8l'", "'%r9l'", "'%r10l'", "'%r11l'", "'%r12l'", "'%r13l'", "'%r14l'", 
+			"'%r15l'", "'%ax'", "'%bx'", "'%cx'", "'%dx'", "'%si'", "'%di'", "'%bp'", 
+			"'%sp'", "'%r0w'", "'%r1w'", "'%r2w'", "'%r3w'", "'%r4w'", "'%r5w'", 
+			"'%r6w'", "'%r7w'", "'%r8w'", "'%r9w'", "'%r10w'", "'%r11w'", "'%r12w'", 
+			"'%r13w'", "'%r14w'", "'%r15w'", "'%eax'", "'%ebx'", "'%ecx'", "'%edx'", 
+			"'%esi'", "'%edi'", "'%ebp'", "'%esp'", "'%r0d'", "'%r1d'", "'%r2d'", 
+			"'%r3d'", "'%r4d'", "'%r5d'", "'%r6d'", "'%r7d'", "'%r8d'", "'%r9d'", 
+			"'%r10d'", "'%r11d'", "'%r12d'", "'%r13d'", "'%r14d'", "'%r15d'", "'%rax'", 
+			"'%rbx'", "'%rcx'", "'%rdx'", "'%rsp'", "'%rbp'", "'%rsi'", "'%rdi'", 
+			"'%r0'", "'%r1'", "'%r2'", "'%r3'", "'%r4'", "'%r5'", "'%r6'", "'%r7'", 
+			"'%r8'", "'%r9'", "'%r10'", "'%r11'", "'%r12'", "'%r13'", "'%r14'", "'%r15'", 
+			"'%xmm0'", "'%xmm1'", "'%xmm2'", "'%xmm3'", "'%xmm4'", "'%xmm5'", "'%xmm6'", 
+			"'%xmm7'", "'%xmm8'", "'%xmm9'", "'%xmm10'", "'%xmm11'", "'%xmm12'", 
+			"'%xmm13'", "'%xmm14'", "'%xmm15'", "'%cs'", "'%ds'", "'%es'", "'%fs'", 
+			"'%gs'", "'%ss'", "'$$'", "'$'", "'{'", "'b'", "'h'", "'w'", "'k'", "'q'", 
+			"'}'"
 		};
 	}
 	private static final String[] _LITERAL_NAMES = makeLiteralNames();
@@ -304,8 +305,8 @@ public class InlineAssemblyParser extends Parser {
 			null, null, null, null, null, null, null, null, null, null, null, null, 
 			null, null, null, null, null, null, null, null, null, null, null, null, 
 			null, null, null, null, null, null, null, null, null, null, null, null, 
-			null, "IDENT", "BIN_NUMBER", "HEX_NUMBER", "NUMBER", "WS", "COMMENT", 
-			"LINE_COMMENT"
+			null, null, null, "IDENT", "BIN_NUMBER", "HEX_NUMBER", "NUMBER", "WS", 
+			"COMMENT", "LINE_COMMENT"
 		};
 	}
 	private static final String[] _SYMBOLIC_NAMES = makeSymbolicNames();
@@ -425,7 +426,7 @@ public class InlineAssemblyParser extends Parser {
 			setState(95);
 			_errHandler.sync(this);
 			_la = _input.LA(1);
-			if ((((_la) & ~0x3f) == 0 && ((1L << _la) & -65552L) != 0) || ((((_la - 64)) & ~0x3f) == 0 && ((1L << (_la - 64)) & -1L) != 0) || ((((_la - 128)) & ~0x3f) == 0 && ((1L << (_la - 128)) & -1L) != 0) || ((((_la - 192)) & ~0x3f) == 0 && ((1L << (_la - 192)) & -1L) != 0) || ((((_la - 256)) & ~0x3f) == 0 && ((1L << (_la - 256)) & -1L) != 0) || ((((_la - 320)) & ~0x3f) == 0 && ((1L << (_la - 320)) & -1L) != 0) || ((((_la - 384)) & ~0x3f) == 0 && ((1L << (_la - 384)) & 2251799813685247L) != 0)) {
+			if ((((_la) & ~0x3f) == 0 && ((1L << _la) & -65552L) != 0) || ((((_la - 64)) & ~0x3f) == 0 && ((1L << (_la - 64)) & -1L) != 0) || ((((_la - 128)) & ~0x3f) == 0 && ((1L << (_la - 128)) & -1L) != 0) || ((((_la - 192)) & ~0x3f) == 0 && ((1L << (_la - 192)) & -1L) != 0) || ((((_la - 256)) & ~0x3f) == 0 && ((1L << (_la - 256)) & -1L) != 0) || ((((_la - 320)) & ~0x3f) == 0 && ((1L << (_la - 320)) & -1L) != 0) || ((((_la - 384)) & ~0x3f) == 0 && ((1L << (_la - 384)) & 9007199254740991L) != 0)) {
 				{
 				setState(76);
 				_errHandler.sync(this);
@@ -875,6 +876,8 @@ public class InlineAssemblyParser extends Parser {
 				case T__431:
 				case T__432:
 				case T__433:
+				case T__434:
+				case T__435:
 					{
 					 factory.setPrefix(null); 
 					}
@@ -1351,6 +1354,8 @@ public class InlineAssemblyParser extends Parser {
 					case T__431:
 					case T__432:
 					case T__433:
+					case T__434:
+					case T__435:
 						{
 						 factory.setPrefix(null); 
 						}
@@ -1361,7 +1366,7 @@ public class InlineAssemblyParser extends Parser {
 					setState(88);
 					_errHandler.sync(this);
 					_la = _input.LA(1);
-					if ((((_la) & ~0x3f) == 0 && ((1L << _la) & -66560L) != 0) || ((((_la - 64)) & ~0x3f) == 0 && ((1L << (_la - 64)) & -1L) != 0) || ((((_la - 128)) & ~0x3f) == 0 && ((1L << (_la - 128)) & -1L) != 0) || ((((_la - 192)) & ~0x3f) == 0 && ((1L << (_la - 192)) & -1L) != 0) || ((((_la - 256)) & ~0x3f) == 0 && ((1L << (_la - 256)) & -1L) != 0) || ((((_la - 320)) & ~0x3f) == 0 && ((1L << (_la - 320)) & -1L) != 0) || ((((_la - 384)) & ~0x3f) == 0 && ((1L << (_la - 384)) & 2251799813685247L) != 0)) {
+					if ((((_la) & ~0x3f) == 0 && ((1L << _la) & -66560L) != 0) || ((((_la - 64)) & ~0x3f) == 0 && ((1L << (_la - 64)) & -1L) != 0) || ((((_la - 128)) & ~0x3f) == 0 && ((1L << (_la - 128)) & -1L) != 0) || ((((_la - 192)) & ~0x3f) == 0 && ((1L << (_la - 192)) & -1L) != 0) || ((((_la - 256)) & ~0x3f) == 0 && ((1L << (_la - 256)) & -1L) != 0) || ((((_la - 320)) & ~0x3f) == 0 && ((1L << (_la - 320)) & -1L) != 0) || ((((_la - 384)) & ~0x3f) == 0 && ((1L << (_la - 384)) & 9007199254740991L) != 0)) {
 						{
 						setState(87);
 						assembly_instruction();
@@ -1536,37 +1541,37 @@ public class InlineAssemblyParser extends Parser {
 			case T__82:
 			case T__83:
 			case T__84:
+			case T__85:
+			case T__86:
 				{
 				setState(104);
 				zero_op();
 				}
 				break;
-			case T__95:
-			case T__96:
 			case T__97:
 			case T__98:
 			case T__99:
 			case T__100:
+			case T__101:
+			case T__102:
 				{
 				setState(105);
 				unary_op8();
 				}
 				break;
-			case T__101:
-			case T__102:
 			case T__103:
 			case T__104:
 			case T__105:
 			case T__106:
 			case T__107:
 			case T__108:
+			case T__109:
+			case T__110:
 				{
 				setState(106);
 				unary_op16();
 				}
 				break;
-			case T__109:
-			case T__110:
 			case T__111:
 			case T__112:
 			case T__113:
@@ -1574,13 +1579,13 @@ public class InlineAssemblyParser extends Parser {
 			case T__115:
 			case T__116:
 			case T__117:
+			case T__118:
+			case T__119:
 				{
 				setState(107);
 				unary_op32();
 				}
 				break;
-			case T__118:
-			case T__119:
 			case T__120:
 			case T__121:
 			case T__122:
@@ -1588,13 +1593,13 @@ public class InlineAssemblyParser extends Parser {
 			case T__124:
 			case T__125:
 			case T__126:
+			case T__127:
+			case T__128:
 				{
 				setState(108);
 				unary_op64();
 				}
 				break;
-			case T__127:
-			case T__128:
 			case T__129:
 			case T__130:
 			case T__131:
@@ -1637,13 +1642,13 @@ public class InlineAssemblyParser extends Parser {
 			case T__168:
 			case T__169:
 			case T__170:
+			case T__171:
+			case T__172:
 				{
 				setState(109);
 				unary_op();
 				}
 				break;
-			case T__171:
-			case T__172:
 			case T__173:
 			case T__174:
 			case T__175:
@@ -1663,13 +1668,13 @@ public class InlineAssemblyParser extends Parser {
 			case T__189:
 			case T__190:
 			case T__191:
+			case T__192:
+			case T__193:
 				{
 				setState(110);
 				binary_op8();
 				}
 				break;
-			case T__192:
-			case T__193:
 			case T__194:
 			case T__195:
 			case T__196:
@@ -1727,13 +1732,13 @@ public class InlineAssemblyParser extends Parser {
 			case T__248:
 			case T__249:
 			case T__250:
+			case T__251:
+			case T__252:
 				{
 				setState(111);
 				binary_op16();
 				}
 				break;
-			case T__251:
-			case T__252:
 			case T__253:
 			case T__254:
 			case T__255:
@@ -1793,13 +1798,13 @@ public class InlineAssemblyParser extends Parser {
 			case T__309:
 			case T__310:
 			case T__311:
+			case T__312:
+			case T__313:
 				{
 				setState(112);
 				binary_op32();
 				}
 				break;
-			case T__312:
-			case T__313:
 			case T__314:
 			case T__315:
 			case T__316:
@@ -1860,13 +1865,13 @@ public class InlineAssemblyParser extends Parser {
 			case T__371:
 			case T__372:
 			case T__373:
+			case T__374:
+			case T__375:
 				{
 				setState(113);
 				binary_op64();
 				}
 				break;
-			case T__374:
-			case T__375:
 			case T__376:
 			case T__377:
 			case T__378:
@@ -1921,22 +1926,22 @@ public class InlineAssemblyParser extends Parser {
 			case T__427:
 			case T__428:
 			case T__429:
+			case T__430:
+			case T__431:
 				{
 				setState(114);
 				binary_op();
 				}
 				break;
-			case T__430:
-			case T__431:
 			case T__432:
 			case T__433:
+			case T__434:
+			case T__435:
 				{
 				setState(115);
 				sse_binary_op();
 				}
 				break;
-			case T__85:
-			case T__86:
 			case T__87:
 			case T__88:
 			case T__89:
@@ -1945,6 +1950,8 @@ public class InlineAssemblyParser extends Parser {
 			case T__92:
 			case T__93:
 			case T__94:
+			case T__95:
+			case T__96:
 				{
 				setState(116);
 				imul_div();
@@ -2254,7 +2261,7 @@ public class InlineAssemblyParser extends Parser {
 			setState(147);
 			_localctx.op = _input.LT(1);
 			_la = _input.LA(1);
-			if ( !(((((_la - 58)) & ~0x3f) == 0 && ((1L << (_la - 58)) & 268435455L) != 0)) ) {
+			if ( !(((((_la - 58)) & ~0x3f) == 0 && ((1L << (_la - 58)) & 1073741823L) != 0)) ) {
 				_localctx.op = _errHandler.recoverInline(this);
 			}
 			else {
@@ -2344,13 +2351,13 @@ public class InlineAssemblyParser extends Parser {
 			setState(220);
 			_errHandler.sync(this);
 			switch (_input.LA(1)) {
-			case T__85:
-			case T__86:
+			case T__87:
+			case T__88:
 				{
 				setState(150);
 				_localctx.op1 = _input.LT(1);
 				_la = _input.LA(1);
-				if ( !(_la==T__85 || _la==T__86) ) {
+				if ( !(_la==T__87 || _la==T__88) ) {
 					_localctx.op1 = _errHandler.recoverInline(this);
 				}
 				else {
@@ -2405,13 +2412,13 @@ public class InlineAssemblyParser extends Parser {
 				}
 				}
 				break;
-			case T__87:
-			case T__88:
+			case T__89:
+			case T__90:
 				{
 				setState(164);
 				_localctx.op2 = _input.LT(1);
 				_la = _input.LA(1);
-				if ( !(_la==T__87 || _la==T__88) ) {
+				if ( !(_la==T__89 || _la==T__90) ) {
 					_localctx.op2 = _errHandler.recoverInline(this);
 				}
 				else {
@@ -2466,13 +2473,13 @@ public class InlineAssemblyParser extends Parser {
 				}
 				}
 				break;
-			case T__89:
-			case T__90:
+			case T__91:
+			case T__92:
 				{
 				setState(178);
 				_localctx.op3 = _input.LT(1);
 				_la = _input.LA(1);
-				if ( !(_la==T__89 || _la==T__90) ) {
+				if ( !(_la==T__91 || _la==T__92) ) {
 					_localctx.op3 = _errHandler.recoverInline(this);
 				}
 				else {
@@ -2527,13 +2534,13 @@ public class InlineAssemblyParser extends Parser {
 				}
 				}
 				break;
-			case T__91:
-			case T__92:
+			case T__93:
+			case T__94:
 				{
 				setState(192);
 				_localctx.op4 = _input.LT(1);
 				_la = _input.LA(1);
-				if ( !(_la==T__91 || _la==T__92) ) {
+				if ( !(_la==T__93 || _la==T__94) ) {
 					_localctx.op4 = _errHandler.recoverInline(this);
 				}
 				else {
@@ -2588,13 +2595,13 @@ public class InlineAssemblyParser extends Parser {
 				}
 				}
 				break;
-			case T__93:
-			case T__94:
+			case T__95:
+			case T__96:
 				{
 				setState(206);
 				_localctx.op5 = _input.LT(1);
 				_la = _input.LA(1);
-				if ( !(_la==T__93 || _la==T__94) ) {
+				if ( !(_la==T__95 || _la==T__96) ) {
 					_localctx.op5 = _errHandler.recoverInline(this);
 				}
 				else {
@@ -2688,7 +2695,7 @@ public class InlineAssemblyParser extends Parser {
 			setState(222);
 			((Unary_op8Context)_localctx).op = _input.LT(1);
 			_la = _input.LA(1);
-			if ( !(((((_la - 96)) & ~0x3f) == 0 && ((1L << (_la - 96)) & 63L) != 0)) ) {
+			if ( !(((((_la - 98)) & ~0x3f) == 0 && ((1L << (_la - 98)) & 63L) != 0)) ) {
 				((Unary_op8Context)_localctx).op = _errHandler.recoverInline(this);
 			}
 			else {
@@ -2735,7 +2742,7 @@ public class InlineAssemblyParser extends Parser {
 			setState(226);
 			((Unary_op16Context)_localctx).op = _input.LT(1);
 			_la = _input.LA(1);
-			if ( !(((((_la - 102)) & ~0x3f) == 0 && ((1L << (_la - 102)) & 255L) != 0)) ) {
+			if ( !(((((_la - 104)) & ~0x3f) == 0 && ((1L << (_la - 104)) & 255L) != 0)) ) {
 				((Unary_op16Context)_localctx).op = _errHandler.recoverInline(this);
 			}
 			else {
@@ -2782,7 +2789,7 @@ public class InlineAssemblyParser extends Parser {
 			setState(230);
 			((Unary_op32Context)_localctx).op = _input.LT(1);
 			_la = _input.LA(1);
-			if ( !(((((_la - 110)) & ~0x3f) == 0 && ((1L << (_la - 110)) & 511L) != 0)) ) {
+			if ( !(((((_la - 112)) & ~0x3f) == 0 && ((1L << (_la - 112)) & 511L) != 0)) ) {
 				((Unary_op32Context)_localctx).op = _errHandler.recoverInline(this);
 			}
 			else {
@@ -2829,7 +2836,7 @@ public class InlineAssemblyParser extends Parser {
 			setState(234);
 			((Unary_op64Context)_localctx).op = _input.LT(1);
 			_la = _input.LA(1);
-			if ( !(((((_la - 119)) & ~0x3f) == 0 && ((1L << (_la - 119)) & 511L) != 0)) ) {
+			if ( !(((((_la - 121)) & ~0x3f) == 0 && ((1L << (_la - 121)) & 511L) != 0)) ) {
 				((Unary_op64Context)_localctx).op = _errHandler.recoverInline(this);
 			}
 			else {
@@ -2876,7 +2883,7 @@ public class InlineAssemblyParser extends Parser {
 			setState(238);
 			_localctx.op = _input.LT(1);
 			_la = _input.LA(1);
-			if ( !(((((_la - 128)) & ~0x3f) == 0 && ((1L << (_la - 128)) & 17592186044415L) != 0)) ) {
+			if ( !(((((_la - 130)) & ~0x3f) == 0 && ((1L << (_la - 130)) & 17592186044415L) != 0)) ) {
 				_localctx.op = _errHandler.recoverInline(this);
 			}
 			else {
@@ -2927,7 +2934,7 @@ public class InlineAssemblyParser extends Parser {
 			setState(242);
 			((Binary_op8Context)_localctx).op = _input.LT(1);
 			_la = _input.LA(1);
-			if ( !(((((_la - 172)) & ~0x3f) == 0 && ((1L << (_la - 172)) & 2097151L) != 0)) ) {
+			if ( !(((((_la - 174)) & ~0x3f) == 0 && ((1L << (_la - 174)) & 2097151L) != 0)) ) {
 				((Binary_op8Context)_localctx).op = _errHandler.recoverInline(this);
 			}
 			else {
@@ -2989,8 +2996,6 @@ public class InlineAssemblyParser extends Parser {
 			setState(266);
 			_errHandler.sync(this);
 			switch (_input.LA(1)) {
-			case T__192:
-			case T__193:
 			case T__194:
 			case T__195:
 			case T__196:
@@ -3038,12 +3043,14 @@ public class InlineAssemblyParser extends Parser {
 			case T__238:
 			case T__239:
 			case T__240:
+			case T__241:
+			case T__242:
 				enterOuterAlt(_localctx, 1);
 				{
 				setState(248);
 				((Binary_op16Context)_localctx).op1 = _input.LT(1);
 				_la = _input.LA(1);
-				if ( !(((((_la - 193)) & ~0x3f) == 0 && ((1L << (_la - 193)) & 562949953421311L) != 0)) ) {
+				if ( !(((((_la - 195)) & ~0x3f) == 0 && ((1L << (_la - 195)) & 562949953421311L) != 0)) ) {
 					((Binary_op16Context)_localctx).op1 = _errHandler.recoverInline(this);
 				}
 				else {
@@ -3060,20 +3067,20 @@ public class InlineAssemblyParser extends Parser {
 				 factory.createBinaryOperation(((Binary_op16Context)_localctx).op1.getText(), ((Binary_op16Context)_localctx).a1.op, ((Binary_op16Context)_localctx).b1.op); 
 				}
 				break;
-			case T__241:
-			case T__242:
 			case T__243:
 			case T__244:
 			case T__245:
 			case T__246:
 			case T__247:
 			case T__248:
+			case T__249:
+			case T__250:
 				enterOuterAlt(_localctx, 2);
 				{
 				setState(254);
 				((Binary_op16Context)_localctx).op2 = _input.LT(1);
 				_la = _input.LA(1);
-				if ( !(((((_la - 242)) & ~0x3f) == 0 && ((1L << (_la - 242)) & 255L) != 0)) ) {
+				if ( !(((((_la - 244)) & ~0x3f) == 0 && ((1L << (_la - 244)) & 255L) != 0)) ) {
 					((Binary_op16Context)_localctx).op2 = _errHandler.recoverInline(this);
 				}
 				else {
@@ -3090,14 +3097,14 @@ public class InlineAssemblyParser extends Parser {
 				 factory.createBinaryOperation(((Binary_op16Context)_localctx).op2.getText(), ((Binary_op16Context)_localctx).a2.op, ((Binary_op16Context)_localctx).b2.op); 
 				}
 				break;
-			case T__249:
-			case T__250:
+			case T__251:
+			case T__252:
 				enterOuterAlt(_localctx, 3);
 				{
 				setState(260);
 				((Binary_op16Context)_localctx).op3 = _input.LT(1);
 				_la = _input.LA(1);
-				if ( !(_la==T__249 || _la==T__250) ) {
+				if ( !(_la==T__251 || _la==T__252) ) {
 					((Binary_op16Context)_localctx).op3 = _errHandler.recoverInline(this);
 				}
 				else {
@@ -3169,8 +3176,6 @@ public class InlineAssemblyParser extends Parser {
 			setState(292);
 			_errHandler.sync(this);
 			switch (_input.LA(1)) {
-			case T__251:
-			case T__252:
 			case T__253:
 			case T__254:
 			case T__255:
@@ -3218,12 +3223,14 @@ public class InlineAssemblyParser extends Parser {
 			case T__297:
 			case T__298:
 			case T__299:
+			case T__300:
+			case T__301:
 				enterOuterAlt(_localctx, 1);
 				{
 				setState(268);
 				((Binary_op32Context)_localctx).op1 = _input.LT(1);
 				_la = _input.LA(1);
-				if ( !(((((_la - 252)) & ~0x3f) == 0 && ((1L << (_la - 252)) & 562949953421311L) != 0)) ) {
+				if ( !(((((_la - 254)) & ~0x3f) == 0 && ((1L << (_la - 254)) & 562949953421311L) != 0)) ) {
 					((Binary_op32Context)_localctx).op1 = _errHandler.recoverInline(this);
 				}
 				else {
@@ -3240,20 +3247,20 @@ public class InlineAssemblyParser extends Parser {
 				 factory.createBinaryOperation(((Binary_op32Context)_localctx).op1.getText(), ((Binary_op32Context)_localctx).a1.op, ((Binary_op32Context)_localctx).b1.op); 
 				}
 				break;
-			case T__300:
-			case T__301:
 			case T__302:
 			case T__303:
 			case T__304:
 			case T__305:
 			case T__306:
 			case T__307:
+			case T__308:
+			case T__309:
 				enterOuterAlt(_localctx, 2);
 				{
 				setState(274);
 				((Binary_op32Context)_localctx).op2 = _input.LT(1);
 				_la = _input.LA(1);
-				if ( !(((((_la - 301)) & ~0x3f) == 0 && ((1L << (_la - 301)) & 255L) != 0)) ) {
+				if ( !(((((_la - 303)) & ~0x3f) == 0 && ((1L << (_la - 303)) & 255L) != 0)) ) {
 					((Binary_op32Context)_localctx).op2 = _errHandler.recoverInline(this);
 				}
 				else {
@@ -3270,14 +3277,14 @@ public class InlineAssemblyParser extends Parser {
 				 factory.createBinaryOperation(((Binary_op32Context)_localctx).op2.getText(), ((Binary_op32Context)_localctx).a2.op, ((Binary_op32Context)_localctx).b2.op); 
 				}
 				break;
-			case T__308:
-			case T__309:
+			case T__310:
+			case T__311:
 				enterOuterAlt(_localctx, 3);
 				{
 				setState(280);
 				((Binary_op32Context)_localctx).op3 = _input.LT(1);
 				_la = _input.LA(1);
-				if ( !(_la==T__308 || _la==T__309) ) {
+				if ( !(_la==T__310 || _la==T__311) ) {
 					((Binary_op32Context)_localctx).op3 = _errHandler.recoverInline(this);
 				}
 				else {
@@ -3294,14 +3301,14 @@ public class InlineAssemblyParser extends Parser {
 				 factory.createBinaryOperation(((Binary_op32Context)_localctx).op3.getText(), ((Binary_op32Context)_localctx).a3.op, ((Binary_op32Context)_localctx).b3.op); 
 				}
 				break;
-			case T__310:
-			case T__311:
+			case T__312:
+			case T__313:
 				enterOuterAlt(_localctx, 4);
 				{
 				setState(286);
 				((Binary_op32Context)_localctx).op4 = _input.LT(1);
 				_la = _input.LA(1);
-				if ( !(_la==T__310 || _la==T__311) ) {
+				if ( !(_la==T__312 || _la==T__313) ) {
 					((Binary_op32Context)_localctx).op4 = _errHandler.recoverInline(this);
 				}
 				else {
@@ -3379,8 +3386,6 @@ public class InlineAssemblyParser extends Parser {
 			setState(324);
 			_errHandler.sync(this);
 			switch (_input.LA(1)) {
-			case T__312:
-			case T__313:
 			case T__314:
 			case T__315:
 			case T__316:
@@ -3428,12 +3433,14 @@ public class InlineAssemblyParser extends Parser {
 			case T__358:
 			case T__359:
 			case T__360:
+			case T__361:
+			case T__362:
 				enterOuterAlt(_localctx, 1);
 				{
 				setState(294);
 				((Binary_op64Context)_localctx).op1 = _input.LT(1);
 				_la = _input.LA(1);
-				if ( !(((((_la - 313)) & ~0x3f) == 0 && ((1L << (_la - 313)) & 562949953421311L) != 0)) ) {
+				if ( !(((((_la - 315)) & ~0x3f) == 0 && ((1L << (_la - 315)) & 562949953421311L) != 0)) ) {
 					((Binary_op64Context)_localctx).op1 = _errHandler.recoverInline(this);
 				}
 				else {
@@ -3450,20 +3457,20 @@ public class InlineAssemblyParser extends Parser {
 				 factory.createBinaryOperation(((Binary_op64Context)_localctx).op1.getText(), ((Binary_op64Context)_localctx).a1.op, ((Binary_op64Context)_localctx).b1.op); 
 				}
 				break;
-			case T__361:
-			case T__362:
 			case T__363:
 			case T__364:
 			case T__365:
 			case T__366:
 			case T__367:
 			case T__368:
+			case T__369:
+			case T__370:
 				enterOuterAlt(_localctx, 2);
 				{
 				setState(300);
 				((Binary_op64Context)_localctx).op2 = _input.LT(1);
 				_la = _input.LA(1);
-				if ( !(((((_la - 362)) & ~0x3f) == 0 && ((1L << (_la - 362)) & 255L) != 0)) ) {
+				if ( !(((((_la - 364)) & ~0x3f) == 0 && ((1L << (_la - 364)) & 255L) != 0)) ) {
 					((Binary_op64Context)_localctx).op2 = _errHandler.recoverInline(this);
 				}
 				else {
@@ -3480,14 +3487,14 @@ public class InlineAssemblyParser extends Parser {
 				 factory.createBinaryOperation(((Binary_op64Context)_localctx).op2.getText(), ((Binary_op64Context)_localctx).a2.op, ((Binary_op64Context)_localctx).b2.op); 
 				}
 				break;
-			case T__369:
-			case T__370:
+			case T__371:
+			case T__372:
 				enterOuterAlt(_localctx, 3);
 				{
 				setState(306);
 				((Binary_op64Context)_localctx).op3 = _input.LT(1);
 				_la = _input.LA(1);
-				if ( !(_la==T__369 || _la==T__370) ) {
+				if ( !(_la==T__371 || _la==T__372) ) {
 					((Binary_op64Context)_localctx).op3 = _errHandler.recoverInline(this);
 				}
 				else {
@@ -3504,14 +3511,14 @@ public class InlineAssemblyParser extends Parser {
 				 factory.createBinaryOperation(((Binary_op64Context)_localctx).op3.getText(), ((Binary_op64Context)_localctx).a3.op, ((Binary_op64Context)_localctx).b3.op); 
 				}
 				break;
-			case T__371:
-			case T__372:
+			case T__373:
+			case T__374:
 				enterOuterAlt(_localctx, 4);
 				{
 				setState(312);
 				((Binary_op64Context)_localctx).op4 = _input.LT(1);
 				_la = _input.LA(1);
-				if ( !(_la==T__371 || _la==T__372) ) {
+				if ( !(_la==T__373 || _la==T__374) ) {
 					((Binary_op64Context)_localctx).op4 = _errHandler.recoverInline(this);
 				}
 				else {
@@ -3528,11 +3535,11 @@ public class InlineAssemblyParser extends Parser {
 				 factory.createBinaryOperation(((Binary_op64Context)_localctx).op4.getText(), ((Binary_op64Context)_localctx).a4.op, ((Binary_op64Context)_localctx).b4.op); 
 				}
 				break;
-			case T__373:
+			case T__375:
 				enterOuterAlt(_localctx, 5);
 				{
 				setState(318);
-				((Binary_op64Context)_localctx).op5 = match(T__373);
+				((Binary_op64Context)_localctx).op5 = match(T__375);
 				setState(319);
 				((Binary_op64Context)_localctx).a5 = operand32();
 				setState(320);
@@ -3584,7 +3591,7 @@ public class InlineAssemblyParser extends Parser {
 			setState(326);
 			_localctx.op = _input.LT(1);
 			_la = _input.LA(1);
-			if ( !(((((_la - 375)) & ~0x3f) == 0 && ((1L << (_la - 375)) & 72057594037927935L) != 0)) ) {
+			if ( !(((((_la - 377)) & ~0x3f) == 0 && ((1L << (_la - 377)) & 72057594037927935L) != 0)) ) {
 				_localctx.op = _errHandler.recoverInline(this);
 			}
 			else {
@@ -3639,7 +3646,7 @@ public class InlineAssemblyParser extends Parser {
 			setState(332);
 			_localctx.op = _input.LT(1);
 			_la = _input.LA(1);
-			if ( !(((((_la - 431)) & ~0x3f) == 0 && ((1L << (_la - 431)) & 15L) != 0)) ) {
+			if ( !(((((_la - 433)) & ~0x3f) == 0 && ((1L << (_la - 433)) & 15L) != 0)) ) {
 				_localctx.op = _errHandler.recoverInline(this);
 			}
 			else {
@@ -3701,8 +3708,6 @@ public class InlineAssemblyParser extends Parser {
 			setState(350);
 			_errHandler.sync(this);
 			switch (_input.LA(1)) {
-			case T__437:
-			case T__438:
 			case T__439:
 			case T__440:
 			case T__441:
@@ -3725,19 +3730,21 @@ public class InlineAssemblyParser extends Parser {
 			case T__458:
 			case T__459:
 			case T__460:
+			case T__461:
+			case T__462:
 				{
 				setState(338);
 				((Operand8Context)_localctx).register8 = register8();
 				 ((Operand8Context)_localctx).op =  ((Operand8Context)_localctx).register8.op; 
 				}
 				break;
-			case T__435:
-			case T__549:
-			case T__550:
+			case T__437:
 			case T__551:
 			case T__552:
 			case T__553:
 			case T__554:
+			case T__555:
+			case T__556:
 			case IDENT:
 			case BIN_NUMBER:
 			case HEX_NUMBER:
@@ -3748,14 +3755,14 @@ public class InlineAssemblyParser extends Parser {
 				 ((Operand8Context)_localctx).op =  ((Operand8Context)_localctx).memory_reference.op; 
 				}
 				break;
-			case T__555:
+			case T__557:
 				{
 				setState(344);
 				((Operand8Context)_localctx).immediate = immediate();
 				 ((Operand8Context)_localctx).op =  ((Operand8Context)_localctx).immediate.op; 
 				}
 				break;
-			case T__556:
+			case T__558:
 				{
 				setState(347);
 				((Operand8Context)_localctx).argument = argument();
@@ -3812,8 +3819,6 @@ public class InlineAssemblyParser extends Parser {
 			setState(364);
 			_errHandler.sync(this);
 			switch (_input.LA(1)) {
-			case T__461:
-			case T__462:
 			case T__463:
 			case T__464:
 			case T__465:
@@ -3836,19 +3841,21 @@ public class InlineAssemblyParser extends Parser {
 			case T__482:
 			case T__483:
 			case T__484:
+			case T__485:
+			case T__486:
 				{
 				setState(352);
 				((Operand16Context)_localctx).register16 = register16();
 				 ((Operand16Context)_localctx).op =  ((Operand16Context)_localctx).register16.op; 
 				}
 				break;
-			case T__435:
-			case T__549:
-			case T__550:
+			case T__437:
 			case T__551:
 			case T__552:
 			case T__553:
 			case T__554:
+			case T__555:
+			case T__556:
 			case IDENT:
 			case BIN_NUMBER:
 			case HEX_NUMBER:
@@ -3859,14 +3866,14 @@ public class InlineAssemblyParser extends Parser {
 				 ((Operand16Context)_localctx).op =  ((Operand16Context)_localctx).memory_reference.op; 
 				}
 				break;
-			case T__555:
+			case T__557:
 				{
 				setState(358);
 				((Operand16Context)_localctx).immediate = immediate();
 				 ((Operand16Context)_localctx).op =  ((Operand16Context)_localctx).immediate.op; 
 				}
 				break;
-			case T__556:
+			case T__558:
 				{
 				setState(361);
 				((Operand16Context)_localctx).argument = argument();
@@ -3923,8 +3930,6 @@ public class InlineAssemblyParser extends Parser {
 			setState(378);
 			_errHandler.sync(this);
 			switch (_input.LA(1)) {
-			case T__485:
-			case T__486:
 			case T__487:
 			case T__488:
 			case T__489:
@@ -3947,19 +3952,21 @@ public class InlineAssemblyParser extends Parser {
 			case T__506:
 			case T__507:
 			case T__508:
+			case T__509:
+			case T__510:
 				{
 				setState(366);
 				((Operand32Context)_localctx).register32 = register32();
 				 ((Operand32Context)_localctx).op =  ((Operand32Context)_localctx).register32.op; 
 				}
 				break;
-			case T__435:
-			case T__549:
-			case T__550:
+			case T__437:
 			case T__551:
 			case T__552:
 			case T__553:
 			case T__554:
+			case T__555:
+			case T__556:
 			case IDENT:
 			case BIN_NUMBER:
 			case HEX_NUMBER:
@@ -3970,14 +3977,14 @@ public class InlineAssemblyParser extends Parser {
 				 ((Operand32Context)_localctx).op =  ((Operand32Context)_localctx).memory_reference.op; 
 				}
 				break;
-			case T__555:
+			case T__557:
 				{
 				setState(372);
 				((Operand32Context)_localctx).immediate = immediate();
 				 ((Operand32Context)_localctx).op =  ((Operand32Context)_localctx).immediate.op; 
 				}
 				break;
-			case T__556:
+			case T__558:
 				{
 				setState(375);
 				((Operand32Context)_localctx).argument = argument();
@@ -4034,8 +4041,6 @@ public class InlineAssemblyParser extends Parser {
 			setState(392);
 			_errHandler.sync(this);
 			switch (_input.LA(1)) {
-			case T__509:
-			case T__510:
 			case T__511:
 			case T__512:
 			case T__513:
@@ -4058,19 +4063,21 @@ public class InlineAssemblyParser extends Parser {
 			case T__530:
 			case T__531:
 			case T__532:
+			case T__533:
+			case T__534:
 				{
 				setState(380);
 				((Operand64Context)_localctx).register64 = register64();
 				 ((Operand64Context)_localctx).op =  ((Operand64Context)_localctx).register64.op; 
 				}
 				break;
-			case T__435:
-			case T__549:
-			case T__550:
+			case T__437:
 			case T__551:
 			case T__552:
 			case T__553:
 			case T__554:
+			case T__555:
+			case T__556:
 			case IDENT:
 			case BIN_NUMBER:
 			case HEX_NUMBER:
@@ -4081,14 +4088,14 @@ public class InlineAssemblyParser extends Parser {
 				 ((Operand64Context)_localctx).op =  ((Operand64Context)_localctx).memory_reference.op; 
 				}
 				break;
-			case T__555:
+			case T__557:
 				{
 				setState(386);
 				((Operand64Context)_localctx).immediate = immediate();
 				 ((Operand64Context)_localctx).op =  ((Operand64Context)_localctx).immediate.op; 
 				}
 				break;
-			case T__556:
+			case T__558:
 				{
 				setState(389);
 				((Operand64Context)_localctx).argument = argument();
@@ -4161,8 +4168,6 @@ public class InlineAssemblyParser extends Parser {
 			setState(418);
 			_errHandler.sync(this);
 			switch (_input.LA(1)) {
-			case T__437:
-			case T__438:
 			case T__439:
 			case T__440:
 			case T__441:
@@ -4185,14 +4190,14 @@ public class InlineAssemblyParser extends Parser {
 			case T__458:
 			case T__459:
 			case T__460:
+			case T__461:
+			case T__462:
 				{
 				setState(394);
 				_localctx.register8 = register8();
 				 _localctx.op =  _localctx.register8.op; 
 				}
 				break;
-			case T__461:
-			case T__462:
 			case T__463:
 			case T__464:
 			case T__465:
@@ -4215,14 +4220,14 @@ public class InlineAssemblyParser extends Parser {
 			case T__482:
 			case T__483:
 			case T__484:
+			case T__485:
+			case T__486:
 				{
 				setState(397);
 				_localctx.register16 = register16();
 				 _localctx.op =  _localctx.register16.op; 
 				}
 				break;
-			case T__485:
-			case T__486:
 			case T__487:
 			case T__488:
 			case T__489:
@@ -4245,14 +4250,14 @@ public class InlineAssemblyParser extends Parser {
 			case T__506:
 			case T__507:
 			case T__508:
+			case T__509:
+			case T__510:
 				{
 				setState(400);
 				_localctx.register32 = register32();
 				 _localctx.op =  _localctx.register32.op; 
 				}
 				break;
-			case T__509:
-			case T__510:
 			case T__511:
 			case T__512:
 			case T__513:
@@ -4275,14 +4280,14 @@ public class InlineAssemblyParser extends Parser {
 			case T__530:
 			case T__531:
 			case T__532:
+			case T__533:
+			case T__534:
 				{
 				setState(403);
 				_localctx.register64 = register64();
 				 _localctx.op =  _localctx.register64.op; 
 				}
 				break;
-			case T__533:
-			case T__534:
 			case T__535:
 			case T__536:
 			case T__537:
@@ -4297,19 +4302,21 @@ public class InlineAssemblyParser extends Parser {
 			case T__546:
 			case T__547:
 			case T__548:
+			case T__549:
+			case T__550:
 				{
 				setState(406);
 				_localctx.registerXmm = registerXmm();
 				 _localctx.op =  _localctx.registerXmm.op; 
 				}
 				break;
-			case T__435:
-			case T__549:
-			case T__550:
+			case T__437:
 			case T__551:
 			case T__552:
 			case T__553:
 			case T__554:
+			case T__555:
+			case T__556:
 			case IDENT:
 			case BIN_NUMBER:
 			case HEX_NUMBER:
@@ -4320,14 +4327,14 @@ public class InlineAssemblyParser extends Parser {
 				 _localctx.op =  _localctx.memory_reference.op; 
 				}
 				break;
-			case T__555:
+			case T__557:
 				{
 				setState(412);
 				_localctx.immediate = immediate();
 				 _localctx.op =  _localctx.immediate.op; 
 				}
 				break;
-			case T__556:
+			case T__558:
 				{
 				setState(415);
 				_localctx.argument = argument();
@@ -4394,13 +4401,13 @@ public class InlineAssemblyParser extends Parser {
 			setState(425);
 			_errHandler.sync(this);
 			_la = _input.LA(1);
-			if (((((_la - 550)) & ~0x3f) == 0 && ((1L << (_la - 550)) & 63L) != 0)) {
+			if (((((_la - 552)) & ~0x3f) == 0 && ((1L << (_la - 552)) & 63L) != 0)) {
 				{
 				setState(421);
 				_localctx.segment_register = segment_register();
 				 segment = _localctx.segment_register.reg; 
 				setState(423);
-				match(T__434);
+				match(T__436);
 				}
 			}
 
@@ -4437,14 +4444,14 @@ public class InlineAssemblyParser extends Parser {
 				setState(452);
 				_errHandler.sync(this);
 				_la = _input.LA(1);
-				if (_la==T__435) {
+				if (_la==T__437) {
 					{
 					setState(434);
-					match(T__435);
+					match(T__437);
 					setState(438);
 					_errHandler.sync(this);
 					_la = _input.LA(1);
-					if (((((_la - 436)) & ~0x3f) == 0 && ((1L << (_la - 436)) & -3L) != 0) || ((((_la - 500)) & ~0x3f) == 0 && ((1L << (_la - 500)) & 288230376151711743L) != 0) || ((((_la - 565)) & ~0x3f) == 0 && ((1L << (_la - 565)) & 15L) != 0)) {
+					if (((((_la - 438)) & ~0x3f) == 0 && ((1L << (_la - 438)) & -3L) != 0) || ((((_la - 502)) & ~0x3f) == 0 && ((1L << (_la - 502)) & 288230376151711743L) != 0) || ((((_la - 567)) & ~0x3f) == 0 && ((1L << (_la - 567)) & 15L) != 0)) {
 						{
 						setState(435);
 						_localctx.operand = operand();
@@ -4479,20 +4486,20 @@ public class InlineAssemblyParser extends Parser {
 					}
 
 					setState(451);
-					match(T__436);
+					match(T__438);
 					}
 				}
 
 				}
 				break;
-			case T__435:
+			case T__437:
 				{
 				setState(454);
-				match(T__435);
+				match(T__437);
 				setState(458);
 				_errHandler.sync(this);
 				_la = _input.LA(1);
-				if (((((_la - 436)) & ~0x3f) == 0 && ((1L << (_la - 436)) & -3L) != 0) || ((((_la - 500)) & ~0x3f) == 0 && ((1L << (_la - 500)) & 288230376151711743L) != 0) || ((((_la - 565)) & ~0x3f) == 0 && ((1L << (_la - 565)) & 15L) != 0)) {
+				if (((((_la - 438)) & ~0x3f) == 0 && ((1L << (_la - 438)) & -3L) != 0) || ((((_la - 502)) & ~0x3f) == 0 && ((1L << (_la - 502)) & 288230376151711743L) != 0) || ((((_la - 567)) & ~0x3f) == 0 && ((1L << (_la - 567)) & 15L) != 0)) {
 					{
 					setState(455);
 					_localctx.operand = operand();
@@ -4527,7 +4534,7 @@ public class InlineAssemblyParser extends Parser {
 				}
 
 				setState(471);
-				match(T__436);
+				match(T__438);
 				}
 				break;
 			default:
@@ -4567,7 +4574,7 @@ public class InlineAssemblyParser extends Parser {
 			setState(476);
 			((Register8Context)_localctx).r = _input.LT(1);
 			_la = _input.LA(1);
-			if ( !(((((_la - 438)) & ~0x3f) == 0 && ((1L << (_la - 438)) & 16777215L) != 0)) ) {
+			if ( !(((((_la - 440)) & ~0x3f) == 0 && ((1L << (_la - 440)) & 16777215L) != 0)) ) {
 				((Register8Context)_localctx).r = _errHandler.recoverInline(this);
 			}
 			else {
@@ -4609,7 +4616,7 @@ public class InlineAssemblyParser extends Parser {
 			setState(479);
 			((Register16Context)_localctx).r = _input.LT(1);
 			_la = _input.LA(1);
-			if ( !(((((_la - 462)) & ~0x3f) == 0 && ((1L << (_la - 462)) & 16777215L) != 0)) ) {
+			if ( !(((((_la - 464)) & ~0x3f) == 0 && ((1L << (_la - 464)) & 16777215L) != 0)) ) {
 				((Register16Context)_localctx).r = _errHandler.recoverInline(this);
 			}
 			else {
@@ -4651,7 +4658,7 @@ public class InlineAssemblyParser extends Parser {
 			setState(482);
 			((Register32Context)_localctx).r = _input.LT(1);
 			_la = _input.LA(1);
-			if ( !(((((_la - 486)) & ~0x3f) == 0 && ((1L << (_la - 486)) & 16777215L) != 0)) ) {
+			if ( !(((((_la - 488)) & ~0x3f) == 0 && ((1L << (_la - 488)) & 16777215L) != 0)) ) {
 				((Register32Context)_localctx).r = _errHandler.recoverInline(this);
 			}
 			else {
@@ -4693,7 +4700,7 @@ public class InlineAssemblyParser extends Parser {
 			setState(485);
 			((Register64Context)_localctx).r = _input.LT(1);
 			_la = _input.LA(1);
-			if ( !(((((_la - 510)) & ~0x3f) == 0 && ((1L << (_la - 510)) & 16777215L) != 0)) ) {
+			if ( !(((((_la - 512)) & ~0x3f) == 0 && ((1L << (_la - 512)) & 16777215L) != 0)) ) {
 				((Register64Context)_localctx).r = _errHandler.recoverInline(this);
 			}
 			else {
@@ -4735,7 +4742,7 @@ public class InlineAssemblyParser extends Parser {
 			setState(488);
 			_localctx.r = _input.LT(1);
 			_la = _input.LA(1);
-			if ( !(((((_la - 534)) & ~0x3f) == 0 && ((1L << (_la - 534)) & 65535L) != 0)) ) {
+			if ( !(((((_la - 536)) & ~0x3f) == 0 && ((1L << (_la - 536)) & 65535L) != 0)) ) {
 				_localctx.r = _errHandler.recoverInline(this);
 			}
 			else {
@@ -4777,7 +4784,7 @@ public class InlineAssemblyParser extends Parser {
 			setState(491);
 			_localctx.r = _input.LT(1);
 			_la = _input.LA(1);
-			if ( !(((((_la - 550)) & ~0x3f) == 0 && ((1L << (_la - 550)) & 63L) != 0)) ) {
+			if ( !(((((_la - 552)) & ~0x3f) == 0 && ((1L << (_la - 552)) & 63L) != 0)) ) {
 				_localctx.r = _errHandler.recoverInline(this);
 			}
 			else {
@@ -4878,7 +4885,7 @@ public class InlineAssemblyParser extends Parser {
 			enterOuterAlt(_localctx, 1);
 			{
 			setState(502);
-			match(T__555);
+			match(T__557);
 			setState(503);
 			_localctx.number = number();
 			 _localctx.op =  new AsmImmediateOperand(_localctx.number.n); 
@@ -4915,7 +4922,7 @@ public class InlineAssemblyParser extends Parser {
 			enterOuterAlt(_localctx, 1);
 			{
 			setState(506);
-			match(T__556);
+			match(T__558);
 			setState(529);
 			_errHandler.sync(this);
 			switch (_input.LA(1)) {
@@ -4928,50 +4935,50 @@ public class InlineAssemblyParser extends Parser {
 				 _localctx.op =  new AsmArgumentOperand((int) _localctx.n.n); 
 				}
 				break;
-			case T__557:
+			case T__559:
 				{
 				setState(510);
-				match(T__557);
+				match(T__559);
 				setState(511);
 				_localctx.n = number();
 				setState(512);
-				match(T__434);
+				match(T__436);
 				 int size = -1; int shift = 0; 
 				setState(524);
 				_errHandler.sync(this);
 				switch (_input.LA(1)) {
-				case T__558:
-					{
-					setState(514);
-					match(T__558);
-					 size = 8; 
-					}
-					break;
-				case T__559:
-					{
-					setState(516);
-					match(T__559);
-					 size = 8; shift = 8; 
-					}
-					break;
 				case T__560:
 					{
-					setState(518);
+					setState(514);
 					match(T__560);
-					 size = 16; 
+					 size = 8; 
 					}
 					break;
 				case T__561:
 					{
-					setState(520);
+					setState(516);
 					match(T__561);
-					 size = 32; 
+					 size = 8; shift = 8; 
 					}
 					break;
 				case T__562:
 					{
-					setState(522);
+					setState(518);
 					match(T__562);
+					 size = 16; 
+					}
+					break;
+				case T__563:
+					{
+					setState(520);
+					match(T__563);
+					 size = 32; 
+					}
+					break;
+				case T__564:
+					{
+					setState(522);
+					match(T__564);
 					 size = 64; 
 					}
 					break;
@@ -4980,7 +4987,7 @@ public class InlineAssemblyParser extends Parser {
 				}
 				 _localctx.op =  new AsmArgumentOperand((int) _localctx.n.n, size, shift); 
 				setState(527);
-				match(T__563);
+				match(T__565);
 				}
 				break;
 			default:
@@ -5000,7 +5007,7 @@ public class InlineAssemblyParser extends Parser {
 	}
 
 	public static final String _serializedATN =
-		"\u0004\u0001\u023b\u0214\u0002\u0000\u0007\u0000\u0002\u0001\u0007\u0001"+
+		"\u0004\u0001\u023d\u0214\u0002\u0000\u0007\u0000\u0002\u0001\u0007\u0001"+
 		"\u0002\u0002\u0007\u0002\u0002\u0003\u0007\u0003\u0002\u0004\u0007\u0004"+
 		"\u0002\u0005\u0007\u0005\u0002\u0006\u0007\u0006\u0002\u0007\u0007\u0007"+
 		"\u0002\b\u0007\b\u0002\t\u0007\t\u0002\n\u0007\n\u0002\u000b\u0007\u000b"+
@@ -5084,16 +5091,16 @@ public class InlineAssemblyParser extends Parser {
 		"\"\u0212\b\"\u0001\"\u0000\u0000#\u0000\u0002\u0004\u0006\b\n\f\u000e"+
 		"\u0010\u0012\u0014\u0016\u0018\u001a\u001c\u001e \"$&(*,.02468:<>@BD\u0000"+
 		"#\u0001\u0000\u0002\u0003\u0001\u0000\u0004\t\u0001\u0000\n\u000f\u0001"+
-		"\u0000\u00128\u0001\u0000:U\u0001\u0000VW\u0001\u0000XY\u0001\u0000Z["+
-		"\u0001\u0000\\]\u0001\u0000^_\u0001\u0000`e\u0001\u0000fm\u0001\u0000"+
-		"nv\u0001\u0000w\u007f\u0001\u0000\u0080\u00ab\u0001\u0000\u00ac\u00c0"+
-		"\u0001\u0000\u00c1\u00f1\u0001\u0000\u00f2\u00f9\u0001\u0000\u00fa\u00fb"+
-		"\u0001\u0000\u00fc\u012c\u0001\u0000\u012d\u0134\u0001\u0000\u0135\u0136"+
-		"\u0001\u0000\u0137\u0138\u0001\u0000\u0139\u0169\u0001\u0000\u016a\u0171"+
-		"\u0001\u0000\u0172\u0173\u0001\u0000\u0174\u0175\u0001\u0000\u0177\u01ae"+
-		"\u0001\u0000\u01af\u01b2\u0001\u0000\u01b6\u01cd\u0001\u0000\u01ce\u01e5"+
-		"\u0001\u0000\u01e6\u01fd\u0001\u0000\u01fe\u0215\u0001\u0000\u0216\u0225"+
-		"\u0001\u0000\u0226\u022b\u0244\u0000F\u0001\u0000\u0000\u0000\u0002d\u0001"+
+		"\u0000\u00128\u0001\u0000:W\u0001\u0000XY\u0001\u0000Z[\u0001\u0000\\"+
+		"]\u0001\u0000^_\u0001\u0000`a\u0001\u0000bg\u0001\u0000ho\u0001\u0000"+
+		"px\u0001\u0000y\u0081\u0001\u0000\u0082\u00ad\u0001\u0000\u00ae\u00c2"+
+		"\u0001\u0000\u00c3\u00f3\u0001\u0000\u00f4\u00fb\u0001\u0000\u00fc\u00fd"+
+		"\u0001\u0000\u00fe\u012e\u0001\u0000\u012f\u0136\u0001\u0000\u0137\u0138"+
+		"\u0001\u0000\u0139\u013a\u0001\u0000\u013b\u016b\u0001\u0000\u016c\u0173"+
+		"\u0001\u0000\u0174\u0175\u0001\u0000\u0176\u0177\u0001\u0000\u0179\u01b0"+
+		"\u0001\u0000\u01b1\u01b4\u0001\u0000\u01b8\u01cf\u0001\u0000\u01d0\u01e7"+
+		"\u0001\u0000\u01e8\u01ff\u0001\u0000\u0200\u0217\u0001\u0000\u0218\u0227"+
+		"\u0001\u0000\u0228\u022d\u0244\u0000F\u0001\u0000\u0000\u0000\u0002d\u0001"+
 		"\u0000\u0000\u0000\u0004x\u0001\u0000\u0000\u0000\u0006z\u0001\u0000\u0000"+
 		"\u0000\b\u0082\u0001\u0000\u0000\u0000\n\u0086\u0001\u0000\u0000\u0000"+
 		"\f\u0089\u0001\u0000\u0000\u0000\u000e\u0093\u0001\u0000\u0000\u0000\u0010"+
@@ -5241,7 +5248,7 @@ public class InlineAssemblyParser extends Parser {
 		"\u0000\u0137\u0145\u0001\u0000\u0000\u0000\u0138\u0139\u0007\u001a\u0000"+
 		"\u0000\u0139\u013a\u0003*\u0015\u0000\u013a\u013b\u0005\u0010\u0000\u0000"+
 		"\u013b\u013c\u0003.\u0017\u0000\u013c\u013d\u0006\u0011\uffff\uffff\u0000"+
-		"\u013d\u0145\u0001\u0000\u0000\u0000\u013e\u013f\u0005\u0176\u0000\u0000"+
+		"\u013d\u0145\u0001\u0000\u0000\u0000\u013e\u013f\u0005\u0178\u0000\u0000"+
 		"\u013f\u0140\u0003,\u0016\u0000\u0140\u0141\u0005\u0010\u0000\u0000\u0141"+
 		"\u0142\u0003.\u0017\u0000\u0142\u0143\u0006\u0011\uffff\uffff\u0000\u0143"+
 		"\u0145\u0001\u0000\u0000\u0000\u0144\u0126\u0001\u0000\u0000\u0000\u0144"+
@@ -5304,14 +5311,14 @@ public class InlineAssemblyParser extends Parser {
 		"\u0000\u0000\u0000\u01a2\u019c\u0001\u0000\u0000\u0000\u01a2\u019f\u0001"+
 		"\u0000\u0000\u0000\u01a31\u0001\u0000\u0000\u0000\u01a4\u01a9\u0006\u0019"+
 		"\uffff\uffff\u0000\u01a5\u01a6\u0003>\u001f\u0000\u01a6\u01a7\u0006\u0019"+
-		"\uffff\uffff\u0000\u01a7\u01a8\u0005\u01b3\u0000\u0000\u01a8\u01aa\u0001"+
+		"\uffff\uffff\u0000\u01a7\u01a8\u0005\u01b5\u0000\u0000\u01a8\u01aa\u0001"+
 		"\u0000\u0000\u0000\u01a9\u01a5\u0001\u0000\u0000\u0000\u01a9\u01aa\u0001"+
 		"\u0000\u0000\u0000\u01aa\u01d8\u0001\u0000\u0000\u0000\u01ab\u01ac\u0005"+
-		"\u0235\u0000\u0000\u01ac\u01b1\u0006\u0019\uffff\uffff\u0000\u01ad\u01ae"+
+		"\u0237\u0000\u0000\u01ac\u01b1\u0006\u0019\uffff\uffff\u0000\u01ad\u01ae"+
 		"\u0003@ \u0000\u01ae\u01af\u0006\u0019\uffff\uffff\u0000\u01af\u01b1\u0001"+
 		"\u0000\u0000\u0000\u01b0\u01ab\u0001\u0000\u0000\u0000\u01b0\u01ad\u0001"+
 		"\u0000\u0000\u0000\u01b1\u01c4\u0001\u0000\u0000\u0000\u01b2\u01b6\u0005"+
-		"\u01b4\u0000\u0000\u01b3\u01b4\u00030\u0018\u0000\u01b4\u01b5\u0006\u0019"+
+		"\u01b6\u0000\u0000\u01b3\u01b4\u00030\u0018\u0000\u01b4\u01b5\u0006\u0019"+
 		"\uffff\uffff\u0000\u01b5\u01b7\u0001\u0000\u0000\u0000\u01b6\u01b3\u0001"+
 		"\u0000\u0000\u0000\u01b6\u01b7\u0001\u0000\u0000\u0000\u01b7\u01c1\u0001"+
 		"\u0000\u0000\u0000\u01b8\u01b9\u0005\u0010\u0000\u0000\u01b9\u01ba\u0003"+
@@ -5320,9 +5327,9 @@ public class InlineAssemblyParser extends Parser {
 		"\uffff\u0000\u01be\u01c0\u0001\u0000\u0000\u0000\u01bf\u01bb\u0001\u0000"+
 		"\u0000\u0000\u01bf\u01c0\u0001\u0000\u0000\u0000\u01c0\u01c2\u0001\u0000"+
 		"\u0000\u0000\u01c1\u01b8\u0001\u0000\u0000\u0000\u01c1\u01c2\u0001\u0000"+
-		"\u0000\u0000\u01c2\u01c3\u0001\u0000\u0000\u0000\u01c3\u01c5\u0005\u01b5"+
+		"\u0000\u0000\u01c2\u01c3\u0001\u0000\u0000\u0000\u01c3\u01c5\u0005\u01b7"+
 		"\u0000\u0000\u01c4\u01b2\u0001\u0000\u0000\u0000\u01c4\u01c5\u0001\u0000"+
-		"\u0000\u0000\u01c5\u01d9\u0001\u0000\u0000\u0000\u01c6\u01ca\u0005\u01b4"+
+		"\u0000\u0000\u01c5\u01d9\u0001\u0000\u0000\u0000\u01c6\u01ca\u0005\u01b6"+
 		"\u0000\u0000\u01c7\u01c8\u00030\u0018\u0000\u01c8\u01c9\u0006\u0019\uffff"+
 		"\uffff\u0000\u01c9\u01cb\u0001\u0000\u0000\u0000\u01ca\u01c7\u0001\u0000"+
 		"\u0000\u0000\u01ca\u01cb\u0001\u0000\u0000\u0000\u01cb\u01d5\u0001\u0000"+
@@ -5332,7 +5339,7 @@ public class InlineAssemblyParser extends Parser {
 		"\u0000\u01d2\u01d4\u0001\u0000\u0000\u0000\u01d3\u01cf\u0001\u0000\u0000"+
 		"\u0000\u01d3\u01d4\u0001\u0000\u0000\u0000\u01d4\u01d6\u0001\u0000\u0000"+
 		"\u0000\u01d5\u01cc\u0001\u0000\u0000\u0000\u01d5\u01d6\u0001\u0000\u0000"+
-		"\u0000\u01d6\u01d7\u0001\u0000\u0000\u0000\u01d7\u01d9\u0005\u01b5\u0000"+
+		"\u0000\u01d6\u01d7\u0001\u0000\u0000\u0000\u01d7\u01d9\u0005\u01b7\u0000"+
 		"\u0000\u01d8\u01b0\u0001\u0000\u0000\u0000\u01d8\u01c6\u0001\u0000\u0000"+
 		"\u0000\u01d9\u01da\u0001\u0000\u0000\u0000\u01da\u01db\u0006\u0019\uffff"+
 		"\uffff\u0000\u01db3\u0001\u0000\u0000\u0000\u01dc\u01dd\u0007\u001d\u0000"+
@@ -5344,26 +5351,26 @@ public class InlineAssemblyParser extends Parser {
 		"\u0000\u01e7;\u0001\u0000\u0000\u0000\u01e8\u01e9\u0007!\u0000\u0000\u01e9"+
 		"\u01ea\u0006\u001e\uffff\uffff\u0000\u01ea=\u0001\u0000\u0000\u0000\u01eb"+
 		"\u01ec\u0007\"\u0000\u0000\u01ec\u01ed\u0006\u001f\uffff\uffff\u0000\u01ed"+
-		"?\u0001\u0000\u0000\u0000\u01ee\u01ef\u0005\u0238\u0000\u0000\u01ef\u01f5"+
-		"\u0006 \uffff\uffff\u0000\u01f0\u01f1\u0005\u0236\u0000\u0000\u01f1\u01f5"+
-		"\u0006 \uffff\uffff\u0000\u01f2\u01f3\u0005\u0237\u0000\u0000\u01f3\u01f5"+
+		"?\u0001\u0000\u0000\u0000\u01ee\u01ef\u0005\u023a\u0000\u0000\u01ef\u01f5"+
+		"\u0006 \uffff\uffff\u0000\u01f0\u01f1\u0005\u0238\u0000\u0000\u01f1\u01f5"+
+		"\u0006 \uffff\uffff\u0000\u01f2\u01f3\u0005\u0239\u0000\u0000\u01f3\u01f5"+
 		"\u0006 \uffff\uffff\u0000\u01f4\u01ee\u0001\u0000\u0000\u0000\u01f4\u01f0"+
 		"\u0001\u0000\u0000\u0000\u01f4\u01f2\u0001\u0000\u0000\u0000\u01f5A\u0001"+
-		"\u0000\u0000\u0000\u01f6\u01f7\u0005\u022c\u0000\u0000\u01f7\u01f8\u0003"+
+		"\u0000\u0000\u0000\u01f6\u01f7\u0005\u022e\u0000\u0000\u01f7\u01f8\u0003"+
 		"@ \u0000\u01f8\u01f9\u0006!\uffff\uffff\u0000\u01f9C\u0001\u0000\u0000"+
-		"\u0000\u01fa\u0211\u0005\u022d\u0000\u0000\u01fb\u01fc\u0003@ \u0000\u01fc"+
+		"\u0000\u01fa\u0211\u0005\u022f\u0000\u0000\u01fb\u01fc\u0003@ \u0000\u01fc"+
 		"\u01fd\u0006\"\uffff\uffff\u0000\u01fd\u0212\u0001\u0000\u0000\u0000\u01fe"+
-		"\u01ff\u0005\u022e\u0000\u0000\u01ff\u0200\u0003@ \u0000\u0200\u0201\u0005"+
-		"\u01b3\u0000\u0000\u0201\u020c\u0006\"\uffff\uffff\u0000\u0202\u0203\u0005"+
-		"\u022f\u0000\u0000\u0203\u020d\u0006\"\uffff\uffff\u0000\u0204\u0205\u0005"+
-		"\u0230\u0000\u0000\u0205\u020d\u0006\"\uffff\uffff\u0000\u0206\u0207\u0005"+
-		"\u0231\u0000\u0000\u0207\u020d\u0006\"\uffff\uffff\u0000\u0208\u0209\u0005"+
-		"\u0232\u0000\u0000\u0209\u020d\u0006\"\uffff\uffff\u0000\u020a\u020b\u0005"+
-		"\u0233\u0000\u0000\u020b\u020d\u0006\"\uffff\uffff\u0000\u020c\u0202\u0001"+
+		"\u01ff\u0005\u0230\u0000\u0000\u01ff\u0200\u0003@ \u0000\u0200\u0201\u0005"+
+		"\u01b5\u0000\u0000\u0201\u020c\u0006\"\uffff\uffff\u0000\u0202\u0203\u0005"+
+		"\u0231\u0000\u0000\u0203\u020d\u0006\"\uffff\uffff\u0000\u0204\u0205\u0005"+
+		"\u0232\u0000\u0000\u0205\u020d\u0006\"\uffff\uffff\u0000\u0206\u0207\u0005"+
+		"\u0233\u0000\u0000\u0207\u020d\u0006\"\uffff\uffff\u0000\u0208\u0209\u0005"+
+		"\u0234\u0000\u0000\u0209\u020d\u0006\"\uffff\uffff\u0000\u020a\u020b\u0005"+
+		"\u0235\u0000\u0000\u020b\u020d\u0006\"\uffff\uffff\u0000\u020c\u0202\u0001"+
 		"\u0000\u0000\u0000\u020c\u0204\u0001\u0000\u0000\u0000\u020c\u0206\u0001"+
 		"\u0000\u0000\u0000\u020c\u0208\u0001\u0000\u0000\u0000\u020c\u020a\u0001"+
 		"\u0000\u0000\u0000\u020d\u020e\u0001\u0000\u0000\u0000\u020e\u020f\u0006"+
-		"\"\uffff\uffff\u0000\u020f\u0210\u0005\u0234\u0000\u0000\u0210\u0212\u0001"+
+		"\"\uffff\uffff\u0000\u020f\u0210\u0005\u0236\u0000\u0000\u0210\u0212\u0001"+
 		"\u0000\u0000\u0000\u0211\u01fb\u0001\u0000\u0000\u0000\u0211\u01fe\u0001"+
 		"\u0000\u0000\u0000\u0212E\u0001\u0000\u0000\u0000*ILRUX\\_x\u008f\u0091"+
 		"\u00a0\u00a2\u00ae\u00b0\u00bc\u00be\u00ca\u00cc\u00d8\u00da\u00dc\u010a"+

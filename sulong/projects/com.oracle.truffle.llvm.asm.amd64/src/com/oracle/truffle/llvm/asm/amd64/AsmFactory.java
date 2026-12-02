@@ -494,6 +494,17 @@ public class AsmFactory {
             case "nop":
             case "pause":
                 break;
+            case "vzeroupper":
+            case "vzeroall":
+                /*
+                 * No-ops in Sulong's model. Both exist on real hardware to avoid the SSE/AVX
+                 * transition penalty by clearing the upper 128 bits of the YMM registers, but
+                 * Sulong has no YMM register state to clear -- vector values live in frame slots
+                 * as length-agnostic LLVMVector objects -- and no such penalty to avoid. Guests
+                 * emit vzeroupper on the way out of AVX code, so it has to parse and execute
+                 * rather than abort the surrounding asm statement.
+                 */
+                break;
             case "hlt":
                 // TODO: implement properly
                 break;

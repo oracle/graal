@@ -27,15 +27,20 @@
  * NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED
  * OF THE POSSIBILITY OF SUCH DAMAGE.
  */
-#include <assert.h>
+#include <string.h>
+
+#include "printbits.h"
 
 /*
  * Generic rounding intrinsics at 256-bit width. The __builtin_elementwise_* forms lower to
  * llvm.{ceil,floor,trunc,rint,nearbyint,round,roundeven}.v8f32 / .v4f64 at every -O level.
  *
+ * Every lane of every result is printed as a raw bit pattern, so the expected values come from
+ * the native reference run rather than from constants in the test.
+ *
  * The halfway inputs (x.5) pin the distinct rounding rules against each other:
- *   - round     : half away from zero  (round(2.5) == 3, round(-2.5) == -3)
- *   - roundeven : half to even         (roundeven(2.5) == 2, roundeven(-8.5) == -8)
+ *   - round     : half away from zero  (round(2.5) is 3, round(-2.5) is -3)
+ *   - roundeven : half to even         (roundeven(2.5) is 2, roundeven(-8.5) is -8)
  *   - rint/nearbyint : honor rounding mode; default is round-to-nearest-even
  * This locks the llvm.round correctness fix (Math.round was round-half-up, giving -2 for -2.5).
  */
@@ -46,6 +51,20 @@ typedef double f64x4 __attribute__((vector_size(32)));
 static volatile f32x8 in_f = {2.5f, -2.5f, 0.5f, -0.5f, 2.3f, -2.7f, 7.5f, -8.5f};
 static volatile f64x4 in_d = {2.5, -2.5, 3.5, -0.5};
 
+/** All eight float lanes of a result vector, in lane order. */
+static void pf32x8(const char *label, f32x8 v) {
+    float a[8];
+    memcpy(a, &v, sizeof(a));
+    pfv(label, a, 8);
+}
+
+/** All four double lanes of a result vector, in lane order. */
+static void pf64x4(const char *label, f64x4 v) {
+    double a[4];
+    memcpy(a, &v, sizeof(a));
+    pdv(label, a, 4);
+}
+
 int main() {
     f32x8 f = in_f;
     f64x4 d = in_d;
@@ -54,46 +73,39 @@ int main() {
     f64x4 rd;
 
     rf = __builtin_elementwise_ceil(f);
-    assert(rf[0] == 3.0f && rf[1] == -2.0f && rf[2] == 1.0f && rf[3] == 0.0f);
-    assert(rf[4] == 3.0f && rf[5] == -2.0f && rf[6] == 8.0f && rf[7] == -8.0f);
+    pf32x8("ceil_f32", rf);
     rd = __builtin_elementwise_ceil(d);
-    assert(rd[0] == 3.0 && rd[1] == -2.0 && rd[2] == 4.0 && rd[3] == 0.0);
+    pf64x4("ceil_f64", rd);
 
     rf = __builtin_elementwise_floor(f);
-    assert(rf[0] == 2.0f && rf[1] == -3.0f && rf[2] == 0.0f && rf[3] == -1.0f);
-    assert(rf[4] == 2.0f && rf[5] == -3.0f && rf[6] == 7.0f && rf[7] == -9.0f);
+    pf32x8("floor_f32", rf);
     rd = __builtin_elementwise_floor(d);
-    assert(rd[0] == 2.0 && rd[1] == -3.0 && rd[2] == 3.0 && rd[3] == -1.0);
+    pf64x4("floor_f64", rd);
 
     rf = __builtin_elementwise_trunc(f);
-    assert(rf[0] == 2.0f && rf[1] == -2.0f && rf[2] == 0.0f && rf[3] == 0.0f);
-    assert(rf[4] == 2.0f && rf[5] == -2.0f && rf[6] == 7.0f && rf[7] == -8.0f);
+    pf32x8("trunc_f32", rf);
     rd = __builtin_elementwise_trunc(d);
-    assert(rd[0] == 2.0 && rd[1] == -2.0 && rd[2] == 3.0 && rd[3] == 0.0);
+    pf64x4("trunc_f64", rd);
 
     rf = __builtin_elementwise_round(f);
-    assert(rf[0] == 3.0f && rf[1] == -3.0f && rf[2] == 1.0f && rf[3] == -1.0f);
-    assert(rf[4] == 2.0f && rf[5] == -3.0f && rf[6] == 8.0f && rf[7] == -9.0f);
+    pf32x8("round_f32", rf);
     rd = __builtin_elementwise_round(d);
-    assert(rd[0] == 3.0 && rd[1] == -3.0 && rd[2] == 4.0 && rd[3] == -1.0);
+    pf64x4("round_f64", rd);
 
     rf = __builtin_elementwise_roundeven(f);
-    assert(rf[0] == 2.0f && rf[1] == -2.0f && rf[2] == 0.0f && rf[3] == 0.0f);
-    assert(rf[4] == 2.0f && rf[5] == -3.0f && rf[6] == 8.0f && rf[7] == -8.0f);
+    pf32x8("roundeven_f32", rf);
     rd = __builtin_elementwise_roundeven(d);
-    assert(rd[0] == 2.0 && rd[1] == -2.0 && rd[2] == 4.0 && rd[3] == 0.0);
+    pf64x4("roundeven_f64", rd);
 
     rf = __builtin_elementwise_rint(f);
-    assert(rf[0] == 2.0f && rf[1] == -2.0f && rf[2] == 0.0f && rf[3] == 0.0f);
-    assert(rf[4] == 2.0f && rf[5] == -3.0f && rf[6] == 8.0f && rf[7] == -8.0f);
+    pf32x8("rint_f32", rf);
     rd = __builtin_elementwise_rint(d);
-    assert(rd[0] == 2.0 && rd[1] == -2.0 && rd[2] == 4.0 && rd[3] == 0.0);
+    pf64x4("rint_f64", rd);
 
     rf = __builtin_elementwise_nearbyint(f);
-    assert(rf[0] == 2.0f && rf[1] == -2.0f && rf[2] == 0.0f && rf[3] == 0.0f);
-    assert(rf[4] == 2.0f && rf[5] == -3.0f && rf[6] == 8.0f && rf[7] == -8.0f);
+    pf32x8("nearbyint_f32", rf);
     rd = __builtin_elementwise_nearbyint(d);
-    assert(rd[0] == 2.0 && rd[1] == -2.0 && rd[2] == 4.0 && rd[3] == 0.0);
+    pf64x4("nearbyint_f64", rd);
 
     return 0;
 }

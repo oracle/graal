@@ -590,6 +590,20 @@ public abstract class LLVMX86_VectorMathNode {
                             (short) (v2.getValue(4) + v2.getValue(5)), (short) (v2.getValue(6) + v2.getValue(7))
             });
         }
+
+        @Specialization(guards = {"v1.getLength() == 16", "v2.getLength() == 16"})
+        protected LLVMI16Vector doPhaddW256(LLVMI16Vector v1, LLVMI16Vector v2) { // _mm256_hadd_epi16 (per 128-bit lane)
+            return LLVMI16Vector.create(new short[]{
+                            (short) (v1.getValue(0) + v1.getValue(1)), (short) (v1.getValue(2) + v1.getValue(3)),
+                            (short) (v1.getValue(4) + v1.getValue(5)), (short) (v1.getValue(6) + v1.getValue(7)),
+                            (short) (v2.getValue(0) + v2.getValue(1)), (short) (v2.getValue(2) + v2.getValue(3)),
+                            (short) (v2.getValue(4) + v2.getValue(5)), (short) (v2.getValue(6) + v2.getValue(7)),
+                            (short) (v1.getValue(8) + v1.getValue(9)), (short) (v1.getValue(10) + v1.getValue(11)),
+                            (short) (v1.getValue(12) + v1.getValue(13)), (short) (v1.getValue(14) + v1.getValue(15)),
+                            (short) (v2.getValue(8) + v2.getValue(9)), (short) (v2.getValue(10) + v2.getValue(11)),
+                            (short) (v2.getValue(12) + v2.getValue(13)), (short) (v2.getValue(14) + v2.getValue(15))
+            });
+        }
     }
 
     @NodeChild(type = LLVMExpressionNode.class)
@@ -640,8 +654,24 @@ public abstract class LLVMX86_VectorMathNode {
         /*
          * Hardware rsqrt is an approximation with |relative error| <= 1.5 * 2^-12; the exact
          * reciprocal square root computed here is within that bound but not bit-identical to any
-         * real CPU. Tests must compare with a tolerance.
+         * real CPU. Tests must compare finite results with a tolerance.
+         *
+         * The special cases, however, are exact and observable, so they are modelled from the
+         * RSQRTPS table in the Intel SDM rather than left to Java's arithmetic:
+         *
+         * -Inf and every negative operand -> the "indefinite" QNaN, which has its sign bit set.
+         * Java's 1.0 / Math.sqrt(negative) yields a *positive* NaN instead, so signbit() on the
+         * result diverged from x86 -- the same class of divergence as the non-raw floatToIntBits
+         * bitcast fixed elsewhere in this change.
+         *
+         * -0 -> -Inf, +0 -> +Inf, +Inf -> +0, NaN -> that NaN.
+         *
+         * Subnormal operands are treated as a signed zero, so rsqrt of a positive subnormal is
+         * +Inf. Computing the true reciprocal square root instead returned a large finite value
+         * (vrsqrtps(Float.MIN_VALUE) came out 2.67e22 against the hardware's +Inf).
          */
+        private static final float INDEFINITE_NAN = Float.intBitsToFloat(0xFFC00000);
+
         @Specialization(guards = "vector.getLength() == 4")
         protected LLVMFloatVector doM128(LLVMFloatVector vector) {
             return rsqrt(vector, 4);
@@ -655,9 +685,30 @@ public abstract class LLVMX86_VectorMathNode {
         private static LLVMFloatVector rsqrt(LLVMFloatVector vector, int length) {
             float[] result = new float[length];
             for (int i = 0; i < length; i++) {
-                result[i] = (float) (1.0 / Math.sqrt(vector.getValue(i)));
+                result[i] = rsqrt(vector.getValue(i));
             }
             return LLVMFloatVector.create(result);
+        }
+
+        private static float rsqrt(float value) {
+            if (Float.isNaN(value)) {
+                return value;
+            }
+            float x = value;
+            if (Math.abs(x) < Float.MIN_NORMAL) {
+                // flush subnormals to a signed zero; already-zero operands keep their sign
+                x = Math.copySign(0.0f, x);
+            }
+            if (x == 0.0f) {
+                return 1.0f / x; // +0 -> +Inf, -0 -> -Inf
+            }
+            if (x < 0.0f) {
+                return INDEFINITE_NAN; // also covers -Inf
+            }
+            if (x == Float.POSITIVE_INFINITY) {
+                return 0.0f;
+            }
+            return (float) (1.0 / Math.sqrt(x));
         }
     }
 }

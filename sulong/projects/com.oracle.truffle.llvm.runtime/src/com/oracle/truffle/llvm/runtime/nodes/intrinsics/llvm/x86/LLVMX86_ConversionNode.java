@@ -46,18 +46,33 @@ public abstract class LLVMX86_ConversionNode {
     // Convert one float/double to i32 with x86 semantics: on NaN or out-of-range the hardware
     // yields the "integer indefinite" value 0x80000000; otherwise truncate toward zero (cvtt*)
     // or round to nearest-even (cvt*, the default MXCSR mode Sulong models).
+    //
+    // The hardware rounds first and only then decides whether the result fits, so the range check
+    // has to be applied to the rounded value rather than to the operand. Checking the operand let
+    // 2147483647.5 through, which rounds to 2^31 and is therefore out of range: the hardware
+    // returns 0x80000000 while a Java (int) cast saturates to 0x7fffffff.
+    //
+    // Both entry points go through double: every float is exactly representable as a double, so
+    // the comparisons below are exact for either input type.
     static int floatToInt(float value, boolean truncate) {
-        if (Float.isNaN(value) || value >= 2147483648.0f || value < -2147483648.0f) {
-            return Integer.MIN_VALUE;
-        }
-        return truncate ? (int) value : (int) Math.rint(value);
+        return toInt(value, truncate);
     }
 
     static int doubleToInt(double value, boolean truncate) {
-        if (Double.isNaN(value) || value >= 2147483648.0 || value < -2147483648.0) {
+        return toInt(value, truncate);
+    }
+
+    private static int toInt(double value, boolean truncate) {
+        double rounded = truncate ? truncateTowardZero(value) : Math.rint(value);
+        if (!(rounded >= -2147483648.0 && rounded <= 2147483647.0)) {
+            // false for NaN as well as for the infinities and anything out of range
             return Integer.MIN_VALUE;
         }
-        return truncate ? (int) value : (int) Math.rint(value);
+        return (int) rounded;
+    }
+
+    private static double truncateTowardZero(double value) {
+        return value < 0 ? Math.ceil(value) : Math.floor(value);
     }
 
     @NodeChild(type = LLVMExpressionNode.class)

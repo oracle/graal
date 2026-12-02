@@ -1212,6 +1212,10 @@ suite = {
       "subDir" : "tests",
       "class" : "SulongCMakeTestSuite",
       "variants" : ["bitcode-O1", "bitcode-O2", "bitcode-O3"],
+      # -mavx2 -mfma has to override the "-mno-sse3 -mno-avx" that the toolchain driver adds by
+      # default (ClangLikeBase.getVectorInstructionSetFlags). That works because the driver puts
+      # its own flags *before* the user's, and clang lets a later -m flag win; if that order ever
+      # changed these tests would silently compile without AVX and stop testing anything.
       "cmakeConfig" : {
         "CMAKE_C_FLAGS" : "-mavx2 -mfma",
         "CMAKE_EXE_LINKER_FLAGS" : "-lm",

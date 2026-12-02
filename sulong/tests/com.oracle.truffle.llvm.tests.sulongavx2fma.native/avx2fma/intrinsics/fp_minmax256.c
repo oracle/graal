@@ -27,20 +27,22 @@
  * NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED
  * OF THE POSSIBILITY OF SUCH DAMAGE.
  */
-#include <assert.h>
+
 #include <math.h>
+#include "printbits.h"
 
 /*
- * Two families of 256-bit floating-point min/max, which have different NaN/zero contracts:
+ * Two families of 256-bit floating-point min/max with different NaN/zero contracts:
  *
  *   __builtin_elementwise_min/max  -> llvm.minnum/maxnum : return the non-NaN operand when one
- *       is NaN. Tested only on distinct finite lanes and NaN-vs-number; the ±0 and NaN-vs-NaN
- *       sign choices differ between Sulong's Java-based emulation and the x86 second-operand
- *       rule, so those cases are deliberately avoided.
+ *       is NaN. Printed as bits only for distinct finite lanes and NaN-vs-number lanes. The +-0
+ *       and NaN-vs-NaN sign choices differ between Sulong's Java-based emulation and the x86
+ *       second-operand rule, so those lanes are deliberately not exercised here.
  *
  *   __builtin_elementwise_minimum/maximum -> llvm.minimum/maximum : IEEE-754-2019, propagate NaN
- *       and order -0.0 < +0.0. Java Math.min/max match these exactly, so the NaN and signed-zero
- *       edges are safe to assert (via isnan/signbit, never ==).
+ *       and order -0.0 < +0.0. Java's Math.min/max match these exactly, so the signed-zero edges
+ *       are printed as bits. The NaN lanes are printed as isnan predicates rather than bits,
+ *       because which operand's NaN payload is propagated is not pinned down by either contract.
  */
 
 typedef float f32x8 __attribute__((vector_size(32)));
@@ -59,50 +61,54 @@ static volatile f32x8 nan_b = {3.0f, NAN, -4.0f, NAN, 5.0f, NAN, -8.0f, NAN};
 static volatile f32x8 z_a = {-0.0f, 0.0f, NAN, 1.0f, -0.0f, 0.0f, 2.0f, NAN};
 static volatile f32x8 z_b = {0.0f, -0.0f, 1.0f, NAN, 0.0f, -0.0f, NAN, 2.0f};
 
+static void print_f32x8(const char *label, f32x8 v) {
+    float tmp[8];
+    for (int i = 0; i < 8; i++) {
+        tmp[i] = v[i];
+    }
+    pfv(label, tmp, 8);
+}
+
+static void print_f64x4(const char *label, f64x4 v) {
+    double tmp[4];
+    for (int i = 0; i < 4; i++) {
+        tmp[i] = v[i];
+    }
+    pdv(label, tmp, 4);
+}
+
 int main() {
-    f32x8 f;
-    f64x4 d;
+    print_f32x8("maxnum_f32", __builtin_elementwise_max(af, bf));
+    print_f32x8("minnum_f32", __builtin_elementwise_min(af, bf));
+    print_f64x4("maxnum_f64", __builtin_elementwise_max(ad, bd));
+    print_f64x4("minnum_f64", __builtin_elementwise_min(ad, bd));
 
-    f = __builtin_elementwise_max(af, bf);
-    assert(f[0] == 1.0f && f[1] == -1.0f && f[2] == 4.0f && f[3] == -0.5f);
-    assert(f[4] == 5.0f && f[5] == -6.0f && f[6] == 8.0f && f[7] == -8.0f);
-    f = __builtin_elementwise_min(af, bf);
-    assert(f[0] == 0.5f && f[1] == -2.0f && f[2] == 3.5f && f[3] == -0.75f);
-    assert(f[4] == 4.0f && f[5] == -7.0f && f[6] == 7.0f && f[7] == -9.0f);
-
-    d = __builtin_elementwise_max(ad, bd);
-    assert(d[0] == 1.0 && d[1] == -1.0 && d[2] == 4.0 && d[3] == -0.5);
-    d = __builtin_elementwise_min(ad, bd);
-    assert(d[0] == 0.5 && d[1] == -2.0 && d[2] == 3.5 && d[3] == -0.75);
-
-    /* maxnum/minnum drop NaN and return the numeric operand. */
-    f = __builtin_elementwise_max(nan_a, nan_b);
-    assert(f[0] == 3.0f && f[1] == 2.0f && f[2] == -4.0f && f[3] == -3.0f);
-    assert(f[4] == 5.0f && f[5] == 6.0f && f[6] == -8.0f && f[7] == -8.0f);
-    f = __builtin_elementwise_min(nan_a, nan_b);
-    assert(f[0] == 3.0f && f[1] == 2.0f && f[2] == -4.0f && f[3] == -3.0f);
-    assert(f[4] == 5.0f && f[5] == 6.0f && f[6] == -8.0f && f[7] == -8.0f);
+    /* maxnum/minnum drop the NaN and return the numeric operand. */
+    print_f32x8("maxnum_nan", __builtin_elementwise_max(nan_a, nan_b));
+    print_f32x8("minnum_nan", __builtin_elementwise_min(nan_a, nan_b));
 
 #if __has_builtin(__builtin_elementwise_maximum) && __has_builtin(__builtin_elementwise_minimum)
-    /* IEEE maximum: NaN propagates; +0.0 > -0.0. */
-    f = __builtin_elementwise_maximum(z_a, z_b);
-    assert(!signbit(f[0]) && f[0] == 0.0f);   /* max(-0, +0) == +0 */
-    assert(!signbit(f[1]) && f[1] == 0.0f);   /* max(+0, -0) == +0 */
-    assert(isnan(f[2]) && isnan(f[3]));       /* NaN propagates */
-    assert(!signbit(f[4]) && f[4] == 0.0f);
-    assert(!signbit(f[5]) && f[5] == 0.0f);
-    assert(isnan(f[6]));                       /* maximum(2.0, NaN) -> NaN (IEEE propagates) */
-    assert(isnan(f[7]));
+    /* IEEE maximum: +0.0 > -0.0, and NaN propagates. */
+    f32x8 mx = __builtin_elementwise_maximum(z_a, z_b);
+    pf("ieee_max_lane0", mx[0]); /* maximum(-0, +0) -> +0 */
+    pf("ieee_max_lane1", mx[1]); /* maximum(+0, -0) -> +0 */
+    pf("ieee_max_lane4", mx[4]);
+    pf("ieee_max_lane5", mx[5]);
+    pb("ieee_max_lane2_nan", isnan(mx[2]));
+    pb("ieee_max_lane3_nan", isnan(mx[3]));
+    pb("ieee_max_lane6_nan", isnan(mx[6]));
+    pb("ieee_max_lane7_nan", isnan(mx[7]));
 
-    /* IEEE minimum: NaN propagates; -0.0 < +0.0. */
-    f = __builtin_elementwise_minimum(z_a, z_b);
-    assert(signbit(f[0]) && f[0] == 0.0f);    /* min(-0, +0) == -0 */
-    assert(signbit(f[1]) && f[1] == 0.0f);    /* min(+0, -0) == -0 */
-    assert(isnan(f[2]) && isnan(f[3]));
-    assert(signbit(f[4]) && f[4] == 0.0f);
-    assert(signbit(f[5]) && f[5] == 0.0f);
-    assert(isnan(f[6]));                       /* minimum(2.0, NaN) -> NaN (IEEE propagates) */
-    assert(isnan(f[7]));
+    /* IEEE minimum: -0.0 < +0.0, and NaN propagates. */
+    f32x8 mn = __builtin_elementwise_minimum(z_a, z_b);
+    pf("ieee_min_lane0", mn[0]); /* minimum(-0, +0) -> -0 */
+    pf("ieee_min_lane1", mn[1]); /* minimum(+0, -0) -> -0 */
+    pf("ieee_min_lane4", mn[4]);
+    pf("ieee_min_lane5", mn[5]);
+    pb("ieee_min_lane2_nan", isnan(mn[2]));
+    pb("ieee_min_lane3_nan", isnan(mn[3]));
+    pb("ieee_min_lane6_nan", isnan(mn[6]));
+    pb("ieee_min_lane7_nan", isnan(mn[7]));
 #endif
 
     return 0;

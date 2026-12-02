@@ -9,8 +9,8 @@ intrinsics, so the bulk of the work is making Sulong's generic vector paths corr
 
 ## What clang emits
 
-Compiling AVX/AVX2/FMA code (`-mavx2 -mfma`, or `-march=haswell`) with clang 20 produces two
-kinds of vector operations:
+Compiling AVX/AVX2/FMA code (`-mavx2 -mfma`, or `-march=haswell`) with clang 22 (the version
+pinned by `sdk/mx.sdk/suite.py`) produces two kinds of vector operations:
 
 1. **Generic LLVM IR** — plain vector `fadd`/`fmul`/`and`/`shl`/`icmp`, `shufflevector`,
    `select`, and the target-independent intrinsics `llvm.fma.*`, `llvm.fmuladd.*`,
@@ -21,11 +21,27 @@ kinds of vector operations:
    majority of the vector work and is entirely width-parametric in the IR: the same intrinsic
    name appears at `v4f32`, `v8f32`, `v2f64`, `v4f64`, etc., differing only in the `<N x T>`
    suffix.
-2. **`llvm.x86.*` residue** — a small set of operations whose semantics have *no*
-   generic-IR equivalent: the x86 min/max NaN/second-operand rule (`llvm.x86.*.min/max.*`),
-   the SSE4.1/AVX rounding-mode-immediate forms (`llvm.x86.*.round.*`), and approximate
-   reciprocal square root (`llvm.x86.*.rsqrt.*`). These require dedicated nodes and are
-   handled separately (see "`llvm.x86.*` residue" below).
+2. **`llvm.x86.*` residue** — operations whose semantics have *no* generic-IR equivalent and
+   so need a dedicated node each: the x86 min/max NaN/second-operand rule
+   (`llvm.x86.*.min/max.*`), the SSE4.1/AVX rounding-mode-immediate forms
+   (`llvm.x86.*.round.*`), approximate reciprocal square root (`llvm.x86.*.rsqrt.*`), and the
+   packed conversions and horizontal/blend/pack forms covered below.
+
+   How large this residue is depends entirely on whether the source calls `_mm256_*`
+   intrinsics by hand. Measured against clang 22's `avxintrin.h` / `avx2intrin.h` /
+   `fmaintrin.h` (389 public intrinsics, probed by compiling a call to each one):
+
+   - 250 of the 389 lower to generic IR only and need no `llvm.x86.*` node at all;
+   - the remaining 139 require 135 distinct `llvm.x86.*` names, of which this runtime
+     implements 22. The 113 unimplemented ones are dominated by the packed shifts
+     (`ps{ll,rl,ra}{,i,v}`, 26), `ptest`/`vtest`/`movmsk` (18), `maskload`/`maskstore` (16)
+     and the gathers (16). Each resolves to `LLVMX86_MissingBuiltin`, which throws
+     `LLVMUnsupportedException` if and when the call is executed.
+
+   Ordinary vectorised C/C++ — code that just gets compiled with `-mavx2 -mfma` and relies on
+   the loop/SLP vectoriser, which is what Eigen and Ceres are — emits **no** `llvm.x86.*` at
+   all. That is why completing the width-generic paths, rather than accumulating `llvm.x86.*`
+   special cases, is the approach taken here.
 
 ## Dispatch model: length-generic by construction
 
@@ -137,11 +153,24 @@ and `return 0`. Builtins whose availability is version-dependent are guarded wit
 
 Executing AVX bitcode also requires several non-intrinsic pieces, implemented alongside:
 
-- CPUID emulation (`LLVMAMD64CpuidNode`) must report AVX/AVX2/FMA/OSXSAVE/XSAVE and
-  SSE3/SSSE3/SSE4.x feature bits so `__builtin_cpu_supports`-style dispatch selects the vector
-  paths.
+- CPUID emulation (`LLVMAMD64CpuidNode`) reports the AVX/AVX2/FMA/XSAVE/OSXSAVE feature bits,
+  so that a guest doing its own `cpuid`-based dispatch selects the vector paths. Only levels
+  whose intrinsics are actually implemented are advertised: SSSE3, SSE4.1 and SSE4.2 are
+  deliberately left off, and leaf 0 reports a maximum basic leaf of `0Dh` so that the XSAVE
+  state components implied by the XSAVE/OSXSAVE bits are enumerable at leaf `0Dh`.
+- Note that `__builtin_cpu_supports` does **not** observe any of this. It reads the
+  `__cpu_model` global, which `com.oracle.truffle.llvm.libraries.bitcode/src/builtin.c`
+  defines as all zeros with no `__cpu_indicator_init`, so it reports no features regardless of
+  the emulated CPUID. Only explicit `cpuid` / `__get_cpuid` inline assembly sees the bits.
+  Implementing `__cpu_indicator_init` would be a separate change.
 - `xgetbv` must be implemented in the inline-asm interpreter (`AsmFactory`); glibc probes it
-  (the OSXSAVE gate) before trusting the CPUID AVX bit.
+  (the OSXSAVE gate) before trusting the CPUID AVX bit. The XCR0 value it reports
+  (`LLVMAMD64XgetbvNode`) has to stay consistent with both the leaf 1 feature bits and the
+  leaf `0Dh` enumeration.
+- `vzeroupper` / `vzeroall` are accepted as no-ops, both as inline assembly (`AsmFactory`) and
+  as the `llvm.x86.avx.vzeroupper` / `vzeroall` intrinsics. There is no YMM register state to
+  clear and no SSE/AVX transition penalty to avoid, but guests emit them on the way out of AVX
+  code, so they must execute rather than abort.
 - The Sulong toolchain launcher passes `-mno-sse3 -mno-avx` (`ClangLikeBase`), so
   toolchain-built bitcode cannot contain these intrinsics regardless of runtime support; gated
   relaxation is part of this effort.

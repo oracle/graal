@@ -222,6 +222,8 @@ zero_op :
   | 'stosd'
   | 'stosq'
   | 'pause'
+  | 'vzeroupper'
+  | 'vzeroall'
   )                                              { factory.createOperation($op.getText()); }
   ;
 

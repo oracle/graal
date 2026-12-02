@@ -27,28 +27,37 @@
  * NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED
  * OF THE POSSIBILITY OF SUCH DAMAGE.
  */
-#include <assert.h>
+
+#include "printbits.h"
 
 /*
  * With -mavx2 -mfma the loop vectorizer turns these loops into llvm.fmuladd.v8f32 /
  * llvm.fmuladd.v4f64 at -O2/-O3 (and scalar llvm.fmuladd at -O1). All values are small
- * integers, so fused and unfused evaluation agree exactly and the assertion is
+ * integers, so fused and unfused evaluation agree exactly and the printed results are
  * optimization-level independent.
  */
 
 #define N 64
 
+/*
+ * The inputs are derived from this volatile zero so that the loops are actually executed at run
+ * time rather than folded at compile time, which would make the comparison vacuous. Its value is
+ * zero, so the inputs are exactly the ones spelled out below.
+ */
+static volatile int vzero;
+
 int main() {
     float af[N], bf[N], cf[N];
     double ad[N], bd[N], cd[N];
+    int z = vzero;
 
     for (int i = 0; i < N; i++) {
-        af[i] = (float) (i - 3);
-        bf[i] = (float) (2 * i + 1);
-        cf[i] = (float) (7 - i);
-        ad[i] = i - 3;
-        bd[i] = 2 * i + 1;
-        cd[i] = 7 - i;
+        af[i] = (float) (i - 3 + z);
+        bf[i] = (float) (2 * i + 1 + z);
+        cf[i] = (float) (7 - i + z);
+        ad[i] = i - 3 + z;
+        bd[i] = 2 * i + 1 + z;
+        cd[i] = 7 - i + z;
     }
 
 #pragma clang loop vectorize_width(8)
@@ -61,11 +70,9 @@ int main() {
         cd[i] += ad[i] * bd[i];
     }
 
-    for (int i = 0; i < N; i++) {
-        int expected = (i - 3) * (2 * i + 1) + (7 - i);
-        assert(cf[i] == (float) expected);
-        assert(cd[i] == (double) expected);
-    }
+    /* each element is (i-3)*(2i+1) + (7-i) */
+    pfv("fmuladd_f32", cf, N);
+    pdv("fmuladd_f64", cd, N);
 
     return 0;
 }

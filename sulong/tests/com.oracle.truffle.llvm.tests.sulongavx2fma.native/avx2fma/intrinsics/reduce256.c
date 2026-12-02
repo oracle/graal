@@ -27,10 +27,13 @@
  * NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED
  * OF THE POSSIBILITY OF SUCH DAMAGE.
  */
-#include <assert.h>
+
+#include "printbits.h"
 
 /*
- * Floating-point horizontal reductions at 256-bit width.
+ * Floating-point horizontal reductions at 256-bit width. Each reduction result is printed as its
+ * raw bit pattern, so the expected values come from the native reference run rather than from
+ * constants in the test.
  *
  *   __builtin_reduce_min / __builtin_reduce_max  -> llvm.vector.reduce.fmin / .fmax : emitted at
  *       the exact width. (fmax is already covered; fmin is the new path here.)
@@ -49,10 +52,10 @@ static volatile f32x8 vf = {2.0f, 0.5f, 4.0f, 0.25f, 8.0f, 0.125f, 16.0f, 1.0f};
 static volatile f64x4 vd = {3.0, -1.0, 7.0, 2.0};
 
 int main() {
-    assert(__builtin_reduce_min(vf) == 0.125f);
-    assert(__builtin_reduce_max(vf) == 16.0f);
-    assert(__builtin_reduce_min(vd) == -1.0);
-    assert(__builtin_reduce_max(vd) == 7.0);
+    pf("reduce_min_f32", __builtin_reduce_min(vf));
+    pf("reduce_max_f32", __builtin_reduce_max(vf));
+    pd("reduce_min_f64", __builtin_reduce_min(vd));
+    pd("reduce_max_f64", __builtin_reduce_max(vd));
 
     /* Ordered product of exact powers of two: 2*0.5*4*0.25*8*0.125*16*1 == 16. */
     float src[8];
@@ -68,7 +71,7 @@ int main() {
             prod *= src[i];
         }
     }
-    assert(prod == 16.0f);
+    pf("reduce_fmul_f32", prod);
 
     return 0;
 }

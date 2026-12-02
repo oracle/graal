@@ -27,15 +27,18 @@
  * NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED
  * OF THE POSSIBILITY OF SUCH DAMAGE.
  */
-#include <assert.h>
+
 #include <stdint.h>
+#include "printbits.h"
 
 /*
  * Saturating integer add/subtract at 256-bit width. __builtin_elementwise_add_sat and
  * __builtin_elementwise_sub_sat emit llvm.{s,u}add.sat.v* / llvm.{s,u}sub.sat.v*; the
  * signed/unsigned form is selected by the element type. All four intrinsics are exercised, and
- * across the four cases the element widths i8/i16/i32/i64 are all covered. The asserts pin the
- * clamp boundaries: signed clamps to [INTn_MIN, INTn_MAX], unsigned to [0, UINTn_MAX].
+ * across the four cases the element widths i8/i16/i32/i64 are all covered. The printed lanes are
+ * the ones that hit the clamp boundaries -- signed clamps to [INTn_MIN, INTn_MAX], unsigned to
+ * [0, UINTn_MAX] -- plus a non-saturating lane per case; the expected values come from the native
+ * reference run rather than from constants in the test.
  */
 
 typedef int8_t   i8x32  __attribute__((vector_size(32)));
@@ -80,32 +83,57 @@ static volatile u64x4 ub64 = {20, 5, 1};
 
 int main() {
     i8x32 r = __builtin_elementwise_add_sat(sa, sb);
-    assert(r[0] == 127 && r[1] == -128 && r[2] == 30 && r[3] == 127);
-    assert(r[4] == -128 && r[5] == -5 && r[6] == 5 && r[7] == 0);
+    pi("add_sat_i8_l0", r[0]);
+    pi("add_sat_i8_l1", r[1]);
+    pi("add_sat_i8_l2", r[2]);
+    pi("add_sat_i8_l3", r[3]);
+    pi("add_sat_i8_l4", r[4]);
+    pi("add_sat_i8_l5", r[5]);
+    pi("add_sat_i8_l6", r[6]);
+    pi("add_sat_i8_l7", r[7]);
 
     r = __builtin_elementwise_sub_sat(ssa, ssb);
-    assert(r[0] == 127 && r[1] == -128 && r[2] == -128 && r[3] == 127 && r[4] == 0);
+    pi("sub_sat_i8_l0", r[0]);
+    pi("sub_sat_i8_l1", r[1]);
+    pi("sub_sat_i8_l2", r[2]);
+    pi("sub_sat_i8_l3", r[3]);
+    pi("sub_sat_i8_l4", r[4]);
 
     u8x32 ru = __builtin_elementwise_add_sat(ua, ub);
-    assert(ru[0] == 255 && ru[1] == 30 && ru[2] == 255 && ru[3] == 0);
+    pu("add_sat_u8_l0", ru[0]);
+    pu("add_sat_u8_l1", ru[1]);
+    pu("add_sat_u8_l2", ru[2]);
+    pu("add_sat_u8_l3", ru[3]);
 
     i16x16 r16 = __builtin_elementwise_add_sat(a16, b16);
-    assert(r16[0] == 32767 && r16[1] == -32768 && r16[2] == 300);
+    pi("add_sat_i16_l0", r16[0]);
+    pi("add_sat_i16_l1", r16[1]);
+    pi("add_sat_i16_l2", r16[2]);
 
     u16x16 ru16 = __builtin_elementwise_sub_sat(ua16, ub16);
-    assert(ru16[0] == 0 && ru16[1] == 0 && ru16[2] == 65534);
+    pu("sub_sat_u16_l0", ru16[0]);
+    pu("sub_sat_u16_l1", ru16[1]);
+    pu("sub_sat_u16_l2", ru16[2]);
 
     i32x8 r32 = __builtin_elementwise_sub_sat(a32, b32);
-    assert(r32[0] == 2147483647 && r32[1] == (-2147483647 - 1) && r32[2] == 2);
+    pi("sub_sat_i32_l0", r32[0]);
+    pi("sub_sat_i32_l1", r32[1]);
+    pi("sub_sat_i32_l2", r32[2]);
 
     u32x8 ru32 = __builtin_elementwise_add_sat(ua32, ub32);
-    assert(ru32[0] == 4294967295u && ru32[1] == 30 && ru32[2] == 0);
+    pu("add_sat_u32_l0", ru32[0]);
+    pu("add_sat_u32_l1", ru32[1]);
+    pu("add_sat_u32_l2", ru32[2]);
 
     i64x4 r64 = __builtin_elementwise_add_sat(a64, b64);
-    assert(r64[0] == INT64_MAX && r64[1] == INT64_MIN && r64[2] == 3);
+    pi("add_sat_i64_l0", r64[0]);
+    pi("add_sat_i64_l1", r64[1]);
+    pi("add_sat_i64_l2", r64[2]);
 
     u64x4 ru64 = __builtin_elementwise_sub_sat(ua64, ub64);
-    assert(ru64[0] == 0 && ru64[1] == 0 && ru64[2] == 17999999999999999999ULL);
+    pu("sub_sat_u64_l0", ru64[0]);
+    pu("sub_sat_u64_l1", ru64[1]);
+    pu("sub_sat_u64_l2", ru64[2]);
 
     return 0;
 }

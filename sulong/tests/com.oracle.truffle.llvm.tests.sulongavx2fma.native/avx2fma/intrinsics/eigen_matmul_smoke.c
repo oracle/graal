@@ -27,17 +27,28 @@
  * NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED
  * OF THE POSSIBILITY OF SUCH DAMAGE.
  */
-#include <assert.h>
+
 #include <immintrin.h>
+#include "printbits.h"
 
 /*
- * Hand-written 8x8 double matrix multiply structured like Eigen's GEBP micro-kernel
- * (broadcast one lhs coefficient, fmadd against a packed rhs column strip), composing
- * broadcast + fmadd + store the way Eigen-generated code does. Catches interaction bugs
- * that per-intrinsic tests cannot.
+ * Hand-written 8x8 double matrix multiply structured like Eigen's GEBP micro-kernel (broadcast
+ * one lhs coefficient, fmadd against a packed rhs column strip), composing broadcast + fmadd +
+ * store the way Eigen-generated code does. Catches interaction bugs that per-intrinsic tests
+ * cannot.
+ *
+ * The product matrix is printed as raw bits, so the native run is the reference. A scalar
+ * reference is also computed with __builtin_fma in the same multiply order; because both use
+ * fused operations in the same order the two must agree bit-for-bit, and that agreement is
+ * printed as a single flag.
+ *
+ * The seed is volatile so the whole kernel cannot be constant-folded at compile time, which
+ * would make the comparison vacuous.
  */
 
 #define N 8
+
+static volatile double seed = 1.0;
 
 static double A[N][N];
 static double B[N][N];
@@ -45,10 +56,11 @@ static double C[N][N];
 static double R[N][N];
 
 int main() {
+    double s = seed;
     for (int i = 0; i < N; i++) {
         for (int j = 0; j < N; j++) {
-            A[i][j] = (i + 1) + 0.25 * (j + 1);
-            B[i][j] = (j + 1) - 0.5 * (i + 1);
+            A[i][j] = s * ((i + 1) + 0.25 * (j + 1));
+            B[i][j] = s * ((j + 1) - 0.5 * (i + 1));
         }
     }
 
@@ -78,12 +90,19 @@ int main() {
         _mm256_storeu_pd(&C[i][4], acc1);
     }
 
-    /* both used fused ops in the same order, so results are bit-identical */
+    for (int i = 0; i < N; i++) {
+        pdv("C", &C[i][0], N);
+    }
+
+    int same = 1;
     for (int i = 0; i < N; i++) {
         for (int j = 0; j < N; j++) {
-            assert(C[i][j] == R[i][j]);
+            if (C[i][j] != R[i][j]) {
+                same = 0;
+            }
         }
     }
+    pb("vector_kernel_matches_scalar_fma_reference", same);
 
     return 0;
 }

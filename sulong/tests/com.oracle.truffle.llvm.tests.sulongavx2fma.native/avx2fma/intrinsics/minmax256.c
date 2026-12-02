@@ -27,32 +27,45 @@
  * NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED
  * OF THE POSSIBILITY OF SUCH DAMAGE.
  */
-#include <assert.h>
-#include <immintrin.h>
 
-/* NaN and +/-0 lanes are deliberately avoided: Sulong's emulation follows Java Math.max/min
- * semantics there, which differ from the x86 second-operand rule. */
+#include <immintrin.h>
+#include "printbits.h"
+
+/*
+ * 256-bit floating-point max/min: _mm256_max_pd / _mm256_min_pd and _mm256_max_ps /
+ * _mm256_min_ps. Every result lane is printed as its raw bit pattern, so the expected values come
+ * from the native reference run rather than from constants in the test.
+ *
+ * NaN and +/-0 lanes are deliberately avoided: Sulong's emulation follows Java Math.max/min
+ * semantics there, which differ from the x86 second-operand rule.
+ *
+ * The inputs are volatile so that the intrinsics are actually executed rather than constant-folded
+ * at compile time, which would make the comparison vacuous.
+ */
+
+static volatile double ad[4] = {-0.5, 3.5, -2.0, 1.0};
+static volatile double bd[4] = {-0.75, 4.0, -1.0, 0.5};
+static volatile float af[8] = {-1.0f, 2.0f, -3.0f, 4.0f, -5.0f, 6.0f, -7.0f, 8.0f};
+static volatile float bf[8] = {-1.5f, 2.5f, -3.5f, 3.5f, -5.5f, 6.5f, -6.5f, 7.5f};
 
 int main() {
-    __m256d a = _mm256_set_pd(1.0, -2.0, 3.5, -0.5);
-    __m256d b = _mm256_set_pd(0.5, -1.0, 4.0, -0.75);
+    __m256d a = _mm256_set_pd(ad[3], ad[2], ad[1], ad[0]);
+    __m256d b = _mm256_set_pd(bd[3], bd[2], bd[1], bd[0]);
 
     double out[4];
     _mm256_storeu_pd(out, _mm256_max_pd(a, b));
-    assert(out[0] == -0.5 && out[1] == 4.0 && out[2] == -1.0 && out[3] == 1.0);
+    pdv("max_pd", out, 4);
     _mm256_storeu_pd(out, _mm256_min_pd(a, b));
-    assert(out[0] == -0.75 && out[1] == 3.5 && out[2] == -2.0 && out[3] == 0.5);
+    pdv("min_pd", out, 4);
 
-    __m256 c = _mm256_set_ps(8.0f, -7.0f, 6.0f, -5.0f, 4.0f, -3.0f, 2.0f, -1.0f);
-    __m256 d = _mm256_set_ps(7.5f, -6.5f, 6.5f, -5.5f, 3.5f, -3.5f, 2.5f, -1.5f);
+    __m256 c = _mm256_set_ps(af[7], af[6], af[5], af[4], af[3], af[2], af[1], af[0]);
+    __m256 d = _mm256_set_ps(bf[7], bf[6], bf[5], bf[4], bf[3], bf[2], bf[1], bf[0]);
 
     float outf[8];
     _mm256_storeu_ps(outf, _mm256_max_ps(c, d));
-    assert(outf[0] == -1.0f && outf[1] == 2.5f && outf[2] == -3.0f && outf[3] == 4.0f);
-    assert(outf[4] == -5.0f && outf[5] == 6.5f && outf[6] == -6.5f && outf[7] == 8.0f);
+    pfv("max_ps", outf, 8);
     _mm256_storeu_ps(outf, _mm256_min_ps(c, d));
-    assert(outf[0] == -1.5f && outf[1] == 2.0f && outf[2] == -3.5f && outf[3] == 3.5f);
-    assert(outf[4] == -5.5f && outf[5] == 6.0f && outf[6] == -7.0f && outf[7] == 7.5f);
+    pfv("min_ps", outf, 8);
 
     return 0;
 }

@@ -2032,6 +2032,17 @@ public class BasicNodeFactory implements NodeFactory {
                 case "llvm.x86.avx.hadd.ps.256":
                 case "llvm.x86.avx.hadd.pd.256":
                     return LLVMX86_VectorHorizontalAddFloatNodeGen.create(args[1], args[2]);
+                case "llvm.x86.avx.vzeroupper":
+                case "llvm.x86.avx.vzeroall":
+                    /*
+                     * What _mm256_zeroupper() / _mm256_zeroall() lower to. Both only clear the
+                     * upper 128 bits of the YMM registers to avoid the hardware's SSE/AVX
+                     * transition penalty; Sulong keeps vector values in frame slots rather than in
+                     * a YMM register file, so there is no such state and no penalty, and the
+                     * instructions have no observable effect. See the matching no-op in
+                     * AsmFactory for the inline assembly spelling.
+                     */
+                    return LLVMNoOpNodeGen.create();
                 default:
                     break;
             }
@@ -2211,6 +2222,26 @@ public class BasicNodeFactory implements NodeFactory {
             }
         }
 
+        /*
+         * Other than the FP-environment metadata arguments, which are optimizer hints rather than
+         * semantics, a constrained intrinsic computes exactly what its unconstrained counterpart
+         * does. So try the width-generic dispatch for that counterpart first: it addresses operands
+         * by position from the front, so the trailing metadata arguments are simply never read.
+         *
+         * Without this, the per-operation cases below silently handle only scalars.
+         * llvm.experimental.constrained.fma.v4f64 reached the scalar LLVMFma, which has no vector
+         * specialization and so raised UnsupportedSpecializationException at run time, breaking
+         * every packed FMA intrinsic under -ffp-exception-behavior=maytrap or
+         * "#pragma STDC FENV_ACCESS ON"; constrained.sqrt enumerated v2f64 and v4f32 but neither
+         * 256-bit width; and minnum/maxnum/ceil/floor/round/rint/trunc had no vector form at all.
+         * Routing through the same factories as the unconstrained names keeps the two paths from
+         * drifting apart again.
+         */
+        LLVMExpressionNode genericBuiltin = getTypedLLVMBuiltin("llvm." + declaration.getName().substring(CONSTRAINED_PREFIX_LEN), args);
+        if (genericBuiltin != null) {
+            return genericBuiltin;
+        }
+
         switch (name) {
             case "fadd":
                 return createArithmeticOp(ArithmeticOperation.ADD, retType, args[1], args[2]);
@@ -2241,13 +2272,10 @@ public class BasicNodeFactory implements NodeFactory {
                 return createArithmeticOp(ArithmeticOperation.ADD, retType, mulNodeF80, args[3]);
 
             case "sqrt":
-                if (declaration.getName().endsWith("v2f64")) {
-                    return LLVMCMathsIntrinsicsFactory.LLVMSqrtVectorNodeGen.create(2, args[1]);
-                } else if (declaration.getName().endsWith("v4f32")) {
-                    return LLVMCMathsIntrinsicsFactory.LLVMSqrtVectorNodeGen.create(4, args[1]);
-                } else {
-                    return LLVMCMathsIntrinsicsFactory.LLVMSqrtNodeGen.create(args[1]);
-                }
+                // Unreachable in practice: getSqrtFactory covers float/double at every vector
+                // width plus both long double kinds, so the generic dispatch above has already
+                // handled every type sqrt can have. Kept as a scalar fallback.
+                return LLVMCMathsIntrinsicsFactory.LLVMSqrtNodeGen.create(args[1]);
             case "pow":
             case "powi":
                 return LLVMPowNodeGen.create(args[1], args[2]);
