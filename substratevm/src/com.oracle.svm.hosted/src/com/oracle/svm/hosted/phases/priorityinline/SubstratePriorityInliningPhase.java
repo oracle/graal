@@ -226,8 +226,11 @@ public class SubstratePriorityInliningPhase extends PriorityInliningPhase {
     }
 
     private static void logNodeCount(String when, StructuredGraph graph) {
-        try (DebugContext.Scope _ = graph.getDebug().scope(SUBSTRATE_PRIORITY_INLINING_PHASE)) {
-            graph.getDebug().log("[%s] Node count of %s %s inlining: %d", SUBSTRATE_PRIORITY_INLINING_PHASE, graph.method().format("%H.%n"), when, graph.getNodeCount());
+        DebugContext debug = graph.getDebug();
+        try (DebugContext.Scope _ = debug.scope(SUBSTRATE_PRIORITY_INLINING_PHASE)) {
+            if (debug.isLogEnabled()) {
+                debug.log("[%s] Node count of %s %s inlining: %d", SUBSTRATE_PRIORITY_INLINING_PHASE, graph.method().format("%H.%n"), when, graph.getNodeCount());
+            }
         }
     }
 
