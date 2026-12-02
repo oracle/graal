@@ -25,7 +25,6 @@
 package com.oracle.svm.core.pgo;
 
 import java.util.HashSet;
-import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -43,8 +42,9 @@ import com.oracle.svm.guest.staging.core.memory.UntrackedNullableNativeMemory;
 
 /**
  * Drives the native counter tables of the PGO recorders through their production paths: growth,
- * long probe chains, the flush of a table at its cap, a thread without a table, the safepoint
- * snapshot, also while other threads take the shared locks, clearing and reuse, the reuse of an
+ * long probe chains, the flush of a table at its cap, a thread without a table, which drops its
+ * events, the safepoint snapshot, also while other threads take the shared locks, clearing and
+ * reuse, the reuse of an
  * exited thread's stack-sample table, and a stack-sample table whose arena is full, with dropped,
  * truncated and repeated stacks.
  * <p>
@@ -136,15 +136,18 @@ public class RecorderTableNativeTest {
             Assert.assertEquals(keys + 1 + keys - longChains, privateCount);
 
             int overflowCounter = testBase + keys;
+            CallCountTables.takeSnapshot();
+            long droppedBefore = CallCountProfileRecorder.statistics().dropped();
             Pointer stolen = CallCountProfileRecorder.currentTableForTesting();
-            CallCountProfileRecorder.setTableForTesting(Word.nullPointer()); // a thread without a table counts in the shared table
+            CallCountProfileRecorder.setTableForTesting(Word.nullPointer()); // a thread without a table drops its events and counts them as dropped
             incrementCallCount(routedThroughRuntime, overflowCounter);
             CallCountProfileRecorder.setTableForTesting(stolen);
             CallCountTables.takeSnapshot(); // the production VM operation merges and clears the live private table
-            Assert.assertEquals(1, CallCountTables.snapshot.getOrDefault(overflowCounter, 0L).longValue());
+            Assert.assertEquals(0, CallCountProfileRecorder.getCount(overflowCounter));
+            Assert.assertTrue(CallCountProfileRecorder.statistics().dropped() > droppedBefore);
             long snapshotPrivateCount = 0;
             for (int counterIndex = testBase; counterIndex < testBase + keys; counterIndex++) {
-                snapshotPrivateCount += CallCountTables.snapshot.getOrDefault(counterIndex, 0L);
+                snapshotPrivateCount += CallCountProfileRecorder.getCount(counterIndex);
             }
             Assert.assertEquals(privateCount, snapshotPrivateCount);
 
@@ -197,7 +200,7 @@ public class RecorderTableNativeTest {
             CallCountTables.takeSnapshot();
             long snapshotTestCount = 0;
             for (int counterIndex = testBase; counterIndex < testBase + keys; counterIndex++) {
-                snapshotTestCount += CallCountTables.snapshot.getOrDefault(counterIndex, 0L);
+                snapshotTestCount += CallCountProfileRecorder.getCount(counterIndex);
             }
             /* The last key finds the table at its cap half full, so it is flushed and holds only that key. */
             Assert.assertEquals(CallCountTables.MAX_BUCKETS, capacity);
@@ -249,8 +252,10 @@ public class RecorderTableNativeTest {
             Assert.assertEquals(keys + 1 + keys - longChains, privateCount);
 
             int overflowSite = testBase + keys;
+            TypeProfileTables.takeSnapshot();
+            long droppedBefore = TypeProfileRecorder.statistics().dropped();
             Pointer stolen = TypeProfileRecorder.currentTableForTesting();
-            TypeProfileRecorder.setTableForTesting(Word.nullPointer()); // a thread without a table counts in the shared table
+            TypeProfileRecorder.setTableForTesting(Word.nullPointer()); // a thread without a table drops its events and counts them as dropped
             recordType(routedThroughRuntime, overflowSite);
             TypeProfileRecorder.setTableForTesting(stolen);
             TypeProfileTables.mergeIntoShared(stolen, true);
@@ -264,15 +269,9 @@ public class RecorderTableNativeTest {
                 Assert.assertFalse("the merge left test key " + siteIndex + " in the table", key != 0 && siteIndex >= testBase && siteIndex < testBase + keys);
             }
             TypeProfileTables.takeSnapshot();
-            Assert.assertEquals(1, TypeProfileTables.snapshot.getOrDefault(typeTableKey(overflowSite), 0L).longValue());
-            long snapshotPrivateCount = 0;
-            for (Map.Entry<Long, Long> entry : TypeProfileTables.snapshot.entrySet()) {
-                long siteIndex = (entry.getKey() >>> 32) - 1;
-                if (siteIndex >= testBase && siteIndex < testBase + keys) {
-                    snapshotPrivateCount += entry.getValue();
-                }
-            }
-            Assert.assertEquals(privateCount, snapshotPrivateCount);
+            Assert.assertEquals(0, typeSnapshotCount(overflowSite, overflowSite + 1));
+            Assert.assertTrue(TypeProfileRecorder.statistics().dropped() > droppedBefore);
+            Assert.assertEquals(privateCount, typeSnapshotCount(testBase, testBase + keys));
             Assert.assertTrue(TypeProfileTables.addBounded(stolen, firstKey));
             boolean reused = false;
             for (int index = 0; !reused && index < capacity; index++) {
@@ -311,13 +310,7 @@ public class RecorderTableNativeTest {
                 }
             }
             TypeProfileTables.takeSnapshot();
-            long snapshotTestCount = 0;
-            for (Map.Entry<Long, Long> entry : TypeProfileTables.snapshot.entrySet()) {
-                long siteIndex = (entry.getKey() >>> 32) - 1;
-                if (siteIndex >= testBase && siteIndex < testBase + keys) {
-                    snapshotTestCount += entry.getValue();
-                }
-            }
+            long snapshotTestCount = typeSnapshotCount(testBase, testBase + keys);
             Assert.assertEquals(TypeProfileTables.MAX_BUCKETS, capacity);
             Assert.assertEquals(1, privateTestKeys);
             Assert.assertEquals(keys, snapshotTestCount);
@@ -329,27 +322,30 @@ public class RecorderTableNativeTest {
     }
 
     /**
-     * Takes snapshots while other threads count events in the shared tables and allocate. A thread
-     * without a table of its own takes the shared lock in uninterruptible code, and allocating
+     * Takes snapshots while other threads count events and flush their tables into the shared
+     * tables, and allocate. A flush takes the shared lock in uninterruptible code, and allocating
      * requests collections, that is, safepoints. A snapshot that held the lock where it can stop at
      * a safepoint would hang the image: it would wait for the safepoint, and the safepoint would
      * wait for a thread that spins on the lock. Then every event the threads counted must be in the
-     * last snapshot.
+     * last snapshot, although each snapshot takes the shared tables over and the next one gives
+     * them back.
      */
     @Test
     public void snapshotsWhileOtherThreadsTakeTheSharedLocks() throws InterruptedException {
-        Pointer callCountTable = CallCountProfileRecorder.currentTableForTesting();
-        Pointer typeTable = TypeProfileRecorder.currentTableForTesting();
-        CallCountProfileRecorder.setTableForTesting(Word.nullPointer());
-        TypeProfileRecorder.setTableForTesting(Word.nullPointer());
+        /* Keys in the shared tables first, so that folding a shared table into a snapshot takes a while. */
+        Pointer callCountKeys = CallCountTables.allocateTable(CallCountTables.MAX_BUCKETS);
+        Pointer typeKeys = TypeProfileTables.allocateTable(TypeProfileTables.MAX_BUCKETS);
+        Assert.assertTrue("could not allocate table test memory", callCountKeys.isNonNull() && typeKeys.isNonNull());
         try {
             for (int index = SNAPSHOT_TEST_KEYS + LOCK_THREADS; index < SNAPSHOT_TEST_KEYS + LOCK_THREADS + SNAPSHOT_TEST_SHARED_KEYS; index++) {
-                CallCountTables.incrementSlowPath(index + 1L);
-                TypeProfileTables.recordSlowPath(typeTableKey(index));
+                CallCountTables.addBounded(callCountKeys, index + 1L);
+                TypeProfileTables.addBounded(typeKeys, typeTableKey(index));
             }
+            CallCountTables.mergeIntoShared(callCountKeys, false);
+            TypeProfileTables.mergeIntoShared(typeKeys, false);
         } finally {
-            TypeProfileRecorder.setTableForTesting(typeTable);
-            CallCountProfileRecorder.setTableForTesting(callCountTable);
+            UntrackedNullableNativeMemory.free(callCountKeys);
+            UntrackedNullableNativeMemory.free(typeKeys);
         }
 
         AtomicBoolean stop = new AtomicBoolean();
@@ -357,7 +353,7 @@ public class RecorderTableNativeTest {
         Thread[] threads = new Thread[LOCK_THREADS];
         for (int i = 0; i < LOCK_THREADS; i++) {
             int thread = i;
-            threads[i] = new Thread(() -> events[thread] = countInSharedTablesUntil(stop, SNAPSHOT_TEST_KEYS + thread));
+            threads[i] = new Thread(() -> events[thread] = countAndFlushUntil(stop, SNAPSHOT_TEST_KEYS + thread));
             threads[i].start();
         }
         int snapshots = 0;
@@ -380,35 +376,64 @@ public class RecorderTableNativeTest {
         for (int thread = 0; thread < LOCK_THREADS; thread++) {
             int index = SNAPSHOT_TEST_KEYS + thread;
             Assert.assertTrue("thread " + thread + " counted no events", events[thread] > 0);
-            Assert.assertEquals(events[thread], TypeProfileTables.snapshot.getOrDefault(typeTableKey(index), 0L).longValue());
-            Assert.assertEquals(events[thread], CallCountTables.snapshot.getOrDefault(index, 0L).longValue());
+            Assert.assertEquals(events[thread], typeSnapshotCount(index, index + 1));
+            Assert.assertEquals(events[thread], CallCountProfileRecorder.getCount(index));
         }
     }
 
     /**
-     * Counts events of {@code index} in the shared tables, as a thread without tables does, and
-     * allocates, until {@code stop} is set. Returns the events counted in each table.
+     * Counts events of {@code index} in tables of the thread's own, flushes them into the shared
+     * tables, and allocates, until {@code stop} is set. Returns the events counted in each table.
      */
-    private static long countInSharedTablesUntil(AtomicBoolean stop, int index) {
+    private static long countAndFlushUntil(AtomicBoolean stop, int index) {
+        /* Tables of the thread's own, since a thread of an image without --pgo-instrument has none. */
         Pointer callCountTable = CallCountProfileRecorder.currentTableForTesting();
         Pointer typeTable = TypeProfileRecorder.currentTableForTesting();
-        CallCountProfileRecorder.setTableForTesting(Word.nullPointer());
-        TypeProfileRecorder.setTableForTesting(Word.nullPointer());
+        Pointer ownCallCounts = CallCountTables.allocateTable(CallCountTables.INITIAL_BUCKETS);
+        Pointer ownTypes = TypeProfileTables.allocateTable(TypeProfileTables.INITIAL_BUCKETS);
+        if (ownCallCounts.isNull() || ownTypes.isNull()) {
+            UntrackedNullableNativeMemory.free(ownCallCounts);
+            UntrackedNullableNativeMemory.free(ownTypes);
+            return 0;
+        }
+        CallCountProfileRecorder.setTableForTesting(ownCallCounts);
+        TypeProfileRecorder.setTableForTesting(ownTypes);
         Object[] garbage = new Object[GARBAGE_SLOTS];
         long events = 0;
         try {
             while (!stop.get()) {
                 CallCountTables.incrementSlowPath(index + 1L);
+                CallCountTables.mergeIntoShared(CallCountProfileRecorder.currentTableForTesting(), true);
                 TypeProfileTables.recordSlowPath(typeTableKey(index));
+                TypeProfileTables.mergeIntoShared(TypeProfileRecorder.currentTableForTesting(), true);
                 garbage[(int) (events % GARBAGE_SLOTS)] = new long[GARBAGE_LONGS];
                 events++;
             }
         } finally {
-            /* At exit, an instrumented image merges these tables into the shared ones and frees them. */
-            TypeProfileRecorder.setTableForTesting(typeTable);
+            /* Growth may have replaced the tables; what the image's own code counted in them is kept. */
+            ownCallCounts = CallCountProfileRecorder.currentTableForTesting();
+            ownTypes = TypeProfileRecorder.currentTableForTesting();
             CallCountProfileRecorder.setTableForTesting(callCountTable);
+            TypeProfileRecorder.setTableForTesting(typeTable);
+            CallCountTables.mergeIntoShared(ownCallCounts, false);
+            TypeProfileTables.mergeIntoShared(ownTypes, false);
+            UntrackedNullableNativeMemory.free(ownCallCounts);
+            UntrackedNullableNativeMemory.free(ownTypes);
         }
         return events;
+    }
+
+    /** The sum of the counts in the last type snapshot of type id 1 at the sites {@code [firstSite, endSite)}. */
+    private static long typeSnapshotCount(long firstSite, long endSite) {
+        long count = 0;
+        for (int bucket = 0; bucket < TypeProfileTables.snapshotBuckets(); bucket++) {
+            long key = TypeProfileTables.snapshotKey(bucket);
+            long siteIndex = (key >>> 32) - 1;
+            if (key != 0 && (int) key == 1 && siteIndex >= firstSite && siteIndex < endSite) {
+                count += TypeProfileTables.snapshotCount(bucket);
+            }
+        }
+        return count;
     }
 
     /**
@@ -518,11 +543,12 @@ public class RecorderTableNativeTest {
         @Alias //
         static int BUCKET_COUNT;
         // Checkstyle: resume
-        @Alias //
-        static Map<Integer, Long> snapshot;
 
         @Alias
         static native Pointer allocateTable(int buckets);
+
+        @Alias
+        static native void mergeIntoShared(Pointer source, boolean clear);
 
         @Alias
         static native boolean addBounded(Pointer table, long key);
@@ -552,11 +578,18 @@ public class RecorderTableNativeTest {
         @Alias //
         static int BUCKET_COUNT;
         // Checkstyle: resume
-        @Alias //
-        static Map<Long, Long> snapshot;
 
         @Alias
         static native Pointer allocateTable(int buckets);
+
+        @Alias
+        static native int snapshotBuckets();
+
+        @Alias
+        static native long snapshotKey(int index);
+
+        @Alias
+        static native long snapshotCount(int index);
 
         @Alias
         static native boolean addBounded(Pointer table, long key);
