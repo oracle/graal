@@ -107,6 +107,7 @@ import com.oracle.svm.jvmci.shared.meta.SharedMethod;
 import com.oracle.svm.core.meta.SubstrateMethodOffsetConstant;
 import com.oracle.svm.core.meta.SubstrateMethodPointerConstant;
 import com.oracle.svm.core.meta.SubstrateObjectConstant;
+import com.oracle.svm.core.pgo.IntrinsicInliningPolicy;
 import com.oracle.svm.core.nodes.SafepointCheckNode;
 import com.oracle.svm.core.nodes.SubstrateIndirectCallTargetNode;
 import com.oracle.svm.core.pltgot.GOTAccess;
@@ -211,7 +212,24 @@ import jdk.graal.compiler.phases.PreLIRGraphVerifier;
 import jdk.graal.compiler.phases.common.AddressLoweringByNodePhase;
 import jdk.graal.compiler.phases.constantblinding.ConstantBlindingInstance;
 import jdk.graal.compiler.phases.util.Providers;
+import jdk.graal.compiler.replacements.StringLatin1InflateNode;
+import jdk.graal.compiler.replacements.StringUTF16CompressNode;
 import jdk.graal.compiler.replacements.amd64.AMD64IntrinsicStubs;
+import jdk.graal.compiler.replacements.nodes.ArrayCompareToNode;
+import jdk.graal.compiler.replacements.nodes.ArrayCopyWithConversionsNode;
+import jdk.graal.compiler.replacements.nodes.ArrayCopyWithConversionsSingleKillNode;
+import jdk.graal.compiler.replacements.nodes.ArrayEqualsNode;
+import jdk.graal.compiler.replacements.nodes.ArrayIndexOfNode;
+import jdk.graal.compiler.replacements.nodes.ArrayRegionCompareToNode;
+import jdk.graal.compiler.replacements.nodes.ArrayRegionEqualsNode;
+import jdk.graal.compiler.replacements.nodes.ArrayRegionEqualsWithMaskNode;
+import jdk.graal.compiler.replacements.nodes.CalcStringAttributesNode;
+import jdk.graal.compiler.replacements.nodes.CountPositivesNode;
+import jdk.graal.compiler.replacements.nodes.EncodeArrayNode;
+import jdk.graal.compiler.replacements.nodes.IndexOfZeroNode;
+import jdk.graal.compiler.replacements.nodes.StringCodepointIndexToByteIndexNode;
+import jdk.graal.compiler.replacements.nodes.VectorizedHashCodeNode;
+import jdk.graal.compiler.replacements.nodes.VectorizedMismatchNode;
 import jdk.graal.compiler.vector.lir.amd64.AMD64SimdLIRKindTool;
 import jdk.graal.compiler.vector.lir.amd64.AMD64VectorArithmeticLIRGenerator;
 import jdk.graal.compiler.vector.lir.amd64.AMD64VectorMoveFactory;
@@ -1297,9 +1315,29 @@ public class SubstrateAMD64Backend extends SubstrateBackendWithAssembler<AMD64Ma
                 // intrinsic can emit specialized code that is small enough to warrant being inlined
                 return null;
             }
+            if (SubstrateUtil.HOSTED && method != null && isArrayOrStringIntrinsic(valueNode) && ImageSingletons.contains(IntrinsicInliningPolicy.class) &&
+                            ImageSingletons.lookup(IntrinsicInliningPolicy.class).emitIntrinsicsInline(method)) {
+                // Emit the intrinsic inline instead of calling the stub.
+                return null;
+            }
             // Assume the SVM ForeignCallSignature are identical to the Graal ones.
             SubstrateForeignCallsProvider foreignCalls = (SubstrateForeignCallsProvider) gen.getForeignCalls();
             return foreignCalls.lookupForeignCallWithCPUFeatures(foreignCallDescriptor, ((AMD64) gen.target().arch).getFeatures());
+        }
+
+        /**
+         * The array and string intrinsics that the AMD64 LIR generator can emit inline. A node
+         * exists only if the image's target CPU features contain the minimum features of its
+         * stub, and the inline operation tests its runtime-checked features at run time, as the
+         * stub does. All other stub intrinsics (crypto, digests, BigInteger, Kyber, Dilithium,
+         * ArrayFillNode, ...) keep calling their stub.
+         */
+        private static boolean isArrayOrStringIntrinsic(ValueNode node) {
+            return node instanceof ArrayCompareToNode || node instanceof ArrayCopyWithConversionsNode || node instanceof ArrayCopyWithConversionsSingleKillNode ||
+                            node instanceof ArrayEqualsNode || node instanceof ArrayIndexOfNode || node instanceof ArrayRegionCompareToNode || node instanceof ArrayRegionEqualsNode ||
+                            node instanceof ArrayRegionEqualsWithMaskNode || node instanceof CalcStringAttributesNode || node instanceof CountPositivesNode || node instanceof EncodeArrayNode ||
+                            node instanceof IndexOfZeroNode || node instanceof StringCodepointIndexToByteIndexNode || node instanceof StringLatin1InflateNode ||
+                            node instanceof StringUTF16CompressNode || node instanceof VectorizedHashCodeNode || node instanceof VectorizedMismatchNode;
         }
     }
 
