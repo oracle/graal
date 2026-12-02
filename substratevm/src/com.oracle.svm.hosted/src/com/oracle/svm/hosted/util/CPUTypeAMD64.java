@@ -171,12 +171,13 @@ public enum CPUTypeAMD64 implements CPUType {
     }
 
     public static String getDefaultName(boolean printFallbackWarning) {
-        if (NATIVE.getFeatures().containsAll(X86_64_V3.getFeatures())) {
-            return X86_64_V3.getName();
+        CPUTypeAMD64 defaultTarget = HASWELL;
+        if (NATIVE.getFeatures().containsAll(defaultTarget.getFeatures())) {
+            return defaultTarget.getName();
         } else {
             if (printFallbackWarning) {
                 LogUtils.warning("The host machine does not support all features of '%s'. Falling back to '%s' for best compatibility.",
-                                X86_64_V3.getName(), SubstrateOptionsParser.commandArgument(NativeImageOptions.MicroArchitecture, COMPATIBILITY.getName()));
+                                defaultTarget.getName(), SubstrateOptionsParser.commandArgument(NativeImageOptions.MicroArchitecture, COMPATIBILITY.getName()));
             }
             return COMPATIBILITY.getName();
         }

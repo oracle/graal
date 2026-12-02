@@ -55,7 +55,8 @@ Key Points:
 ### Optimizing for Specific Machines
 
 Native Image provides a `-march` option that works similarly to the ones in `gcc` and `clang`: it enables users to control the set of instructions that the Graal compiler can use when compiling code to native.
-By default, Native Image uses [`x86-64-v3` on x64](https://en.wikipedia.org/wiki/X86-64#Microarchitecture_levels){:target="_blank"} and [`armv8-a` on AArch64](https://en.wikipedia.org/wiki/ARM_architecture_family#Cores){:target="_blank"}.
+By default, Native Image targets `haswell` on x64, `armv8.1-a+aes` on Linux AArch64, and `apple-m1` on macOS AArch64.
+If the build machine lacks any of the default target’s required CPU features, Native Image falls back to `-march=compatibility`.
 Use `-march=list` to list all available machine types.
 If the generated binary is built on the same or similar machine type that it is also deployed on, use `-march=native`.
 This option instructs the compiler to use all instructions that it finds available on the machine the binary is generated on.

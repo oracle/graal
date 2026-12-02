@@ -134,12 +134,13 @@ public enum CPUTypeAArch64 implements CPUType {
         if (OS.DARWIN.isCurrent()) {
             return APPLE_M1.getName();
         }
-        if (NATIVE.getFeatures().containsAll(ARMV8_1_A.getFeatures())) {
-            return ARMV8_1_A.getName();
+        String defaultName = ARMV8_1_A.getName() + "+" + AES_MODIFIER;
+        if (NATIVE.getFeatures().containsAll(getCPUFeaturesForArch(defaultName))) {
+            return defaultName;
         } else {
             if (printFallbackWarning) {
                 LogUtils.warning("The host machine does not support all features of '%s'. Falling back to '%s' for best compatibility.",
-                                ARMV8_1_A.getName(), SubstrateOptionsParser.commandArgument(NativeImageOptions.MicroArchitecture, COMPATIBILITY.getName()));
+                                defaultName, SubstrateOptionsParser.commandArgument(NativeImageOptions.MicroArchitecture, COMPATIBILITY.getName()));
             }
             return COMPATIBILITY.getName();
         }
