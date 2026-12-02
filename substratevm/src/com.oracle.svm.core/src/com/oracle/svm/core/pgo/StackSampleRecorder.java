@@ -43,11 +43,9 @@ import com.oracle.svm.core.code.CodeInfoDecoder;
 import com.oracle.svm.core.code.CodeInfoTable;
 import com.oracle.svm.core.code.FrameInfoQueryResult;
 import com.oracle.svm.core.deopt.DeoptimizedFrame;
-import com.oracle.svm.core.heap.VMOperationInfos;
 import com.oracle.svm.core.stack.JavaStackWalker;
 import com.oracle.svm.core.stack.ParameterizedStackFrameVisitor;
 import com.oracle.svm.core.thread.JavaSpinLockUtils;
-import com.oracle.svm.core.thread.JavaVMOperation;
 import com.oracle.svm.core.thread.RecurringCallbackSupport;
 import com.oracle.svm.guest.staging.c.CGlobalData;
 import com.oracle.svm.guest.staging.c.CGlobalDataFactory;
@@ -365,31 +363,18 @@ public final class StackSampleRecorder implements ThreadListener {
      * Stops sampling in every thread; the tables keep the samples they hold. The profile dump
      * calls this first, so that no thread writes a table while the dump reads it and the dump
      * does not sample its own work. A thread that is recording a sample when {@link #stopped} is
-     * set finishes it before it reaches the safepoint of {@link StopSamplingOperation}, and a
-     * sample that starts later sees {@link #stopped}.
+     * set finishes it before it reaches the next safepoint, and a sample that starts later sees
+     * {@link #stopped}. So the tables may be read once a safepoint was reached after this call:
+     * the safepoint of {@link ProfileSnapshotOperation}, at which the dump takes the other
+     * recorders' snapshots.
      */
     public static void stopSampling() {
         stopped = true;
-        Pointer firstTable = TABLES.get().readWord(0);
-        if (firstTable.isNonNull()) {
-            new StopSamplingOperation().enqueue();
-        }
     }
 
     /** The current thread's table, for {@code RecorderTableNativeTest}. */
     public static Pointer currentTableForTesting() {
         return TABLE.get();
-    }
-
-    private static final class StopSamplingOperation extends JavaVMOperation {
-        StopSamplingOperation() {
-            super(VMOperationInfos.get(StopSamplingOperation.class, "Stop PGO stack sampling", SystemEffect.SAFEPOINT));
-        }
-
-        @Override
-        protected void operate() {
-            /* Reaching the safepoint is all it takes. */
-        }
     }
 
     public static boolean hasSamples() {

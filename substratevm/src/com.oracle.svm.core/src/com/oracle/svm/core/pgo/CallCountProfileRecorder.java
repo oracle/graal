@@ -41,10 +41,8 @@ import org.graalvm.word.LocationIdentity;
 import org.graalvm.word.Pointer;
 import org.graalvm.word.impl.Word;
 
-import com.oracle.svm.core.heap.VMOperationInfos;
 import com.oracle.svm.core.snippets.SnippetRuntime.SubstrateForeignCallDescriptor;
 import com.oracle.svm.core.thread.JavaSpinLockUtils;
-import com.oracle.svm.core.thread.JavaVMOperation;
 import com.oracle.svm.core.thread.VMThreads;
 import com.oracle.svm.guest.staging.c.CGlobalData;
 import com.oracle.svm.guest.staging.c.CGlobalDataFactory;
@@ -556,7 +554,7 @@ public final class CallCountProfileRecorder implements ThreadListener {
      * place. It copies nothing, so it needs no memory for a copy, and it runs no instrumented code.
      */
     private static void takeSnapshot() {
-        new SnapshotOperation().enqueue();
+        ProfileSnapshotOperation.take(null, true, false);
     }
 
     /**
@@ -617,25 +615,18 @@ public final class CallCountProfileRecorder implements ThreadListener {
     }
 
     /**
-     * Folds the live threads' tables into the shared table at a safepoint and takes the shared table
-     * over as the snapshot ({@link #takeOverSharedTable}). It allocates nothing on the Java heap:
-     * running out of memory in a VM operation is fatal.
+     * The call-count part of {@link ProfileSnapshotOperation}: folds the live threads' tables into
+     * the shared table and takes the shared table over as the snapshot ({@link #takeOverSharedTable}).
+     * Runs at a safepoint and allocates nothing on the Java heap.
      */
-    private static final class SnapshotOperation extends JavaVMOperation {
-        SnapshotOperation() {
-            super(VMOperationInfos.get(SnapshotOperation.class, "Collect PGO call counts", SystemEffect.SAFEPOINT));
-        }
-
-        @Override
-        protected void operate() {
-            for (IsolateThread thread = VMThreads.firstThread(); thread.isNonNull(); thread = VMThreads.nextThread(thread)) {
-                Pointer table = TABLE.get(thread);
-                if (table.isNonNull()) {
-                    mergeIntoShared(table, true);
-                }
+    static void takeSnapshotAtSafepoint() {
+        for (IsolateThread thread = VMThreads.firstThread(); thread.isNonNull(); thread = VMThreads.nextThread(thread)) {
+            Pointer table = TABLE.get(thread);
+            if (table.isNonNull()) {
+                mergeIntoShared(table, true);
             }
-            takeOverSharedTable();
         }
+        takeOverSharedTable();
     }
 
     /** The count of a call edge or switch successor in the last snapshot; takes one if none exists. */
@@ -657,7 +648,10 @@ public final class CallCountProfileRecorder implements ThreadListener {
         return result;
     }
 
-    /** Takes the snapshot that {@link #getCount} reads for the dump. It runs no instrumented code. */
+    /**
+     * Takes the snapshot that {@link #getCount} reads, on its own. The dump takes it together with the
+     * other recorders' snapshots ({@link ProfileSnapshotOperation#takeForDump}).
+     */
     public static void prepareSnapshot() {
         takeSnapshot();
     }

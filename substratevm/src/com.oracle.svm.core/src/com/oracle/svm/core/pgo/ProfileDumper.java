@@ -89,20 +89,11 @@ public final class ProfileDumper {
         /*
          * The dump runs instrumented JDK code (collections, sorting, string building), which the
          * recorders count like application code. So before any of it runs, sampling stops in every
-         * thread and every recorder takes its snapshot. Taking the call-count snapshot runs no
-         * instrumented code; taking the type snapshot fills a HashMap, so it comes last.
+         * thread and every recorder takes its snapshot, all at one safepoint, so that the sections
+         * of the profile agree with each other.
          */
-        StackSampleRecorder.stopSampling();
         try {
-            if (BranchProfileRecorder.isEnabled()) {
-                BranchProfileRecorder.prepareSnapshot();
-            }
-            if (CallCountProfileRecorder.isEnabled()) {
-                CallCountProfileRecorder.prepareSnapshot();
-            }
-            if (TypeProfileRecorder.isEnabled()) {
-                TypeProfileRecorder.prepareSnapshot();
-            }
+            ProfileSnapshotOperation.takeForDump();
         } catch (Throwable exception) {
             /* Out of memory, for example; the isolate still tears down, without a profile. */
             Log.log().string("[PGO] could not take the profile snapshot: ").exception(exception).newline();

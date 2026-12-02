@@ -29,8 +29,6 @@ import org.graalvm.word.LocationIdentity;
 import org.graalvm.word.Pointer;
 import org.graalvm.word.impl.Word;
 
-import com.oracle.svm.core.heap.VMOperationInfos;
-import com.oracle.svm.core.thread.JavaVMOperation;
 import com.oracle.svm.core.thread.VMThreads;
 import com.oracle.svm.guest.staging.c.CGlobalData;
 import com.oracle.svm.guest.staging.c.CGlobalDataFactory;
@@ -151,44 +149,37 @@ public final class BranchProfileThreadCounters implements ThreadListener {
 
     /** Adds the shared totals and every live thread's private counters into {@code target} at a safepoint. */
     public static void collect(long[] target) {
-        CollectOperation operation = new CollectOperation(target);
-        operation.enqueue();
+        ProfileSnapshotOperation.take(target, false, false);
     }
 
-    private static final class CollectOperation extends JavaVMOperation {
-        private final long[] target;
-
-        CollectOperation(long[] target) {
-            super(VMOperationInfos.get(CollectOperation.class, "Collect PGO branch counters", SystemEffect.SAFEPOINT));
-            this.target = target;
+    /**
+     * The branch part of {@link ProfileSnapshotOperation}: adds the shared totals and every live
+     * thread's private counters into {@code target}. Runs at a safepoint.
+     */
+    static void collectAtSafepoint(long[] target) {
+        int slots = BranchProfileRecorder.registeredSlots();
+        /*
+         * The shared totals are read at the safepoint too: a thread that exits before the safepoint
+         * folds its block into them and frees the block, so totals read before the safepoint would
+         * miss its counts.
+         */
+        Pointer shared = BranchProfileRecorder.sharedCounts();
+        for (int slot = 0; slot < slots; slot++) {
+            target[slot] += shared.readLong(slot * Long.BYTES);
         }
-
-        @Override
-        protected void operate() {
-            int slots = BranchProfileRecorder.registeredSlots();
-            /*
-             * The shared totals are read at the safepoint too: a thread that exits before the
-             * safepoint folds its block into them and frees the block, so totals read before the
-             * safepoint would miss its counts.
-             */
-            Pointer shared = BranchProfileRecorder.sharedCounts();
+        if (SPILL_FROM_OTHER_ISOLATE.get().readLong(0) == 0) {
+            Pointer spill = BranchProfileRecorder.spillCounts();
             for (int slot = 0; slot < slots; slot++) {
-                target[slot] += shared.readLong(slot * Long.BYTES);
+                target[slot] += spill.readLong(slot * Long.BYTES);
             }
-            if (SPILL_FROM_OTHER_ISOLATE.get().readLong(0) == 0) {
-                Pointer spill = BranchProfileRecorder.spillCounts();
-                for (int slot = 0; slot < slots; slot++) {
-                    target[slot] += spill.readLong(slot * Long.BYTES);
-                }
+        }
+        for (IsolateThread thread = VMThreads.firstThread(); thread.isNonNull(); thread = VMThreads.nextThread(thread)) {
+            Pointer block = blockOf(thread);
+            if (block.isNull()) {
+                continue;
             }
-            for (IsolateThread thread = VMThreads.firstThread(); thread.isNonNull(); thread = VMThreads.nextThread(thread)) {
-                Pointer block = blockOf(thread);
-                if (block.isNull()) {
-                    continue;
-                }
-                for (int slot = 0; slot < slots; slot++) {
-                    target[slot] += block.readLong(slot * Long.BYTES);
-                }
+            for (int slot = 0; slot < slots; slot++) {
+                target[slot] += block.readLong(slot * Long.BYTES);
             }
         }
     }

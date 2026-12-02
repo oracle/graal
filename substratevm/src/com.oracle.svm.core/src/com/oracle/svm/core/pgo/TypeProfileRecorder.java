@@ -43,11 +43,9 @@ import org.graalvm.word.LocationIdentity;
 import org.graalvm.word.Pointer;
 import org.graalvm.word.impl.Word;
 
-import com.oracle.svm.core.heap.VMOperationInfos;
 import com.oracle.svm.core.hub.DynamicHubIntrinsics;
 import com.oracle.svm.core.snippets.SnippetRuntime.SubstrateForeignCallDescriptor;
 import com.oracle.svm.core.thread.JavaSpinLockUtils;
-import com.oracle.svm.core.thread.JavaVMOperation;
 import com.oracle.svm.core.thread.VMThreads;
 import com.oracle.svm.guest.staging.c.CGlobalData;
 import com.oracle.svm.guest.staging.c.CGlobalDataFactory;
@@ -618,7 +616,7 @@ public final class TypeProfileRecorder implements ThreadListener {
             snapshotTaken = true;
             return;
         }
-        new SnapshotOperation().enqueue();
+        ProfileSnapshotOperation.take(null, false, true);
     }
 
     /**
@@ -684,33 +682,27 @@ public final class TypeProfileRecorder implements ThreadListener {
     }
 
     /**
-     * Folds the live threads' tables into the shared table at a safepoint and takes the shared table
-     * over as the snapshot ({@link #takeOverSharedTable}). Nothing may allocate or reach a safepoint
-     * while it holds the shared lock: the other holders spin on the lock in uninterruptible code, so
-     * a holder that stopped at a safepoint would wait for a safepoint that a spinning thread keeps
-     * from being reached. Allocating on the Java heap in the operation would make running out of
-     * memory fatal.
+     * The type part of {@link ProfileSnapshotOperation}: folds the live threads' tables into the
+     * shared table and takes the shared table over as the snapshot ({@link #takeOverSharedTable}).
+     * Runs at a safepoint. Nothing may allocate or reach a safepoint while it holds the shared lock:
+     * the other holders spin on the lock in uninterruptible code, so a holder that stopped at a
+     * safepoint would wait for a safepoint that a spinning thread keeps from being reached.
+     * Allocating on the Java heap at the safepoint would make running out of memory fatal.
      */
-    private static final class SnapshotOperation extends JavaVMOperation {
-        SnapshotOperation() {
-            super(VMOperationInfos.get(SnapshotOperation.class, "Collect PGO type profiles", SystemEffect.SAFEPOINT));
-        }
-
-        @Override
-        protected void operate() {
-            for (IsolateThread thread = VMThreads.firstThread(); thread.isNonNull(); thread = VMThreads.nextThread(thread)) {
-                Pointer table = TABLE.get(thread);
-                if (table.isNonNull()) {
-                    mergeIntoShared(table, true);
-                }
+    static void takeSnapshotAtSafepoint() {
+        for (IsolateThread thread = VMThreads.firstThread(); thread.isNonNull(); thread = VMThreads.nextThread(thread)) {
+            Pointer table = TABLE.get(thread);
+            if (table.isNonNull()) {
+                mergeIntoShared(table, true);
             }
-            takeOverSharedTable();
         }
+        takeOverSharedTable();
     }
 
     /**
-     * Takes the snapshot that {@link #decodeProfiles()} and {@link #statistics()} read for the dump.
-     * It runs no instrumented code.
+     * Takes the snapshot that {@link #decodeProfiles()} and {@link #statistics()} read, on its own.
+     * The dump takes it together with the other recorders' snapshots
+     * ({@link ProfileSnapshotOperation#takeForDump}).
      */
     public static void prepareSnapshot() {
         takeSnapshot();

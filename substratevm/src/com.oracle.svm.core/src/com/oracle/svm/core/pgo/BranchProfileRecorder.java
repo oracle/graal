@@ -244,17 +244,23 @@ public final class BranchProfileRecorder {
     }
 
     /**
-     * Takes the snapshot that the counts of {@link #getKeys()} read for the dump: the shared
-     * totals plus the private blocks of the live threads, read at a safepoint.
+     * The array that the dump's {@link ProfileSnapshotOperation} fills with the shared totals plus
+     * the private blocks of the live threads, which the counts of {@link #getKeys()} then read
+     * ({@link #setSnapshot}).
      */
-    static void prepareSnapshot() {
+    static long[] newSnapshotArray() {
         /*
          * Increments the placeholder site, which the writer leaves out, so that the analysis sees
          * the counter update path even in an image without any instrumented branch.
          */
         increment(REACHABILITY_PLACEHOLDER.getCounterIndex(), true);
         increment(REACHABILITY_PLACEHOLDER.getCounterIndex(), false);
-        takeSnapshot();
+        return new long[registeredSlots];
+    }
+
+    /** Makes {@code counts}, filled by the dump's {@link ProfileSnapshotOperation}, the snapshot the writer reads. */
+    static void setSnapshot(long[] counts) {
+        snapshot = counts;
     }
 
     private static void takeSnapshot() {
