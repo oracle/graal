@@ -63,6 +63,10 @@ public final class AArch64AddressValue extends CompositeValue {
     public AArch64AddressValue(ValueKind<?> kind, int bitMemoryTransferSize, AllocatableValue base, AllocatableValue offset, int displacement, int scaleFactor, AddressingMode addressingMode) {
         super(kind);
 
+        // A composite address uses its base as an input; it cannot express writeback to it.
+        assert addressingMode == AddressingMode.BASE_REGISTER_ONLY || addressingMode == IMMEDIATE_SIGNED_UNSCALED || addressingMode == IMMEDIATE_UNSIGNED_SCALED ||
+                        addressingMode == REGISTER_OFFSET || addressingMode == AddressingMode.EXTENDED_REGISTER_OFFSET : addressingMode;
+
         /* If scale factor is present, it must be equal to the memory operation size. */
         assert scaleFactor == 1 || bitMemoryTransferSize / Byte.SIZE == scaleFactor : Assertions.errorMessage(scaleFactor, bitMemoryTransferSize);
 

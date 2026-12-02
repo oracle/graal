@@ -73,8 +73,8 @@ public class AMD64HotSpotShenandoahCardBarrierOp extends AMD64LIRInstruction {
 
     @Override
     // @formatter:off
-    @SyncPort(from = "https://github.com/openjdk/jdk25u/blob/f3f0497737394f1df0929fcfeb3ccacc39a16a3b/src/hotspot/cpu/x86/gc/shenandoah/shenandoahBarrierSetAssembler_x86.cpp#L400-L426",
-              sha1 = "4397f4ae6f329c6818f972c07d24ffc78efa0401")
+    @SyncPort(from = "https://github.com/openjdk/jdk25u/blob/6a3d2be4b0c8edca1a7e39648554986d9bcd2ab8/src/hotspot/cpu/x86/gc/shenandoah/shenandoahBarrierSetAssembler_x86.cpp#L400-L422",
+              sha1 = "cdd245b6f7287c7566c25f6de82671cf62f5664a")
     // @formatter:on
     public void emitCode(CompilationResultBuilder crb, AMD64MacroAssembler masm) {
         assert config.getFlag("ShenandoahCardBarrier", Boolean.class) : "card barrier must be selected by the caller";
@@ -83,6 +83,7 @@ public class AMD64HotSpotShenandoahCardBarrierOp extends AMD64LIRInstruction {
         Register rthread = providers.getRegisters().getThreadRegister();
         guaranteeDifferentRegisters(rtmp1, rtmp2, rthread);
 
+        // Keep the address registers live by computing the card index in a temporary.
         masm.leaq(rtmp1, address.toAddress(masm));
         masm.shrq(rtmp1, HotSpotReplacementsUtil.cardTableShift(config));
 

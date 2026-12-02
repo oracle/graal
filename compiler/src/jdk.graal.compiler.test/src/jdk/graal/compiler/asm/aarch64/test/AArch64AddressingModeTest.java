@@ -30,10 +30,12 @@ import static org.junit.Assert.assertArrayEquals;
 import java.util.EnumSet;
 
 import org.junit.Assert;
+import org.junit.Assume;
 import org.junit.Before;
 import org.junit.Test;
 
 import jdk.graal.compiler.asm.aarch64.AArch64Address;
+import jdk.graal.compiler.asm.aarch64.AArch64Address.AddressingMode;
 import jdk.graal.compiler.asm.aarch64.AArch64Assembler;
 import jdk.graal.compiler.asm.aarch64.AArch64MacroAssembler;
 import jdk.graal.compiler.core.aarch64.test.AArch64TestMacroAssembler;
@@ -46,6 +48,7 @@ import jdk.vm.ci.aarch64.AArch64.CPUFeature;
 import jdk.vm.ci.code.Architecture;
 import jdk.vm.ci.code.Register;
 import jdk.vm.ci.code.TargetDescription;
+import jdk.vm.ci.meta.Value;
 import jdk.vm.ci.meta.ValueKind;
 
 public class AArch64AddressingModeTest extends GraalTest {
@@ -108,6 +111,14 @@ public class AArch64AddressingModeTest extends GraalTest {
         Assert.assertTrue(AArch64AddressValue.canMakeImmediateAddress(AArch64Address.ANY_SIZE, 0));
         Assert.assertEquals(AArch64Address.AddressingMode.BASE_REGISTER_ONLY,
                         AArch64AddressValue.makeAddress(ValueKind.Illegal, AArch64Address.ANY_SIZE, base.asValue(), 0).getAddressingMode());
+    }
+
+    @Test
+    public void testAddressValueRejectsWriteback() {
+        Assume.assumeTrue(AArch64AddressValue.class.desiredAssertionStatus());
+        for (AddressingMode mode : new AddressingMode[]{AddressingMode.IMMEDIATE_PRE_INDEXED, AddressingMode.IMMEDIATE_POST_INDEXED}) {
+            Assert.assertThrows(AssertionError.class, () -> new AArch64AddressValue(ValueKind.Illegal, 64, base.asValue(), Value.ILLEGAL, 8, 1, mode));
+        }
     }
 
     @Test

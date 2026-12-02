@@ -69,8 +69,8 @@ public class AArch64HotSpotShenandoahCardBarrierOp extends AArch64LIRInstruction
 
     @Override
     // @formatter:off
-    @SyncPort(from = "https://github.com/openjdk/jdk25u/blob/dadf16a51dc46d99c2f12e00a1ac07bde2e1a333/src/hotspot/cpu/aarch64/gc/shenandoah/shenandoahBarrierSetAssembler_aarch64.cpp#L364-L383",
-              sha1 = "a9797a8defc2af1cadc4f16175a1d2f641f4c254")
+    @SyncPort(from = "https://github.com/openjdk/jdk25u/blob/6a3d2be4b0c8edca1a7e39648554986d9bcd2ab8/src/hotspot/cpu/aarch64/gc/shenandoah/shenandoahBarrierSetAssembler_aarch64.cpp#L357-L376",
+              sha1 = "e6c9e2a05d230e05f92eb81bc13f0a656ca8f9af")
     // @formatter:on
     protected void emitCode(CompilationResultBuilder crb, AArch64MacroAssembler masm) {
         assert config.getFlag("ShenandoahCardBarrier", Boolean.class) : "card barrier must be selected by the caller";
@@ -82,22 +82,19 @@ public class AArch64HotSpotShenandoahCardBarrierOp extends AArch64LIRInstruction
             AArch64Address storeAddr = address.toAddress();
             Register rthread = providers.getRegisters().getThreadRegister();
 
-            // Flatten address if necessary.
-            Register rAddr;
-            if (storeAddr.isBaseRegisterOnly()) {
-                rAddr = storeAddr.getBase();
-            } else {
+            // Preserve the live address when computing the card index.
+            Register rAddr = storeAddr.getBase();
+            if (!storeAddr.isBaseRegisterOnly()) {
                 rAddr = rtmp1;
                 masm.loadAddress(rAddr, storeAddr);
             }
-
-            masm.lsr(64, rAddr, rAddr, HotSpotReplacementsUtil.cardTableShift(config));
+            masm.lsr(64, rtmp1, rAddr, HotSpotReplacementsUtil.cardTableShift(config));
 
             AArch64Address currCTHolderAddr = AArch64Address.createImmediateAddress(64, AArch64Address.AddressingMode.IMMEDIATE_SIGNED_UNSCALED, rthread,
                             HotSpotReplacementsUtil.shenandoahCardTableOffset(config));
             masm.ldr(64, rscratch1, currCTHolderAddr);
 
-            AArch64Address cardAddr = AArch64Address.createRegisterOffsetAddress(8, rAddr, rscratch1, false);
+            AArch64Address cardAddr = AArch64Address.createRegisterOffsetAddress(8, rtmp1, rscratch1, false);
             if (HotSpotReplacementsUtil.useCondCardMark(config)) {
                 Label alreadyDirty = new Label();
                 masm.ldr(8, rscratch2, cardAddr);
