@@ -69,10 +69,11 @@ public class AArch64HotSpotShenandoahCardBarrierOp extends AArch64LIRInstruction
 
     @Override
     // @formatter:off
-    @SyncPort(from = "https://github.com/openjdk/jdk25u/blob/b8aa130bab715f187476181acc5021b27958833f/src/hotspot/cpu/aarch64/gc/shenandoah/shenandoahBarrierSetAssembler_aarch64.cpp#L374-L393",
-              sha1 = "1c3e544b6fdec2f4ca0f07b2a1d5261d55754cb9")
+    @SyncPort(from = "https://github.com/openjdk/jdk25u/blob/dadf16a51dc46d99c2f12e00a1ac07bde2e1a333/src/hotspot/cpu/aarch64/gc/shenandoah/shenandoahBarrierSetAssembler_aarch64.cpp#L364-L383",
+              sha1 = "a9797a8defc2af1cadc4f16175a1d2f641f4c254")
     // @formatter:on
     protected void emitCode(CompilationResultBuilder crb, AArch64MacroAssembler masm) {
+        assert config.getFlag("ShenandoahCardBarrier", Boolean.class) : "card barrier must be selected by the caller";
         try (AArch64MacroAssembler.ScratchRegister scratch1 = masm.getScratchRegister();
                         AArch64MacroAssembler.ScratchRegister scratch2 = masm.getScratchRegister()) {
             Register rtmp1 = asRegister(tmp);

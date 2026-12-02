@@ -126,7 +126,7 @@ public class AMD64HotSpotShenandoahLoadRefBarrierOp extends AMD64LIRInstruction 
     }
 
     // @formatter:off
-    @SyncPort(from = "https://github.com/openjdk/jdk25u/blob/b8aa130bab715f187476181acc5021b27958833f/src/hotspot/cpu/x86/gc/shenandoah/shenandoahBarrierSetAssembler_x86.cpp#L296-L468",
+    @SyncPort(from = "https://github.com/openjdk/jdk25u/blob/dadf16a51dc46d99c2f12e00a1ac07bde2e1a333/src/hotspot/cpu/x86/gc/shenandoah/shenandoahBarrierSetAssembler_x86.cpp#L286-L458",
               sha1 = "a9498d910854bef11b768c79d4ff560fc8357955")
     // @formatter:on
     public static void emitCode(GraalHotSpotVMConfig config, CompilationResultBuilder crb, AMD64MacroAssembler masm, LIRInstruction op, Register thread, Register resultRegister,

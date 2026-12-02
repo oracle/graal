@@ -73,10 +73,11 @@ public class AMD64HotSpotShenandoahCardBarrierOp extends AMD64LIRInstruction {
 
     @Override
     // @formatter:off
-    @SyncPort(from = "https://github.com/openjdk/jdk25u/blob/b8aa130bab715f187476181acc5021b27958833f/src/hotspot/cpu/x86/gc/shenandoah/shenandoahBarrierSetAssembler_x86.cpp#L547-L573",
-              sha1 = "ad163e79b0707221700bb3b2230581fb711ded61")
+    @SyncPort(from = "https://github.com/openjdk/jdk25u/blob/dadf16a51dc46d99c2f12e00a1ac07bde2e1a333/src/hotspot/cpu/x86/gc/shenandoah/shenandoahBarrierSetAssembler_x86.cpp#L537-L563",
+              sha1 = "4397f4ae6f329c6818f972c07d24ffc78efa0401")
     // @formatter:on
     public void emitCode(CompilationResultBuilder crb, AMD64MacroAssembler masm) {
+        assert config.getFlag("ShenandoahCardBarrier", Boolean.class) : "card barrier must be selected by the caller";
         Register rtmp1 = asRegister(tmp);
         Register rtmp2 = asRegister(tmp2);
         Register rthread = providers.getRegisters().getThreadRegister();

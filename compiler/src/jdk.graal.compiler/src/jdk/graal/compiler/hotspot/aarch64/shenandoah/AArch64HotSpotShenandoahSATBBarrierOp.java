@@ -118,10 +118,11 @@ public class AArch64HotSpotShenandoahSATBBarrierOp extends AArch64LIRInstruction
 
     @Override
     // @formatter:off
-    @SyncPort(from = "https://github.com/openjdk/jdk25u/blob/653587ac76e2c1bc9cf22ea5480f88fbb0833d53/src/hotspot/cpu/aarch64/gc/shenandoah/shenandoahBarrierSetAssembler_aarch64.cpp#L100-L183",
-              sha1 = "08e4b50cbecc866b3a6b7fbd0fcf2ad2bb1584e5")
+    @SyncPort(from = "https://github.com/openjdk/jdk25u/blob/dadf16a51dc46d99c2f12e00a1ac07bde2e1a333/src/hotspot/cpu/aarch64/gc/shenandoah/shenandoahBarrierSetAssembler_aarch64.cpp#L88-L173",
+              sha1 = "68f1870022aee0f69e2b919147b08d43f13f6231")
     // @formatter:on
     protected void emitCode(CompilationResultBuilder crb, AArch64MacroAssembler masm) {
+        assert config.getFlag("ShenandoahSATBBarrier", Boolean.class) : "SATB barrier must be selected by the caller";
         Register storeAddress = asRegister(address);
         Register thread = providers.getRegisters().getThreadRegister();
         Register tmp = asRegister(temp);
