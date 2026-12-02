@@ -15,6 +15,7 @@ This changelog summarizes major changes between Truffle versions relevant to lan
 * GR-81970: Bytecode DSL: Introduced `BytecodeVersion.V2`. `BytecodeNode.getLocalValue` now returns `BytecodeNode.INVALID` for illegal slots, and `setLocalValue` marks a slot illegal when passed that marker. Java null remains a valid null value. This preserves illegal slots during get/set round trips and `copyLocalValues`.
 * GR-81389: Bytecode DSL: Avoid polluting cached local type profiles with configured default values during uncached-to-cached transitions, continuation resumption, and local copying. Setting a configured default value through `BytecodeNode.setLocalValue` or `setLocalValues` preserves the type profile.
 * GR-81868: Added the Native Image option `-H:TruffleCheckUnsupportedRuntimeCompilationMethods` to fail image building when analysis finds methods reachable from runtime-compiled code that do not support runtime compilation. The check is enabled by default and can be disabled with `-H:-TruffleCheckUnsupportedRuntimeCompilationMethods`.
+* GR-79669: Instrument lookup is now supported during context preinitialization. Added `TruffleInstrument.onPreinitialize(Env)` for instruments to support retention during engine preinitialization.
 
 ## Version 25.6
 
@@ -37,7 +38,6 @@ This changelog summarizes major changes between Truffle versions relevant to lan
 ## Version 25.6
 
 * GR-81694: `SandboxPolicy.UNTRUSTED` now automatically enables `engine.ForceStaticObjectSafetyChecks`. Explicitly setting this option to `false` in an untrusted context is rejected.
-* GR-79669: Instrument lookup is now supported during context preinitialization. Added `TruffleInstrument.onPreinitialize(Env)` for instruments to support retention during engine preinitialization.
 
 ## Version 25.5
 
