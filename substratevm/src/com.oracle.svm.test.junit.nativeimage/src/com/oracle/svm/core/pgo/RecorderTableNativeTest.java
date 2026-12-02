@@ -38,8 +38,10 @@ import org.junit.Before;
 import org.junit.Test;
 
 import com.oracle.svm.core.annotate.Alias;
+import com.oracle.svm.core.annotate.RecomputeFieldValue;
 import com.oracle.svm.core.annotate.TargetClass;
 import com.oracle.svm.core.thread.Safepoint;
+import com.oracle.svm.guest.staging.c.CGlobalData;
 import com.oracle.svm.guest.staging.core.memory.UntrackedNullableNativeMemory;
 import com.oracle.svm.guest.staging.option.RuntimeOptionValues;
 
@@ -308,12 +310,13 @@ public class RecorderTableNativeTest {
         }
         int snapshots = 0;
         try {
+            /* At least one snapshot, also if this thread does not run until the end has passed. */
             long end = System.nanoTime() + SNAPSHOT_TEST_NANOS;
-            while (System.nanoTime() < end) {
+            do {
                 TypeProfileTables.takeSnapshot();
                 CallCountTables.takeSnapshot();
                 snapshots++;
-            }
+            } while (System.nanoTime() < end);
         } finally {
             stop.set(true);
             for (Thread thread : threads) {
@@ -333,7 +336,7 @@ public class RecorderTableNativeTest {
 
     /**
      * Counts events of {@code index} in tables of the thread's own, flushes them into the shared
-     * tables, and allocates, until {@code stop} is set. Returns the events counted in each table.
+     * tables, and allocates, once and then until {@code stop} is set. Returns the events counted in each table.
      */
     private static long countAndFlushUntil(AtomicBoolean stop, int index) {
         /* Tables of the thread's own, since a thread of an image without --pgo-instrument has none. */
@@ -351,14 +354,15 @@ public class RecorderTableNativeTest {
         Object[] garbage = new Object[GARBAGE_SLOTS];
         long events = 0;
         try {
-            while (!stop.get()) {
+            /* At least one event, also if this thread starts only after stop was set. */
+            do {
                 CallCountTables.incrementSlowPath(index + 1L);
                 CallCountTables.mergeIntoShared(CallCountProfileRecorder.currentTableForTesting(), true);
                 TypeProfileTables.recordSlowPath(typeTableKey(index));
                 TypeProfileTables.mergeIntoShared(TypeProfileRecorder.currentTableForTesting(), true);
                 garbage[(int) (events % GARBAGE_SLOTS)] = new long[GARBAGE_LONGS];
                 events++;
-            }
+            } while (!stop.get());
         } finally {
             /* Growth may have replaced the tables; what the image's own code counted in them is kept. */
             ownCallCounts = CallCountProfileRecorder.currentTableForTesting();
@@ -389,8 +393,9 @@ public class RecorderTableNativeTest {
     /**
      * A thread that starts after another one exited takes over a stack-sample table of an exited
      * thread, so the tables do not grow with the number of threads an image runs. Only the threads
-     * of a sampling {@code --pgo-instrument} image have tables. A thread joins before its table is
-     * back in the free list, so the next thread may still allocate one; most must not.
+     * of a sampling {@code --pgo-instrument} image have tables. A thread returns its table only after
+     * {@link Thread#join} returned, so the test waits until the table is in the free list before it
+     * starts the next thread, which must then take a table from the free list.
      */
     @Test
     public void stackSampleTablesOfExitedThreadsAreReused() throws InterruptedException {
@@ -398,16 +403,35 @@ public class RecorderTableNativeTest {
         long[] tables = new long[SEQUENTIAL_THREADS];
         for (int i = 0; i < SEQUENTIAL_THREADS; i++) {
             int thread = i;
+            Set<Long> free = freeStackSampleTables();
             Thread started = new Thread(() -> tables[thread] = StackSampleRecorder.currentTableForTesting().rawValue());
             started.start();
             joinOrFail(started);
+            Assert.assertNotEquals("a thread of a sampling image has no stack-sample table", 0, tables[thread]);
+            if (thread > 0) {
+                Assert.assertTrue("thread " + thread + " did not take a table from the free list " + free, free.contains(tables[thread]));
+            }
+            long deadline = System.nanoTime() + JOIN_LIMIT_MILLIS * 1_000_000L;
+            while (!freeStackSampleTables().contains(tables[thread])) {
+                Assert.assertTrue("the table of thread " + thread + " is not back in the free list " + JOIN_LIMIT_MILLIS + " ms after it ended", System.nanoTime() < deadline);
+                Thread.sleep(1);
+            }
         }
-        Set<Long> distinct = new HashSet<>();
-        for (long table : tables) {
-            Assert.assertNotEquals("a thread of a sampling image has no stack-sample table", 0, table);
-            distinct.add(table);
+    }
+
+    /**
+     * The tables in the free list of the stack sampler. Read without its lock, which only
+     * uninterruptible code may take, so a table that another thread takes or returns meanwhile may
+     * be missing.
+     */
+    private static Set<Long> freeStackSampleTables() {
+        Set<Long> free = new HashSet<>();
+        Pointer table = StackSampleTables.FREE_TABLES.get().readWord(0);
+        /* Ends at the end of the list, or at a table seen before, which only a concurrent change links twice. */
+        while (table.isNonNull() && free.add(table.rawValue())) {
+            table = table.readWord(StackSampleTables.NEXT_FREE_OFFSET);
         }
-        Assert.assertTrue(SEQUENTIAL_THREADS + " threads that ran one after another had " + distinct.size() + " stack-sample tables", distinct.size() <= SEQUENTIAL_THREADS / 2);
+        return free;
     }
 
     @Test
@@ -793,6 +817,10 @@ public class RecorderTableNativeTest {
         static int SCRATCH_LENGTH;
         @Alias //
         static int ALLOCATION_BYTES;
+        @Alias //
+        static int NEXT_FREE_OFFSET;
+        @Alias @RecomputeFieldValue(kind = RecomputeFieldValue.Kind.None, isFinal = true) //
+        static CGlobalData<Pointer> FREE_TABLES;
         // Checkstyle: resume
     }
 
