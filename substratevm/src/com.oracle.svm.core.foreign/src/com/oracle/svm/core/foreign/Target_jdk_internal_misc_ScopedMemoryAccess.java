@@ -27,15 +27,15 @@ package com.oracle.svm.core.foreign;
 import java.io.FileDescriptor;
 import java.lang.ref.Reference;
 
-import com.oracle.svm.shared.AlwaysInline;
 import com.oracle.svm.core.ArenaIntrinsics;
-import com.oracle.svm.core.ForeignSupport;
 import com.oracle.svm.core.annotate.Substitute;
 import com.oracle.svm.core.annotate.TargetClass;
 import com.oracle.svm.core.annotate.TargetElement;
 import com.oracle.svm.core.foreign.ForeignAPIPredicates.SharedArenasDisabled;
 import com.oracle.svm.core.foreign.ForeignAPIPredicates.SharedArenasEnabled;
 import com.oracle.svm.core.nodes.foreign.MemoryArenaValidInScopeNode;
+import com.oracle.svm.shared.AlwaysInline;
+import com.oracle.svm.shared.ScopedMemoryAccessSubstitution;
 import com.oracle.svm.shared.util.BasedOnJDKFile;
 
 import jdk.internal.access.foreign.MappedMemoryUtilsProxy;
@@ -101,7 +101,7 @@ public final class Target_jdk_internal_misc_ScopedMemoryAccess {
     @SuppressWarnings("static-method")
     @Substitute
     @TargetElement(onlyWith = SharedArenasEnabled.class)
-    @ForeignSupport.Scoped
+    @ScopedMemoryAccessSubstitution
     @AlwaysInline("Safepoints must be visible in caller")
     public void loadInternal(MemorySessionImpl session, MappedMemoryUtilsProxy mappedUtils, long address, boolean isSync, long size) {
         SubstrateForeignUtil.checkIdentity(mappedUtils, Target_java_nio_MappedMemoryUtils.PROXY);
@@ -122,7 +122,7 @@ public final class Target_jdk_internal_misc_ScopedMemoryAccess {
     @SuppressWarnings("static-method")
     @Substitute
     @TargetElement(onlyWith = SharedArenasEnabled.class)
-    @ForeignSupport.Scoped
+    @ScopedMemoryAccessSubstitution
     @AlwaysInline("Safepoints must be visible in caller")
     public boolean isLoadedInternal(MemorySessionImpl session, MappedMemoryUtilsProxy mappedUtils, long address, boolean isSync, long size) {
         SubstrateForeignUtil.checkIdentity(mappedUtils, Target_java_nio_MappedMemoryUtils.PROXY);
@@ -144,7 +144,7 @@ public final class Target_jdk_internal_misc_ScopedMemoryAccess {
     @SuppressWarnings("static-method")
     @Substitute
     @TargetElement(onlyWith = SharedArenasEnabled.class)
-    @ForeignSupport.Scoped
+    @ScopedMemoryAccessSubstitution
     @AlwaysInline("Safepoints must be visible in caller")
     public void unloadInternal(MemorySessionImpl session, MappedMemoryUtilsProxy mappedUtils, long address, boolean isSync, long size) {
         SubstrateForeignUtil.checkIdentity(mappedUtils, Target_java_nio_MappedMemoryUtils.PROXY);
@@ -167,7 +167,7 @@ public final class Target_jdk_internal_misc_ScopedMemoryAccess {
     @SuppressWarnings("static-method")
     @Substitute
     @TargetElement(onlyWith = SharedArenasEnabled.class)
-    @ForeignSupport.Scoped
+    @ScopedMemoryAccessSubstitution
     @AlwaysInline("Safepoints must be visible in caller")
     public void forceInternal(MemorySessionImpl session, MappedMemoryUtilsProxy mappedUtils, FileDescriptor fd, long address, boolean isSync, long index, long length) {
         SubstrateForeignUtil.checkIdentity(mappedUtils, Target_java_nio_MappedMemoryUtils.PROXY);
