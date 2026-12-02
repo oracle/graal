@@ -176,6 +176,10 @@ public final class ProfileDumper {
                                 .string("the samples under-represent what ran after that").newline();
             }
         }
+        if (StackSampleRecorder.threadsWithoutTable() > 0) {
+            Log.log().string("[PGO] warning: ").signed(StackSampleRecorder.threadsWithoutTable())
+                            .string(" threads took no stack samples because no native memory was left for their sample table").newline();
+        }
         if (BranchProfileRecorder.isEnabled() && BranchProfileThreadCounters.threadsWithoutBlock() > 0) {
             Log.log().string("[PGO] warning: ").signed(BranchProfileThreadCounters.threadsWithoutBlock())
                             .string(" threads counted branches in the shared counters because no native memory was left for their own; those counts can be too low").newline();
@@ -198,7 +202,8 @@ public final class ProfileDumper {
             Log.log().string("[PGO] stack samples=").signed(sampling.samples()).string(", threads=").signed(sampling.threads())
                             .string(", decoded stacks=").signed(sampling.decodedStacks()).string(", truncated=").signed(sampling.truncated())
                             .string(", dropped=").signed(sampling.dropped()).string(", unresolved addresses=").signed(sampling.unresolvedAddresses())
-                            .string(", cut at code outside the image=").signed(sampling.cutSamples()).string(", discarded=").signed(sampling.discardedSamples()).newline();
+                            .string(", cut at code outside the image=").signed(sampling.cutSamples()).string(", discarded=").signed(sampling.discardedSamples())
+                            .string(", threads without table=").signed(sampling.threadsWithoutTable()).newline();
         }
         if (TypeProfileRecorder.isEnabled()) {
             TypeProfileRecorder.Statistics types = TypeProfileRecorder.statistics();

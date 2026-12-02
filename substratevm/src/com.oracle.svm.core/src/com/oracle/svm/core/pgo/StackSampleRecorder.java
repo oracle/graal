@@ -30,6 +30,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
+import org.graalvm.nativeimage.CurrentIsolate;
 import org.graalvm.nativeimage.IsolateThread;
 import org.graalvm.nativeimage.Platform;
 import org.graalvm.nativeimage.Platforms;
@@ -138,6 +139,8 @@ public final class StackSampleRecorder implements ThreadListener {
     private static final CGlobalData<Pointer> FREE_LOCK = CGlobalDataFactory.createWord();
     /** Threads that got a table; a table serves one thread after another. */
     private static final CGlobalData<Pointer> SAMPLED_THREADS = CGlobalDataFactory.createWord();
+    /** Threads that got no table because no native memory was left; they take no samples. */
+    private static final CGlobalData<Pointer> THREADS_WITHOUT_TABLE = CGlobalDataFactory.createWord();
     /** Set when the dump starts; from then on no thread records a sample, see {@link #stopSampling}. */
     private static volatile boolean stopped;
 
@@ -169,16 +172,22 @@ public final class StackSampleRecorder implements ThreadListener {
         return requiresMethodSignatures;
     }
 
+    /**
+     * Gives the thread its table before it can run any Java code, so that no instrumented code of
+     * a foreign thread runs without one. The callback is armed in {@link #beforeThreadRun}, which
+     * runs once the thread can allocate.
+     */
     @Override
-    public void beforeThreadRun() {
-        long interval = Options.PGOSamplingIntervalMillis.getValue();
-        if (interval <= 0 || TABLE.get().isNonNull() || !ProfileRecordingIsolate.records()) {
+    @Uninterruptible(reason = "Thread state not set up.")
+    public void afterThreadAttach(IsolateThread isolateThread) {
+        if (Options.PGOSamplingIntervalMillis.getValue() <= 0 || stopped || TABLE.get(isolateThread).isNonNull() || !ProfileRecordingIsolate.records()) {
             return;
         }
         Pointer table = takeFreeTable();
         if (table.isNull()) {
             table = UntrackedNullableNativeMemory.calloc(Word.unsigned(ALLOCATION_BYTES));
             if (table.isNull()) {
+                UNSAFE.getAndAddLong(null, THREADS_WITHOUT_TABLE.get().rawValue(), 1);
                 return;
             }
             Pointer head = TABLES.get();
@@ -188,21 +197,53 @@ public final class StackSampleRecorder implements ThreadListener {
                 table.writeWord(NEXT_OFFSET, expected);
             } while (!head.logicCompareAndSwapWord(0, expected, table, LocationIdentity.ANY_LOCATION));
         }
-        TABLE.set(table);
+        TABLE.set(isolateThread, table);
         UNSAFE.getAndAddLong(null, SAMPLED_THREADS.get().rawValue(), 1);
+    }
+
+    @Override
+    public void beforeThreadRun() {
+        long interval = Options.PGOSamplingIntervalMillis.getValue();
+        if (interval <= 0 || stopped || TABLE.get().isNull() || !RecurringCallbackSupport.isEnabled()) {
+            return;
+        }
+        /*
+         * A background callback, so that any other recurring callback, such as the one of the JFR
+         * execution sampler, can take over the thread's only callback slot; sampling resumes when
+         * that callback is uninstalled.
+         */
+        RecurringCallbackSupport.installBackgroundCallback(TimeUnit.MILLISECONDS.toNanos(interval), CALLBACK);
+    }
+
+    /**
+     * Disarms the callback when the thread's Java code ends, also when the thread keeps running
+     * native code, as the launcher thread does when the main thread is handed over. The table
+     * stays with the thread until it exits.
+     */
+    @Override
+    @Uninterruptible(reason = "Prevent VM operations that modify the recurring callbacks.")
+    public void afterThreadRun() {
         if (RecurringCallbackSupport.isEnabled()) {
-            /*
-             * A background callback, so that any other recurring callback, such as the one of the
-             * JFR execution sampler, can take over the thread's only callback slot; sampling
-             * resumes when that callback is uninstalled.
-             */
-            RecurringCallbackSupport.installBackgroundCallback(TimeUnit.MILLISECONDS.toNanos(interval), CALLBACK);
+            RecurringCallbackSupport.uninstallBackgroundCallback(CurrentIsolate.getCurrentThread());
         }
     }
 
     @Override
     @Uninterruptible(reason = "Only uninterruptible code may be executed after Thread.exit.")
     public void afterThreadExit(IsolateThread isolateThread, Thread javaThread) {
+        release(isolateThread);
+    }
+
+    /** Returns the table of a thread that detaches without {@link #afterThreadExit}, such as one without a Thread object. */
+    @Override
+    @Uninterruptible(reason = "Only uninterruptible code may be executed while the thread detaches.")
+    public void beforeThreadDetach(IsolateThread isolateThread) {
+        release(isolateThread);
+    }
+
+    /** Disarms the callback of {@code isolateThread} and returns its table; does nothing the second time. */
+    @Uninterruptible(reason = "Only uninterruptible code may be executed after Thread.exit.")
+    private static void release(IsolateThread isolateThread) {
         if (RecurringCallbackSupport.isEnabled()) {
             RecurringCallbackSupport.uninstallBackgroundCallback(isolateThread);
         }
@@ -388,11 +429,18 @@ public final class StackSampleRecorder implements ThreadListener {
 
     /**
      * What the sampler saw: {@code samples} counts the dropped and the truncated samples too.
-     * {@code cutSamples} counts the samples that the decoding cut at a frame outside the code of the image
+     * {@code threadsWithoutTable} counts the threads that got no table and so took no samples,
+     * {@code cutSamples} the samples that the decoding cut at a frame outside the code of the image
      * (they are kept as truncated stacks) and {@code discardedSamples} those it dropped because the
      * innermost frame is outside that code.
      */
-    public record Statistics(long samples, long dropped, long truncated, long threads, long unresolvedAddresses, int decodedStacks, long cutSamples, long discardedSamples) {
+    public record Statistics(long samples, long dropped, long truncated, long threads, long unresolvedAddresses, int decodedStacks, long threadsWithoutTable, long cutSamples,
+                    long discardedSamples) {
+    }
+
+    /** Threads that took no samples because no native memory was left for their table. */
+    public static long threadsWithoutTable() {
+        return THREADS_WITHOUT_TABLE.get().readLong(0);
     }
 
     /**
@@ -431,7 +479,7 @@ public final class StackSampleRecorder implements ThreadListener {
             dropped += table.readLong(DROPPED_OFFSET);
             truncated += table.readLong(TRUNCATED_OFFSET);
         }
-        return new Statistics(samples, dropped, truncated, SAMPLED_THREADS.get().readLong(0), unresolvedAddresses, decodedStacks, cutSamples, discardedSamples);
+        return new Statistics(samples, dropped, truncated, SAMPLED_THREADS.get().readLong(0), unresolvedAddresses, decodedStacks, threadsWithoutTable(), cutSamples, discardedSamples);
     }
 
     /**
