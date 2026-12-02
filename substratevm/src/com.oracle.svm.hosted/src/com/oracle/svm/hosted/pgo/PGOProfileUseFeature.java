@@ -196,6 +196,12 @@ public final class PGOProfileUseFeature implements InternalFeature {
 
     /** Weight of a profile given without {@code :weight}. */
     private static final double DEFAULT_WEIGHT = 1.0;
+    /**
+     * The most .iprof files that one directory in {@code --pgo} may hold. Every file is held in
+     * memory, and the overlap report compares every pair. The largest training directory of the
+     * PGO campaigns so far has 50 files.
+     */
+    static final int MAX_DIRECTORY_PROFILES = 1024;
     /** Prefix of the lines the feature prints during the build. */
     private static final String LOG_PREFIX = "PGO";
     /** The merged profile; {@link #beforeCompilation} resolves it and clears this field. */
@@ -428,13 +434,22 @@ public final class PGOProfileUseFeature implements InternalFeature {
         }
     }
 
-    /** The .iprof files in {@code directory} by name; aborts the build if it cannot be listed. */
-    private static List<Path> listProfiles(String directory) {
+    /**
+     * The .iprof files in {@code directory} by name; aborts the build if it cannot be listed or
+     * holds more than {@link #MAX_DIRECTORY_PROFILES} of them.
+     */
+    static List<Path> listProfiles(String directory) {
+        List<Path> profiles;
         try (var files = Files.list(Path.of(directory))) {
-            return files.filter(f -> f.toString().endsWith(".iprof")).sorted().toList();
+            profiles = files.filter(f -> f.toString().endsWith(".iprof")).sorted().toList();
         } catch (IOException e) {
             throw UserError.abort("Could not list the directory %s in %s: %s", directory, profileOption(), e.getMessage());
         }
+        if (profiles.size() > MAX_DIRECTORY_PROFILES) {
+            throw UserError.abort("The directory %s in %s holds %d .iprof files, more than the %d that are merged from one directory.", directory,
+                            SubstrateOptionsParser.commandArgument(Options.PGOProfileUse, directory), profiles.size(), MAX_DIRECTORY_PROFILES);
+        }
+        return profiles;
     }
 
     /**

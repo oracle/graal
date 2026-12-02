@@ -24,6 +24,7 @@
  */
 package com.oracle.svm.hosted.pgo;
 
+import java.io.FilterReader;
 import java.io.IOException;
 import java.io.Reader;
 import java.util.ArrayList;
@@ -33,6 +34,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.IntStream;
 import java.util.stream.LongStream;
+import java.util.stream.Stream;
 
 import org.graalvm.collections.EconomicMap;
 
@@ -72,6 +74,29 @@ public final class IprofParser {
 
     /** Longs per {@code virtualInvokeProfiles} record: a receiver type id and its count. */
     public static final int VIRTUAL_INVOKE_RECORD_SIZE = 2;
+
+    /**
+     * The most characters an iprof document may have. The parser holds the whole document in
+     * memory, so a larger file fails here instead of exhausting the builder's heap; the JSON parser
+     * also counts positions in an int. The largest profile of the PGO campaigns so far has 427
+     * million characters.
+     */
+    public static final long MAX_DOCUMENT_CHARS = Integer.MAX_VALUE;
+
+    /**
+     * The most frames of a context in the {@code conditionalProfiles}, {@code callCountProfiles}
+     * and {@code virtualInvokeProfiles} sections, whose contexts are inlining contexts of one
+     * compilation. The context fallback stores every prefix of a branch context, which costs the
+     * square of its depth. The deepest such context of the PGO campaigns so far has 52 frames.
+     */
+    public static final int MAX_CONTEXT_DEPTH = 1024;
+
+    /**
+     * The most frames of a {@code samplingProfiles} stack. The sampler walks at most 64 physical
+     * frames, each of which can stand for several inlined frames. The deepest sampled stack of the
+     * PGO campaigns so far has 829 frames.
+     */
+    public static final int MAX_SAMPLED_STACK_DEPTH = 4096;
 
     /** Signals that an iprof stream is not well-formed or is an unsupported version. */
     public static final class IprofFormatException extends RuntimeException {
@@ -208,7 +233,9 @@ public final class IprofParser {
          * @param monitorEntries the {@code monitorProfiles} entries
          * @param monitorProfilesRecorded whether the file has a {@code monitorProfiles} section
          * @throws IprofFormatException if the counts of a section add up to more than
-         *             {@link Long#MAX_VALUE}, as the class comment describes
+         *             {@link Long#MAX_VALUE}, as the class comment describes, or a context has more
+         *             frames than {@link #MAX_CONTEXT_DEPTH} or {@link #MAX_SAMPLED_STACK_DEPTH}
+         *             allow
          */
         ParsedIprofProfile(String version, Map<Integer, String> typeNamesById, Map<Integer, ProfileMethod> methodsById,
                         List<ConditionalEntry> conditionalEntries,
@@ -221,6 +248,10 @@ public final class IprofParser {
             checkOverflow(IprofFormat.SAMPLING_PROFILES, ", each taken once per frame of its stack,",
                             samplingEntries.stream().mapToLong(entry -> Math.multiplyExact(entry.count(), entry.context().size())));
             checkOverflow(IprofFormat.MONITOR_PROFILES, "", monitorEntries.stream().flatMapToLong(entry -> counts(entry.records(), VIRTUAL_INVOKE_RECORD_SIZE, 1)));
+            checkDepth(IprofFormat.CONDITIONAL_PROFILES, MAX_CONTEXT_DEPTH, conditionalEntries.stream().map(ConditionalEntry::context));
+            checkDepth(IprofFormat.CALL_COUNT_PROFILES, MAX_CONTEXT_DEPTH, callCountEntries.stream().map(CallCountEntry::context));
+            checkDepth(IprofFormat.VIRTUAL_INVOKE_PROFILES, MAX_CONTEXT_DEPTH, virtualInvokeEntries.stream().map(VirtualInvokeEntry::context));
+            checkDepth(IprofFormat.SAMPLING_PROFILES, MAX_SAMPLED_STACK_DEPTH, samplingEntries.stream().map(SamplingEntry::context));
             this.version = version;
             this.typeNamesById = Collections.unmodifiableMap(typeNamesById);
             this.methodsById = Collections.unmodifiableMap(methodsById);
@@ -333,6 +364,14 @@ public final class IprofParser {
                 throw new IprofFormatException("The counts of section '" + section + "'" + how + " overflow a signed 64-bit integer when added up");
             }
         }
+
+        /** Rejects the iprof section named {@code section} if a context has more than {@code maxDepth} frames. */
+        private static void checkDepth(String section, int maxDepth, Stream<List<ContextFrame>> contexts) {
+            int depth = contexts.mapToInt(List::size).max().orElse(0);
+            if (depth > maxDepth) {
+                throw new IprofFormatException("A context of section '" + section + "' has " + depth + " frames, more than the " + maxDepth + " allowed");
+            }
+        }
     }
 
     /**
@@ -343,15 +382,23 @@ public final class IprofParser {
      * @param reader a character stream positioned at the start of the JSON document; closed by the
      *            caller
      * @return the parsed, immutable model
-     * @throws IprofFormatException if the stream is not valid JSON, is malformed or is an
-     *             unsupported version
+     * @throws IprofFormatException if the stream is not valid JSON, is malformed, is an
+     *             unsupported version or has more than {@link #MAX_DOCUMENT_CHARS} characters
      * @throws IOException if reading from {@code reader} fails
      */
-    @SuppressWarnings({"unchecked", "static-method"})
     public ParsedIprofProfile parse(Reader reader) throws IOException {
+        return parse(reader, MAX_DOCUMENT_CHARS);
+    }
+
+    /**
+     * {@link #parse(Reader)} with {@code maxChars} in place of {@link #MAX_DOCUMENT_CHARS}, for
+     * tests.
+     */
+    @SuppressWarnings({"unchecked", "static-method"})
+    ParsedIprofProfile parse(Reader reader, long maxChars) throws IOException {
         Object root;
         try {
-            root = new JsonParser(reader).parse();
+            root = new JsonParser(new LimitedReader(reader, maxChars)).parse();
         } catch (JsonParserException e) {
             throw new IprofFormatException("Not valid JSON: " + e.getMessage());
         }
@@ -381,6 +428,45 @@ public final class IprofParser {
 
         return new ParsedIprofProfile(version, typeNamesById, methodsById, conditionalEntries, callCountEntries, virtualInvokeEntries, samplingEntries,
                         monitorEntries, monitorProfilesRecorded);
+    }
+
+    /** A reader that fails with an {@link IprofFormatException} after {@code remaining} characters. */
+    private static final class LimitedReader extends FilterReader {
+        /** The characters that may still be read. */
+        private long remaining;
+        /** The limit, for the message. */
+        private final long maxChars;
+
+        LimitedReader(Reader in, long maxChars) {
+            super(in);
+            this.remaining = maxChars;
+            this.maxChars = maxChars;
+        }
+
+        @Override
+        public int read() throws IOException {
+            int c = super.read();
+            if (c >= 0) {
+                consumed(1);
+            }
+            return c;
+        }
+
+        @Override
+        public int read(char[] buffer, int offset, int length) throws IOException {
+            int n = super.read(buffer, offset, length);
+            if (n > 0) {
+                consumed(n);
+            }
+            return n;
+        }
+
+        private void consumed(int n) {
+            remaining -= n;
+            if (remaining < 0) {
+                throw new IprofFormatException("The document has more than " + maxChars + " characters");
+            }
+        }
     }
 
     /**
