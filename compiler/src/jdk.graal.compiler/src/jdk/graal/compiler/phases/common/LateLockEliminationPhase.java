@@ -26,15 +26,18 @@ package jdk.graal.compiler.phases.common;
 
 import static jdk.graal.compiler.phases.common.LockEliminationPhase.removeMonitorAccess;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.Optional;
 
-import jdk.graal.compiler.core.common.cfg.AbstractControlFlowGraph;
+import org.graalvm.collections.EconomicSet;
+import org.graalvm.collections.Equivalence;
+
 import jdk.graal.compiler.core.common.memory.MemoryOrderMode;
 import jdk.graal.compiler.debug.DebugContext;
 import jdk.graal.compiler.debug.GraalError;
 import jdk.graal.compiler.graph.Node;
-import jdk.graal.compiler.graph.NodeFlood;
 import jdk.graal.compiler.nodes.AbstractBeginNode;
 import jdk.graal.compiler.nodes.AbstractEndNode;
 import jdk.graal.compiler.nodes.AbstractMergeNode;
@@ -74,6 +77,8 @@ import jdk.graal.compiler.options.OptionKey;
 import jdk.graal.compiler.phases.Phase;
 
 public class LateLockEliminationPhase extends Phase {
+
+    private static final int MAX_COPY_USAGE_EDGES = 32;
 
     static class Options {
         @Option(help = "")//
@@ -344,7 +349,7 @@ public class LateLockEliminationPhase extends Phase {
                     }
                 }
 
-                if (optimizedCount > 0 && (optimizedCount == exits.size() || canCopyMonitorEnter(enter, merge, exits, cfg))) {
+                if (optimizedCount > 0 && (optimizedCount == exits.size() || canCopyMonitorEnter(enter, merge))) {
                     for (int i = 0; i < merge.phiPredecessorCount(); i++) {
                         AbstractEndNode predecessor = merge.phiPredecessorAt(i);
                         MonitorExitNode exit = exits.get(i);
@@ -367,33 +372,48 @@ public class LateLockEliminationPhase extends Phase {
         }
     }
 
-    /// Checks whether the monitor entry's inputs, including values in its frame states, are
-    /// available on every predecessor that needs a copy of the entry.
-    private static boolean canCopyMonitorEnter(MonitorEnterNode enter, AbstractMergeNode merge, ArrayList<MonitorExitNode> exits, ControlFlowGraph cfg) {
-        HIRBlock copyDominator = null;
-        for (int i = 0; i < exits.size(); i++) {
-            if (exits.get(i) == null) {
-                copyDominator = AbstractControlFlowGraph.commonDominatorTyped(copyDominator, cfg.blockFor(merge.phiPredecessorAt(i)));
-            }
+    /// Checks all crossed definitions with one usage-edge budget. A dependency on a crossed
+    /// definition or an incomplete walk keeps the monitor enter at its original position.
+    private static boolean canCopyMonitorEnter(MonitorEnterNode enter, AbstractMergeNode merge) {
+        // The merge has no usages. Definitions that strictly dominate it are available at
+        // the predecessor ends, so only the fixed nodes between the merge and enter can
+        // introduce unavailable inputs.
+        Node crossed = enter.predecessor();
+        while (crossed != merge && crossed.hasNoUsages()) {
+            crossed = crossed.predecessor();
         }
-        assert copyDominator != null : merge;
+        if (crossed == merge) {
+            return true;
+        }
 
-        NodeFlood inputs = enter.graph().createNodeFlood();
-        inputs.addAll(enter.inputs());
-        for (Node input : inputs) {
-            // The definition of a fixed node, phi, or proxy determines where its value is available.
-            FixedNode anchor = switch (input) {
-                case FixedNode fixed -> fixed;
-                case PhiNode phi -> phi.merge();
-                case ProxyNode proxy -> proxy.proxyPoint();
-                default -> null;
-            };
-            if (anchor == null) {
-                inputs.addAll(input.inputs());
-            } else {
-                HIRBlock block = cfg.getNodeToBlock().isNew(anchor) ? null : cfg.blockFor(anchor);
-                if (block == null || !block.dominates(copyDominator)) {
-                    return false;
+        ArrayDeque<Node> pending = new ArrayDeque<>();
+        EconomicSet<Node> visited = EconomicSet.create(Equivalence.IDENTITY);
+        int remainingEdges = MAX_COPY_USAGE_EDGES;
+        // Drain one fixed root at a time so the queue size is also bounded by the edge budget.
+        for (; crossed != merge; crossed = crossed.predecessor()) {
+            if (crossed.hasNoUsages()) {
+                continue;
+            }
+            pending.addLast(crossed);
+            while (!pending.isEmpty()) {
+                Node input = pending.removeFirst();
+                for (Iterator<Node> usages = input.usages().iterator(); usages.hasNext();) {
+                    if (remainingEdges == 0) {
+                        return false;
+                    }
+                    remainingEdges--;
+                    Node usage = usages.next();
+                    if (usage == enter) {
+                        return false;
+                    }
+                    // Fixed nodes and phis have their own anchors. A proxy belongs to the
+                    // crossed region when this edge comes from the proxy point itself.
+                    if (usage instanceof FixedNode || usage instanceof PhiNode || (usage instanceof ProxyNode proxy && proxy.proxyPoint() != input)) {
+                        continue;
+                    }
+                    if (visited.add(usage)) {
+                        pending.addLast(usage);
+                    }
                 }
             }
         }

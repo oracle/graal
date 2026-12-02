@@ -30,6 +30,7 @@ import org.junit.Test;
 import jdk.graal.compiler.api.directives.GraalDirectives;
 import jdk.graal.compiler.core.common.GraalOptions;
 import jdk.graal.compiler.core.common.type.StampFactory;
+import jdk.graal.compiler.nodes.AbstractMergeNode;
 import jdk.graal.compiler.nodes.CompressionNode;
 import jdk.graal.compiler.nodes.FrameState;
 import jdk.graal.compiler.nodes.PiNode;
@@ -37,6 +38,8 @@ import jdk.graal.compiler.nodes.ReturnNode;
 import jdk.graal.compiler.nodes.StructuredGraph;
 import jdk.graal.compiler.nodes.StructuredGraph.AllowAssumptions;
 import jdk.graal.compiler.nodes.ValueNode;
+import jdk.graal.compiler.nodes.calc.AddNode;
+import jdk.graal.compiler.nodes.debug.BlackholeNode;
 import jdk.graal.compiler.nodes.extended.ValueAnchorNode;
 import jdk.graal.compiler.nodes.graphbuilderconf.GraphBuilderConfiguration;
 import jdk.graal.compiler.nodes.graphbuilderconf.GraphBuilderContext;
@@ -290,12 +293,7 @@ public class AdvancedLockEliminationTest extends GraalCompilerTest {
     @Test
     public void testIfMergeFrameState() {
         StructuredGraph graph = parseEager("testIfMergeFrameStateSnippet", AllowAssumptions.YES);
-        MidTierContext context = new MidTierContext(getProviders(), getTargetProvider(), OptimisticOptimizations.ALL, null);
-        CanonicalizerPhase canonicalizer = createCanonicalizerPhase();
-        new HighTierLoweringPhase(canonicalizer).apply(graph, context);
-        new ConditionalEliminationPhase(canonicalizer, true).apply(graph, context);
-        new GuardLoweringPhase().apply(graph, context);
-        new FrameStateAssignmentPhase().apply(graph);
+        MidTierContext context = prepareLockCoarseningGraph(graph);
 
         ValueNode value = graph.getNodes(ReturnNode.TYPE).first().result();
         ValueNode read = value instanceof CompressionNode compression ? compression.getValue() : value;
@@ -306,6 +304,46 @@ public class AdvancedLockEliminationTest extends GraalCompilerTest {
         new SchedulePhase(graph.getOptions()).apply(graph, context);
         Assert.assertEquals(2, graph.getNodes(MonitorEnterNode.TYPE).count());
         Assert.assertEquals(2, graph.getNodes(MonitorExitNode.TYPE).count());
+    }
+
+    @Test
+    public void testIfMergeUsageLimit() {
+        testIfMergeUsageLimit(32, 1);
+        testIfMergeUsageLimit(33, 2);
+    }
+
+    private void testIfMergeUsageLimit(int usageEdges, int expectedExitCount) {
+        StructuredGraph graph = parseEager("testIfMerge3Snippet", AllowAssumptions.YES);
+        MidTierContext context = prepareLockCoarseningGraph(graph);
+        MonitorEnterNode enter = graph.getNodes(MonitorEnterNode.TYPE).filter(node -> node.predecessor() instanceof AbstractMergeNode).first();
+        Assert.assertNotNull("Expected a monitor enter directly after a merge", enter);
+
+        // Each anchor contributes four edges before the independent blackholes: one to the
+        // PiNode, two from the PiNode to the AddNode, and one from the AddNode to a blackhole.
+        for (int edges : new int[]{16, usageEdges - 16}) {
+            ValueAnchorNode anchor = graph.add(new ValueAnchorNode());
+            graph.addBeforeFixed(enter, anchor);
+            ValueNode value = graph.addWithoutUnique(new PiNode(graph.getParameter(0), StampFactory.forKind(JavaKind.Int), anchor));
+            ValueNode doubled = graph.addWithoutUnique(new AddNode(value, value));
+            graph.addAfterFixed(enter, graph.add(new BlackholeNode(doubled)));
+            for (int i = 4; i < edges; i++) {
+                graph.addAfterFixed(enter, graph.add(new BlackholeNode(value)));
+            }
+        }
+
+        new LateLockEliminationPhase().apply(graph);
+        new SchedulePhase(graph.getOptions()).apply(graph, context);
+        Assert.assertEquals("Monitor exit count with " + usageEdges + " usage edges", expectedExitCount, graph.getNodes(MonitorExitNode.TYPE).count());
+    }
+
+    private MidTierContext prepareLockCoarseningGraph(StructuredGraph graph) {
+        MidTierContext context = new MidTierContext(getProviders(), getTargetProvider(), OptimisticOptimizations.ALL, null);
+        CanonicalizerPhase canonicalizer = createCanonicalizerPhase();
+        new HighTierLoweringPhase(canonicalizer).apply(graph, context);
+        new ConditionalEliminationPhase(canonicalizer, true).apply(graph, context);
+        new GuardLoweringPhase().apply(graph, context);
+        new FrameStateAssignmentPhase().apply(graph);
+        return context;
     }
 
     public static void testIfMerge4Snippet(int n, Object o) {
