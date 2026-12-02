@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2022, 2022, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2022, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -26,6 +26,8 @@ package com.oracle.svm.hosted.image;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 
 import org.graalvm.nativeimage.Platform;
 import org.graalvm.nativeimage.impl.InternalPlatform;
@@ -34,13 +36,13 @@ import com.oracle.objectfile.ObjectFile;
 import com.oracle.svm.core.BuildArtifacts;
 import com.oracle.svm.core.BuildArtifacts.ArtifactType;
 import com.oracle.svm.core.SubstrateOptions;
-import com.oracle.svm.shared.feature.AutomaticallyRegisteredFeature;
 import com.oracle.svm.core.feature.InternalFeature;
 import com.oracle.svm.core.util.InterruptImageBuilding;
 import com.oracle.svm.core.util.UserError;
 import com.oracle.svm.hosted.FeatureImpl.AfterImageWriteAccessImpl;
 import com.oracle.svm.hosted.ProgressReporter;
 import com.oracle.svm.hosted.c.util.FileUtils;
+import com.oracle.svm.shared.feature.AutomaticallyRegisteredFeature;
 import com.oracle.svm.shared.util.LogUtils;
 import jdk.graal.compiler.core.common.SuppressFBWarnings;
 import jdk.graal.compiler.debug.Indent;
@@ -103,21 +105,20 @@ public class NativeImageDebugInfoStripFeature implements InternalFeature {
             try {
                 Path outputDirectory = imagePath.getParent();
                 String imageFilePath = outputDirectory.resolve(imageName).toString();
+                List<String> stripCommand = new ArrayList<>(4);
+                stripCommand.add(objcopyExe);
+                /* Strip debug info and, if requested, local symbols. */
+                stripCommand.add(SubstrateOptions.DeleteLocalSymbols.getValue() ? "--strip-all" : "--strip-debug");
                 if (SubstrateOptions.useDebugInfoGeneration()) {
                     /* Generate a separate debug file before stripping the executable. */
                     String debugInfoName = imageName + debugExtension;
                     Path debugInfoFilePath = outputDirectory.resolve(debugInfoName);
                     FileUtils.executeCommand(objcopyExe, "--only-keep-debug", imageFilePath, debugInfoFilePath.toString());
                     BuildArtifacts.singleton().add(ArtifactType.DEBUG_INFO, debugInfoFilePath);
-                    FileUtils.executeCommand(objcopyExe, "--add-gnu-debuglink=" + debugInfoFilePath, imageFilePath);
+                    stripCommand.add("--add-gnu-debuglink=" + debugInfoFilePath);
                 }
-                if (SubstrateOptions.DeleteLocalSymbols.getValue()) {
-                    /* Strip debug info and local symbols. */
-                    FileUtils.executeCommand(objcopyExe, "--strip-all", imageFilePath);
-                } else {
-                    /* Strip debug info only. */
-                    FileUtils.executeCommand(objcopyExe, "--strip-debug", imageFilePath);
-                }
+                stripCommand.add(imageFilePath);
+                FileUtils.executeCommand(stripCommand);
                 return true;
             } catch (IOException e) {
                 throw UserError.abort("Generation of separate debuginfo file failed", e);
