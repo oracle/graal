@@ -403,8 +403,9 @@ public final class StructuredGraph extends Graph implements JavaMethodContext {
 
     /**
      * Records the methods that were used while constructing this graph, one entry for each time a
-     * specific method is used. This will be {@code null} if recording of inlined methods is
-     * disabled for the graph.
+     * specific method is used, including the root method. An empty list means no methods have been
+     * recorded yet. This will be {@code null} if recording of inlined methods is disabled for the
+     * graph, in which case only {@link #rootMethod} is known.
      */
     private final List<ResolvedJavaMethod> methods;
 
@@ -1239,7 +1240,9 @@ public final class StructuredGraph extends Graph implements JavaMethodContext {
     }
 
     /**
-     * Gets an unmodifiable view of the methods that were inlined while constructing this graph.
+     * Gets an unmodifiable view of the recorded method occurrences used to construct this graph,
+     * including the root method. The list is empty before any methods are recorded, or if recording
+     * is disabled.
      */
     public List<ResolvedJavaMethod> getMethods() {
         if (methods != null) {
@@ -1250,7 +1253,8 @@ public final class StructuredGraph extends Graph implements JavaMethodContext {
     }
 
     /**
-     * Records that {@code method} was used to build this graph.
+     * Records one occurrence of {@code method} used to build this graph. The root method must be
+     * recorded explicitly, just like each inline occurrence.
      */
     public void recordMethod(ResolvedJavaMethod method) {
         if (methods != null) {
@@ -1264,11 +1268,10 @@ public final class StructuredGraph extends Graph implements JavaMethodContext {
      */
     public void updateMethods(StructuredGraph other) {
         if (methods != null) {
-            if (other.rootMethod != null) {
+            if (other.methods != null) {
+                methods.addAll(other.methods);
+            } else if (other.rootMethod != null) {
                 methods.add(other.rootMethod);
-            }
-            for (ResolvedJavaMethod m : other.methods) {
-                methods.add(m);
             }
         }
     }
@@ -1280,14 +1283,12 @@ public final class StructuredGraph extends Graph implements JavaMethodContext {
      * full amount for any given method due to profile guided branch pruning).
      */
     public int getBytecodeSize() {
-        int res = 0;
-        if (rootMethod != null) {
-            res += rootMethod.getCodeSize();
+        if (methods == null) {
+            return rootMethod == null ? 0 : rootMethod.getCodeSize();
         }
-        if (methods != null) {
-            for (ResolvedJavaMethod e : methods) {
-                res += e.getCodeSize();
-            }
+        int res = 0;
+        for (ResolvedJavaMethod e : methods) {
+            res += e.getCodeSize();
         }
         return res;
     }
