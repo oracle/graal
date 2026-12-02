@@ -24,6 +24,27 @@
  */
 package pgocounts;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.lang.classfile.Attributes;
+import java.lang.classfile.ClassFile;
+import java.lang.classfile.ClassModel;
+import java.lang.classfile.CodeElement;
+import java.lang.classfile.Instruction;
+import java.lang.classfile.MethodModel;
+import java.lang.classfile.Opcode;
+import java.lang.classfile.attribute.CodeAttribute;
+import java.lang.classfile.instruction.BranchInstruction;
+import java.lang.classfile.instruction.FieldInstruction;
+import java.lang.classfile.instruction.InvokeInstruction;
+import java.lang.classfile.instruction.LookupSwitchInstruction;
+import java.lang.classfile.instruction.ReturnInstruction;
+import java.lang.classfile.instruction.SwitchCase;
+import java.lang.classfile.instruction.TableSwitchInstruction;
+import java.lang.classfile.instruction.ThrowInstruction;
+import java.util.ArrayList;
+import java.util.List;
+
 /**
  * Runs each kind of code that a {@code --pgo-instrument} image profiles a known number of times,
  * counts the runs itself and prints the counts as {@code count <name> <value>} lines. The
@@ -32,7 +53,9 @@ package pgocounts;
  * depend on timing, so for those it checks a minimum.
  * <p>
  * Each profiled construct is alone in its own method, so the check finds it by method name. Each
- * counter sits on the path it counts, so it counts what the profile must record.
+ * counter sits on the path it counts, so it counts what the profile must record. {@link Bytecode}
+ * tells the check, from this class file, which counter the code at each successor of a branch or
+ * switch updates, so the check needs no knowledge of how javac lays out the code.
  */
 public final class ProfileCountsWorkload {
 
@@ -281,6 +304,84 @@ public final class ProfileCountsWorkload {
             }
             System.gc();
             collections++;
+        }
+    }
+
+    /**
+     * Prints what the check needs to know of the bytecode of {@link ProfileCountsWorkload}, read on
+     * the host with the class-file API:
+     * <ul>
+     * <li>{@code method <name> <descriptor>} for each method,</li>
+     * <li>{@code call <method> <callee> <bci>} for each call of a method of this class,</li>
+     * <li>{@code successor <method> <bci> <successor bci> <counter>} for each successor of each
+     * branch and switch, where {@code <counter>} is the static field that the code at the successor
+     * stores to first, or {@code -} if it jumps or leaves the method before it stores to one.</li>
+     * </ul>
+     * The image never runs this code.
+     */
+    static final class Bytecode {
+        public static void main(String[] args) throws IOException {
+            ClassModel model;
+            try (InputStream in = ProfileCountsWorkload.class.getResourceAsStream("ProfileCountsWorkload.class")) {
+                model = ClassFile.of().parse(in.readAllBytes());
+            }
+            String self = model.thisClass().asInternalName();
+            for (MethodModel method : model.methods()) {
+                String name = method.methodName().stringValue();
+                System.out.println("method " + name + " " + method.methodType().stringValue());
+                CodeAttribute code = method.findAttribute(Attributes.code()).orElse(null);
+                if (code == null) {
+                    continue;
+                }
+                List<Instruction> instructions = new ArrayList<>();
+                List<Integer> bcis = new ArrayList<>();
+                int bci = 0;
+                for (CodeElement element : code) {
+                    if (element instanceof Instruction instruction) {
+                        instructions.add(instruction);
+                        bcis.add(bci);
+                        bci += instruction.sizeInBytes();
+                    }
+                }
+                for (int index = 0; index < instructions.size(); index++) {
+                    Instruction instruction = instructions.get(index);
+                    List<Integer> successors = new ArrayList<>();
+                    if (instruction instanceof InvokeInstruction invoke && invoke.owner().asInternalName().equals(self)) {
+                        System.out.println("call " + name + " " + invoke.name().stringValue() + " " + bcis.get(index));
+                    } else if (instruction instanceof BranchInstruction branch && branch.opcode() != Opcode.GOTO && branch.opcode() != Opcode.GOTO_W) {
+                        successors.add(bcis.get(index + 1));
+                        successors.add(code.labelToBci(branch.target()));
+                    } else if (instruction instanceof TableSwitchInstruction tableSwitch) {
+                        for (SwitchCase switchCase : tableSwitch.cases()) {
+                            successors.add(code.labelToBci(switchCase.target()));
+                        }
+                        successors.add(code.labelToBci(tableSwitch.defaultTarget()));
+                    } else if (instruction instanceof LookupSwitchInstruction lookupSwitch) {
+                        for (SwitchCase switchCase : lookupSwitch.cases()) {
+                            successors.add(code.labelToBci(switchCase.target()));
+                        }
+                        successors.add(code.labelToBci(lookupSwitch.defaultTarget()));
+                    }
+                    for (int successor : successors) {
+                        System.out.println("successor " + name + " " + bcis.get(index) + " " + successor + " " + firstStoredCounter(instructions, bcis.indexOf(successor)));
+                    }
+                }
+            }
+        }
+
+        /** The static field that the code from {@code first} on stores to before any jump or return, or {@code -}. */
+        private static String firstStoredCounter(List<Instruction> instructions, int first) {
+            for (int index = first; index < instructions.size(); index++) {
+                Instruction instruction = instructions.get(index);
+                if (instruction instanceof FieldInstruction field && field.opcode() == Opcode.PUTSTATIC) {
+                    return field.name().stringValue();
+                }
+                if (instruction instanceof BranchInstruction || instruction instanceof TableSwitchInstruction || instruction instanceof LookupSwitchInstruction ||
+                                instruction instanceof ReturnInstruction || instruction instanceof ThrowInstruction) {
+                    return "-";
+                }
+            }
+            return "-";
         }
     }
 

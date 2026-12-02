@@ -977,6 +977,10 @@ def pgo_profile_counts_task(extra_image_args=None):
     in the collector other than on the System.gc path, where at most one event per full collection
     is allowed, a stack sample inside ProfileDumper, or a profiled type of com.oracle.svm.core.pgo,
     which only the dump puts into JDK collections.
+
+    The workload's own ProfileCountsWorkload.Bytecode reads its class file and tells the check the
+    descriptor and the calls of each method and which counter the code at each successor of a branch
+    or switch updates, so the check does not depend on how javac lays out the code.
     """
     test_dir = join(suite.dir, 'src', 'native-image-tests', 'pgo')
     output_dir = join(svmbuild_dir(), 'pgo-profile-counts')
@@ -991,24 +995,22 @@ def pgo_profile_counts_task(extra_image_args=None):
     def fail(message):
         mx.abort('PGO profile counts check failed: ' + message)
 
-    # The workload's methods as javap shows them: each descriptor, and the bcis of the calls to each method of the same class.
-    javap_lines = []
-    mx.run([mx.get_jdk().javap, '-c', '-p', '-s', '-cp', output_dir, workload], out=lambda line: javap_lines.append(line.rstrip()))
+    # The workload's methods as its class file has them: each descriptor, the bcis of the calls to each method of the same class,
+    # and, by the bci of each branch and switch, the counter that the code at each of its successors updates first.
     bytecode = {}
-    header = ''
-    current = None
-    for line in javap_lines:
-        descriptor = re.match(r'^\s+descriptor: (\S+)$', line)
-        call = re.match(r'^\s+(\d+): invoke\w+\s+#\d+(?:,\s*\d+)?\s+// (?:Interface)?Method ([\w$<>]+):', line)
-        if descriptor and header and ('(' in header or header.strip() == 'static {};'):
-            name = '<clinit>' if header.strip() == 'static {};' else re.search(r'([\w$<>]+)\(', header).group(1)
-            name = '<init>' if name == workload.rsplit('.', 1)[-1] else name
-            current = bytecode.setdefault(name, {'descriptor': descriptor.group(1), 'calls': {}})
-        elif call and current is not None:
-            current['calls'].setdefault(call.group(2), []).append(int(call.group(1)))
-        elif re.match(r'^  \S', line):
-            header = line
-            current = None
+    successor_counters = {}
+
+    def bytecode_line(line):
+        parts = line.split()
+        if not parts:
+            return
+        if parts[0] == 'method':
+            bytecode[parts[1]] = {'descriptor': parts[2], 'calls': {}}
+        elif parts[0] == 'call':
+            bytecode[parts[1]]['calls'].setdefault(parts[2], []).append(int(parts[3]))
+        elif parts[0] == 'successor':
+            successor_counters.setdefault(parts[1], {}).setdefault(int(parts[2]), {})[int(parts[3])] = parts[4]
+    mx.run([mx.get_jdk().java, '-cp', output_dir, workload + '$Bytecode'], out=bytecode_line)
 
     with native_image_context(IMAGE_ASSERTION_FLAGS) as native_image:
         native_image(['-cp', output_dir, '-o', image, '--pgo-instrument', workload] + (extra_image_args or []))
@@ -1091,23 +1093,22 @@ def pgo_profile_counts_task(extra_image_args=None):
             fail(name + ' must have one profiled branch or switch, the profile has ' + str(sites))
         return next(iter(sites.items()))
 
-    def fallthrough_and_jump(name):
-        """The counts of the one branch of a workload method: the successor it falls through to (if-instructions are 3 bytes), then the one it jumps to."""
+    def counts_by_counter(name):
+        """The counts of the one branch or switch of a workload method, by the counter that the code at each successor updates first."""
         bci, successors = only_conditional(name)
-        if len(successors) != 2 or bci + 3 not in successors:
-            fail(name + ': the branch at bci ' + str(bci) + ' has successors ' + str(successors))
-        return [successors[bci + 3]] + [count for successor, count in successors.items() if successor != bci + 3]
+        counters = successor_counters.get(name, {}).get(bci, {})
+        if set(successors) != set(counters) or len(set(counters.values())) != len(counters):
+            fail(name + ': the profile has successors ' + str(successors) + ' at bci ' + str(bci) + ', the bytecode has ' + str(successor_counters.get(name)))
+        return {counters[successor]: count for successor, count in successors.items()}
 
-    # javac jumps over the then-block, so the branch falls through to it.
-    expect('branch, then and else', fallthrough_and_jump('branch'), [counted['thenRuns'], counted['elseRuns']])
-    expect('branch on the second thread, then and else', fallthrough_and_jump('threadBranch'), [counted['threadThenRuns'], counted['threadElseRuns']])
+    def counted_runs(*counters):
+        return {counter: counted[counter] for counter in counters}
 
-    # javac tests a for loop's condition at its top: it falls through to the body and jumps to the exit.
-    expect('loop condition, body and exit', fallthrough_and_jump('loop'), [counted['loopBodyRuns'], counted['loopCalls']])
-
-    # javac lays out the case blocks in source order, the default last.
-    _, switch = only_conditional('choose')
-    expect('switch successors', [switch[bci] for bci in sorted(switch)], [counted['case0Runs'], counted['case1Runs'], counted['case2Runs'], counted['defaultRuns']])
+    expect('branch, then and else', counts_by_counter('branch'), counted_runs('thenRuns', 'elseRuns'))
+    expect('branch on the second thread, then and else', counts_by_counter('threadBranch'), counted_runs('threadThenRuns', 'threadElseRuns'))
+    # The exit of the loop updates no counter: it leaves the method, once per call.
+    expect('loop condition, body and exit', counts_by_counter('loop'), {**counted_runs('loopBodyRuns'), '-': counted['loopCalls']})
+    expect('switch successors', counts_by_counter('choose'), counted_runs('case0Runs', 'case1Runs', 'case2Runs', 'defaultRuns'))
 
     calls = {}
     for entry in profile['callCountProfiles']:
