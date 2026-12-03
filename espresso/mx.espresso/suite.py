@@ -203,6 +203,20 @@ suite = {
             "checkstyleVersion": "10.21.0",
         },
 
+        "com.oracle.truffle.espresso.engine.test": {
+            "subDir": "src",
+            "sourceDirs": ["src"],
+            "dependencies": [
+                "sdk:POLYGLOT",
+                "mx:JUNIT",
+            ],
+            "requires": [
+                "java.compiler",
+            ],
+            "javaCompliance": "17+",
+            "checkstyle": "com.oracle.truffle.espresso",
+        },
+
         "com.oracle.truffle.espresso.resources.libs": {
             "subDir": "src",
             "sourceDirs": ["src"],
@@ -1105,6 +1119,23 @@ suite = {
             # - sulong:SULONG_NATIVE
             # - sulong:SULONG_NFI
             "dynamicDistDependencies": "jvm_standalone_deps",
+            "maven": False,
+        },
+
+        "ESPRESSO_ENGINE_TEST": {
+            "subDir": "src",
+            "dependencies": [
+                "com.oracle.truffle.espresso.engine.test",
+            ],
+            "distDependencies": [
+                "sdk:POLYGLOT",
+                "ESPRESSO",
+            ],
+            "exclude": [
+                "mx:HAMCREST",
+                "mx:JUNIT",
+            ],
+            "description": "Polyglot embedding tests for Espresso.",
             "maven": False,
         },
 
