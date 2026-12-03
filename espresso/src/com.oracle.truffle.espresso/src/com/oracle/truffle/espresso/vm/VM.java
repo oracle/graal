@@ -41,6 +41,7 @@ import static com.oracle.truffle.espresso.threads.ThreadState.OBJECT_WAIT;
 import static com.oracle.truffle.espresso.threads.ThreadState.TIMED_OBJECT_WAIT;
 
 import java.io.File;
+import java.io.IOException;
 import java.lang.invoke.MethodType;
 import java.lang.ref.Reference;
 import java.lang.reflect.Array;
@@ -3905,6 +3906,15 @@ public final class VM extends NativeEnv {
         if (newEntry.isDirectory()) {
             getContext().getBootClasspath().prepend(newEntry);
             // TODO: prepend path to VM properties' bootClasspath
+        } else {
+            try {
+                newEntry.close();
+            } catch (IOException e) {
+                getLogger().log(Level.WARNING,
+                                "Closing ClasspathEntry " +
+                                                newEntry + " threw an exception",
+                                e);
+            }
         }
     }
 

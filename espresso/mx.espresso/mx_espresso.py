@@ -74,7 +74,7 @@ def _java_truffle_command(args):
     return [java, '-truffle'] + args
 
 
-def _espresso_standalone_command(args, with_sulong=False, allow_jacoco=True, jdk=None, use_optimized_runtime=True):
+def _espresso_standalone_command(args, with_sulong=False, allow_jacoco=True, jdk=None, use_optimized_runtime=True, force_cp=False):
     """Espresso standalone command from distribution jars + arguments"""
     vm_args, args = mx.extract_VM_args(args, useDoubleDash=True, defaultAllVMArgs=False)
     distributions = ['ESPRESSO', 'ESPRESSO_LAUNCHER', 'ESPRESSO_LIBS_RESOURCES', 'ESPRESSO_RUNTIME_RESOURCES', 'TRUFFLE_NFI_LIBFFI']
@@ -91,13 +91,14 @@ def _espresso_standalone_command(args, with_sulong=False, allow_jacoco=True, jdk
         vm_args.append('--sun-misc-unsafe-memory-access=allow')
     if not use_optimized_runtime:
         vm_args.append('-Dpolyglot.engine.WarnInterpreterOnly=false')
+    main_class = mx.distribution('ESPRESSO_LAUNCHER').mainClass
     return (
         vm_args
-        + mx.get_runtime_jvm_args(distributions, jdk=jdk)
+        + mx.get_runtime_jvm_args(distributions, jdk=jdk, force_cp=force_cp)
         + jacoco_args
         # This is needed for Truffle since JEP 472: Prepare to Restrict the Use of JNI
-        + ['--enable-native-access=org.graalvm.truffle']
-        + ["--module", "org.graalvm.espresso.launcher/" + mx.distribution('ESPRESSO_LAUNCHER').mainClass] + args
+        + ['--enable-native-access=' + ('ALL-UNNAMED' if force_cp else 'org.graalvm.truffle')]
+        + ([main_class] if force_cp else ["--module", "org.graalvm.espresso.launcher/" + main_class]) + args
     )
 
 def javavm_deps():
@@ -164,9 +165,9 @@ def _run_espresso_launcher(args=None, cwd=None, nonZeroIsFatal=True, out=None, e
     return mx.run(_espresso_launcher_command(args), cwd=cwd, nonZeroIsFatal=nonZeroIsFatal, out=out, err=err, timeout=timeout, on_timeout=_send_sigquit)
 
 
-def _run_espresso_embedded(args=None, cwd=None, nonZeroIsFatal=True, out=None, err=None, timeout=None):
+def _run_espresso_embedded(args=None, cwd=None, nonZeroIsFatal=True, out=None, err=None, timeout=None, force_cp=False):
     """Run embedded Espresso (not as part of GraalVM) from distribution jars"""
-    return mx.run_java(_espresso_standalone_command(args, with_sulong=True), cwd=cwd, nonZeroIsFatal=nonZeroIsFatal, out=out, err=err, timeout=timeout, on_timeout=_send_sigquit)
+    return mx.run_java(_espresso_standalone_command(args, with_sulong=True, force_cp=force_cp), cwd=cwd, nonZeroIsFatal=nonZeroIsFatal, out=out, err=err, timeout=timeout, on_timeout=_send_sigquit)
 
 
 def _run_java_truffle(args=None, cwd=None, nonZeroIsFatal=True, out=None, err=None, timeout=None):

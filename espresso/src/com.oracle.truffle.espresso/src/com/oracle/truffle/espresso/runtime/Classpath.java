@@ -100,6 +100,11 @@ public final class Classpath {
         public File file() {
             return file;
         }
+
+        @Override
+        public void close() {
+            // nop (does not own resources)
+        }
     }
 
     /**
@@ -141,6 +146,11 @@ public final class Classpath {
         public boolean isDirectory() {
             return true;
         }
+
+        @Override
+        public void close() throws IOException {
+            // nop (does not own resources)
+        }
     }
 
     /**
@@ -177,6 +187,11 @@ public final class Classpath {
             return true;
         }
 
+        @Override
+        public void close() throws IOException {
+            zipFile.close();
+        }
+
     }
 
     /**
@@ -211,6 +226,12 @@ public final class Classpath {
                 return null;
             }
             return new ClasspathFile(classBytes, this, archiveName);
+        }
+
+        @Override
+        public void close() {
+            helper.close();
+            // GR-81855 JImageExtensions will be removed.
         }
 
     }

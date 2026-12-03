@@ -26,13 +26,18 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.IntBuffer;
-import java.nio.channels.FileChannel;
+import java.nio.channels.SeekableByteChannel;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.Objects;
+import java.util.Set;
 
+import org.graalvm.polyglot.io.FileChannel;
+
+import com.oracle.truffle.api.TruffleFile;
 import com.oracle.truffle.api.TruffleLogger;
 import com.oracle.truffle.espresso.classfile.descriptors.ByteSequence;
+import com.oracle.truffle.espresso.ffi.memory.HostMemoryMap;
 import com.oracle.truffle.espresso.runtime.jimage.decompressor.Decompressor;
 import com.oracle.truffle.espresso.runtime.jimage.decompressor.ResourceDecompressor;
 
@@ -41,9 +46,12 @@ public class BasicImageReader implements AutoCloseable, ResourceDecompressor.Str
 
     private final ByteOrder byteOrder;
     private final String name;
+    // kept for closing the mapped segment
+    private HostMemoryMap hostMemoryMap = null;
+    // ByteBuffer read-only view of the hostMemoryMap
     private final ByteBuffer memoryMap;
-    private final FileChannel channel;
     private final ImageHeader header;
+
     private final long indexSize;
     private final IntBuffer redirect;
     private final IntBuffer offsets;
@@ -52,26 +60,22 @@ public class BasicImageReader implements AutoCloseable, ResourceDecompressor.Str
     private final ImageStringsReader stringsReader;
     private final Decompressor decompressor;
 
-    protected BasicImageReader(Path path, ByteOrder byteOrder) throws IOException {
-        Path imagePath = Objects.requireNonNull(path);
+    protected BasicImageReader(TruffleFile tf, Path jimagePath, ByteOrder byteOrder) throws IOException {
+        Objects.requireNonNull(jimagePath);
         this.byteOrder = Objects.requireNonNull(byteOrder);
-        this.name = imagePath.toString();
-
-        channel = FileChannel.open(imagePath, StandardOpenOption.READ);
+        this.name = tf.getPath();
 
         ByteBuffer map;
-        try {
-            map = channel.map(FileChannel.MapMode.READ_ONLY, 0, channel.size());
-        } catch (UnsupportedOperationException e) {
-            long lastRead;
-            map = ByteBuffer.allocateDirect(Math.toIntExact(channel.size()));
-            do {
-                lastRead = channel.read(map);
-            } while (lastRead >= 0 && map.hasRemaining());
+
+        if (Runtime.version().feature() >= 22) {
+            map = mmapWithTruffle(tf);
+        } else {
+            map = mmapWithHost(jimagePath);
         }
 
         int headerSize = ImageHeader.getHeaderSize();
-        if (map.capacity() < headerSize) {
+        if (map == null || map.capacity() < headerSize) {
+            unmapMemoryMap();
             throw new NotAnImageFile();
         }
 
@@ -83,6 +87,7 @@ public class BasicImageReader implements AutoCloseable, ResourceDecompressor.Str
 
         // Interpret the image index
         if (memoryMap.capacity() < indexSize) {
+            unmapMemoryMap();
             throw new IOException("The image file \"" + name + "\" is corrupted");
         }
         redirect = intBuffer(memoryMap, header.getRedirectOffset(), header.getRedirectSize());
@@ -94,23 +99,58 @@ public class BasicImageReader implements AutoCloseable, ResourceDecompressor.Str
         decompressor = new Decompressor();
     }
 
+    private ByteBuffer mmapWithTruffle(TruffleFile tf) throws IOException {
+        FileChannel channel = tf.newByteChannel(Set.of(StandardOpenOption.READ));
+        try {
+            hostMemoryMap = HostMemoryMap.create(channel, java.nio.channels.FileChannel.MapMode.READ_ONLY, 0, channel.size());
+            return hostMemoryMap.asHostMapView(ByteBuffer.class);
+        } catch (UnsupportedOperationException ignore) {
+            // the fallback goes over Truffle too
+            return fallbackPlainRead(channel);
+        } finally {
+            channel.close();
+        }
+    }
+
+    private static ByteBuffer mmapWithHost(Path jimagePath) throws IOException {
+        java.nio.channels.FileChannel channel = java.nio.channels.FileChannel.open(jimagePath, StandardOpenOption.READ);
+        try {
+            return channel.map(java.nio.channels.FileChannel.MapMode.READ_ONLY, 0, channel.size());
+        } catch (UnsupportedOperationException e) {
+            return fallbackPlainRead(channel);
+        } finally {
+            channel.close();
+        }
+    }
+
+    private static ByteBuffer fallbackPlainRead(SeekableByteChannel channel) throws IOException {
+        long lastRead;
+        ByteBuffer map = ByteBuffer.allocateDirect(Math.toIntExact(channel.size()));
+        do {
+            lastRead = channel.read(map);
+        } while (lastRead >= 0 && map.hasRemaining());
+        return map;
+    }
+
     public static final class NotAnImageFile extends IOException {
         static final long serialVersionUID = -3240111096036918189L;
     }
 
-    public static BasicImageReader open(Path path) throws IOException {
-        return new BasicImageReader(path, ByteOrder.nativeOrder());
+    public static BasicImageReader open(TruffleFile tf, Path jimagePath) throws IOException {
+        return new BasicImageReader(tf, jimagePath, ByteOrder.nativeOrder());
     }
 
     private ImageHeader readHeader(IntBuffer buffer) throws IOException {
         ImageHeader result = ImageHeader.readFrom(buffer);
 
         if (result.getMagic() != ImageHeader.MAGIC) {
+            unmapMemoryMap();
             throw new NotAnImageFile();
         }
 
         if (result.getMajorVersion() != ImageHeader.MAJOR_VERSION ||
                         result.getMinorVersion() != ImageHeader.MINOR_VERSION) {
+            unmapMemoryMap();
             throw new IOException("The image file \"" + name + "\" is not " +
                             "the correct version. Major: " + result.getMajorVersion() +
                             ". Minor: " + result.getMinorVersion());
@@ -137,8 +177,13 @@ public class BasicImageReader implements AutoCloseable, ResourceDecompressor.Str
 
     @Override
     public void close() throws IOException {
-        if (channel != null) {
-            channel.close();
+        unmapMemoryMap();
+        hostMemoryMap = null;
+    }
+
+    private void unmapMemoryMap() {
+        if (hostMemoryMap != null) {
+            hostMemoryMap.unmap();
         }
     }
 

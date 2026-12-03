@@ -150,6 +150,8 @@ suite = {
                 "com.oracle.truffle.espresso",
                 "truffle:TRUFFLE_API",
             ],
+            "overlayTarget" : "com.oracle.truffle.espresso",
+            "multiReleaseJarVersion": "22",
             "javaCompliance": "22+",
             # GR-47124 spotbugs does not support jdk22
             "spotbugs": "false",
@@ -191,6 +193,7 @@ suite = {
                 "jdk.unsupported", # sun.misc.Signal
                 "java.management",
                 "jdk.management",
+                "jdk.nio.mapmode", # ExtendedMapMode
             ],
             "uses": [
                 "com.oracle.truffle.espresso.ffi.NativeAccess.Provider",
@@ -581,7 +584,6 @@ suite = {
             "subDir": "src",
             "dependencies": [
                 "com.oracle.truffle.espresso",
-                "com.oracle.truffle.espresso.memory.panama",
             ],
             "distDependencies": [
                 "truffle:TRUFFLE_API",

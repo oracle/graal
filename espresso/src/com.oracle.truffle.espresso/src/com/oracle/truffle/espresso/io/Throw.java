@@ -62,6 +62,10 @@ public final class Throw {
         throw context.getMeta().throwExceptionWithMessage(context.getMeta().java_lang_IllegalArgumentException, message);
     }
 
+    public static EspressoException throwOutOfMemoryException(String message, EspressoContext context) {
+        throw context.getMeta().throwExceptionWithMessage(context.getMeta().java_lang_OutOfMemoryError, message);
+    }
+
     public static EspressoException throwIOException(String message, EspressoContext context) {
         throw context.getMeta().throwExceptionWithMessage(context.getTruffleIO().java_io_IOException, message);
     }
@@ -163,6 +167,10 @@ public final class Throw {
 
     public static EspressoException throwNonWritable(EspressoContext context) {
         throw throwIOException("non-writable", context);
+    }
+
+    public static EspressoException throwNonMappable(EspressoContext context) {
+        throw throwIOException("non-mappable", context);
     }
 
     public static EspressoException throwNonSeekable(EspressoContext context) {

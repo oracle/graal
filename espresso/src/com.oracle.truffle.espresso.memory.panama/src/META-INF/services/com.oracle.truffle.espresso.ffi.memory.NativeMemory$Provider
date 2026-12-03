@@ -1,1 +1,1 @@
-com.oracle.truffle.espresso.memory.panama.MemorySegmentChunkedMemoryImpl$Provider
+com.oracle.truffle.espresso.ffi.memory.MemorySegmentChunkedMemoryProvider

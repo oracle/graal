@@ -42,10 +42,15 @@ import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentSkipListMap;
+import java.util.logging.Level;
 
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.TruffleLogger;
 import com.oracle.truffle.espresso.EspressoLanguage;
+import com.oracle.truffle.espresso.ffi.memory.GuestMemoryMap;
+import com.oracle.truffle.espresso.ffi.memory.HostMemoryMap;
+import com.oracle.truffle.espresso.ffi.memory.NativeMemory.IllegalMemoryAccessException;
 import com.oracle.truffle.espresso.io.Throw;
 import com.oracle.truffle.espresso.io.TruffleIO;
 import com.oracle.truffle.espresso.jni.StrongHandles;
@@ -97,6 +102,11 @@ public class LibsState {
      */
     private final ConcurrentHashMap<SelectionKey, Long> trufflePollerIdFd = new ConcurrentHashMap<>();
 
+    /**
+     * Tracks guest memory maps by their base guest address, including fallback allocations.
+     */
+    private final ConcurrentSkipListMap<Long, GuestMemoryMap> memoryMapRegistry = new ConcurrentSkipListMap<>();
+
     private final EspressoContext context;
 
     public final LibsStateNet net;
@@ -142,6 +152,36 @@ public class LibsState {
             throw EspressoError.shouldNotReachHere();
         }
         return management;
+    }
+
+    /**
+     * Tracks a guest memory map for lookup and cleanup during context disposal.
+     *
+     * @param guestAddress the base guest address
+     * @param guestMemoryMap the memory map or fallback allocation
+     */
+    public void trackMemoryMap(long guestAddress, GuestMemoryMap guestMemoryMap) {
+        if (memoryMapRegistry.putIfAbsent(guestAddress, guestMemoryMap) != null) {
+            /*
+             * The guest address already refers to a registered memory map, which may be in use,
+             * so leave that registration untouched. If this is a host-backed mapping, unmap the
+             * newly created HostMemoryMap that failed to enter the registry.
+             */
+            if (!guestMemoryMap.isFallback()) {
+                guestMemoryMap.getHostMemoryMap().unmap();
+            }
+            throw throwInternalError("The guestAddress is already registered with a guestMemoryMap!");
+        }
+    }
+
+    /**
+     * Removes the memory map at the base guest address
+     * Does not unmap its host mapping nor frees its fallback allocation.
+     *
+     * @return the removed memory map, or {@code null} if none was tracked
+     */
+    public GuestMemoryMap untrackMemoryMap(long address) {
+        return memoryMapRegistry.remove(address);
     }
 
     /**
@@ -495,6 +535,74 @@ public class LibsState {
      */
     public boolean noPollerRegisterations() {
         return trufflePollerSelectionKeys.isEmpty() && trufflePollerIdFd.isEmpty();
+    }
+
+    /**
+     * Returns the number of tracked guest memory maps. Used only for testing.
+     */
+    public int memoryMapRegistrySize() {
+        return memoryMapRegistry.size();
+    }
+
+    /**
+     * Returns the guest memory map containing the entire requested address range,
+     * or {@code null} if none is found. Includes fallback allocations.
+     */
+    @TruffleBoundary
+    public GuestMemoryMap getGuestMemoryMap(long address, long length) {
+        Entry<Long, GuestMemoryMap> entry = memoryMapRegistry.floorEntry(address);
+        if (entry == null) {
+            return null;
+        }
+        long baseAddress = entry.getKey();
+        GuestMemoryMap guestMemoryMap = entry.getValue();
+        // avoid overflow for guest arguments
+        if (baseAddress + guestMemoryMap.getSize() >= Math.addExact(address, length)) {
+            return guestMemoryMap;
+        }
+        return null;
+    }
+
+    /**
+     * Unmaps all tracked host mappings, frees fallback allocations, and clears the registry.
+     * Must only be called after all guest execution has stopped.
+     */
+    public void disposeHostMemoryMaps() throws IllegalMemoryAccessException {
+        for (GuestMemoryMap guestMemoryMap : memoryMapRegistry.values()) {
+            doUnmap(guestMemoryMap);
+        }
+        memoryMapRegistry.clear();
+    }
+
+    /**
+     * Disposes all resources held by LibsState.
+     * Must only be called after all guest execution has stopped.
+     */
+    public void disposeLibsState() {
+        try {
+            disposeHostMemoryMaps();
+        } catch (IllegalMemoryAccessException e) {
+            getLogger().log(Level.WARNING,
+                            "While disposing LibsState, unmapping memory maps threw an exception",
+                            e);
+        }
+        // todo (GR-81257) dispose HostSelectors
+    }
+
+    /**
+     * Unmaps the host mapping or frees the fallback allocation.
+     * Does not remove the memory map from the registry.
+     */
+    public void doUnmap(GuestMemoryMap guestMemoryMap) throws IllegalMemoryAccessException {
+        if (guestMemoryMap.isFallback()) {
+            // fallback memoryMaps are aligned
+            assert guestMemoryMap.getMisalignmentPrefixSize() == 0;
+            context.getNativeAccess().nativeMemory().freeMemory(guestMemoryMap.getGuestAddress());
+        } else {
+            context.getNativeAccess().nativeMemory().deregisterMemoryMap(guestMemoryMap.getGuestAddress() - guestMemoryMap.getMisalignmentPrefixSize());
+            HostMemoryMap hostMemoryMap = guestMemoryMap.getHostMemoryMap();
+            hostMemoryMap.unmap();
+        }
     }
 
     public final class LibsStateNet {

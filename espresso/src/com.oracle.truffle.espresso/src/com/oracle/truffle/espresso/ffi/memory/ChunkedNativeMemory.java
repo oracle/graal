@@ -26,6 +26,7 @@ import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
 
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.espresso.jni.HandleStorage.HandlesStack;
 
 /**
@@ -41,7 +42,14 @@ public abstract class ChunkedNativeMemory<T> implements NativeMemory {
     protected static final int OFFSET_BITS = 38; // 256GB max buffer size
     protected static final int CHUNK_BITS = Long.SIZE - OFFSET_BITS; // 64M chunks
     protected static final long OFFSET_MASK = (1L << OFFSET_BITS) - 1;
-    protected static final long ALIGNMENT = Integer.BYTES;
+    protected static final long ALLOCATION_SIZE_ALIGNMENT = Integer.BYTES;
+
+    /**
+     * Base address alignment for primitive native memory accesses, in bytes.
+     * Guest and host base addresses are aligned equally, so naturally valid
+     * guest offsets correspond to valid host addresses.
+     */
+    public static final long BASE_ADDRESS_ALIGNMENT = Long.BYTES;
 
     /*
      * invariant: for all allocated addresses, 0 < chunkIndex(address) < chunks.size()
@@ -51,8 +59,6 @@ public abstract class ChunkedNativeMemory<T> implements NativeMemory {
      * Should only contain ints which are valid indices into chunks.
      */
     protected final HandlesStack freeChunkIndices = new HandlesStack();
-
-    protected abstract T allocateChunk(long bytes) throws MemoryAllocationException;
 
     protected ChunkedNativeMemory() {
         // Sentinel block, cannot be freed.
@@ -91,18 +97,24 @@ public abstract class ChunkedNativeMemory<T> implements NativeMemory {
     }
 
     @Override
+    @TruffleBoundary
     public synchronized long allocateMemory(long bytes) throws MemoryAllocationException {
-        if (bytes < 0) {
-            // We will probably not reach here but just to be safe.
-            throw new MemoryAllocationException("Can not allocate negative amount of bytes");
-        }
+        validateAllocationSize(bytes);
         /*
-         * We always align bytes up according to ALIGNMENT. We need to determine the maximum
-         * allocation size such that alignment does not cause this operation to overflow.
+         * Ensure memory is aligned so that guest code using sub-word CAS or similar operations,
+         * which may temporarily access memory just beyond the explicitly requested region (but
+         * still inside the allocated, implicitly aligned chunk), will not encounter out-of-bounds
+         * errors.
          */
-        if (bytes > (Long.MAX_VALUE & -ALIGNMENT)) {
-            throw new MemoryAllocationException("Can not allocate more than: " + (Long.MAX_VALUE & -ALIGNMENT));
-        }
+        long size = alignAllocationSizeUp(bytes);
+        // Create the chunk before reserving an index because this operation might throw.
+        T chunk = allocateChunk(size);
+        int chunkIndex = reserveChunkIndex();
+        chunks.set(chunkIndex, chunk);
+        return encodeAddress(chunkIndex, 0);
+    }
+
+    private synchronized int reserveChunkIndex() throws MemoryAllocationException {
         int chunkIndex = freeChunkIndices.pop();
         if (chunkIndex == -1) {
             if (chunks.size() == 1 << CHUNK_BITS) {
@@ -112,20 +124,44 @@ public abstract class ChunkedNativeMemory<T> implements NativeMemory {
             chunkIndex = chunks.size() - 1;
         }
         assert chunkIndex > 0 && chunkIndex < chunks.size();
+        return chunkIndex;
+    }
+
+    private static void validateAllocationSize(long bytes) throws MemoryAllocationException {
+        if (bytes < 0) {
+            // We will probably not reach here but just to be safe.
+            throw new MemoryAllocationException("Can not allocate negative amount of bytes");
+        }
         /*
-         * Ensure memory is aligned so that guest code using sub-word CAS or similar operations,
-         * which may temporarily access memory just beyond the explicitly requested region (but
-         * still inside the allocated, implicitly aligned chunk), will not encounter out-of-bounds
-         * errors.
+         * We align bytes up according to ALLOCATION_SIZE_ALIGNMENT. Determine the maximum
+         * allocation size such that alignment does not cause this operation to overflow.
          */
-        long size = alignUp(bytes);
-        T chunk = allocateChunk(size);
+        long maxAllocationSize = OFFSET_MASK & -ALLOCATION_SIZE_ALIGNMENT;
+        if (bytes > maxAllocationSize) {
+            throw new MemoryAllocationException("Can not allocate more than: " + maxAllocationSize);
+        }
+    }
+
+    /**
+     * Registers the MappedMemory object in the guest address space.
+     *
+     * @param map the mapped memory
+     * @return the guest base address of the full mapped region
+     * @throws MemoryAllocationException if the mapped region is too large or no chunk
+     *                                   index is available.
+     */
+    @Override
+    public synchronized long registerMemoryMap(HostMemoryMap map) throws MemoryAllocationException {
+        validateAllocationSize(map.getSize());
+        // Create the chunk before reserving an index because this operation may be unsupported.
+        T chunk = mappedMemoryAsChunk(map);
+        int chunkIndex = reserveChunkIndex();
         chunks.set(chunkIndex, chunk);
         return encodeAddress(chunkIndex, 0);
     }
 
-    private static long alignUp(long bytes) {
-        return (bytes + (ALIGNMENT - 1)) & -(ALIGNMENT);
+    private static long alignAllocationSizeUp(long bytes) {
+        return (bytes + (ALLOCATION_SIZE_ALIGNMENT - 1)) & -(ALLOCATION_SIZE_ALIGNMENT);
     }
 
     @Override
@@ -133,6 +169,16 @@ public abstract class ChunkedNativeMemory<T> implements NativeMemory {
         if (address == 0) {
             return;
         }
+        checkOffset(address);
+        int chunkIndex = getAndCheckChunkIndex(address);
+        freeChunk(chunks.get(chunkIndex));
+        chunks.set(chunkIndex, null);
+        freeChunkIndices.push(chunkIndex);
+    }
+
+    @Override
+    public void deregisterMemoryMap(long address) throws IllegalMemoryAccessException {
+        // requires the exact address returned by registerMemoryMap
         checkOffset(address);
         int chunkIndex = getAndCheckChunkIndex(address);
         chunks.set(chunkIndex, null);
@@ -289,8 +335,8 @@ public abstract class ChunkedNativeMemory<T> implements NativeMemory {
      * Validates the memory access and as a side effect enforces int lengths for byte-array chunks
      * by using {@link ChunkedNativeMemory#getChunkSize(Object)}.
      *
-     * @param chunk the chunk that is accessed.
-     * @param byteIndex the biggest index accessed in the chunk.
+     * @param chunk          the chunk that is accessed.
+     * @param byteIndex      the biggest index accessed in the chunk.
      * @param accessByteSize the byte size of the access.
      */
     protected void validateAccess(T chunk, long byteIndex, int accessByteSize) throws IllegalMemoryAccessException {
@@ -332,6 +378,12 @@ public abstract class ChunkedNativeMemory<T> implements NativeMemory {
     protected abstract void readMemoryImpl(T chunk, long chunkOffset, byte[] buf);
 
     protected abstract ByteBuffer wrapChunk(T chunk, long chunkOffset, int size);
+
+    protected abstract T mappedMemoryAsChunk(HostMemoryMap map);
+
+    protected abstract T allocateChunk(long bytes) throws MemoryAllocationException;
+
+    protected abstract void freeChunk(T chunk);
 
     /**
      * Returns how many bytes the chunk can hold.
