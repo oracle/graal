@@ -408,7 +408,7 @@ public final class HostedImageLayerBuildingSupport extends ImageLayerBuildingSup
     }
 
     private static String getLayerCreateValue(ValueWithOrigin<String> valueWithOrigin) {
-        return String.join(",", OptionUtils.resolveOptionValuesRedirection(LayeredImageOptions.LayerCreate, valueWithOrigin));
+        return valueWithOrigin.value();
     }
 
     private static boolean isLayerUseOptionEnabled(OptionValues values) {

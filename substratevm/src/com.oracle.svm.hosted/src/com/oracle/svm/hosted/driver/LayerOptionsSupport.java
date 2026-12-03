@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2024, 2024, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2024, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -34,6 +34,11 @@ import com.oracle.svm.shared.util.VMError;
 
 public class LayerOptionsSupport extends IncludeOptionsSupport {
 
+    private static final String ARG_FILE_REDIRECTION_ERROR = "The LayerCreate option no longer supports '@file' value redirection. " +
+                    "Use an ordinary argument file containing complete options: 'native-image @layer-create.args', " +
+                    "or 'Args = @layer-create.args' in native-image.properties. " +
+                    "Regenerate or migrate saved bundles containing the old syntax.";
+
     public record LayerOption(Path fileName, ExtendedOption[] extendedOptions) {
         /**
          * Split a layer option into its components.
@@ -42,12 +47,10 @@ public class LayerOptionsSupport extends IncludeOptionsSupport {
             VMError.guarantee(!layerOptionValue.isEmpty());
             // Given an argument of form layer-file.nil,module=m1,package=p1
             // First get the list: [layer-file.nil, module=m1, package=p1]
-            return parse(List.of(StringUtil.split(layerOptionValue, ",")));
-        }
-
-        public static LayerOption parse(List<String> options) {
-            VMError.guarantee(!options.isEmpty());
-
+            List<String> options = List.of(StringUtil.split(layerOptionValue, ","));
+            if (options.stream().anyMatch(option -> option.stripLeading().startsWith("@"))) {
+                throw new IllegalArgumentException(ARG_FILE_REDIRECTION_ERROR);
+            }
             Stream<String> optionsStream = options.stream();
             String fileName;
             String first = options.getFirst();

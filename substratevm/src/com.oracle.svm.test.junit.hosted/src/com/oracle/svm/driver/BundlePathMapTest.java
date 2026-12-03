@@ -1317,6 +1317,55 @@ public class BundlePathMapTest {
     }
 
     @Test
+    public void embeddedLayerSelectorsUseThePlatformOfTheirConfigurationJar() throws Exception {
+        BundleSupport capture = newBundleSupport();
+        // A derived bundle can contain configuration JARs from Linux and Windows. Each refers
+        // to lib/framework.jar, but those two source paths identify different captured inputs.
+        for (PathStyle style : List.of(PathStyle.Unix, PathStyle.Windows)) {
+            String slot = style == PathStyle.Unix ? "0" : "1";
+            capture.pathSubstitutions.put(source("config.jar", style), bundle("input/classes/cp/" + slot + "/config.jar"));
+            capture.pathSubstitutions.put(source("lib/framework.jar", style), bundle("input/classes/cp/" + slot + "/framework.jar"));
+        }
+        Path archive = Files.createTempDirectory("layer-platforms").resolve("base.nib");
+        BundleSupport replay = writeAndReloadBundle(capture, archive);
+        for (String slot : List.of("0", "1")) {
+            Path jar = replay.classPathDir.resolve(slot).resolve("config.jar");
+            String option = "-H:LayerCreate@jar:" + jar.toUri() + "!/META-INF/native-image/framework/native-image.properties=base.nil,path=lib/framework.jar";
+            String rewritten = replay.nativeImage.apiOptionHandler.transformBuilderArgument(option, replay::substituteAuxiliaryPath);
+            assertEquals(option.replace("path=lib/framework.jar", "path=" + replay.classPathDir.resolve(slot).resolve("framework.jar")), rewritten);
+        }
+    }
+
+    @Test
+    public void pathSelectorsRejectCommasInTheCapturedJarName() throws Exception {
+        Path fixture = Files.createTempDirectory("layer-alias");
+        Path jar = Files.createFile(fixture.resolve("library,debug.jar"));
+        Path alias = fixture.resolve("alias.jar");
+        BundleSupport capture = newBundleSupport();
+        // Record the same alias-to-canonical mapping as classpath processing, including on hosts
+        // where creating a filesystem symlink would require extra privileges.
+        capture.recordCanonicalization(alias, jar);
+        Path captured = capture.substituteClassPath(jar);
+        for (String option : List.of("-H:LayerCreate=base.nil,path=" + alias, "-H:Preserve=path=" + alias)) {
+            NativeImage.NativeImageError error = assertThrows(NativeImage.NativeImageError.class,
+                            () -> capture.nativeImage.apiOptionHandler.transformBuilderArgument(option, capture::substituteAuxiliaryPath));
+            assertEquals("Rewritten path '" + captured + "' contains the path list delimiter ','.", error.getMessage());
+        }
+    }
+
+    @Test
+    public void rejectsDelimiterInRewrittenConfigurationDirectory() {
+        APIOptionHandler handler = newBundleSupport().nativeImage.apiOptionHandler;
+        String option = "-H:ConfigurationFileDirectories=first,second";
+        String rewritten = handler.rewriteBundleHostedOptionArgument(option, (path, _) -> "saved-" + path);
+        assertEquals("-H:ConfigurationFileDirectories=saved-first,saved-second", rewritten);
+
+        NativeImage.NativeImageError error = assertThrows(NativeImage.NativeImageError.class,
+                        () -> handler.rewriteBundleHostedOptionArgument(option, (path, _) -> path.equals("second") ? "saved,second" : path));
+        assertEquals("Rewritten path 'saved,second' contains the path list delimiter ','.", error.getMessage());
+    }
+
+    @Test
     public void rewritesOnlyPrefixedPathEntries() {
         BundleSupport support = newBundleSupport();
         APIOptionHandler handler = support.nativeImage.apiOptionHandler;

@@ -119,42 +119,46 @@ When a given package name ends with `.*`, all packages that share the same packa
 
 ##### `--layer-create` suboption `path=<classpath-entry>`
 
-This is a convenience suboption that requires a `classpath entry`.
+This is a convenience suboption that requires a `classpath entry`. The path cannot contain a comma because commas separate suboptions.
 If the provided entry is not also specified in the classpath of the given `native-image` invocation, an error message is shown.
 All classes and all resources from the given classpath entry are included in the layer. Note that using this suboption might lead to larger than necessary layers. Only use this suboption for uses-cases where this is not an issue.
 
-#### `--layer-create` option argument file
+#### Layer Creation Argument Files
 
-For complex use-cases, the `--layer-create` option argument can become very large.
-To make this more manageable it is possible to have the `--layer-create` option argument specified via a separate file where each line corresponds to an entry of the option argument.
+Use an ordinary [Native Image argument file](../../../../../../../../../docs/reference-manual/native-image/BuildOptions.md#argument-files) to keep a long layer creation option in a separate file.
+For an embedded configuration, use the following _native-image.properties_ entry:
 
-This currently only works if the `--layer-create` option is specified from a `native-image.properties` file in a `META-INF/native-image` subdirectory.
-If this requirement is met, the following can be used:
 ```properties
-Args = --layer-create=@layer-create.args
+Args = @layer-create.args
 ```
-The `layer-create.args` file-path is relative to the directory that contains the `native-image.properties` file and might look like this:
-```
+
+The referenced file contains complete options, with the continuation directive on its first line:
+
+```text
+# native-image: value-continuations
+
+-H:LayerCreate=...
 base-layer.nil
-# ignore this classpath/modulepath entry during layer compatibility checks
 digest-ignore
 module=java.base
-# micronaut and dependencies
 package=io.micronaut.*
 package=io.netty.*
-package=jakarta.*
-package=com.fasterxml.jackson.*
-package=org.slf4j.*
-# io.projectreactor:reactor-core and dependencies
-package=reactor.*
-package=org.reactivestreams.*
 ```
-Each line corresponds to one entry in the list of comma-separated entries that can usually be found in a regular `--layer-create` argument.
-Lines starting with `#` are ignored and can therefore be used to provide comments in such an option argument file.
 
-Note the use of the `digest-ignore` suboption in the `layer-create.args` example file above.
-This suboption _only takes effect_ when the `--layer-create` option is specified _within a file_, and is ignored if provided via the command line.
-When defining `--layer-create` in a file, always include this suboption (see [compatibility rules](#compatibility-rules)).
+The argument file is resolved relative to _native-image.properties_, using the existing directory, JAR, or macro lookup rules and containment checks.
+You can also pass a complete argument file on the command line as `native-image @layer-create.args`.
+Option values such as `path=` resolve against the build working directory even when they appear in an argument file.
+
+The former `-H:LayerCreate=@layer-create.args` value redirection is no longer supported.
+Migrate both the properties entry and its referenced file as shown above.
+For saved Native Image bundles, regenerate the bundle or migrate the captured configuration. Deriving a bundle alone leaves obsolete option syntax in place.
+
+The `digest-ignore` suboption takes effect only when it originates from embedded configuration, including an argument file referenced by that configuration.
+It exempts the class-path or module-path entry containing _native-image.properties_ from compatibility checks, so later layer builds can omit that entry.
+A standalone argument file passed as `native-image @layer-create.args` is outside those checks. You can omit `digest-ignore` there because the file has no containing entry to exempt.
+
+Inline `LayerCreate` `path=` selections are rewritten to captured bundle inputs when creating, applying, or deriving a bundle.
+Older bundles whose LayerCreate paths were not captured as input references may require explicit path migration while the original inputs are still available.
 
 Avoid placing other class or resource files in the same classpath/modulepath entry as the file(s) defining `--layer-create`.
 These files would be excluded from compatibility checks, potentially leading to subtle, difficult-to-debug issues.
