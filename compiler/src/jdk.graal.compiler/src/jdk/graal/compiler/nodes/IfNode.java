@@ -554,7 +554,7 @@ public final class IfNode extends ControlSplitNode implements Simplifiable, LIRL
             checkNoPhiUsagesAtLoopExit(merge, loopExitNode, coloredNodes, loopExitBranch, loopBodyBranch);
         }
 
-        propagateBranchProfile(ifNode, loopExitNode, loopExitAtTrueBranch ? ifNode.profileData : ifNode.profileData.negated());
+        propagateBranchProfile(loopExitNode, loopExitAtTrueBranch ? ifNode.profileData : ifNode.profileData.negated());
 
         cleanupMerge(merge);
         return true;
@@ -610,14 +610,15 @@ public final class IfNode extends ControlSplitNode implements Simplifiable, LIRL
      * leading to an imprecise loop frequency that affects subsequent loop optimization decisions.
      *
      * To mitigate this issue, this method propagates the branch profile of the eliminated
-     * {@code IfNode} to the preceding {@code IfNode}. Currently, propagation is limited to profiles
-     * with {@link ProfileSource#UNKNOWN} and {@link ProfileSource#INJECTED} sources.
+     * {@code IfNode} to the preceding {@code IfNode} when the preceding branch has an unknown or
+     * injected profile.
      *
      * @see #splitIfWithLoopExit
      * @see ControlFlowGraph#computeFrequencies
      */
-    private static void propagateBranchProfile(IfNode ifNode, LoopExitNode loopExitNode, BranchProbabilityData profile) {
-        if (ifNode.profileData.getProfileSource().isInjected()) {
+    private static void propagateBranchProfile(LoopExitNode loopExitNode, BranchProbabilityData profile) {
+        ProfileSource loopProfileSource = profile.getProfileSource();
+        if (loopProfileSource.isInjected() || loopProfileSource.isProfiled()) {
             FixedNode current = loopExitNode;
             for (FixedNode predecessor : GraphUtil.predecessorIterable((FixedNode) current.predecessor())) {
                 if (predecessor instanceof IfNode precedingIf) {
@@ -2350,19 +2351,19 @@ public final class IfNode extends ControlSplitNode implements Simplifiable, LIRL
 
         if (this.getTrueSuccessorProbability() == 0.0) {
             for (AbstractEndNode endNode : trueEnds) {
-                propagateZeroProbability(endNode);
+                propagateZeroProbability(endNode, profileData);
             }
         }
 
         if (this.getTrueSuccessorProbability() == 1.0) {
             for (AbstractEndNode endNode : falseEnds) {
-                propagateZeroProbability(endNode);
+                propagateZeroProbability(endNode, profileData);
             }
         }
 
-        if (this.getProfileData().getProfileSource().isInjected()) {
-            // Attempt to propagate the injected profile to predecessor if without a profile.
-            propagateInjectedProfile(this.getProfileData(), trueEnds, falseEnds);
+        ProfileSource source = profileData.getProfileSource();
+        if (source.isInjected() || source.isProfiled()) {
+            propagateBranchProfile(profileData, trueEnds, falseEnds);
         }
 
         connectEnds(falseEnds, phi, phiValues, oldFalseSuccessor, merge, tool);
@@ -2388,7 +2389,7 @@ public final class IfNode extends ControlSplitNode implements Simplifiable, LIRL
         return true;
     }
 
-    private static void propagateZeroProbability(FixedNode startNode) {
+    private static void propagateZeroProbability(FixedNode startNode, BranchProbabilityData profile) {
         Node prev = null;
         for (FixedNode node : GraphUtil.predecessorIterable(startNode)) {
             if (node instanceof IfNode) {
@@ -2399,7 +2400,7 @@ public final class IfNode extends ControlSplitNode implements Simplifiable, LIRL
                     } else if (ifNode.getTrueSuccessorProbability() == 1.0) {
                         continue;
                     } else {
-                        ifNode.setTrueSuccessorProbability(BranchProbabilityNode.NEVER_TAKEN_PROFILE);
+                        ifNode.setTrueSuccessorProbability(profile.copy(0.0));
                         return;
                     }
                 } else if (ifNode.falseSuccessor() == prev) {
@@ -2408,7 +2409,7 @@ public final class IfNode extends ControlSplitNode implements Simplifiable, LIRL
                     } else if (ifNode.getTrueSuccessorProbability() == 0.0) {
                         continue;
                     } else {
-                        ifNode.setTrueSuccessorProbability(BranchProbabilityNode.ALWAYS_TAKEN_PROFILE);
+                        ifNode.setTrueSuccessorProbability(profile.copy(1.0));
                         return;
                     }
                 } else {
@@ -2416,7 +2417,7 @@ public final class IfNode extends ControlSplitNode implements Simplifiable, LIRL
                 }
             } else if (node instanceof AbstractMergeNode && !(node instanceof LoopBeginNode)) {
                 for (AbstractEndNode endNode : ((AbstractMergeNode) node).cfgPredecessors()) {
-                    propagateZeroProbability(endNode);
+                    propagateZeroProbability(endNode, profile);
                 }
                 return;
             }
@@ -2425,7 +2426,7 @@ public final class IfNode extends ControlSplitNode implements Simplifiable, LIRL
     }
 
     /**
-     * Try to propagate the injected branch probability of the to-be-removed if to a preceding if
+     * Try to propagate the explicit branch profile of the to-be-removed if to a preceding if
      * node with an unknown branch probability that is connected to the merge preceding the if
      * without any other control flow merges in between. The if node must not be ambiguous.
      *
@@ -2455,7 +2456,7 @@ public final class IfNode extends ControlSplitNode implements Simplifiable, LIRL
      *      \  /            \ /
      *      merge---------->phi
      *        |              \
-     *      if[injected]----> == C1
+     *      if[explicit]----> == C1
      *      /    \
      * trueSucc falseSucc
      * </pre>
@@ -2486,37 +2487,37 @@ public final class IfNode extends ControlSplitNode implements Simplifiable, LIRL
      *     \  |   /          \ | /
      *      merge ----------->phi
      *       |                 \
-     *      if[injected]------> == C1
+     *      if[explicit]------> == C1
      *      /    \
      * trueSucc falseSucc
      * </pre>
      *
      * Here the false successor of the bottom if is rewired through the single false end to the true
      * begin of the top if, while the true successor sticks with the leftover true ends of the
-     * merge. We propagate the injected profile from the bottom if to the top if, but because the
-     * false successor of the former is wired to the true successor of the latter, we need to invert
-     * the branch probability.
+     * merge. We propagate the profile from the bottom if to the top if, but because the false
+     * successor of the former is wired to the true successor of the latter, we need to invert the
+     * branch probability.
      *
-     * @param profile the injected {@link BranchProbabilityData profile} to propagate.
+     * @param profile the {@link BranchProbabilityData profile} to propagate.
      * @param trueEnds merge ends where the if condition is true
      * @param falseEnds merge ends where the if condition is false
      */
-    private static void propagateInjectedProfile(BranchProbabilityData profile, List<EndNode> trueEnds, List<EndNode> falseEnds) {
+    private static void propagateBranchProfile(BranchProbabilityData profile, List<EndNode> trueEnds, List<EndNode> falseEnds) {
         if (trueEnds.size() >= 1 && falseEnds.size() >= 1 && (trueEnds.size() == 1 || falseEnds.size() == 1)) {
             EndNode singleTrueEnd = trueEnds.size() == 1 ? trueEnds.get(0) : null;
             EndNode singleFalseEnd = falseEnds.size() == 1 ? falseEnds.get(0) : null;
-            propagateInjectedProfile(profile, singleTrueEnd, singleFalseEnd);
+            propagateBranchProfile(profile, singleTrueEnd, singleFalseEnd);
         }
     }
 
     /**
-     * Try to propagate injected branch probability to a predecessor if.
+     * Try to propagate an explicit branch profile to a predecessor if.
      *
-     * @param profile the injected {@link BranchProbabilityData profile} to propagate.
+     * @param profile the {@link BranchProbabilityData profile} to propagate.
      * @param singleTrueEnd single true condition merge end or null
      * @param singleFalseEnd single false condition merge end or null
      */
-    private static void propagateInjectedProfile(BranchProbabilityData profile, EndNode singleTrueEnd, EndNode singleFalseEnd) {
+    private static void propagateBranchProfile(BranchProbabilityData profile, EndNode singleTrueEnd, EndNode singleFalseEnd) {
         IfNode foundIf = null;
         FixedNode prev = null;
         boolean viaFalseEnd = false;

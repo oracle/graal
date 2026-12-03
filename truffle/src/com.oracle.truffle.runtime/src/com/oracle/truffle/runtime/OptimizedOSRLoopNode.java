@@ -181,6 +181,9 @@ public abstract class OptimizedOSRLoopNode extends AbstractOptimizedLoopNode imp
                 TruffleSafepoint.poll(this);
             }
             // The status returned here is different than CONTINUE_LOOP_STATUS.
+            if (iterations == 0) {
+                profileCounted(0);
+            }
             return status;
         } finally {
             reportLoopIterations(iterations);
@@ -189,7 +192,9 @@ public abstract class OptimizedOSRLoopNode extends AbstractOptimizedLoopNode imp
 
     private void reportLoopIterations(long iterations) {
         baseLoopCount = toIntOrMaxInt(baseLoopCount + iterations);
-        profileCounted(iterations);
+        if (iterations != 0) {
+            profileCounted(iterations);
+        }
         LoopNode.reportLoopCount(this, toIntOrMaxInt(iterations));
     }
 

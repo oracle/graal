@@ -294,7 +294,7 @@ public class BytecodeInterpreterThreadedAllOpts extends BaseBytecodeRootNode {
             return val;
         } else {
             int sum = t + f;
-            return CompilerDirectives.injectBranchProbability((double) t / (double) sum, val);
+            return CompilerDirectives.reportBranchProbability((double) t / (double) sum, val);
         }
     }
 }

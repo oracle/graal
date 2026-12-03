@@ -257,10 +257,33 @@ public final class CompilerDirectives {
      * {@link #LIKELY_PROBABILITY} , {@link #UNLIKELY_PROBABILITY}, {@link #SLOWPATH_PROBABILITY},
      * {@link #FASTPATH_PROBABILITY} ).
      *
+     * For probabilities measured while executing the current program, use
+     * {@link #reportBranchProbability(double, boolean)} instead.
+     *
      * @param probability the probability value between 0.0 and 1.0 that should be injected
      * @since 0.8 or earlier
      */
     public static boolean injectBranchProbability(double probability, boolean condition) {
+        assert probability >= 0.0 && probability <= 1.0;
+        return condition;
+    }
+
+    /**
+     * Supplies a probability measured during execution of the current program to the compiler as
+     * profile data for the branch that consumes the condition. If no measured probability is
+     * available, use the condition directly instead of supplying a default.
+     * <p>
+     * The probability must be constant during compilation. As with
+     * {@link #injectBranchProbability(double, boolean)}, pass a simple condition and use the result
+     * as a branch condition.
+     *
+     * @param probability the measured probability that the condition is true, between 0.0 and 1.0
+     *            (inclusive)
+     * @param condition the condition to profile
+     * @return the condition, unchanged
+     * @since 25.7
+     */
+    public static boolean reportBranchProbability(double probability, boolean condition) {
         assert probability >= 0.0 && probability <= 1.0;
         return condition;
     }

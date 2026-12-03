@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2024, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2024, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -151,7 +151,7 @@ public class BranchProfilingBenchmark extends TruffleBenchmark {
                     return false;
                 }
             }
-            return CompilerDirectives.injectBranchProbability((double) t / (double) (t + f), condition);
+            return CompilerDirectives.reportBranchProbability((double) t / (double) (t + f), condition);
         }
     }
 
@@ -211,7 +211,7 @@ public class BranchProfilingBenchmark extends TruffleBenchmark {
                 return false; // propagate constant false
             } else {
                 int sum = t + f;
-                return CompilerDirectives.injectBranchProbability((double) t / (double) sum, cond);
+                return CompilerDirectives.reportBranchProbability((double) t / (double) sum, cond);
             }
         }
     }
@@ -278,7 +278,7 @@ public class BranchProfilingBenchmark extends TruffleBenchmark {
                 return false;
             } else {
                 int sum = t + f;
-                return CompilerDirectives.injectBranchProbability((double) t / (double) sum, condition);
+                return CompilerDirectives.reportBranchProbability((double) t / (double) sum, condition);
             }
         }
     }
@@ -338,7 +338,7 @@ public class BranchProfilingBenchmark extends TruffleBenchmark {
             return val;
         } else {
             int sum = t + f;
-            return CompilerDirectives.injectBranchProbability((double) t / (double) sum, val);
+            return CompilerDirectives.reportBranchProbability((double) t / (double) sum, val);
         }
     }
 

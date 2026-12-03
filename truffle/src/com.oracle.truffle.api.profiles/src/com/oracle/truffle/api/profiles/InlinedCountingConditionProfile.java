@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2022, 2024, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2022, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -145,8 +145,7 @@ public final class InlinedCountingConditionProfile extends InlinedProfile {
             // no branch probability calculation in the interpreter
             return val;
         } else {
-            int sum = t + f;
-            return CompilerDirectives.injectBranchProbability((double) t / (double) sum, val);
+            return CountingConditionProfile.profileProbability(t, f, val);
         }
     }
 
@@ -182,11 +181,12 @@ public final class InlinedCountingConditionProfile extends InlinedProfile {
         if (trueCount == null) {
             return;
         }
-        if (this.trueCount.get(node) == 0) {
-            this.trueCount.set(node, 1);
+        int t = trueCount.get(node);
+        if (t == 0 || falseCount.get(node) == 0) {
+            falseCount.set(node, Profile.DISABLED_FALSE_COUNT);
         }
-        if (this.falseCount.get(node) == 0) {
-            this.falseCount.set(node, 1);
+        if (t == 0) {
+            trueCount.set(node, 1);
         }
     }
 

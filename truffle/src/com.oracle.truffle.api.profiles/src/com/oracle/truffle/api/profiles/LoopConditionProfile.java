@@ -134,7 +134,7 @@ public final class LoopConditionProfile extends ConditionProfile {
                     trueCount = trueCountLocal + 1;
                 }
             } else {
-                if (falseCountLocal < Integer.MAX_VALUE) {
+                if (falseCountLocal < DISABLED_FALSE_COUNT - 1) {
                     falseCount = falseCountLocal + 1;
                 }
             }
@@ -142,7 +142,7 @@ public final class LoopConditionProfile extends ConditionProfile {
             return condition;
         } else {
             if (this != DISABLED) {
-                return CompilerDirectives.injectBranchProbability(calculateProbability(trueCountLocal, falseCountLocal), condition);
+                return profileProbability(trueCountLocal, falseCountLocal, condition);
             } else {
                 return condition;
             }
@@ -162,7 +162,7 @@ public final class LoopConditionProfile extends ConditionProfile {
             if (trueCountLocal >= 0) { // don't write overflow values
                 trueCount = trueCountLocal;
                 int falseCountLocal = falseCount;
-                if (falseCountLocal < Integer.MAX_VALUE) {
+                if (falseCountLocal < DISABLED_FALSE_COUNT - 1) {
                     falseCount = falseCountLocal + 1;
                 }
             }
@@ -178,10 +178,23 @@ public final class LoopConditionProfile extends ConditionProfile {
      */
     public boolean inject(boolean condition) {
         if (CompilerDirectives.inCompiledCode() && this != DISABLED) {
-            return CompilerDirectives.injectBranchProbability(calculateProbability(trueCount, falseCount), condition);
+            return profileProbability(trueCount, falseCount, condition);
         } else {
             return condition;
         }
+    }
+
+    /**
+     * Reports the measured probability of loop continuation without changing {@code condition}.
+     * Observing only one outcome gives a valid probability of zero or one. We skip reporting if
+     * neither outcome was observed or if {@link #disable()} marked the counts with
+     * {@link Profile#DISABLED_FALSE_COUNT} to account for an unobserved outcome.
+     */
+    static boolean profileProbability(long trueCount, int falseCount, boolean condition) {
+        if (falseCount == DISABLED_FALSE_COUNT || (trueCount == 0 && falseCount == 0)) {
+            return condition;
+        }
+        return CompilerDirectives.reportBranchProbability(trueCount / ((double) trueCount + falseCount), condition);
     }
 
     private static double calculateProbability(long trueCountLocal, int falseCountLocal) {
@@ -200,11 +213,12 @@ public final class LoopConditionProfile extends ConditionProfile {
      */
     @Override
     public void disable() {
-        if (this.trueCount == 0) {
-            this.trueCount = 1;
+        long t = trueCount;
+        if (t == 0 || falseCount == 0) {
+            falseCount = DISABLED_FALSE_COUNT;
         }
-        if (this.falseCount == 0) {
-            this.falseCount = 1;
+        if (t == 0) {
+            trueCount = 1;
         }
     }
 
