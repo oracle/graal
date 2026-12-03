@@ -1176,17 +1176,8 @@ final class PolyglotContextImpl implements com.oracle.truffle.polyglot.PolyglotI
     }
 
     PolyglotThreadInfo getCachedThread() {
-        PolyglotThreadInfo info;
-        if (CompilerDirectives.inCompiledCode() && CompilerDirectives.isPartialEvaluationConstant(this)) {
-            info = singleThreadValue.getConstant();
-            if (info == null) {
-                // this branch folds away if the thread info can be resolved as a constant
-                info = cachedThreadInfo;
-            }
-        } else {
-            info = cachedThreadInfo;
-        }
-        return info;
+        // A pending thread-local action can clear the cache even in a single-threaded context.
+        return cachedThreadInfo;
     }
 
     PolyglotThreadInfo getCurrentThreadInfo() {
