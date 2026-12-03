@@ -644,7 +644,7 @@ public final class RistrettoCompilationManager {
                 }
                 task.getRMethod().installedCode = null;
                 task.getRMethod().invalidateOSRInstalledCode();
-                task.getRMethod().resetProfile();
+                task.getRMethod().resetProfileForTesting();
             }
             m.compilerExceptions.clear();
             m.performedCompilations.clear();

@@ -26,6 +26,8 @@ package com.oracle.svm.interpreter.ristretto.profile;
 
 import com.oracle.svm.interpreter.metadata.profile.InterpreterProfilingOptions;
 import com.oracle.svm.interpreter.metadata.profile.MethodProfile;
+import com.oracle.svm.interpreter.ristretto.meta.RistrettoMethod;
+import com.oracle.svm.interpreter.ristretto.meta.RistrettoType;
 
 import jdk.graal.compiler.debug.Assertions;
 import jdk.vm.ci.meta.DeoptimizationReason;
@@ -38,28 +40,29 @@ public class RistrettoProfilingInfo implements ProfilingInfo {
 
     private static final double PROB_DELTA = 1e-6;
 
-    private final MethodProfile methodProfile;
+    private final RistrettoMethod method;
 
-    public RistrettoProfilingInfo(MethodProfile methodProfile) {
-        this.methodProfile = methodProfile;
+    public RistrettoProfilingInfo(RistrettoMethod method) {
+        this.method = method;
     }
 
     @Override
     public int getCodeSize() {
-        return methodProfile.getMethod().getCodeSize();
+        return method.getCodeSize();
     }
 
     @Override
     public JavaTypeProfile getTypeProfile(int bci) {
-        if (!isMature()) {
+        MethodProfile methodProfile = getMatureProfile();
+        if (methodProfile == null) {
             return null;
         }
-        final var typeProfile = methodProfile.getTypeProfile(bci);
+        final var typeProfile = methodProfile.getTypeProfile(bci, RistrettoType.RISTRETTO_TYPE_FUNCTION);
         if (Assertions.assertionsEnabled() && typeProfile != null) {
             for (var entry : typeProfile.getTypes()) {
                 final double p = entry.getProbability();
                 assert !Double.isNaN(p) && !Double.isInfinite(p) : Assertions.errorMessage("Invalid recorded type probability", p, entry.getType(),
-                                methodProfile.getMethod(), MethodProfile.TestingBackdoor.profilesAtBCI(methodProfile, bci));
+                                method, "bci", bci);
             }
         }
         return typeProfile;
@@ -72,17 +75,17 @@ public class RistrettoProfilingInfo implements ProfilingInfo {
 
     @Override
     public double getBranchTakenProbability(int bci) {
-        if (!isMature()) {
+        MethodProfile methodProfile = getMatureProfile();
+        if (methodProfile == null) {
             return -1;
         }
-
         double recordedProbability = methodProfile.getBranchTakenProbability(bci);
         if (recordedProbability == -1D) {
             return -1D;
         }
 
         assert !Double.isNaN(recordedProbability) && !Double.isInfinite(recordedProbability) : Assertions.errorMessage("Invalid recorded branch probability", recordedProbability,
-                        methodProfile.getMethod(), MethodProfile.TestingBackdoor.profilesAtBCI(methodProfile, bci));
+                        method, "bci", bci);
 
         // at runtime if assertions are disabled fall back to unknown probability
         if (Double.isNaN(recordedProbability) || Double.isInfinite(recordedProbability)) {
@@ -97,19 +100,16 @@ public class RistrettoProfilingInfo implements ProfilingInfo {
         double clamped = Math.max(0.0, Math.min(1.0, recordedProbability));
 
         // Verify the invariant
-        assert clamped >= 0.0 && clamped <= 1.0 : Assertions.errorMessage("Branch probability out of [0,1]", clamped, methodProfile.getMethod(),
-                        MethodProfile.TestingBackdoor.profilesAtBCI(methodProfile, bci));
+        assert clamped >= 0.0 && clamped <= 1.0 : Assertions.errorMessage("Branch probability out of [0,1]", clamped, method,
+                        "bci", bci);
 
         return clamped;
     }
 
     @Override
     public double[] getSwitchProbabilities(int bci) {
-        if (!isMature()) {
-            return null;
-        }
-
-        return methodProfile.getSwitchProbabilities(bci);
+        MethodProfile methodProfile = getMatureProfile();
+        return methodProfile == null ? null : methodProfile.getSwitchProbabilities(bci);
     }
 
     @Override
@@ -119,36 +119,41 @@ public class RistrettoProfilingInfo implements ProfilingInfo {
 
     @Override
     public TriState getNullSeen(int bci) {
-        if (!isMature()) {
-            return TriState.UNKNOWN;
-        }
-        return methodProfile.getNullSeen(bci);
+        MethodProfile methodProfile = getMatureProfile();
+        return methodProfile == null ? TriState.UNKNOWN : methodProfile.getNullSeen(bci);
     }
 
     @Override
     public int getExecutionCount(int bci) {
-        if (!isMature()) {
-            return -1;
-        }
         return -1;
     }
 
     @Override
     public int getDeoptimizationCount(DeoptimizationReason reason) {
-        return methodProfile.getDeoptimizationCount(reason);
+        MethodProfile methodProfile = method.getProfile();
+        return methodProfile == null ? 0 : methodProfile.getDeoptimizationCount(reason);
     }
 
     @Override
     public boolean isMature() {
+        return isMature(method.getProfile());
+    }
+
+    private boolean isMature(MethodProfile methodProfile) {
         /*
          * Follow the interpreter's regular profile-maturity ergonomics.
          */
-        return methodProfile.isMature() || methodProfile.getProfileEntryCount() > InterpreterProfilingOptions.JITProfileMatureInvocationThreshold.getValue();
+        return (methodProfile != null && methodProfile.isMature()) || method.getInvocationCount() > InterpreterProfilingOptions.JITProfileMatureInvocationThreshold.getValue();
+    }
+
+    private MethodProfile getMatureProfile() {
+        MethodProfile methodProfile = method.getProfile();
+        return methodProfile != null && isMature(methodProfile) ? methodProfile : null;
     }
 
     @Override
     public void setMature() {
-        methodProfile.setMature(true);
+        method.getOrCreateProfile().setMature(true);
     }
 
     @Override

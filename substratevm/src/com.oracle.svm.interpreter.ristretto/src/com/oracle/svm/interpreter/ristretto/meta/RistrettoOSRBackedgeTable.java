@@ -27,7 +27,6 @@ package com.oracle.svm.interpreter.ristretto.meta;
 import java.util.Arrays;
 
 import com.oracle.svm.graal.meta.SubstrateInstalledCodeImpl;
-import com.oracle.svm.interpreter.metadata.profile.MethodProfile;
 
 /**
  * Sorted lookup table of OSR backedge targets for one Ristretto method.
@@ -58,11 +57,10 @@ final class RistrettoOSRBackedgeTable {
     }
 
     /**
-     * Creates the per-method OSR table from bytecodes, or reuses the empty table when no loop target is
-     * present.
+     * Creates the per-method OSR table from sorted unique targets, or reuses the empty table when no
+     * loop target is present.
      */
-    static RistrettoOSRBackedgeTable create(byte[] code) {
-        int[] targets = MethodProfile.collectBackedgeTargets(code);
+    static RistrettoOSRBackedgeTable create(int[] targets) {
         assert isStrictlySorted(targets);
         if (targets.length == 0) {
             return EMPTY;
@@ -93,6 +91,11 @@ final class RistrettoOSRBackedgeTable {
 
     boolean hasBackedges() {
         return entries.length != 0;
+    }
+
+    /** Returns the sorted target BCIs. */
+    int[] targetBCIs() {
+        return targetBCIs;
     }
 
     /**

@@ -577,7 +577,7 @@ public class Bytecodes {
         def(PUTFIELD            , "putfield"        , "bjj"  , -2, TRAP | FIELD_WRITE);
         def(INVOKEVIRTUAL       , "invokevirtual"   , "bjj"  , -1, TRAP | INVOKE | TYPE_PROFILED);
         def(INVOKESPECIAL       , "invokespecial"   , "bjj"  , -1, TRAP | INVOKE | TYPE_PROFILED);
-        def(INVOKESTATIC        , "invokestatic"    , "bjj"  ,  0, TRAP | INVOKE | TYPE_PROFILED);
+        def(INVOKESTATIC        , "invokestatic"    , "bjj"  ,  0, TRAP | INVOKE);
         def(INVOKEINTERFACE     , "invokeinterface" , "bjja_", -1, TRAP | INVOKE | TYPE_PROFILED);
         def(INVOKEDYNAMIC       , "invokedynamic"   , "bjjjj",  0, TRAP | INVOKE | TYPE_PROFILED);
         def(NEW                 , "new"             , "bii"  ,  1, TRAP);

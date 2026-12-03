@@ -79,11 +79,10 @@ public class RistrettoProfileSupport {
      * transition; duplicate submitters must observe the advanced state and return instead of
      * retrying the submission CAS forever. Once in SUBMITTED or COMPILED state, no further
      * profiling occurs</li>
-     * <li><strong>Profile Initialization:</strong> Only one thread can initialize the profile
-     * (transition from INIT_VAL to INITIALIZING), others wait for completion</li>
-     * <li><strong>Approximate Counting:</strong> Invocation counter increments are unsynchronized,
-     * accepting lost updates for performance. This may cause slight variations in exact threshold
-     * triggering but ensures scalability</li>
+     * <li><strong>Initialization:</strong> The INIT_VAL to INITIALIZING transition initializes
+     * compilation state. Bytecode profiles are allocated lazily when needed</li>
+     * <li><strong>Atomic Counting:</strong> Invocation counter increments are atomic with respect to
+     * other increments and counter resets</li>
      * <li><strong>Non-Blocking Submission:</strong> Compilation submission only occurs when the
      * invocation count exceeds {@link RistrettoOptions#JITCompilerInvocationThreshold}</li>
      * </ul>
@@ -99,6 +98,8 @@ public class RistrettoProfileSupport {
      *            profiling. Other interpreter methods, for example metadata-only AOT methods or
      *            synthetic helpers that are not loaded through Crema, cannot own runtime profiling
      *            state.
+     * @return the activation's profile, or null when profiling is disabled or the method has no
+     *         bytecodes to profile
      */
     @AlwaysInline("Keep the compilation-disabled interpreter entry call-free")
     public static MethodProfile profileMethodEntry(InterpreterResolvedJavaMethod iMethod) {
@@ -121,31 +122,36 @@ public class RistrettoProfileSupport {
         }
         final RistrettoMethod rMethod = RistrettoMethod.getOrCreate(iMethod);
 
-        int oldState = COMPILATION_STATE_UPDATER.get(rMethod);
+        // Direct reads preserve volatile semantics without the field updater's access checks.
+        int oldState = rMethod.compilationState;
+        if (oldState == RistrettoConstants.COMPILE_STATE_INTERPRETED) {
+            return methodEntryInterpretedCase(iMethod, rMethod);
+        }
+        return profileMethodEntrySlow(iMethod, rMethod, oldState);
+    }
+
+    @NeverInline("Keep initialization and non-interpreted states out of the ordinary entry path")
+    private static MethodProfile profileMethodEntrySlow(InterpreterResolvedJavaMethod iMethod, RistrettoMethod rMethod, int initialState) {
+        int oldState = initialState;
         if (!RistrettoCompileStateMachine.shouldEnterProfiling(oldState)) {
             /*
              * Invocation-entry compilation is done, but an interpreted activation can still execute
-             * loop backedges, for example after deoptimization. Keep returning the existing profile
-             * so OSR can compile and enter from those backedges while root code remains installed.
+             * loop backedges, for example after deoptimization. Return a profile, allocating it if
+             * needed, so OSR can compile and enter while root code remains installed. Methods with
+             * no bytecodes to profile return null.
              */
             trace(RistrettoOptions.JITTraceCompilationQueuing, "[Ristretto Compile Queue]Should not enter profiling for method %s because of state %s%n", iMethod,
                             RistrettoCompileStateMachine.toString(oldState));
-            return rMethod.getProfile();
+            return rMethod.getOrCreateProfileIfNeeded();
         }
 
         // this point is only reached for state=INIT_VAL|INITIALIZING|NEVER_COMPILED
         do {
-            /*
-             * TODO GR-71597 A note on interpreter performance. Code is abstracted in methods here
-             * to ensure better readability. However, for performance we should ensure inlining
-             * happens on most of the frequently executed cases here.
-             */
             switch (oldState) {
                 case RistrettoConstants.COMPILE_STATE_INIT_VAL: {
                     /*
-                     * The profile has not been initialized yet for this method. Do so by switching
-                     * to INITIALIZING. If another thread transitioned to initializing in the
-                     * meantime we are done.
+                     * Initialize compilation state by switching to INITIALIZING. Bytecode profile
+                     * allocation is independent and happens only when needed.
                      */
                     methodEntryInitCase(iMethod, rMethod);
                     break;
@@ -156,11 +162,8 @@ public class RistrettoProfileSupport {
                     return null;
                 }
                 case RistrettoConstants.COMPILE_STATE_INTERPRETED: {
-                    methodEntryInterpretedCase(iMethod, rMethod, oldState);
                     // we only increment (and submit if applicable) once, thus return now
-                    MethodProfile profile = rMethod.getProfile();
-                    assert profile != null;
-                    return profile;
+                    return methodEntryInterpretedCase(iMethod, rMethod);
                 }
                 case RistrettoConstants.COMPILE_STATE_INITIALIZING: {
                     /*
@@ -175,7 +178,7 @@ public class RistrettoProfileSupport {
                 default:
                     throw VMError.shouldNotReachHere("Unknown state " + oldState);
             }
-            oldState = COMPILATION_STATE_UPDATER.get(rMethod);
+            oldState = rMethod.compilationState;
         } while (true);
     }
 
@@ -234,48 +237,56 @@ public class RistrettoProfileSupport {
         } while (true);
     }
 
-    private static void methodEntryInterpretedCase(InterpreterResolvedJavaMethod iMethod, RistrettoMethod rMethod, int oldState) {
+    @AlwaysInline("Inline the counter update, not the compilation submission path")
+    private static MethodProfile methodEntryInterpretedCase(InterpreterResolvedJavaMethod iMethod, RistrettoMethod rMethod) {
         if (RistrettoOptions.JITXComp.getValue() && rMethod.getCompilationAttempts() == 0) {
-            trace(RistrettoOptions.JITTraceCompilationQueuing, "[Ristretto Compile Queue]Skipping profiling in Xcomp mode for %s%n", iMethod);
+            trace(RistrettoOptions.JITTraceCompilationQueuing, "[Ristretto Compile Queue]Skipping invocation counting in Xcomp mode for %s%n", iMethod);
+        } else {
+            long count = rMethod.incrementInvocationCount();
+            if (RistrettoOptions.JITTraceProfilingIncrements.getValue()) {
+                traceInvocationCount(iMethod, rMethod, count);
+            }
+            if (count > RistrettoOptions.JITCompilerInvocationThreshold.getValue()) {
+                methodEntryThresholdReached(iMethod, rMethod);
+            }
+        }
+        return rMethod.getOrCreateProfileIfNeeded();
+    }
+
+    @NeverInline("Keep invocation tracing out of the counter update")
+    private static void traceInvocationCount(InterpreterResolvedJavaMethod iMethod, RistrettoMethod rMethod, long count) {
+        Log.log().string(String.format("[Ristretto Compile Queue]Entering state %s for %s, counter=%s%n",
+                        RistrettoCompileStateMachine.toString(COMPILATION_STATE_UPDATER.get(rMethod)), iMethod, count));
+    }
+
+    @NeverInline("Keep compilation claiming and submission out of the counter update")
+    private static void methodEntryThresholdReached(InterpreterResolvedJavaMethod iMethod, RistrettoMethod rMethod) {
+        trace(RistrettoOptions.JITTraceCompilationQueuing, "[Ristretto Compile Queue]Entering state %s for %s, profile overflown, trying to submit compile%n",
+                        RistrettoCompileStateMachine.toString(RistrettoConstants.COMPILE_STATE_INTERPRETED), iMethod);
+        if (!isInvocationEntryCompilationAllowed(iMethod)) {
             return;
         }
-        MethodProfile methodProfile = rMethod.getProfile();
-        if (RistrettoOptions.JITTraceProfilingIncrements.getValue()) {
-            trace(RistrettoOptions.JITTraceProfilingIncrements, "[Ristretto Compile Queue]Entering state %s for %s, counter=%s%n",
-                            RistrettoCompileStateMachine.toString(COMPILATION_STATE_UPDATER.get(rMethod)), iMethod, methodProfile.getProfileEntryCount());
-        }
         /*
-         * We write without any synchronization to the methodProfile.counter value at the cost of
-         * lost updates.
+         * A failed claim only proves that this caller did not get ownership of the current
+         * INTERPRETED -> SUBMITTED transition. The follow-up load may observe SUBMITTED, a
+         * later COMPILED state, or a terminal state. An eventual invalidation can move the
+         * method back to INTERPRETED in a later compile epoch, but this caller must not spin
+         * waiting for that separate future cycle here.
          */
-        if (methodProfile.profileMethodEntry() > RistrettoOptions.JITCompilerInvocationThreshold.getValue()) {
-            trace(RistrettoOptions.JITTraceCompilationQueuing, "[Ristretto Compile Queue]Entering state %s for %s, profile overflown, trying to submit compile%n",
-                            RistrettoCompileStateMachine.toString(oldState), iMethod);
-            if (!isInvocationEntryCompilationAllowed(iMethod)) {
-                return;
-            }
-            /*
-             * A failed claim only proves that this caller did not get ownership of the current
-             * INTERPRETED -> SUBMITTED transition. The follow-up load may observe SUBMITTED, a
-             * later COMPILED state, or a terminal state. An eventual invalidation can move the
-             * method back to INTERPRETED in a later compile epoch, but this caller must not spin
-             * waiting for that separate future cycle here.
-             */
-            if (!rMethod.claimInvocationEntryCompilation()) {
-                int observedState = COMPILATION_STATE_UPDATER.get(rMethod);
-                assert observedState == RistrettoConstants.COMPILE_STATE_SUBMITTED || observedState == RistrettoConstants.COMPILE_STATE_COMPILED ||
-                                observedState == RistrettoConstants.COMPILE_STATE_INTERPRETED ||
-                                observedState == RistrettoConstants.COMPILE_STATE_PERMANENT_BAILOUT ||
-                                observedState == RistrettoConstants.COMPILE_STATE_MAX_ATTEMPTS_REACHED : String.format(
-                                                "Unexpected compile state after duplicate submission race for %s: %s", iMethod,
-                                                RistrettoCompileStateMachine.toString(observedState));
-                trace(RistrettoOptions.JITTraceCompilationQueuing,
-                                "[Ristretto Compile Queue]Another thread already advanced %s to %s, skipping duplicate submission%n",
-                                iMethod, RistrettoCompileStateMachine.toString(observedState));
-                return;
-            }
-            submitOrWaitForCompilationRequest(rMethod, iMethod, false);
+        if (!rMethod.claimInvocationEntryCompilation()) {
+            int observedState = COMPILATION_STATE_UPDATER.get(rMethod);
+            assert observedState == RistrettoConstants.COMPILE_STATE_SUBMITTED || observedState == RistrettoConstants.COMPILE_STATE_COMPILED ||
+                            observedState == RistrettoConstants.COMPILE_STATE_INTERPRETED ||
+                            observedState == RistrettoConstants.COMPILE_STATE_PERMANENT_BAILOUT ||
+                            observedState == RistrettoConstants.COMPILE_STATE_MAX_ATTEMPTS_REACHED : String.format(
+                                            "Unexpected compile state after duplicate submission race for %s: %s", iMethod,
+                                            RistrettoCompileStateMachine.toString(observedState));
+            trace(RistrettoOptions.JITTraceCompilationQueuing,
+                            "[Ristretto Compile Queue]Another thread already advanced %s to %s, skipping duplicate submission%n",
+                            iMethod, RistrettoCompileStateMachine.toString(observedState));
+            return;
         }
+        submitOrWaitForCompilationRequest(rMethod, iMethod, false);
     }
 
     /**

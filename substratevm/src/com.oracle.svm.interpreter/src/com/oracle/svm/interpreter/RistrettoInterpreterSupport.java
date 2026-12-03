@@ -54,7 +54,7 @@ import jdk.graal.compiler.api.replacements.Fold;
  *     {@linkplain #getInstalledCodeEntryPoint(InterpreterResolvedJavaMethod) compiled code
  *     entry-point querying}</li>
  * <li>On-stack replacement (OSR), through
- *     {@linkplain #tryOSR(InterpreterResolvedJavaMethod, MethodProfile, InterpreterFrame, int, int) interpreter back-edge profiling}</li>
+ *     {@linkplain #tryOSR(MethodProfile, InterpreterFrame, int, int, boolean) interpreter back-edge profiling}</li>
  * </ul>
  *
  * <p>
@@ -109,13 +109,13 @@ public interface RistrettoInterpreterSupport {
      * Returns normally when execution should remain interpreted; otherwise, transfers the compiled
      * result or exception to the interpreter entry boundary through an internal control-flow marker.
      *
-     * @param method        the method containing the backward branch
      * @param methodProfile the profile associated with the current interpreter activation
      * @param frame         the active interpreter frame
      * @param targetBCI     the bytecode index reached by the backward branch
      * @param top           the current operand-stack top for the frame
+     * @param knownTarget   whether a static non-subroutine branch guarantees an OSR profile at the target
      */
-    void tryOSR(InterpreterResolvedJavaMethod method, MethodProfile methodProfile, InterpreterFrame frame, int targetBCI, int top);
+    void tryOSR(MethodProfile methodProfile, InterpreterFrame frame, int targetBCI, int top, boolean knownTarget);
 
     /**
      * Creates a deoptimized frame for resuming compiled execution in the interpreter.
