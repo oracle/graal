@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2024, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2024, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -353,8 +353,7 @@ public class TransplantGraphsPhase extends BasePhase<LowTierContext> {
             }
         };
 
-        // record the method for inlining
-        callerGraph.recordMethod(callee.method());
+        callerGraph.recordInlinedGraph(callee);
 
         callerGraph.getDebug().dump(DebugContext.VERY_DETAILED_LEVEL, callerGraph, "Before inlining at LateLoweredNode %s", lateLoweredNode);
         /*

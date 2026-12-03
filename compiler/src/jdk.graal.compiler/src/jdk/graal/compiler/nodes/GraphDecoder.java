@@ -1648,7 +1648,7 @@ public class GraphDecoder {
         List<ResolvedJavaMethod> inlinedMethods = encodedGraph.getInlinedMethods();
         if (inlinedMethods != null) {
             for (ResolvedJavaMethod other : inlinedMethods) {
-                graph.recordMethod(other);
+                graph.recordInlinedMethod(other);
             }
         }
         Assumptions assumptions = graph.getAssumptions();

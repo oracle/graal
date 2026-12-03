@@ -132,9 +132,6 @@ public class IntrinsicGraphBuilder extends CoreProvidersDelegate implements Grap
         if (graphBuilderConfig != null && !method.isNative()) {
             graph.start().setStateAfter(createStateAfterStartOfReplacementGraph(graphBuilderConfig));
         }
-        // Record method dependency in the graph
-        graph.recordMethod(method);
-
         Signature sig = method.getSignature();
         int max = sig.getParameterCount(false);
         this.arguments = new ValueNode[max + (method.isStatic() ? 0 : 1)];

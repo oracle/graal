@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2014, 2021, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2014, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -117,7 +117,9 @@ public abstract class GraphKit extends CoreProvidersDelegate implements GraphBui
             // Set up a default value that everything constructed by GraphKit will use.
             graph.withNodeSourcePosition(NodeSourcePosition.substitution(stubMethod));
         }
-        graph.recordMethod(stubMethod);
+        if (graph.method() == null) {
+            graph.recordInlinedMethod(stubMethod);
+        }
         this.graphBuilderPlugins = graphBuilderPlugins;
         this.lastFixedNode = graph.start();
 

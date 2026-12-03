@@ -463,10 +463,8 @@ public class CompilationTask implements CompilationWatchDog.EventHandler {
         }
 
         protected HotSpotCompilationRequestResult buildCompilationRequestResult(HotSpotResolvedJavaMethod method) {
-            // For compilation of substitutions the method in the compilation request might be
-            // different than the actual method parsed. The root of the compilation will always
-            // be the first method in the methods list, so use that instead.
-            ResolvedJavaMethod rootMethod = result.getMethods()[0];
+            // Substitutions can have a different root than the method in the compilation request.
+            ResolvedJavaMethod rootMethod = result.getRootMethod();
             int inlinedBytecodes = result.getBytecodeSize() - rootMethod.getCodeSize();
             assert inlinedBytecodes >= 0 : rootMethod + " " + method;
             return HotSpotCompilationRequestResult.success(inlinedBytecodes);

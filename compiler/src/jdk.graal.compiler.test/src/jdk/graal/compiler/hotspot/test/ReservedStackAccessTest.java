@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2018, 2021, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2018, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -28,11 +28,16 @@ import java.io.IOException;
 import java.util.List;
 import java.util.concurrent.locks.ReentrantLock;
 
+import jdk.graal.compiler.nodes.StructuredGraph;
+import jdk.graal.compiler.nodes.StructuredGraph.AllowAssumptions;
 import jdk.graal.compiler.test.SubprocessUtil;
 import jdk.graal.compiler.test.SubprocessUtil.Subprocess;
 import org.junit.Assume;
 import org.junit.Before;
 import org.junit.Test;
+
+import jdk.vm.ci.hotspot.HotSpotResolvedJavaMethod;
+import jdk.vm.ci.meta.ResolvedJavaMethod;
 
 /**
  * Tests the ReservedStackAccess annotation. This test is derived from
@@ -42,6 +47,23 @@ public class ReservedStackAccessTest extends HotSpotGraalCompilerTest {
     @Before
     public void check() {
         Assume.assumeTrue(runtime().getVMConfig().enableStackReservedZoneAddress != 0);
+    }
+
+    @Test
+    public void testRootAndInlineChecks() throws ClassNotFoundException {
+        ResolvedJavaMethod reserved = getResolvedJavaMethod(Class.forName("java.util.concurrent.locks.ReentrantLock$Sync"), "lock");
+        assertTrue(((HotSpotResolvedJavaMethod) reserved).hasReservedStackAccess());
+        ResolvedJavaMethod ordinary = getResolvedJavaMethod("testRootAndInlineChecks");
+        var config = runtime().getVMConfig();
+        for (boolean recording : new boolean[]{false, true}) {
+            StructuredGraph graph = new StructuredGraph.Builder(getInitialOptions(), getDebugContext(), AllowAssumptions.YES).method(reserved).recordInlinedMethods(recording).build();
+            assertTrue(graph.getInlinedMethods().isEmpty());
+            assertTrue(config.requiresReservedStackCheck(graph.method(), graph.getInlinedMethods()));
+        }
+        assertTrue(config.requiresReservedStackCheck(ordinary, List.of(reserved)));
+        assertTrue(config.requiresReservedStackCheck(null, List.of(reserved)));
+        assertFalse(config.requiresReservedStackCheck(ordinary, List.of(ordinary)));
+        assertFalse(config.requiresReservedStackCheck(null, List.of()));
     }
 
     public void stackAccessTest() {

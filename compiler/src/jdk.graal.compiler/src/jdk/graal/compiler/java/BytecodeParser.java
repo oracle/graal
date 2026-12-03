@@ -920,8 +920,9 @@ public abstract class BytecodeParser extends CoreProvidersDelegate implements Gr
         try (Indent indent = debug.logAndIndent("build graph for %s", method)) {
             if (bytecodeProvider.shouldRecordMethodDependencies()) {
                 assert getParent() != null || method.equals(graph.method());
-                // Record method dependency in the graph
-                graph.recordMethod(method);
+                if (getParent() != null) {
+                    graph.recordInlinedMethod(method);
+                }
             }
 
             // compute the block map, setup exception handlers and get the entrypoint(s)
@@ -2443,7 +2444,7 @@ public abstract class BytecodeParser extends CoreProvidersDelegate implements Gr
                     ResolvedJavaField resolvedField = (ResolvedJavaField) field;
                     try (DebugCloseable context = openNodeContext(targetMethod, 1)) {
                         // A nested BytecodeParser would record this dependency in build().
-                        graph.recordMethod(targetMethod);
+                        graph.recordInlinedMethod(targetMethod);
                         genGetField(resolvedField, receiver);
                         notifyBeforeInline(targetMethod);
                         String reason = "inline accessor method (bytecode parsing)";

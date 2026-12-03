@@ -85,7 +85,7 @@ public class SubstrateLLVMBackend extends SubstrateBackend {
         VMError.guarantee(threadCodeBaseOffset == -1);
 
         CompilationResult result = new CompilationResult(identifier);
-        result.setMethods(method, Collections.emptySet());
+        result.setMethodDependencies(method, Collections.emptySet());
 
         LLVMGenerator generator = new LLVMGenerator(getProviders(), result, null, method, 0);
         generator.createJNITrampoline(threadArg, threadIsolateOffset, methodIdArg, methodObjEntryPointOffset);

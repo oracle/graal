@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023, 2023, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2023, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -38,6 +38,7 @@ import java.util.Optional;
 import java.util.Queue;
 import java.util.Set;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import org.graalvm.collections.EconomicSet;
 
@@ -69,7 +70,7 @@ public final class CallTreeInfo {
         for (var method : aUniverse.getMethods()) {
             var rMethod = method.getMethodVariant(RUNTIME_COMPILED_METHOD);
             if (rMethod != null && rMethod.isReachable() && !invalidForRuntimeCompilation.containsKey(rMethod) && rMethod.getAnalyzedGraph() != null) {
-                var origInlinedMethods = rMethod.getAnalyzedGraph().getInlinedMethods().stream().map(inlinedMethod -> {
+                var origInlinedMethods = Stream.concat(Stream.of(rMethod), rMethod.getAnalyzedGraph().getInlinedMethods().stream()).map(inlinedMethod -> {
                     AnalysisMethod orig = ((AnalysisMethod) inlinedMethod).getMethodVariant(ORIGINAL_METHOD);
                     assert orig != null;
                     return orig;

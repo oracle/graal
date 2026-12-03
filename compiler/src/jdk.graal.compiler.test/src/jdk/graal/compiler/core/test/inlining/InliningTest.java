@@ -89,7 +89,7 @@ public class InliningTest extends GraalCompilerTest {
     public void testFastAccessorRecordsMethodDependency() {
         StructuredGraph graph = assertInlined(getGraph("fastAccessorSnippet", false));
         ResolvedJavaMethod accessor = getResolvedJavaMethod(FastAccessor.class, "getValue");
-        Assert.assertTrue("fast-inlined accessor must be recorded for class redefinition", graph.getMethods().contains(accessor));
+        Assert.assertTrue("fast-inlined accessor must be recorded for class redefinition", graph.getInlinedMethods().contains(accessor));
     }
 
     @Test

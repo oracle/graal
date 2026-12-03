@@ -1388,7 +1388,7 @@ public abstract class PEGraphDecoder extends SimplifyingGraphDecoder {
         int firstArgumentNodeId = inlineScope.maxFixedNodeOrderId + 1;
         inlineLoopScope.setNodes(firstArgumentNodeId, arguments);
 
-        // Copy inlined methods from inlinee to caller
+        graph.recordInlinedMethod(inlineMethod);
         recordGraphElements(graphToInline);
 
         /*

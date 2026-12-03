@@ -26,6 +26,8 @@ package jdk.graal.compiler.replacements.test;
 
 import static jdk.graal.compiler.nodes.graphbuilderconf.InlineInvokePlugin.InlineInfo.createStandardInlineInfo;
 
+import java.util.List;
+
 import org.graalvm.collections.EconomicMap;
 import org.graalvm.collections.EconomicSet;
 import org.graalvm.word.LocationIdentity;
@@ -43,6 +45,7 @@ import jdk.graal.compiler.core.test.TestGraphBuilderPhase;
 import jdk.graal.compiler.debug.DebugContext;
 import jdk.graal.compiler.debug.DebugOptions;
 import jdk.graal.compiler.java.GraphBuilderPhase;
+import jdk.graal.compiler.java.BytecodeParserOptions;
 import jdk.graal.compiler.nodes.AbstractBeginNode;
 import jdk.graal.compiler.nodes.CompanionObjectEncoder;
 import jdk.graal.compiler.nodes.EncodedGraph;
@@ -184,6 +187,29 @@ public class PEGraphDecoderTest extends GraalCompilerTest {
     @Test
     public void test() {
         test("doTest", EconomicMap.create(), getInitialOptions());
+    }
+
+    private static int accountingCallee(int input) {
+        return input + 1;
+    }
+
+    private static int accountingCaller(int input) {
+        return accountingCallee(input) + accountingCallee(input + 1);
+    }
+
+    @Test
+    public void testDecodedMethodAccounting() {
+        OptionValues options = new OptionValues(getInitialOptions(), BytecodeParserOptions.InlineDuringParsing, false);
+        EconomicMap<ResolvedJavaMethod, EncodedGraph> cache = EconomicMap.create();
+        ResolvedJavaMethod callee = getResolvedJavaMethod("accountingCallee");
+        StructuredGraph root = test("accountingCallee", cache, options);
+        Assert.assertTrue(root.getInlinedMethods().isEmpty());
+        Assert.assertEquals(callee.getCodeSize(), root.getBytecodeSize());
+        for (int i = 0; i < 2; i++) {
+            StructuredGraph caller = test("accountingCaller", cache, options);
+            Assert.assertEquals(List.of(callee, callee), caller.getInlinedMethods());
+            Assert.assertEquals(caller.method().getCodeSize() + 2 * callee.getCodeSize(), caller.getBytecodeSize());
+        }
     }
 
     /**
