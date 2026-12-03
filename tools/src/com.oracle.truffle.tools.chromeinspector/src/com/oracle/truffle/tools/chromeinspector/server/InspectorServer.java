@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2017, 2024, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2017, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -56,7 +56,6 @@ import org.graalvm.polyglot.io.MessageEndpoint;
 
 import com.oracle.truffle.tools.chromeinspector.InspectorExecutionContext;
 import com.oracle.truffle.tools.chromeinspector.instrument.InspectorWSConnection;
-import com.oracle.truffle.tools.chromeinspector.instrument.Token;
 import com.oracle.truffle.tools.utils.java_websocket.WebSocket;
 import com.oracle.truffle.tools.utils.java_websocket.WebSocketAdapter;
 import com.oracle.truffle.tools.utils.java_websocket.WebSocketImpl;
@@ -81,7 +80,7 @@ public final class InspectorServer extends WebSocketServer implements InspectorW
     private static final String DEV_TOOLS_PREFIX = "devtools://devtools/bundled/js_app.html?";
     private static final Map<InetSocketAddress, InspectorServer> SERVERS = new HashMap<>();
 
-    private final Map<Token, ServerPathSession> sessions = new ConcurrentHashMap<>();
+    private final Map<String, ServerPathSession> sessions = new ConcurrentHashMap<>();
     private final Map<WebSocket, InspectWebSocketHandler> socketConnectionHandlers = new ConcurrentHashMap<>();
     private final CountDownLatch started = new CountDownLatch(1);
 
@@ -126,7 +125,7 @@ public final class InspectorServer extends WebSocketServer implements InspectorW
 
     }
 
-    public static InspectorServer get(InetSocketAddress isa, Token token, String pathContainingToken, InspectorExecutionContext context, boolean debugBrk,
+    public static InspectorServer get(InetSocketAddress isa, String path, InspectorExecutionContext context, boolean debugBrk,
                     ConnectionWatcher connectionWatcher, InspectServerSession initialSession) throws IOException {
         InspectorServer wss;
         boolean startServer = false;
@@ -138,11 +137,11 @@ public final class InspectorServer extends WebSocketServer implements InspectorW
                 startServer = true;
                 SERVERS.put(isa, wss);
             }
-            if (wss.sessions.containsKey(token)) {
+            if (wss.sessions.containsKey(path)) {
                 // We have a session with this path already
                 throw new IOException("Inspector session with the same path exists already on " + isa.getHostString() + ":" + isa.getPort());
             }
-            wss.sessions.put(token, new ServerPathSession(context, initialSession, debugBrk, connectionWatcher, pathContainingToken));
+            wss.sessions.put(path, new ServerPathSession(context, initialSession, debugBrk, connectionWatcher));
         }
         if (startServer) {
             wss.start();
@@ -150,25 +149,16 @@ public final class InspectorServer extends WebSocketServer implements InspectorW
         return wss;
     }
 
-    public String getWSAddress(Token token) {
-        ServerPathSession serverSession = sessions.get(token);
-        return getWSAddress(serverSession);
-    }
-
-    private String getWSAddress(ServerPathSession serverSession) {
+    public String getWSAddress(String path) {
         try {
             // Wait for the server to start to be able to provide the actual port number.
             started.await();
         } catch (InterruptedException ex) {
         }
-        return WS_PREFIX + getAddress().getAddress().getHostAddress() + ":" + getPort() + serverSession.pathContainingToken;
+        return WS_PREFIX + getAddress().getAddress().getHostAddress() + ":" + getPort() + path;
     }
 
-    public String getDevtoolsAddress(Token token) {
-        return getDevtoolsAddress(getWSAddress(token));
-    }
-
-    private static String getDevtoolsAddress(String wsAddress) {
+    public static String getDevtoolsAddress(String wsAddress) {
         return DEV_TOOLS_PREFIX + wsAddress.replace("://", "=");
     }
 
@@ -194,12 +184,11 @@ public final class InspectorServer extends WebSocketServer implements InspectorW
                 }
                 if ("/json".equals(uriPath) || "/json/list".equals(uriPath)) {
                     JSONArray json = new JSONArray();
-                    for (ServerPathSession serverPathSession : sessions.values()) {
-                        final String path = serverPathSession.pathContainingToken;
+                    for (String path : sessions.keySet()) {
                         JSONObject info = new JSONObject();
                         info.put("description", "GraalVM");
                         info.put("faviconUrl", "https://assets-cdn.github.com/images/icons/emoji/unicode/1f680.png");
-                        String ws = getWSAddress(serverPathSession);
+                        String ws = getWSAddress(path);
                         info.put("devtoolsFrontendUrl", getDevtoolsAddress(ws));
                         info.put("id", path.substring(1));
                         info.put("title", "GraalVM");
@@ -238,20 +227,17 @@ public final class InspectorServer extends WebSocketServer implements InspectorW
 
     @Override
     public void onOpen(WebSocket conn, ClientHandshake handshake) {
-        String uri = handshake.getResourceDescriptor();
-        final Token token = Token.createHashedTokenFromString(uri);
-        ServerPathSession session;
-        session = sessions.get(token);
+        String path = handshake.getResourceDescriptor();
+        ServerPathSession session = sessions.get(path);
         if (session != null) {
             InspectServerSession iss = session.getServerSession();
             if (iss == null) {
                 // Do the initial break for the first time only, do not break on reconnect
                 boolean debugBreak = Boolean.TRUE.equals(session.getDebugBrkAndReset());
-                iss = InspectServerSession.create(session.getContext(), debugBreak, session.getConnectionWatcher(), () -> doClose(token));
+                iss = InspectServerSession.create(session.getContext(), debugBreak, session.getConnectionWatcher(), () -> doClose(path));
             }
-            InspectWebSocketHandler iws = new InspectWebSocketHandler(token, conn, iss, session.getConnectionWatcher());
+            InspectWebSocketHandler iws = new InspectWebSocketHandler(path, conn, iss, session.getConnectionWatcher());
             session.activeWS = iws;
-            iss.context.logMessage("CLIENT ws connection opened, token = ", token);
             socketConnectionHandlers.put(conn, iws);
         } else {
             conn.close(1003 /* Unsupported Data */, "Bad path.");
@@ -319,8 +305,8 @@ public final class InspectorServer extends WebSocketServer implements InspectorW
     }
 
     @Override
-    public void consoleAPICall(Token token, String type, Object text) {
-        ServerPathSession sps = sessions.get(token);
+    public void consoleAPICall(String path, String type, Object text) {
+        ServerPathSession sps = sessions.get(path);
         if (sps != null) {
             InspectWebSocketHandler iws = sps.activeWS;
             if (iws != null) {
@@ -330,8 +316,8 @@ public final class InspectorServer extends WebSocketServer implements InspectorW
     }
 
     @Override
-    public void close(Token token) throws IOException {
-        ServerPathSession sps = sessions.remove(token);
+    public void close(String path) throws IOException {
+        ServerPathSession sps = sessions.remove(path);
         if (sps != null) {
             InspectWebSocketHandler iws = sps.activeWS;
             if (iws != null) {
@@ -348,9 +334,9 @@ public final class InspectorServer extends WebSocketServer implements InspectorW
         }
     }
 
-    private void doClose(Token token) {
+    private void doClose(String path) {
         try {
-            close(token);
+            close(path);
         } catch (IOException e) {
             // Ignore, we're closing on dispose here
         }
@@ -376,15 +362,13 @@ public final class InspectorServer extends WebSocketServer implements InspectorW
         private final AtomicReference<InspectServerSession> serverSession;
         private final AtomicBoolean debugBrk;
         private final ConnectionWatcher connectionWatcher;
-        private final String pathContainingToken;
         volatile InspectWebSocketHandler activeWS;
 
-        ServerPathSession(InspectorExecutionContext context, InspectServerSession serverSession, boolean debugBrk, ConnectionWatcher connectionWatcher, String pathContainingToken) {
+        ServerPathSession(InspectorExecutionContext context, InspectServerSession serverSession, boolean debugBrk, ConnectionWatcher connectionWatcher) {
             this.context = context;
             this.serverSession = new AtomicReference<>(serverSession);
             this.debugBrk = new AtomicBoolean(debugBrk);
             this.connectionWatcher = connectionWatcher;
-            this.pathContainingToken = pathContainingToken;
         }
 
         InspectorExecutionContext getContext() {
@@ -418,13 +402,13 @@ public final class InspectorServer extends WebSocketServer implements InspectorW
 
     private class InspectWebSocketHandler {
 
-        private final Token token;
+        private final String path;
         private final WebSocket connection;
         private final InspectServerSession iss;
         private final ConnectionWatcher connectionWatcher;
 
-        InspectWebSocketHandler(Token token, WebSocket connection, InspectServerSession iss, ConnectionWatcher connectionWatcher) {
-            this.token = token;
+        InspectWebSocketHandler(String path, WebSocket connection, InspectServerSession iss, ConnectionWatcher connectionWatcher) {
+            this.path = path;
             this.connection = connection;
             this.iss = iss;
             this.connectionWatcher = connectionWatcher;
@@ -464,7 +448,7 @@ public final class InspectorServer extends WebSocketServer implements InspectorW
         void didClose() {
             iss.context.logMessage("CLIENT web socket connection closed.", "");
             connectionWatcher.notifyClosing();
-            ServerPathSession sps = sessions.get(token);
+            ServerPathSession sps = sessions.get(path);
             if (sps != null) {
                 sps.activeWS = null;
             }

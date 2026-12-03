@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2017, 2021, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2017, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -234,7 +234,7 @@ public final class InspectorInstrument extends TruffleInstrument {
     @com.oracle.truffle.api.Option(help = "Hide internal errors that can occur as a result of debugger inspection.", category = OptionCategory.EXPERT) //
     static final OptionKey<Boolean> HideErrors = new OptionKey<>(false);
 
-    @com.oracle.truffle.api.Option(help = "Path to the chrome inspect. (default: randomly generated)", //
+    @com.oracle.truffle.api.Option(help = "URL path that identifies the inspector session (default: randomly generated).", //
                     usageSyntax = "<path>", category = OptionCategory.USER, stability = OptionStability.STABLE) //
     static final OptionKey<String> Path = new OptionKey<>("");
 
@@ -369,8 +369,8 @@ public final class InspectorInstrument extends TruffleInstrument {
     private static final class Server {
 
         private InspectorWSConnection wss;
-        private final Token token;
-        private final String urlContainingToken;
+        private final String path;
+        private final String url;
         private final InspectorExecutionContext executionContext;
 
         Server(final Env env, final String contextName, final int port, final boolean debugBreak, final boolean waitAttached, final boolean hideErrors,
@@ -378,27 +378,25 @@ public final class InspectorInstrument extends TruffleInstrument {
                         final ConnectionWatcher connectionWatcher) throws IOException {
             InetSocketAddress socketAddress = createLoopbackSocket(port);
             PrintWriter info = new PrintWriter(env.out(), true);
-            final String pathContainingToken;
             if (pathOrNull == null || pathOrNull.isEmpty()) {
-                pathContainingToken = "/" + generateRandomToken();
+                path = generateRandomPath();
             } else {
                 String head = pathOrNull.startsWith("/") ? "" : "/";
-                pathContainingToken = head + pathOrNull;
+                path = head + pathOrNull;
             }
-            token = Token.createHashedTokenFromString(pathContainingToken);
 
             PrintWriter err = (hideErrors) ? null : new PrintWriter(env.err(), true);
             executionContext = new InspectorExecutionContext(contextName, inspectInternal, inspectInitialization, env, sourcePath, info, err, suspensionTimeout);
             final URI wsuri;
             try {
-                wsuri = new URI("ws", null, socketAddress.getAddress().getHostAddress(), socketAddress.getPort(), pathContainingToken, null, null);
+                wsuri = new URI("ws", null, socketAddress.getAddress().getHostAddress(), socketAddress.getPort(), path, null, null);
             } catch (URISyntaxException ex) {
                 throw new IOException(ex);
             }
             InspectServerSession iss = InspectServerSession.create(executionContext, debugBreak, connectionWatcher, () -> doFinalize());
             boolean disposeIss = true;
             try {
-                WSInterceptorServer interceptor = new WSInterceptorServer(socketAddress.getPort(), token, iss, connectionWatcher);
+                WSInterceptorServer interceptor = new WSInterceptorServer(socketAddress.getPort(), path, iss, connectionWatcher);
                 MessageEndpoint serverEndpoint;
                 try {
                     serverEndpoint = env.startServer(wsuri, iss);
@@ -406,21 +404,19 @@ public final class InspectorInstrument extends TruffleInstrument {
                     throw new IOException(vex.getLocalizedMessage());
                 }
                 if (serverEndpoint == null) {
-                    InspectorServer server;
                     interceptor.resetSessionEndpoint(); // A new endpoint is going to be opened
-                    server = InspectorServer.get(socketAddress, token, pathContainingToken, executionContext, debugBreak, connectionWatcher, iss);
-                    String wsAddress = server.getWSAddress(token);
+                    InspectorServer server = InspectorServer.get(socketAddress, path, executionContext, debugBreak, connectionWatcher, iss);
+                    url = server.getWSAddress(path);
                     wss = server;
-                    urlContainingToken = wsAddress;
-                    info.println("Debugger listening on " + wsAddress);
+                    info.println("Debugger listening on " + url);
                     info.println("For help, see: " + HELP_URL);
-                    info.println("E.g. in Chrome open: " + server.getDevtoolsAddress(token));
+                    info.println("E.g. in Chrome open: " + InspectorServer.getDevtoolsAddress(url));
                     info.flush();
                 } else {
                     restartServerEndpointOnClose(port, env, wsuri, executionContext, connectionWatcher, iss, interceptor, () -> doFinalize());
                     interceptor.opened(serverEndpoint);
                     wss = interceptor;
-                    urlContainingToken = wsuri.toString();
+                    url = wsuri.toString();
                 }
                 disposeIss = false;
             } finally {
@@ -488,19 +484,11 @@ public final class InspectorInstrument extends TruffleInstrument {
             }
         }
 
-        private static String generateRandomToken() {
-            final byte[] tokenRaw = generateRawToken();
-            // base64url (see https://tools.ietf.org/html/rfc4648 ) without padding
-            // For a fixed-length token, there is no ambiguity in paddingless
-            return Base64.getEncoder().withoutPadding().encodeToString(tokenRaw).replace('/', '_').replace('+', '-');
-        }
-
         @SuppressFBWarnings(value = "DMI_RANDOM_USED_ONLY_ONCE", justification = "avoiding a static field which would cache the random seed in a native image")
-        private static byte[] generateRawToken() {
-            // 256 bits of entropy ought to be enough for everybody
-            final byte[] tokenRaw = new byte[32];
-            new SecureRandom().nextBytes(tokenRaw);
-            return tokenRaw;
+        private static String generateRandomPath() {
+            byte[] randomBytes = new byte[32];
+            new SecureRandom().nextBytes(randomBytes);
+            return "/" + Base64.getUrlEncoder().withoutPadding().encodeToString(randomBytes);
         }
 
         private static void restartServerEndpointOnClose(int port, Env env, URI wsuri, InspectorExecutionContext executionContext, ConnectionWatcher connectionWatcher,
@@ -525,16 +513,16 @@ public final class InspectorInstrument extends TruffleInstrument {
 
         public void close() throws IOException {
             if (wss != null) {
-                wss.close(token);
+                wss.close(path);
                 wss = null;
             }
         }
 
         void doFinalize() {
             if (wss != null) {
-                wss.closing(token);
+                wss.closing(path);
                 try {
-                    wss.close(token);
+                    wss.close(path);
                 } catch (IOException ioex) {
                 }
                 wss.dispose();
@@ -547,7 +535,7 @@ public final class InspectorInstrument extends TruffleInstrument {
 
                 @Override
                 public String getURL() {
-                    return urlContainingToken;
+                    return url;
                 }
 
                 @Override
@@ -563,7 +551,7 @@ public final class InspectorInstrument extends TruffleInstrument {
                 @Override
                 public void consoleAPICall(String type, Object text) {
                     if (wss != null) {
-                        wss.consoleAPICall(token, type, text);
+                        wss.consoleAPICall(path, type, text);
                     }
                 }
             };

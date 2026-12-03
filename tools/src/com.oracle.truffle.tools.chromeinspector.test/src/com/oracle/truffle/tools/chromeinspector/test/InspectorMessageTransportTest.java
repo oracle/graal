@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2019, 2020, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2019, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -98,8 +98,8 @@ public class InspectorMessageTransportTest extends EnginesGCedTest {
 
     @Test
     public void inspectorEndpointExplicitPathTest() {
-        inspectorEndpointTest("simplePath" + SecureInspectorPathGenerator.getToken());
-        inspectorEndpointTest("/some/complex/path" + SecureInspectorPathGenerator.getToken());
+        inspectorEndpointTest("simplePath");
+        inspectorEndpointTest("/some/complex/path");
     }
 
     @Test
@@ -152,7 +152,7 @@ public class InspectorMessageTransportTest extends EnginesGCedTest {
     @Test
     public void inspectorReconnectTest() throws IOException, InterruptedException {
         Session session = new Session(null);
-        DebuggerEndpoint endpoint = new DebuggerEndpoint("simplePath" + SecureInspectorPathGenerator.getToken(), null);
+        DebuggerEndpoint endpoint = new DebuggerEndpoint("simplePath", null);
         try (Engine engine = endpoint.onOpen(session)) {
 
             try (Context context = newContextBuilder().engine(engine).build()) {
@@ -186,7 +186,7 @@ public class InspectorMessageTransportTest extends EnginesGCedTest {
     @Test
     public void inspectorClosedTest() throws IOException, InterruptedException {
         Session session = new Session(null);
-        DebuggerEndpoint endpoint = new DebuggerEndpoint("simplePath" + SecureInspectorPathGenerator.getToken(), null);
+        DebuggerEndpoint endpoint = new DebuggerEndpoint("simplePath", null);
         endpoint.setOpenCountLimit(1);
         try (Engine engine = endpoint.onOpen(session)) {
             try (Context context = newContextBuilder().engine(engine).build()) {
@@ -221,7 +221,7 @@ public class InspectorMessageTransportTest extends EnginesGCedTest {
     @Test
     public void inspectorCloseAfterDisposeTest() {
         Session session = new Session(null);
-        DebuggerEndpoint endpoint = new DebuggerEndpoint("simplePath" + SecureInspectorPathGenerator.getToken(), null);
+        DebuggerEndpoint endpoint = new DebuggerEndpoint("simplePath", null);
         MessageEndpoint peerEndpoint;
         try (Engine engine = endpoint.onOpen(session)) {
             try (Context context = newContextBuilder().engine(engine).build()) {
@@ -258,7 +258,7 @@ public class InspectorMessageTransportTest extends EnginesGCedTest {
     @Test
     public void inspectorTimeoutTest() {
         Session session = new Session(true);
-        DebuggerEndpoint endpoint = new DebuggerEndpoint("simplePath" + SecureInspectorPathGenerator.getToken(), null);
+        DebuggerEndpoint endpoint = new DebuggerEndpoint("simplePath", null);
         try (Engine engine = endpoint.onOpen(session, Engine.newBuilder().option("inspect.SuspensionTimeout", "1s"))) {
             try (Context context = newContextBuilder().engine(engine).build()) {
                 context.eval("sl", "function main() {\n  x = 1;\n  return x;\n}");
@@ -276,7 +276,7 @@ public class InspectorMessageTransportTest extends EnginesGCedTest {
     @Test
     public void inspectorContextClosedTest() throws IOException, InterruptedException {
         Session session = new Session(null);
-        DebuggerEndpoint endpoint = new DebuggerEndpoint("simplePath" + SecureInspectorPathGenerator.getToken(), null);
+        DebuggerEndpoint endpoint = new DebuggerEndpoint("simplePath", null);
         endpoint.setOpenCountLimit(1);
         try (Context context = endpoint.onOpenContext(session)) {
             addContextReference(context);
