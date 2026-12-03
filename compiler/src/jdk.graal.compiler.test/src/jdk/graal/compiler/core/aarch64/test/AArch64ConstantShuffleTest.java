@@ -43,6 +43,12 @@ public class AArch64ConstantShuffleTest extends AArch64MatchRuleTest {
     private static final VectorShuffle<Byte> ODD_BYTES = VectorShuffle.fromValues(ByteVector.SPECIES_64, 1, 3, 5, 7, 1, 3, 5, 7);
     private static final VectorShuffle<Byte> NEAR_MISS = VectorShuffle.fromValues(ByteVector.SPECIES_128, 0, 1, 2, 3, 8, 9, 10, 11, 0, 1, 2, 3, 8, 9, 10, 12);
 
+    private static final VectorShuffle<Byte> COPY_EVEN_WORDS = VectorShuffle.fromValues(ByteVector.SPECIES_128, 0, 1, 2, 3, 0, 1, 2, 3, 8, 9, 10, 11, 8, 9, 10, 11);
+    private static final VectorShuffle<Byte> COPY_ODD_BYTES = VectorShuffle.fromValues(ByteVector.SPECIES_64, 1, 1, 3, 3, 5, 5, 7, 7);
+    private static final VectorShuffle<Byte> COPY_LOW_BYTES = VectorShuffle.fromValues(ByteVector.SPECIES_64, 0, 0, 1, 1, 2, 2, 3, 3);
+    private static final VectorShuffle<Byte> COPY_HIGH_SHORTS = VectorShuffle.fromValues(ByteVector.SPECIES_128, 8, 9, 8, 9, 10, 11, 10, 11, 12, 13, 12, 13, 14, 15, 14, 15);
+    private static final VectorShuffle<Byte> NOT_DUPLICATED = VectorShuffle.fromValues(ByteVector.SPECIES_128, 8, 9, 8, 9, 10, 11, 10, 11, 12, 13, 12, 13, 14, 15, 14, 14);
+
     private static final VectorShuffle<Integer> ROTATE_INTS = VectorShuffle.fromValues(IntVector.SPECIES_128, 3, 0, 1, 2);
     private static final VectorShuffle<Byte> ROTATE_BYTES = VectorShuffle.fromValues(ByteVector.SPECIES_64, 1, 2, 3, 4, 5, 6, 7, 0);
     private static final VectorShuffle<Byte> NOT_CYCLIC = VectorShuffle.fromValues(ByteVector.SPECIES_64, 1, 2, 3, 4, 5, 6, 7, 1);
@@ -85,6 +91,40 @@ public class AArch64ConstantShuffleTest extends AArch64MatchRuleTest {
     @Test
     public void testNearMiss() {
         checkShuffle("nearMiss", 16, "TBL");
+    }
+
+    public static byte[] copyEvenWords(byte[] in, byte[] out) {
+        ByteVector.fromArray(ByteVector.SPECIES_128, in, 0).rearrange(COPY_EVEN_WORDS).intoArray(out, 0);
+        return out;
+    }
+
+    public static byte[] copyOddBytes(byte[] in, byte[] out) {
+        ByteVector.fromArray(ByteVector.SPECIES_64, in, 0).rearrange(COPY_ODD_BYTES).intoArray(out, 0);
+        return out;
+    }
+
+    public static byte[] copyLowBytes(byte[] in, byte[] out) {
+        ByteVector.fromArray(ByteVector.SPECIES_64, in, 0).rearrange(COPY_LOW_BYTES).intoArray(out, 0);
+        return out;
+    }
+
+    public static byte[] copyHighShorts(byte[] in, byte[] out) {
+        ByteVector.fromArray(ByteVector.SPECIES_128, in, 0).rearrange(COPY_HIGH_SHORTS).intoArray(out, 0);
+        return out;
+    }
+
+    public static byte[] notDuplicated(byte[] in, byte[] out) {
+        ByteVector.fromArray(ByteVector.SPECIES_128, in, 0).rearrange(NOT_DUPLICATED).intoArray(out, 0);
+        return out;
+    }
+
+    @Test
+    public void testDuplicatedLanes() {
+        checkShuffle("copyEvenWords", 16, "ZIPEVEN");
+        checkShuffle("copyOddBytes", 8, "ZIPODD");
+        checkShuffle("copyLowBytes", 8, "ZIPLOW");
+        checkShuffle("copyHighShorts", 16, "ZIPHIGH");
+        checkShuffle("notDuplicated", 16, "TBL");
     }
 
     public static byte[] rotateInts(byte[] in, byte[] out) {
