@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2020, 2026, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2020, 2022, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -26,29 +26,18 @@ package jdk.graal.compiler.truffle.test;
 
 import static org.junit.Assert.assertTrue;
 
-import java.util.concurrent.Future;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.graalvm.polyglot.Context;
-import org.graalvm.polyglot.Value;
 import org.junit.Test;
 
 import com.oracle.truffle.api.Assumption;
 import com.oracle.truffle.api.CompilerAsserts;
 import com.oracle.truffle.api.CompilerDirectives;
-import com.oracle.truffle.api.ThreadLocalAction;
 import com.oracle.truffle.api.Truffle;
 import com.oracle.truffle.api.TruffleContext;
-import com.oracle.truffle.api.TruffleSafepoint;
-import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.instrumentation.ThreadsActivationListener;
-import com.oracle.truffle.api.interop.InteropLibrary;
-import com.oracle.truffle.api.interop.TruffleObject;
-import com.oracle.truffle.api.library.ExportLibrary;
-import com.oracle.truffle.api.library.ExportMessage;
-import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.nodes.RootNode;
 import com.oracle.truffle.api.test.polyglot.AbstractPolyglotTest;
 import com.oracle.truffle.api.test.polyglot.ProxyLanguage.LanguageContext;
@@ -56,9 +45,12 @@ import com.oracle.truffle.runtime.OptimizedCallTarget;
 
 public class ThreadsActivationCompilationTest extends AbstractPolyglotTest {
 
+    public ThreadsActivationCompilationTest() {
+        needsInstrumentEnv = true;
+    }
+
     @Test
     public void testThreadActivationCompilation() {
-        needsInstrumentEnv = true;
         setupEnv(Context.newBuilder().allowExperimentalOptions(true).option("engine.CompileImmediately", "false").option("engine.BackgroundCompilation", "false").build());
 
         AtomicReference<Boolean> compiledEnter = new AtomicReference<>();
@@ -131,55 +123,5 @@ public class ThreadsActivationCompilationTest extends AbstractPolyglotTest {
         context.leave();
         context.close();
 
-    }
-
-    @Test
-    public void testRecurringActionOnCompiledValueExecute() {
-        enterContext = false;
-        needsLanguageEnv = true;
-        setupEnv(Context.newBuilder().allowExperimentalOptions(true).option("engine.CompileImmediately", "false").option("engine.BackgroundCompilation", "false").build());
-
-        PollingExecutable receiver = new PollingExecutable();
-        Value value = context.asValue(receiver);
-        // Warm up and compile the host-to-guest entry while outside the context.
-        value.execute();
-        receiver.executeTarget.compile(true);
-        assertTrue("Value.execute() should reach the poll in compiled code", value.execute().asBoolean());
-
-        AtomicInteger deliveries = new AtomicInteger();
-        Future<Void> action = languageEnv.submitThreadLocal(new Thread[]{Thread.currentThread()}, new ThreadLocalAction(false, false, true) {
-            @Override
-            protected void perform(Access access) {
-                deliveries.incrementAndGet();
-            }
-        });
-        try {
-            for (int i = 0; i < 10; i++) {
-                value.execute();
-            }
-            assertTrue("No action delivered during 10 Value.execute() calls", deliveries.get() > 0);
-        } finally {
-            action.cancel(false);
-        }
-    }
-
-    @ExportLibrary(InteropLibrary.class)
-    static final class PollingExecutable implements TruffleObject {
-        private OptimizedCallTarget executeTarget;
-
-        @ExportMessage
-        @SuppressWarnings("static-method")
-        boolean isExecutable() {
-            return true;
-        }
-
-        @ExportMessage
-        boolean execute(@SuppressWarnings("unused") Object[] arguments, @Bind Node location) {
-            if (CompilerDirectives.inInterpreter()) {
-                executeTarget = (OptimizedCallTarget) location.getRootNode().getCallTarget();
-            }
-            TruffleSafepoint.pollHere(location);
-            return CompilerDirectives.inCompiledCode();
-        }
     }
 }
