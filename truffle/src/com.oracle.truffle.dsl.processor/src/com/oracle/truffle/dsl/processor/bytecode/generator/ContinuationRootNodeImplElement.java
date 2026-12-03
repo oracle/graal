@@ -103,7 +103,7 @@ final class ContinuationRootNodeImplElement extends AbstractElement {
         this.add(createIsCloningAllowed());
         this.add(createIsCloneUninitializedSupported());
         this.add(createFindBytecodeIndex());
-        this.addOptional(createPrepareForCompilation());
+        this.add(createPrepareForCompilation());
     }
 
     private static void emitReconcileContinuationLocals(CodeTreeBuilder b, TypeMirror cachedBytecodeNodeType) {
@@ -340,18 +340,14 @@ final class ContinuationRootNodeImplElement extends AbstractElement {
     }
 
     private CodeExecutableElement createPrepareForCompilation() {
-        if (!parent.model.enableUncachedInterpreter) {
-            return null;
-        }
-
         CodeExecutableElement ex = BytecodeRootNodeElement.overrideImplementRootNodeMethod(parent.model, "prepareForCompilation", new String[]{"rootCompilation", "compilationTier", "lastTier"});
         CodeTreeBuilder b = ex.createBuilder();
-        b.startReturn();
-        b.startCall("root.prepareForCompilation").string("rootCompilation").string("compilationTier").string("lastTier").end();
-        b.string(" && ");
-        // Even if the root is ready, the continuation location may not have updated yet.
-        b.string("location.getBytecodeNode().getTier() != ").staticReference(types.BytecodeTier, "UNCACHED");
+        b.startIf().string("!").startCall("root.prepareForCompilation").variables(ex.getParameters()).end().end().startBlock();
+        b.returnFalse();
         b.end();
+        // Even if the root is ready, the continuation location may not have updated yet.
+        b.declaration(types.BytecodeLocation, "bytecodeLocation", "location");
+        b.startReturn().string("bytecodeLocation != null && bytecodeLocation.getBytecodeNode().getTier() == ").staticReference(types.BytecodeTier, "CACHED").end();
         return ex;
     }
 

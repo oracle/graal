@@ -466,7 +466,7 @@ public final class BytecodeRootNodeElement extends AbstractElement {
         this.add(createIsInstrumentable());
         this.add(createPrepareForCall());
         this.addOptional(createPrepareForInstrumentation());
-        this.addOptional(createPrepareForCompilation());
+        this.add(createPrepareForCompilation());
         this.add(createVisitCloneableNodes());
 
         if (model.enableTagInstrumentation) {
@@ -1898,17 +1898,12 @@ public final class BytecodeRootNodeElement extends AbstractElement {
     }
 
     private CodeExecutableElement createPrepareForCompilation() {
-        if (!model.enableUncachedInterpreter) {
-            return null;
-        }
-
         CodeExecutableElement ex = overrideImplementRootNodeMethod(model, "prepareForCompilation", new String[]{"rootCompilation", "compilationTier", "lastTier"});
         ex.getModifiers().add(Modifier.FINAL);
         CodeTreeBuilder b = ex.createBuilder();
 
         b.startReturn();
-        // Disable compilation for the uncached interpreter.
-        b.string("bytecode.getTier() != ").staticReference(types.BytecodeTier, "UNCACHED");
+        b.string("bytecode.getTier() == ").staticReference(types.BytecodeTier, "CACHED");
 
         ExecutableElement parentImpl = findImplementedRootNodeMethod("prepareForCompilation", 3);
         if (parentImpl != null) {
