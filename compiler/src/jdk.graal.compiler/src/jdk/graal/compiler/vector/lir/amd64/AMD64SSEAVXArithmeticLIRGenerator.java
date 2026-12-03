@@ -1096,8 +1096,8 @@ public class AMD64SSEAVXArithmeticLIRGenerator extends AMD64VectorArithmeticLIRG
         // Make an all-ones mask, meaning that we want to gather all elements. More general
         // masked gathers are not supported yet. We must construct this mask immediately
         // before the gather instruction because it clobbers it.
-        Variable mask = getLIRGen().newVariable(offsets.getValueKind());
-        PrimitiveConstant allBits = (offsetKind == AMD64Kind.DWORD
+        Variable mask = getLIRGen().newVariable(resultKind);
+        PrimitiveConstant allBits = (resultElementKind.getSizeInBytes() == Integer.BYTES
                         ? JavaConstant.forInt(-1)
                         : JavaConstant.forLong(-1));
         SimdConstant allOnesConstant = SimdConstant.broadcast(allBits, vectorLength);
