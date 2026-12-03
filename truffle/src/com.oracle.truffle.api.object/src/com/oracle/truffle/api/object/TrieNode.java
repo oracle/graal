@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2017, 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2017, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -45,6 +45,7 @@ import java.util.Iterator;
 import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 
 abstract class TrieNode<K, V, E extends Map.Entry<K, V>> {
 
@@ -161,6 +162,22 @@ abstract class TrieNode<K, V, E extends Map.Entry<K, V>> {
                 consumer.accept((E) entry);
             }
         }
+    }
+
+    @SuppressWarnings("unchecked")
+    final boolean allEntriesMatch(Predicate<? super E> predicate) {
+        for (Object entry : entries()) {
+            if (entry == null) {
+                continue;
+            } else if (entry instanceof TrieNode) {
+                if (!((TrieNode<K, V, E>) entry).allEntriesMatch(predicate)) {
+                    return false;
+                }
+            } else if (!predicate.test((E) entry)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     final boolean verify(int shift) {

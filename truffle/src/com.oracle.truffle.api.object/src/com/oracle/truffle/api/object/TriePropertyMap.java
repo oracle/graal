@@ -47,6 +47,7 @@ import java.util.Iterator;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Predicate;
 
 /**
  * Implementation of {@link PropertyMap} as a hash array mapped trie.
@@ -455,6 +456,11 @@ final class TriePropertyMap extends PropertyMap implements LinkedImmutableMap<Ob
     @Override
     public Property getFirstProperty() {
         return head == null ? null : head.getValue();
+    }
+
+    @Override
+    public boolean allEntriesMatch(Predicate<? super Map.Entry<Object, Property>> predicate) {
+        return root.allEntriesMatch(Objects.requireNonNull(predicate));
     }
 
     @Override
