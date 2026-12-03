@@ -128,9 +128,8 @@ public final class BootClassRegistry extends AbstractRuntimeClassRegistry {
         return (FileSystem) maybeFs;
     }
 
-    // synchronized until parallel class loading is implemented (GR-62338)
     @Override
-    public synchronized Class<?> doLoadClass(Symbol<Type> type) {
+    public Class<?> doLoadClass(Symbol<Type> type) {
         String internalPackageName = packageFromType(type);
         try {
             String moduleName = internalPackageName == null ? null : BootLoaderPackageAccess.bootModuleNameForPackage(internalPackageName);
