@@ -125,21 +125,10 @@ public class AArch64PermuteNode extends UnaryNode implements LIRLowerable {
         Value input = gen.operand(value);
         Variable result = tool.newVariable(tool.getLIRKind(stamp(NodeView.DEFAULT)));
         if (hasMatchingVectorWidth(input) &&
-                        (tryEmitCyclicPermute(tool, result, input) || tryEmitUnzip(tool, result, input))) {
+                        (tryEmitCyclicPermute(tool, result, input) || tryEmitUnzip(tool, result, input) || tryEmitDuplicatedLanes(tool, result, input))) {
             gen.setResult(this, result);
             return;
         }
-        /*
-         * TODO things to maybe check for in the future.
-         *
-         * even copy (trn1)
-         *
-         * odd copy (trn2)
-         *
-         * low copy (zip1)
-         *
-         * high copy (zip2)
-         */
 
         SimdConstant simdConstant = generatePermuteMapping();
         LIRKind constantKind = LIRKind.value(ASIMDKind.getASIMDKind(AArch64Kind.BYTE, simdConstant.getVectorLength()));
@@ -229,6 +218,61 @@ public class AArch64PermuteNode extends UnaryNode implements LIRLowerable {
             int expected = first + i + (i / group) * group;
             if (destinationMapping[i] != expected || destinationMapping[i + half] != expected) {
                 return false;
+            }
+        }
+        return true;
+    }
+
+    /// Matches shuffles that duplicate selected lanes by using the same vector for both instruction
+    /// operands. For input `[a, b, c, d]` in lane order:
+    ///
+    /// - `TRN1` duplicates the even-indexed lanes: `[a, a, c, c]`.
+    /// - `TRN2` duplicates the odd-indexed lanes: `[b, b, d, d]`.
+    /// - `ZIP1` duplicates each lane in the low half: `[a, a, b, b]`.
+    /// - `ZIP2` duplicates each lane in the high half: `[c, c, d, d]`.
+    ///
+    /// Each instruction lane may span several mapping elements.
+    private boolean tryEmitDuplicatedLanes(LIRGeneratorTool tool, Variable result, Value input) {
+        assert hasMatchingVectorWidth(input) : input;
+        int length = destinationMapping.length;
+        int first = destinationMapping[0];
+        // Two-lane forms duplicate a single lane and are already matched by tryEmitUnzip.
+        for (int group = 1; group <= length / 4; group *= 2) {
+            int stride = destinationMapping[2 * group] - first;
+            AArch64PermuteOp op = zipOrTranspose(length, group, first, stride);
+            if (op != null && duplicatesLanes(group, first, stride)) {
+                ElementSize laneSize = ElementSize.fromSize(group * elementByteSize * Byte.SIZE);
+                AllocatableValue src = tool.asAllocatable(input);
+                tool.append(new AArch64PermuteOp.ASIMDBinaryOp(op, laneSize, result, src, src));
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// Classifies the first two lanes selected from one input, in units of mapping elements.
+    /// `ZIP1`/`ZIP2` (`ZIPLOW`/`ZIPHIGH`) copy consecutive lanes from the low or high half.
+    /// `TRN1`/`TRN2` (`ZIPEVEN`/`ZIPODD`) select the even or odd lanes from the full input.
+    /// The caller must still check the complete mapping for the candidate instruction.
+    public static AArch64PermuteOp zipOrTranspose(int length, int group, int first, int stride) {
+        if (stride == group && (first == 0 || first == length / 2)) {
+            return first == 0 ? AArch64PermuteOp.ZIPLOW : AArch64PermuteOp.ZIPHIGH;
+        } else if (stride == 2 * group && (first == 0 || first == group)) {
+            return first == 0 ? AArch64PermuteOp.ZIPEVEN : AArch64PermuteOp.ZIPODD;
+        }
+        return null;
+    }
+
+    /// Checks that both copies of every selected source lane preserve all its elements in order.
+    private boolean duplicatesLanes(int group, int first, int stride) {
+        assert CodeUtil.isPowerOf2(group) && group <= destinationMapping.length / 4 : group;
+        assert stride == group || stride == 2 * group : stride;
+        assert first == 0 || first == (stride == group ? destinationMapping.length / 2 : group) : first;
+        for (int dst = 0, src = first; dst < destinationMapping.length; dst += 2 * group, src += stride) {
+            for (int j = 0; j < group; j++) {
+                if (destinationMapping[dst + j] != src + j || destinationMapping[dst + group + j] != src + j) {
+                    return false;
+                }
             }
         }
         return true;
