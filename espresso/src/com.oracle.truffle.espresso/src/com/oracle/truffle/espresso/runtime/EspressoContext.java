@@ -962,6 +962,17 @@ public final class EspressoContext implements RuntimeAccess<Klass, Method, Field
             }
             disposeCalled = true;
         }
+        try {
+            if (bootClasspath != null) {
+                bootClasspath.close();
+            }
+        } catch (IOException e) {
+            getLogger().log(Level.FINE, "Failed to close the boot classpath", e);
+        } finally {
+            if (jimageLibrary != null) {
+                jimageLibrary.dispose();
+            }
+        }
     }
 
     public void cleanupNativeEnv() {
