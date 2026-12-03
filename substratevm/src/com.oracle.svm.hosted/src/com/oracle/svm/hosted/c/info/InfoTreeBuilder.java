@@ -24,12 +24,6 @@
  */
 package com.oracle.svm.hosted.c.info;
 
-import com.oracle.svm.hosted.RawPointerToGuestValue;
-import com.oracle.svm.hosted.CTypedefGuestValue;
-import com.oracle.svm.hosted.CStructGuestValue;
-import com.oracle.svm.hosted.CPointerToGuestValue;
-import com.oracle.svm.hosted.CEnumGuestValue;
-import com.oracle.svm.hosted.CEnumConstantGuestValue;
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
@@ -37,15 +31,11 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.function.Function;
 
-import org.graalvm.nativeimage.c.constant.CConstant;
 import org.graalvm.nativeimage.c.constant.CEnum;
 import org.graalvm.nativeimage.c.constant.CEnumLookup;
 import org.graalvm.nativeimage.c.constant.CEnumValue;
-import org.graalvm.nativeimage.c.struct.CBitfield;
-import org.graalvm.nativeimage.c.struct.CField;
-import org.graalvm.nativeimage.c.struct.CFieldAddress;
-import org.graalvm.nativeimage.c.struct.CFieldOffset;
 import org.graalvm.nativeimage.c.struct.CPointerTo;
 import org.graalvm.nativeimage.c.struct.CStruct;
 import org.graalvm.nativeimage.c.struct.RawField;
@@ -60,6 +50,17 @@ import com.oracle.graal.pointsto.infrastructure.WrappedElement;
 import com.oracle.graal.pointsto.infrastructure.WrappedJavaType;
 import com.oracle.graal.pointsto.meta.AnalysisMethod;
 import com.oracle.svm.guest.staging.core.c.struct.PinnedObjectField;
+import com.oracle.svm.hosted.CBitfieldGuestValue;
+import com.oracle.svm.hosted.CConstantGuestValue;
+import com.oracle.svm.hosted.CEnumConstantGuestValue;
+import com.oracle.svm.hosted.CEnumGuestValue;
+import com.oracle.svm.hosted.CFieldAddressGuestValue;
+import com.oracle.svm.hosted.CFieldGuestValue;
+import com.oracle.svm.hosted.CFieldOffsetGuestValue;
+import com.oracle.svm.hosted.CPointerToGuestValue;
+import com.oracle.svm.hosted.CStructGuestValue;
+import com.oracle.svm.hosted.CTypedefGuestValue;
+import com.oracle.svm.hosted.RawPointerToGuestValue;
 import com.oracle.svm.hosted.c.BuiltinDirectives;
 import com.oracle.svm.hosted.c.NativeCodeContext;
 import com.oracle.svm.hosted.c.NativeLibraries;
@@ -71,7 +72,6 @@ import com.oracle.svm.shared.util.ClassUtil;
 import com.oracle.svm.shared.util.VMError;
 import com.oracle.svm.util.GuestAnnotationAccess;
 import com.oracle.svm.util.GuestAccess;
-import com.oracle.svm.util.OriginalMethodProvider;
 
 import jdk.graal.compiler.bytecode.BridgeMethodUtils;
 import jdk.graal.compiler.phases.util.Providers;
@@ -230,10 +230,10 @@ public class InfoTreeBuilder {
                 continue;
             }
 
-            CField fieldAnnotation = getMethodAnnotation(method, CField.class);
-            CFieldAddress fieldAddressAnnotation = getMethodAnnotation(method, CFieldAddress.class);
-            CFieldOffset fieldOffsetAnnotation = getMethodAnnotation(method, CFieldOffset.class);
-            CBitfield bitfieldAnnotation = getMethodAnnotation(method, CBitfield.class);
+            CFieldGuestValue fieldAnnotation = getMethodAnnotationValue(method, CFieldGuestValue::get);
+            CFieldAddressGuestValue fieldAddressAnnotation = getMethodAnnotationValue(method, CFieldAddressGuestValue::get);
+            CFieldOffsetGuestValue fieldOffsetAnnotation = getMethodAnnotationValue(method, CFieldOffsetGuestValue::get);
+            CBitfieldGuestValue bitfieldAnnotation = getMethodAnnotationValue(method, CBitfieldGuestValue::get);
 
             final AccessorInfo accessorInfo;
             final String fieldName;
@@ -304,16 +304,13 @@ public class InfoTreeBuilder {
             final AccessorInfo accessorInfo;
             final String fieldName;
 
-            RawField fieldAnnotation = getMethodAnnotation(method, RawField.class);
-            RawFieldAddress fieldAddressAnnotation = getMethodAnnotation(method, RawFieldAddress.class);
-            RawFieldOffset fieldOffsetAnnotation = getMethodAnnotation(method, RawFieldOffset.class);
-            if (fieldAnnotation != null) {
+            if (hasMethodAnnotation(method, RawField.class)) {
                 accessorInfo = new AccessorInfo(method, getAccessorKind(method), false, hasLocationIdentityParameter(method), hasUniqueLocationIdentity(method));
                 fieldName = getStructFieldName(accessorInfo, "");
-            } else if (fieldAddressAnnotation != null) {
+            } else if (hasMethodAnnotation(method, RawFieldAddress.class)) {
                 accessorInfo = new AccessorInfo(method, AccessorKind.ADDRESS, false, false, false);
                 fieldName = getStructFieldName(accessorInfo, "");
-            } else if (fieldOffsetAnnotation != null) {
+            } else if (hasMethodAnnotation(method, RawFieldOffset.class)) {
                 accessorInfo = new AccessorInfo(method, AccessorKind.OFFSET, false, false, false);
                 fieldName = getStructFieldName(accessorInfo, "");
             } else if (returnsDeclaringClass(method)) {
@@ -387,7 +384,7 @@ public class InfoTreeBuilder {
     }
 
     private static boolean hasUniqueLocationIdentity(ResolvedJavaMethod method) {
-        return getMethodAnnotation(method, UniqueLocationIdentity.class) != null;
+        return hasMethodAnnotation(method, UniqueLocationIdentity.class);
     }
 
     private ElementKind elementKind(Collection<AccessorInfo> accessorInfos) {
@@ -444,7 +441,7 @@ public class InfoTreeBuilder {
     }
 
     private static boolean isPinnedObjectFieldAccessor(ResolvedJavaMethod method) {
-        return getMethodAnnotation(method, PinnedObjectField.class) != null;
+        return hasMethodAnnotation(method, PinnedObjectField.class);
     }
 
     private boolean accessorValid(AccessorInfo accessorInfo) {
@@ -542,7 +539,7 @@ public class InfoTreeBuilder {
     }
 
     private static String getConstantName(ResolvedJavaMethod method) {
-        CConstant constantAnnotation = getMethodAnnotation(method, CConstant.class);
+        CConstantGuestValue constantAnnotation = getMethodAnnotationValue(method, CConstantGuestValue::get);
         String name = constantAnnotation.value();
         if (name.isEmpty()) {
             name = method.getName();
@@ -683,13 +680,11 @@ public class InfoTreeBuilder {
         for (ResolvedJavaMethod method : type.getDeclaredMethods(false)) {
             AnalysisMethod analysisMethod = (AnalysisMethod) method;
 
-            CEnumValue cEnumValue = getMethodAnnotation(method, CEnumValue.class);
-            if (cEnumValue != null) {
+            if (hasMethodAnnotation(method, CEnumValue.class)) {
                 addCEnumValueMethod(enumInfo, analysisMethod);
             }
 
-            CEnumLookup cEnumLookup = getMethodAnnotation(method, CEnumLookup.class);
-            if (cEnumLookup != null) {
+            if (hasMethodAnnotation(method, CEnumLookup.class)) {
                 addCEnumLookupMethod(enumInfo, analysisMethod);
             }
         }
@@ -759,19 +754,25 @@ public class InfoTreeBuilder {
         return wrapperMethod.getOriginal();
     }
 
-    private static <T extends Annotation> T getMethodAnnotation(ResolvedJavaMethod method, Class<T> annotationClass) {
-        /*
-         * The Eclipse Java compiler does not emit annotations for bridge methods that are emitted
-         * when overwriting a method with covariant return types. As a workaround, we look up the
-         * original method and use the annotations of the original method.
-         */
-        T annotation = OriginalMethodProvider.getJavaMethod(method).getAnnotation(annotationClass);
-        if (annotation == null && method.isBridge()) {
-            ResolvedJavaMethod bridged = BridgeMethodUtils.getBridgedMethod(method);
-            if (bridged != null) {
-                annotation = OriginalMethodProvider.getJavaMethod(bridged).getAnnotation(annotationClass);
-            }
+    private static boolean hasMethodAnnotation(ResolvedJavaMethod method, Class<? extends Annotation> annotationClass) {
+        if (GuestAnnotationAccess.isAnnotationPresent(method, annotationClass)) {
+            return true;
         }
-        return annotation;
+        ResolvedJavaMethod bridged = annotationFallbackMethod(method);
+        return bridged != null && GuestAnnotationAccess.isAnnotationPresent(bridged, annotationClass);
+    }
+
+    private static <T> T getMethodAnnotationValue(ResolvedJavaMethod method, Function<ResolvedJavaMethod, T> lookup) {
+        T value = lookup.apply(method);
+        if (value != null) {
+            return value;
+        }
+        ResolvedJavaMethod bridged = annotationFallbackMethod(method);
+        return bridged == null ? null : lookup.apply(bridged);
+    }
+
+    private static ResolvedJavaMethod annotationFallbackMethod(ResolvedJavaMethod method) {
+        // ECJ does not always copy annotations to covariant bridge methods.
+        return method.isBridge() ? BridgeMethodUtils.getBridgedMethod(method) : null;
     }
 }
