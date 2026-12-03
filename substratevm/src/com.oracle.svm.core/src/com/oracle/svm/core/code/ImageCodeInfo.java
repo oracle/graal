@@ -42,6 +42,8 @@ import com.oracle.svm.guest.staging.core.heap.UnknownObjectField;
 import com.oracle.svm.guest.staging.core.heap.UnknownPrimitiveField;
 import com.oracle.svm.guest.staging.core.nmt.NmtCategory;
 import com.oracle.svm.guest.staging.core.code.CodeInfo;
+import com.oracle.svm.guest.staging.core.code.CodeInfoImpl;
+import com.oracle.svm.guest.staging.core.code.InstalledCodeObserverHandle;
 import com.oracle.svm.shared.BuildPhaseProvider.AfterCompilation;
 import com.oracle.svm.shared.Uninterruptible;
 import com.oracle.svm.shared.singletons.MultiLayeredImageSingleton;
@@ -498,12 +500,12 @@ public class ImageCodeInfo {
         }
 
         @Override
-        public NonmovableArray<InstalledCodeObserver.InstalledCodeObserverHandle> getCodeObserverHandles() {
+        public NonmovableArray<InstalledCodeObserverHandle> getCodeObserverHandles() {
             throw VMError.shouldNotReachHere("not supported for image code");
         }
 
         @Override
-        public void setCodeObserverHandles(NonmovableArray<InstalledCodeObserver.InstalledCodeObserverHandle> handles) {
+        public void setCodeObserverHandles(NonmovableArray<InstalledCodeObserverHandle> handles) {
             throw VMError.shouldNotReachHere("not supported for image code");
         }
 

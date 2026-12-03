@@ -29,7 +29,6 @@ import org.graalvm.nativeimage.ImageSingletons;
 import org.graalvm.word.impl.Word;
 
 import com.oracle.objectfile.debugentry.CompiledMethodEntry;
-import com.oracle.svm.core.code.InstalledCodeObserver;
 import com.oracle.svm.core.code.InstalledCodeObserverSupport;
 import com.oracle.svm.core.debug.SubstrateDebugInfoInstaller;
 import com.oracle.svm.core.debug.SubstrateDebugInfoProvider;
@@ -38,6 +37,7 @@ import com.oracle.svm.core.feature.InternalFeature;
 import com.oracle.svm.core.graal.meta.RuntimeConfiguration;
 import com.oracle.svm.guest.staging.jdk.RuntimeSupport;
 import com.oracle.svm.core.posix.debug.jitdump.JitdumpProvider;
+import com.oracle.svm.guest.staging.core.code.InstalledCodeObserverHandle;
 import com.oracle.svm.shared.feature.AutomaticallyRegisteredFeature;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.BuildtimeAccessOnly;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.NoLayeredCallbacks;
@@ -62,7 +62,7 @@ public class PosixPerfSubstrateDebugInfoWriter implements SubstrateDebugInfoWrit
      * @return a null pointer as no handle is needed
      */
     @Override
-    public InstalledCodeObserver.InstalledCodeObserverHandle writeDebugInfo(DebugContext debug, SubstrateDebugInfoProvider debugInfoProvider) {
+    public InstalledCodeObserverHandle writeDebugInfo(DebugContext debug, SubstrateDebugInfoProvider debugInfoProvider) {
         /* Fetch the compiled method entry for the run-time compiled method. */
         CompiledMethodEntry compiledMethodEntry = debugInfoProvider.lookupCompiledMethodEntry(debugInfoProvider.getMethod(), debugInfoProvider.getCompilation());
 

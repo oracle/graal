@@ -25,11 +25,12 @@
 package com.oracle.svm.core.code;
 
 import com.oracle.svm.core.c.struct.OffsetOf;
+import com.oracle.svm.guest.staging.core.code.CodeInfoImpl;
 
 /**
  * In a few places, we need direct access to the {@link CodeInfoImpl} offsets. This class provides
- * those offsets as the visibility of {@link CodeInfoImpl} is reduced on purpose (it may only be
- * accessed via {@link CodeInfoAccess}).
+ * those offsets so other consumers do not need to access the internal fields of
+ * {@link CodeInfoImpl}. Code info data should otherwise be accessed via {@link CodeInfoAccess}.
  */
 public final class CodeInfoOffsets {
     private CodeInfoOffsets() {
