@@ -216,7 +216,13 @@ public class DevirtualizationUtil {
         double totalProbability = 1.0;
         for (Devirtualization devirtualization : devirtualizations) {
             double invokeRelativeProbability = devirtualization.probability();
-            double trueSuccessorProbability = Math.min(1.0, invokeRelativeProbability / totalProbability);
+            /*
+             * Rounding can make the case probabilities add up to a little more than 1, for example
+             * after an inline cache scaled its cases back to the call's frequency. Then nothing is
+             * left for the last cases, and dividing by what is left would give a negative or
+             * infinite branch probability.
+             */
+            double trueSuccessorProbability = totalProbability <= 0.0 ? 1.0 : Math.max(0.0, Math.min(1.0, invokeRelativeProbability / totalProbability));
             totalProbability -= invokeRelativeProbability;
             devirtualizeAndCreateBranch(coreProviders, inliningProvider, graph, invoke, returnMerge, returnValuePhi, exceptionMerge, exceptionObjectPhi, trueSuccessorProbability,
                             devirtualization);

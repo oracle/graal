@@ -107,6 +107,7 @@ import com.oracle.svm.jvmci.shared.meta.SharedMethod;
 import com.oracle.svm.core.meta.SubstrateMethodOffsetConstant;
 import com.oracle.svm.core.meta.SubstrateMethodPointerConstant;
 import com.oracle.svm.core.meta.SubstrateObjectConstant;
+import com.oracle.svm.core.pgo.IntrinsicInliningPolicy;
 import com.oracle.svm.core.nodes.SafepointCheckNode;
 import com.oracle.svm.core.nodes.SubstrateIndirectCallTargetNode;
 import com.oracle.svm.core.pltgot.GOTAccess;
@@ -1295,6 +1296,10 @@ public class SubstrateAMD64Backend extends SubstrateBackendWithAssembler<AMD64Ma
             }
             if (AMD64IntrinsicStubs.shouldInlineIntrinsic(valueNode, gen)) {
                 // intrinsic can emit specialized code that is small enough to warrant being inlined
+                return null;
+            }
+            if (SubstrateUtil.HOSTED && method != null && IntrinsicInliningPolicy.emitInline(valueNode, gen.target().arch, method)) {
+                // Emit the intrinsic inline instead of calling the stub.
                 return null;
             }
             // Assume the SVM ForeignCallSignature are identical to the Graal ones.

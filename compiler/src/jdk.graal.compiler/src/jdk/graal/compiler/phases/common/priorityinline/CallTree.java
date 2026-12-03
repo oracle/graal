@@ -175,6 +175,15 @@ public class CallTree extends Graph {
         return root;
     }
 
+    /**
+     * Returns the number of nodes of {@code graph} that the inlining heuristics count as code size.
+     * A subclass can leave out nodes that the compilation adds only for bookkeeping, for example
+     * profiling counters, so that they do not change what is inlined.
+     */
+    public int compilerNodeCount(StructuredGraph graph) {
+        return graph.getNodeCount();
+    }
+
     public void filteredPostOrder(Predicate<CallTreeNode> p, Consumer<CallTreeNode> f) {
         if (p.test(root)) {
             traverseFilteredPostOrder(root, p, f);
@@ -491,6 +500,16 @@ public class CallTree extends Graph {
         }
 
         return expandCutoffNodeBypassPolicies(node);
+    }
+
+    /**
+     * Lets a subclass drop inline-cache cases that the receiver can no longer have, for example
+     * after inlining replaced the receiver by a merge of allocations and constants. Called from
+     * {@link InlineCacheNode#enhanceParameters()} before the children are enhanced. Does nothing
+     * here, which keeps every case; the Native Image call tree overrides it, under the option
+     * {@code PGOExactReceiverSets}.
+     */
+    public void refineInlineCacheChildren(@SuppressWarnings("unused") InlineCacheNode node) {
     }
 
     public CallTreeNode replaceWithDirectIfApplicable(CallTreeNode node) {
@@ -818,6 +837,11 @@ public class CallTree extends Graph {
     @SuppressWarnings("unused")
     public void devirtualizeHotCallees(CoreProviders coreProviders) {
         // Hook for subclass
+    }
+
+    /** Whether the consumed execution profile marks this call as one that must be inlined. */
+    public boolean profileForcesInline(CallTreeNode node) {
+        return policy.profileForcesInline(node);
     }
 
     /**

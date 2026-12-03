@@ -144,6 +144,17 @@ final class GuestStagingDependencyBridgeImpl implements GuestStagingDependencyBr
     }
 
     @Override
+    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
+    public void suspendRegularCallbackTimer(String reason) {
+        RecurringCallbackSupport.suspendRegularCallbackTimer(reason);
+    }
+
+    @Override
+    public void resumeRegularCallbackTimer() {
+        RecurringCallbackSupport.resumeRegularCallbackTimer();
+    }
+
+    @Override
     @Platforms(Platform.HOSTED_ONLY.class)
     public <T> T getHostedArray(NonmovableArray<?> array) {
         return NonmovableArrays.getHostedArray(array);

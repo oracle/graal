@@ -380,6 +380,16 @@ public abstract class VMThreads {
          * the VM can start a safepoint at any time.
          */
         IsolateThreadCache.set(currentThread);
+        /*
+         * Listeners that set up per-thread state for instrumented code, such as the PGO counter
+         * tables, must run before the thread executes any Java code, because instrumented code uses
+         * that state without checking whether it exists. This runs once the thread is registered,
+         * before it has run any Java code; only the handshake of a thread that this isolate started
+         * follows. Java code runs as soon as this method returns (the caller then creates or sets up
+         * the Thread object, which can run class initializers), and every later listener callback
+         * comes after it.
+         */
+        ThreadListenerSupport.get().afterThreadAttach(currentThread);
 
         if (startedByCurrentIsolate) {
             ThreadLocalHandshake.blockForHandshake();
@@ -398,6 +408,8 @@ public abstract class VMThreads {
     @Uninterruptible(reason = "IsolateThread will be freed.")
     public void detachCurrentThread() {
         threadExit();
+        /* Also for a thread without a Thread object, for which threadExit() notifies no listener. */
+        ThreadListenerSupport.get().beforeThreadDetach(CurrentIsolate.getCurrentThread());
         IsolateThreadCache.clear();
         detachThread(CurrentIsolate.getCurrentThread());
         KnownIntrinsics.writeCurrentVMThread(Word.nullPointer());

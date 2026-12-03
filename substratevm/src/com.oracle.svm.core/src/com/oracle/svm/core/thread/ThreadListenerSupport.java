@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2020, 2020, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2020, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -68,6 +68,13 @@ public class ThreadListenerSupport {
     }
 
     @Uninterruptible(reason = "Force that all listeners are uninterruptible.")
+    public void afterThreadAttach(IsolateThread isolateThread) {
+        for (ThreadListener listener : listeners) {
+            listener.afterThreadAttach(isolateThread);
+        }
+    }
+
+    @Uninterruptible(reason = "Force that all listeners are uninterruptible.")
     public void afterThreadStart(IsolateThread isolateThread, Thread javaThread) {
         for (ThreadListener listener : listeners) {
             listener.afterThreadStart(isolateThread, javaThread);
@@ -96,6 +103,17 @@ public class ThreadListenerSupport {
         for (int i = listeners.length - 1; i >= 0; i--) {
             try {
                 listeners[i].afterThreadExit(isolateThread, javaThread);
+            } catch (Throwable e) {
+                throw VMError.shouldNotReachHere(e);
+            }
+        }
+    }
+
+    @Uninterruptible(reason = "Force that all listeners are uninterruptible.")
+    public void beforeThreadDetach(IsolateThread isolateThread) {
+        for (int i = listeners.length - 1; i >= 0; i--) {
+            try {
+                listeners[i].beforeThreadDetach(isolateThread);
             } catch (Throwable e) {
                 throw VMError.shouldNotReachHere(e);
             }

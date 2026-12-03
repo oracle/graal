@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2017, 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2017, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -36,6 +36,7 @@ import org.graalvm.nativeimage.Threading.RecurringCallbackAccess;
 
 import com.oracle.svm.guest.staging.core.heap.RestrictHeapAccess;
 import com.oracle.svm.core.jfr.sampler.JfrRecurringCallbackExecutionSampler;
+import com.oracle.svm.core.pgo.StackSampleRecorder;
 import com.oracle.svm.guest.staging.core.threadlocal.FastThreadLocalFactory;
 import com.oracle.svm.guest.staging.core.threadlocal.FastThreadLocalInt;
 import com.oracle.svm.guest.staging.core.threadlocal.FastThreadLocalObject;
@@ -72,11 +73,24 @@ public class RecurringCallbackSupport {
      * into account when accessing the value.
      */
     private static final FastThreadLocalObject<RecurringCallbackTimer> timerTL = FastThreadLocalFactory.createObject(RecurringCallbackTimer.class, "RecurringCallbackSupport.timer");
+    /**
+     * A background callback (see {@link #installBackgroundCallback}), or null. While it runs, it is
+     * also the value of {@link #timerTL}; it gives way to any other callback and comes back when
+     * that one is uninstalled. The PGO stack sampler is the only user.
+     */
+    private static final FastThreadLocalObject<RecurringCallbackTimer> backgroundTimerTL = FastThreadLocalFactory.createObject(RecurringCallbackTimer.class,
+                    "RecurringCallbackSupport.backgroundTimer");
+    /** How often callbacks are suspended, whatever the reason; regular callbacks do not run if this is not 0. */
     private static final FastThreadLocalInt suspendedTL = FastThreadLocalFactory.createInt("RecurringCallbackSupport.suspended");
+    /**
+     * How often background callbacks are suspended: like {@link #suspendedTL}, but without the
+     * suspensions that only concern regular callbacks, see {@link #suspendRegularCallbackTimer}.
+     */
+    private static final FastThreadLocalInt backgroundSuspendedTL = FastThreadLocalFactory.createInt("RecurringCallbackSupport.backgroundSuspended");
 
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
     public static boolean isEnabled() {
-        return ConcealedOptions.SupportRecurringCallback.getValue() || JfrRecurringCallbackExecutionSampler.isPresent();
+        return ConcealedOptions.SupportRecurringCallback.getValue() || JfrRecurringCallbackExecutionSampler.isPresent() || StackSampleRecorder.isPresent();
     }
 
     public static RecurringCallbackTimer createCallbackTimer(long intervalNanos, RecurringCallback callback) {
@@ -101,10 +115,59 @@ public class RecurringCallbackSupport {
         assert timer != null;
         assert timer.isInitialized();
         assert thread == CurrentIsolate.getCurrentThread() || VMOperation.isInProgressAtSafepoint();
-        assert timerTL.get(thread) == null : "only one callback can be installed at a time";
+        assert timerTL.get(thread) == null || timerTL.get(thread) == backgroundTimerTL.get(thread) : "only one callback can be installed at a time";
 
+        /* A background callback gives way; uninstallCallback brings it back. */
         timerTL.set(thread, timer);
         SafepointCheckCounter.setVolatile(thread, timer.requestedChecks);
+    }
+
+    /**
+     * Installs a background callback for the current thread. It runs while no other callback is
+     * installed: a callback installed later replaces it, and it runs again once that callback is
+     * uninstalled. {@link #getCallback} does not report it, so code that installs its callback only
+     * into an empty slot, such as the JFR execution sampler, still does. Uninstalling the regular
+     * callback does not remove the background callback; {@link #uninstallBackgroundCallback} does.
+     * <p>
+     * A thread has only one callback slot. The stack sampler of a {@code --pgo-instrument} image
+     * uses this background slot so that it never takes that slot away from the JFR execution
+     * sampler or from a callback registered with {@code Threading.registerRecurringCallback}. In
+     * turn, the sampler takes no samples of a thread while such a callback is installed on it.
+     */
+    public static void installBackgroundCallback(long intervalNanos, RecurringCallback callback) {
+        installBackgroundCallback0(CurrentIsolate.getCurrentThread(), createCallbackTimer(intervalNanos, callback));
+    }
+
+    @Uninterruptible(reason = "Prevent VM operations that modify the recurring callbacks.")
+    private static void installBackgroundCallback0(IsolateThread thread, RecurringCallbackTimer timer) {
+        assert isEnabled();
+        assert timer.isInitialized();
+        assert backgroundTimerTL.get(thread) == null : "only one background callback can be installed at a time";
+
+        timer.isBackground = true;
+        backgroundTimerTL.set(thread, timer);
+        if (timerTL.get(thread) == null) {
+            timerTL.set(thread, timer);
+            SafepointCheckCounter.setVolatile(thread, timer.requestedChecks);
+        }
+    }
+
+    /**
+     * Removes the background callback of {@code thread}; a regular callback stays. The PGO stack
+     * sampler calls it when a thread exits. It does not reset {@link SafepointCheckCounter}, just as
+     * {@link #uninstallCallback} does not when it leaves no callback: when the counter runs out and
+     * no callback is installed, {@link #maybeExecuteCallback} sets it to its maximum.
+     */
+    @Uninterruptible(reason = "Prevent VM operations that modify the recurring callbacks.")
+    public static void uninstallBackgroundCallback(IsolateThread thread) {
+        assert isEnabled();
+        assert thread == CurrentIsolate.getCurrentThread() || VMOperation.isInProgressAtSafepoint();
+
+        RecurringCallbackTimer background = backgroundTimerTL.get(thread);
+        if (background != null && timerTL.get(thread) == background) {
+            timerTL.set(thread, null);
+        }
+        backgroundTimerTL.set(thread, null);
     }
 
     @Uninterruptible(reason = "Prevent VM operations that modify the recurring callbacks.")
@@ -117,16 +180,26 @@ public class RecurringCallbackSupport {
         assert isEnabled();
         assert thread == CurrentIsolate.getCurrentThread() || VMOperation.isInProgressAtSafepoint();
 
-        timerTL.set(thread, null);
+        RecurringCallbackTimer background = backgroundTimerTL.get(thread);
+        if (background != null && timerTL.get(thread) == background) {
+            /* Only the background callback runs; it stays. */
+            return;
+        }
+        timerTL.set(thread, background);
+        if (background != null) {
+            /* The other timer drove the counter meanwhile, so the background timer starts over. */
+            background.restart(thread, System.nanoTime());
+        }
     }
 
+    /** The installed callback, or null if there is none or only a background callback runs. */
     @Uninterruptible(reason = "Prevent VM operations that modify the recurring callbacks.", callerMustBe = true)
     public static RecurringCallback getCallback(IsolateThread thread) {
         assert isEnabled();
         assert thread == CurrentIsolate.getCurrentThread() || VMOperation.isInProgressAtSafepoint();
 
         RecurringCallbackTimer value = timerTL.get(thread);
-        if (value != null) {
+        if (value != null && value != backgroundTimerTL.get(thread)) {
             return value.callback;
         }
         return null;
@@ -153,6 +226,11 @@ public class RecurringCallbackSupport {
         }
     }
 
+    /**
+     * Whether any callback is installed, a background callback included, unlike
+     * {@link #getCallback}: this predicate and {@link #needsNativeToJavaSlowpath} are about the
+     * timer that drives {@link SafepointCheckCounter}, and a background callback has one too.
+     */
     @Uninterruptible(reason = "Prevent VM operations that modify the recurring callbacks.", callerMustBe = true)
     static boolean isCallbackInstalled(IsolateThread thread) {
         return isEnabled() && timerTL.get(thread) != null;
@@ -178,6 +256,22 @@ public class RecurringCallbackSupport {
          * because a callback could be installed at a later point.
          */
         incrementSuspended();
+        incrementBackgroundSuspended();
+    }
+
+    /**
+     * Like {@link #suspendCallbackTimer}, but a background callback keeps running. For code that
+     * must not run arbitrary callbacks, such as application code that a regular callback could
+     * interrupt with an exception, but where a callback that is uninterruptible, allocation-free
+     * and lock-free is harmless, like the callback of the PGO stack sampler. Pair it with
+     * {@link #resumeRegularCallbackTimer}.
+     */
+    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
+    public static void suspendRegularCallbackTimer(@SuppressWarnings("unused") String reason) {
+        if (!isEnabled()) {
+            return;
+        }
+        incrementSuspended();
     }
 
     /**
@@ -191,6 +285,7 @@ public class RecurringCallbackSupport {
         }
 
         decrementSuspended();
+        decrementBackgroundSuspended();
         if (!isCallbackTimerSuspended()) {
             RecurringCallbackTimer timer = timerTL.get();
             if (timer != null) {
@@ -211,6 +306,19 @@ public class RecurringCallbackSupport {
      * method may trigger the execution of the recurring callback right away.
      */
     public static void resumeCallbackTimer() {
+        if (!isEnabled()) {
+            return;
+        }
+
+        decrementSuspended();
+        decrementBackgroundSuspended();
+        if (!isCallbackTimerSuspended()) {
+            resumeCallbackTimer0();
+        }
+    }
+
+    /** Resumes what {@link #suspendRegularCallbackTimer} suspended; like {@link #resumeCallbackTimer} otherwise. */
+    public static void resumeRegularCallbackTimer() {
         if (!isEnabled()) {
             return;
         }
@@ -240,6 +348,28 @@ public class RecurringCallbackSupport {
     public static boolean isCallbackTimerSuspended() {
         assert isEnabled();
         return suspendedTL.get() != 0;
+    }
+
+    /** Whether the background callback of the current thread is suspended, which regular suspensions alone do not do. */
+    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
+    private static boolean isBackgroundCallbackTimerSuspended() {
+        assert isEnabled();
+        return backgroundSuspendedTL.get() != 0;
+    }
+
+    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
+    private static void incrementBackgroundSuspended() {
+        assert isEnabled();
+        assert backgroundSuspendedTL.get() >= 0;
+        backgroundSuspendedTL.set(backgroundSuspendedTL.get() + 1);
+    }
+
+    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
+    private static void decrementBackgroundSuspended() {
+        assert isEnabled();
+        int newValue = backgroundSuspendedTL.get() - 1;
+        assert newValue >= 0;
+        backgroundSuspendedTL.set(newValue);
     }
 
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
@@ -300,6 +430,9 @@ public class RecurringCallbackSupport {
          * that we see a stale value because of read elimination.
          */
         private boolean isExecuting = false;
+
+        /** Set when this timer is installed as a background callback, which only some suspensions stop. */
+        private boolean isBackground;
 
         RecurringCallbackTimer() {
         }
@@ -397,7 +530,14 @@ public class RecurringCallbackSupport {
             } finally {
                 long afterNanos = System.nanoTime();
                 lastCallbackExecutionNanos = afterNanos;
-                updateCounter(afterNanos);
+                /*
+                 * The callback can reach a safepoint check, where another timer can take this
+                 * thread's slot (a background callback gives way to it). The counter then belongs
+                 * to that timer, which set it when it was installed.
+                 */
+                if (timerTL.get() == this) {
+                    updateCounter(afterNanos);
+                }
             }
         }
 
@@ -423,10 +563,27 @@ public class RecurringCallbackSupport {
                  */
                 setCounter(SafepointCheckCounter.MAX_VALUE);
             } else {
-                double checks = ewmaChecksPerNano * remainingNanos;
-                int value = checks > SafepointCheckCounter.MAX_VALUE ? SafepointCheckCounter.MAX_VALUE : ((checks < 1) ? 1 : (int) checks);
-                setCounter(value);
+                setCounter(checksFor(remainingNanos));
             }
+        }
+
+        /** The safepoint checks that this thread performs in {@code nanos}, at its measured rate. */
+        @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
+        private int checksFor(long nanos) {
+            double checks = ewmaChecksPerNano * nanos;
+            return checks > SafepointCheckCounter.MAX_VALUE ? SafepointCheckCounter.MAX_VALUE : ((checks < 1) ? 1 : (int) checks);
+        }
+
+        /**
+         * Starts this timer over on {@code thread} after another timer drove its
+         * {@link SafepointCheckCounter}: the statistics count the checks from now on, and the
+         * counter runs out at this timer's next deadline.
+         */
+        @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
+        void restart(IsolateThread thread, long nowNanos) {
+            lastCaptureNanos = nowNanos;
+            requestedChecks = checksFor(lastCallbackExecutionNanos + targetIntervalNanos - nowNanos);
+            SafepointCheckCounter.setVolatile(thread, requestedChecks);
         }
 
         @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
@@ -447,7 +604,7 @@ public class RecurringCallbackSupport {
              * if we tried to execute a recurring callback while holding the ThreadsLock with write
              * access.
              */
-            return isExecuting || isCallbackTimerSuspended() || ThreadsLock.hasWriteAccess();
+            return isExecuting || (isBackground ? isBackgroundCallbackTimerSuspended() : isCallbackTimerSuspended()) || ThreadsLock.hasWriteAccess();
         }
 
         /**

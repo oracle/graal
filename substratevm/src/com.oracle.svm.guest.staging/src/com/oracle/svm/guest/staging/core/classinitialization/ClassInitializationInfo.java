@@ -382,14 +382,15 @@ public final class ClassInitializationInfo {
          */
         if (Platform.includedIn(NATIVE_ONLY.class) && !superClassInitialization) {
             StackOverflowCheck.singleton().makeYellowZoneAvailable();
-            GuestStagingDependencyBridge.singleton().suspendCallbackTimer("Prevent deadlocks and other issues.");
+            /* A background callback, such as the PGO stack sampler, keeps running in the class initializer. */
+            GuestStagingDependencyBridge.singleton().suspendRegularCallbackTimer("Prevent deadlocks and other issues.");
         }
         try {
             ensureLinked0(hub);
             tryInitialize0(hub);
         } finally {
             if (Platform.includedIn(NATIVE_ONLY.class) && !superClassInitialization) {
-                GuestStagingDependencyBridge.singleton().resumeCallbackTimer();
+                GuestStagingDependencyBridge.singleton().resumeRegularCallbackTimer();
                 StackOverflowCheck.singleton().protectYellowZone();
             }
         }

@@ -89,6 +89,30 @@ public class SubgraphNode extends ParentNode {
         this.intrinsic = intrinsic;
     }
 
+    /**
+     * Creates a copy of this node that is dispatched on the exact receiver type {@code type}. The
+     * copy takes over the parsed subgraph and the children of this node, which must not be used
+     * afterwards (it is left without children and without a graph reference).
+     * <p>
+     * An intrinsic graph is not specialized: it is the substitution of the dispatched method, the
+     * same for every receiver type that reaches that method, so a type check gains nothing over the
+     * method check. The copy would also not be an intrinsic, and so would no longer be free in the
+     * cost model.
+     */
+    public SubgraphNode specializeForReceiverType(ResolvedJavaType type, double newFrequency) {
+        assert !intrinsic : "intrinsic graphs are not specialized: " + this;
+        SubgraphNode specialized = callTree().add(new SubgraphNode(compilationRootPosition(), invoke(), newFrequency, subgraph, false, dispatchedMethod, type, type, benefits, false));
+        for (CallTreeNode child : children().snapshot()) {
+            child.replaceAtPredecessor(null);
+            specialized.addChild(child);
+        }
+        return specialized;
+    }
+
+    public boolean isIntrinsic() {
+        return intrinsic;
+    }
+
     @Override
     public Map<Object, Object> getDebugProperties(Map<Object, Object> map) {
         Map<Object, Object> debugProperties = super.getDebugProperties(map);
@@ -285,7 +309,7 @@ public class SubgraphNode extends ParentNode {
     @Override
     public boolean isForceInlined() {
         return targetMethod() != null && (targetMethod().shouldBeInlined() || callTree().matchesForceInlineFilter(targetMethod()) ||
-                        callTree().matchDirectedInline(this) != null);
+                        callTree().matchDirectedInline(this) != null || callTree().profileForcesInline(this));
     }
 
     @Override
@@ -298,11 +322,19 @@ public class SubgraphNode extends ParentNode {
             return BenefitCostTuple.ZERO_COST;
         }
 
-        return InliningMath.getLocalCost(getReadonlySubgraph(), !monomorphic);
+        return InliningMath.getLocalCost(getCompilerNodeCount(), !monomorphic);
     }
 
     public int getRawLocalCost() {
-        return getReadonlySubgraph().getNodeCount();
+        return getCompilerNodeCount();
+    }
+
+    /**
+     * Size of this node's graph as the inlining heuristics see it; see
+     * {@link jdk.graal.compiler.phases.common.priorityinline.CallTree#compilerNodeCount}.
+     */
+    public int getCompilerNodeCount() {
+        return callTree().compilerNodeCount(getReadonlySubgraph());
     }
 
     @Override
