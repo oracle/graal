@@ -2274,7 +2274,7 @@ public class LoopVectorizationPhase extends PostRunCanonicalizationPhase<MidTier
                 InductionVariable iv = LoopVectorizationAnalysis.getInductionVariable(loop, address);
                 if (hasOnlySupportedUsages(value, vectorizedNodes)) {
                     if (iv != null) {
-                        if (LoopVectorizationAnalysis.canVectorizeIv(graph, iv) && isCompatibleWithCurrentIv(iv)) {
+                        if (LoopVectorizationAnalysis.canVectorizeAddressIv(graph, iv) && isCompatibleWithCurrentIv(iv)) {
                             AddressNode startAddress = createStartAddress(iv, address);
                             VectorStamp stamp = new VectorStamp(value.stamp(NodeView.DEFAULT));
                             /*
