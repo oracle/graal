@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2013, 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2013, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -41,7 +41,9 @@ import jdk.graal.compiler.asm.Label;
 import jdk.graal.compiler.asm.aarch64.AArch64ASIMDAssembler.ASIMDSize;
 import jdk.graal.compiler.asm.aarch64.AArch64Address.AddressingMode;
 import jdk.graal.compiler.asm.aarch64.AArch64MacroAssembler.MovSequenceAnnotation.MovAction;
+import jdk.graal.compiler.core.common.GraalBailoutException;
 import jdk.graal.compiler.core.common.NumUtil;
+import jdk.graal.compiler.core.common.PermanentBailoutException;
 import jdk.graal.compiler.debug.Assertions;
 import jdk.graal.compiler.debug.GraalError;
 import jdk.vm.ci.aarch64.AArch64;
@@ -57,6 +59,8 @@ public abstract class AArch64MacroAssembler extends AArch64Assembler {
     // Last immediate ldr/str instruction, which is a candidate to be merged.
     private AArch64MemoryEncoding lastImmLoadStoreEncoding;
     private boolean isImmLoadStoreMerged = false;
+
+    private boolean useFarJumpTableAddresses;
 
     public final AArch64ASIMDMacroAssembler neon;
 
@@ -1739,7 +1743,8 @@ public abstract class AArch64MacroAssembler extends AArch64Assembler {
         TEST_BIT_BRANCH_NONZERO(0x4), // (TBNZ)
         TEST_BIT_BRANCH_ZERO(0x5), // (TBZ)
         ADR(0x6), // (ADR)
-        JUMP_TABLE_TARGET_OFFSET(0x7); // (signed 32-bit integer value)
+        JUMP_TABLE_TARGET_OFFSET(0x7), // (signed 32-bit integer value)
+        JUMP_TABLE_ADDRESS(0x8); // (ADR or ADR + ADD)
 
         /**
          * Offset by which additional information encoded within the instruction to be patched must
@@ -1778,6 +1783,33 @@ public abstract class AArch64MacroAssembler extends AArch64Assembler {
             label.addPatchAt(position(), this);
             int extraInformation = dst.encoding;
             emitInt(PatchLabelKind.encode(PatchLabelKind.ADR, extraInformation));
+        }
+    }
+
+    @SuppressWarnings("serial")
+    public static final class JumpTableOutOfBoundsException extends GraalBailoutException {
+        private JumpTableOutOfBoundsException(int offset) {
+            super(true, "Jump table offset %d is out of ADR range", offset);
+        }
+    }
+
+    /**
+     * Enables long jump table addresses for an emission retry. This setting survives a reset.
+     */
+    public void setUseFarJumpTableAddresses() {
+        useFarJumpTableAddresses = true;
+    }
+
+    /**
+     * Loads the address of a jump table that will be emitted in a slow path. On retry, reserve one
+     * extra instruction to extend the forward reach to nearly 17 MiB without another register.
+     */
+    public void loadJumpTableAddress(Register dst, Label jumpTable) {
+        assert !jumpTable.isBound();
+        jumpTable.addPatchAt(position(), this);
+        emitInt(PatchLabelKind.encode(PatchLabelKind.JUMP_TABLE_ADDRESS, dst.encoding));
+        if (useFarJumpTableAddresses) {
+            nop();
         }
     }
 
@@ -2165,6 +2197,25 @@ public abstract class AArch64MacroAssembler extends AArch64Assembler {
             case ADR: {
                 Register reg = AArch64.cpuRegisters.get(extraInformation);
                 super.adr(reg, pcRelativeOffset, patchPos);
+                break;
+            }
+            case JUMP_TABLE_ADDRESS: {
+                Register reg = AArch64.cpuRegisters.get(extraInformation);
+                if (useFarJumpTableAddresses) {
+                    // Cap the shifted ADD at its largest immediate and use ADR for the remainder.
+                    int addPart = Math.min(pcRelativeOffset >>> 12, 0xfff) << 12;
+                    int adrPart = pcRelativeOffset - addPart;
+                    if (pcRelativeOffset < 0 || !NumUtil.isSignedNbit(21, adrPart)) {
+                        throw new PermanentBailoutException("Jump table offset %d is out of range for ADR + ADD", pcRelativeOffset);
+                    }
+                    super.adr(reg, adrPart, patchPos);
+                    super.add(64, reg, reg, addPart, patchPos + Integer.BYTES);
+                } else {
+                    if (!NumUtil.isSignedNbit(21, pcRelativeOffset)) {
+                        throw new JumpTableOutOfBoundsException(pcRelativeOffset);
+                    }
+                    super.adr(reg, pcRelativeOffset, patchPos);
+                }
                 break;
             }
             case JUMP_TABLE_TARGET_OFFSET: {

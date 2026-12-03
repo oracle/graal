@@ -2211,6 +2211,12 @@ public abstract class AArch64Assembler extends Assembler<CPUFeature> {
         addSubImmInstruction(ADD, dst, src, aimm, generalFromSize(size));
     }
 
+    protected void add(int size, Register dst, Register src, int aimm, int pos) {
+        assert verifySizeAndRegistersPP(size, dst, src);
+
+        emitInt(addSubImmEncoding(ADD, dst, src, aimm, generalFromSize(size)), pos);
+    }
+
     /**
      * C6.2.8 Add (Immediate) &amp; set flags.
      *
@@ -2263,7 +2269,11 @@ public abstract class AArch64Assembler extends Assembler<CPUFeature> {
     }
 
     private void addSubImmInstruction(Instruction instr, Register dst, Register src, int aimm, InstructionType type) {
-        emitInt(type.encoding | instr.encoding | AddSubImmOp | encodeAddSubtractImm(aimm) | rd(dst) | rs1(src));
+        emitInt(addSubImmEncoding(instr, dst, src, aimm, type));
+    }
+
+    private static int addSubImmEncoding(Instruction instr, Register dst, Register src, int aimm, InstructionType type) {
+        return type.encoding | instr.encoding | AddSubImmOp | encodeAddSubtractImm(aimm) | rd(dst) | rs1(src);
     }
 
     /**

@@ -117,6 +117,7 @@ import jdk.graal.compiler.asm.aarch64.AArch64Assembler.ConditionFlag;
 import jdk.graal.compiler.asm.aarch64.AArch64Assembler.PrefetchMode;
 import jdk.graal.compiler.asm.aarch64.AArch64Assembler.ShiftType;
 import jdk.graal.compiler.asm.aarch64.AArch64MacroAssembler;
+import jdk.graal.compiler.asm.aarch64.AArch64MacroAssembler.JumpTableOutOfBoundsException;
 import jdk.graal.compiler.asm.aarch64.AArch64MacroAssembler.ScratchRegister;
 import jdk.graal.compiler.code.CompilationResult;
 import jdk.graal.compiler.core.aarch64.AArch64AddressLoweringByUse;
@@ -2109,18 +2110,35 @@ public class SubstrateAArch64Backend extends SubstrateBackendWithAssembler<Subst
 
     @Override
     public void emitCode(CompilationResultBuilder crb, ResolvedJavaMethod installedCodeOwner, EntryPointDecorator entryPointDecorator) {
-        try {
-            crb.buildLabelOffsets();
-            crb.emitLIR();
-            finalizeCode(crb);
-        } catch (BranchTargetOutOfBoundsException e) {
-            // A branch estimation was wrong, now retry with conservative label ranges, this
-            // should always work
+        AArch64MacroAssembler masm = (AArch64MacroAssembler) crb.asm;
+        boolean conservativeBranches = crb.usesConservativeLabelRanges();
+        boolean farJumpTables = false;
+        while (true) { // TERMINATION ARGUMENT: Two fallbacks, each enabled at most once: at most three attempts.
+            if (conservativeBranches) {
+                crb.setConservativeLabelRanges();
+            } else {
+                crb.buildLabelOffsets();
+            }
+            if (farJumpTables) {
+                masm.setUseFarJumpTableAddresses();
+            }
+            try {
+                crb.emitLIR();
+                finalizeCode(crb);
+                return;
+            } catch (BranchTargetOutOfBoundsException e) {
+                if (conservativeBranches) {
+                    throw e;
+                }
+                conservativeBranches = true;
+            } catch (JumpTableOutOfBoundsException e) {
+                if (farJumpTables) {
+                    throw e;
+                }
+                farJumpTables = true;
+            }
             resetForEmittingCode(crb);
             crb.resetForEmittingCode();
-            crb.setConservativeLabelRanges();
-            crb.emitLIR();
-            finalizeCode(crb);
         }
     }
 
