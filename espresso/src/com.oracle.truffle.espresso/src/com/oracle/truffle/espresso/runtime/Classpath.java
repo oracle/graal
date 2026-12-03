@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2018, 2019, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2018, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -177,6 +177,11 @@ public final class Classpath {
             return true;
         }
 
+        @Override
+        public void close() throws IOException {
+            zipFile.close();
+        }
+
     }
 
     /**
@@ -213,6 +218,12 @@ public final class Classpath {
             return new ClasspathFile(classBytes, this, archiveName);
         }
 
+        @Override
+        public void close() {
+            // The extensions are owned by the language and can be shared with other contexts.
+            helper.close();
+        }
+
     }
 
     /**
@@ -222,6 +233,27 @@ public final class Classpath {
      */
     public List<ClasspathEntry> entries() {
         return entries;
+    }
+
+    /**
+     * Closes all resources owned by the entries of this classpath.
+     */
+    public void close() throws IOException {
+        IOException closeException = null;
+        for (ClasspathEntry entry : entries) {
+            try {
+                entry.close();
+            } catch (IOException e) {
+                if (closeException == null) {
+                    closeException = e;
+                } else {
+                    closeException.addSuppressed(e);
+                }
+            }
+        }
+        if (closeException != null) {
+            throw closeException;
+        }
     }
 
     /**
