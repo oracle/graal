@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2023, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -30,8 +30,6 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 
-import com.oracle.truffle.compiler.TruffleCompilerRuntime;
-
 import jdk.graal.compiler.debug.GraalError;
 import jdk.graal.compiler.util.CollectionsUtil;
 import jdk.graal.compiler.util.EconomicHashMap;
@@ -50,12 +48,17 @@ import jdk.vm.ci.meta.Signature;
  */
 public abstract class AbstractKnownTruffleTypes {
 
-    private final TruffleCompilerRuntime runtime;
+    @FunctionalInterface
+    protected interface TypeResolver {
+        ResolvedJavaType resolve(MetaAccessProvider metaAccess, String className, boolean required);
+    }
+
+    private final TypeResolver typeResolver;
     protected final MetaAccessProvider metaAccess;
     private TypeCache typeCache;
 
-    protected AbstractKnownTruffleTypes(TruffleCompilerRuntime runtime, MetaAccessProvider metaAccess) {
-        this.runtime = runtime;
+    protected AbstractKnownTruffleTypes(TypeResolver typeResolver, MetaAccessProvider metaAccess) {
+        this.typeResolver = typeResolver;
         this.metaAccess = metaAccess;
     }
 
@@ -64,13 +67,13 @@ public abstract class AbstractKnownTruffleTypes {
      * that will have methods or fields looked up as well.
      */
     public final ResolvedJavaType lookupType(String className) {
-        ResolvedJavaType type = runtime.resolveType(metaAccess, className);
+        ResolvedJavaType type = typeResolver.resolve(metaAccess, className, true);
         onTypeLookup(type);
         return type;
     }
 
     public final ResolvedJavaType lookupTypeOptional(String className) {
-        ResolvedJavaType type = runtime.resolveType(metaAccess, className, false);
+        ResolvedJavaType type = typeResolver.resolve(metaAccess, className, false);
         onTypeLookup(type);
         return type;
     }
@@ -86,7 +89,7 @@ public abstract class AbstractKnownTruffleTypes {
      * version creates a {@link TypeCache} for efficient access to fields and methods in the type.
      */
     protected final ResolvedJavaType lookupTypeCached(String className) {
-        ResolvedJavaType type = runtime.resolveType(metaAccess, className);
+        ResolvedJavaType type = typeResolver.resolve(metaAccess, className, true);
         onTypeLookup(type);
         this.typeCache = createTypeCache(type);
         return typeCache.declaringClass;

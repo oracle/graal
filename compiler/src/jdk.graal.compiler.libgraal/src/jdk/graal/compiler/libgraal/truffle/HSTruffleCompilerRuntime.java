@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2024, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2024, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -117,10 +117,20 @@ public final class HSTruffleCompilerRuntime extends HSObject implements TruffleC
 
     @Override
     public ResolvedJavaType resolveType(MetaAccessProvider metaAccess, String className, boolean required) {
+        return resolveType(className, required, required);
+    }
+
+    @Override
+    public ResolvedJavaType resolveHostType(MetaAccessProvider metaAccess, String className, boolean required) {
+        // Host types are loaded before runtime registration, not by the compiler thread.
+        return resolveType(className, required, false);
+    }
+
+    private ResolvedJavaType resolveType(String className, boolean required, boolean resolve) {
         String internalName = JNIUtil.getInternalName(className);
         JavaType jt;
         try {
-            jt = HotSpotJVMCIRuntime.runtime().lookupType(internalName, (HotSpotResolvedObjectType) classLoaderDelegate, required);
+            jt = HotSpotJVMCIRuntime.runtime().lookupType(internalName, (HotSpotResolvedObjectType) classLoaderDelegate, resolve);
         } catch (Exception e) {
             if (TRANSLATED_EXCEPTION != null && TRANSLATED_EXCEPTION.isInstance(e)) {
                 /*
@@ -141,7 +151,7 @@ public final class HSTruffleCompilerRuntime extends HSObject implements TruffleC
         }
         if (jt instanceof UnresolvedJavaType) {
             if (required) {
-                throw new NoClassDefFoundError(internalName);
+                throw new NoClassDefFoundError(resolve ? internalName : className + " (not loaded by OptimizedTruffleRuntime.initHostLookupTypes?)");
             } else {
                 return null;
             }
