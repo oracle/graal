@@ -155,7 +155,9 @@ public class AgnosticInliningPolicy implements InliningPolicy {
             return null;
         }
         if (parameterArrayUsages.count() != 1 || !(parameterArrayUsages.first() instanceof PiArrayNode || parameterArrayUsages.first() instanceof PiNode)) {
-            parameterArray.getDebug().log(DebugContext.VERBOSE_LEVEL, "Parameter array is not used only in a PiArray: %s", parameterArrayUsages.snapshot());
+            if (parameterArray.getDebug().isLogEnabled(DebugContext.VERBOSE_LEVEL)) {
+                parameterArray.getDebug().log(DebugContext.VERBOSE_LEVEL, "Parameter array is not used only in a PiArray: %s", parameterArrayUsages.snapshot());
+            }
             return null;
         }
         if (parameterArrayUsages.first() instanceof PiArrayNode) {
@@ -165,7 +167,9 @@ public class AgnosticInliningPolicy implements InliningPolicy {
                 return null;
             }
             if (piArrayUsages.count() != 1 || !(piArrayUsages.first() instanceof PiNode)) {
-                parameterArray.getDebug().log(DebugContext.VERBOSE_LEVEL, "PiArray is not used only in a Pi: %s", piArrayUsages.snapshot());
+                if (parameterArray.getDebug().isLogEnabled(DebugContext.VERBOSE_LEVEL)) {
+                    parameterArray.getDebug().log(DebugContext.VERBOSE_LEVEL, "PiArray is not used only in a Pi: %s", piArrayUsages.snapshot());
+                }
                 return null;
             }
             castArray = (PiNode) piArrayUsages.first();

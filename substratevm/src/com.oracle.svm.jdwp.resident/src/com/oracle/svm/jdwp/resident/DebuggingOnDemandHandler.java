@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023, 2023, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2023, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -205,9 +205,9 @@ public class DebuggingOnDemandHandler implements Signal.Handler {
                         CTypeConversion.CCharPointerHolder hsSignature = CTypeConversion.toCString("()Lcom/oracle/svm/jdwp/bridge/JDWPEventHandlerBridge;");
                         CTypeConversion.CCharPointerPointerHolder hsVMOptions = CTypeConversion.toCStrings(vmOptions.toArray(new String[0]))) {
 
-            ResidentJDWP.LOGGER.log("Loading libraryPath=" + libraryPath);
-            ResidentJDWP.LOGGER.log("jdwpOptions=" + jdwpOptions.jdwpOptions());
-            ResidentJDWP.LOGGER.log("additionalOptions=" + jdwpOptions.additionalOptions());
+            ResidentJDWP.LOGGER.log(() -> "Loading libraryPath=" + libraryPath);
+            ResidentJDWP.LOGGER.log(() -> "jdwpOptions=" + jdwpOptions.jdwpOptions());
+            ResidentJDWP.LOGGER.log(() -> "additionalOptions=" + jdwpOptions.additionalOptions());
 
             JNIJavaVMInitArgs args = StackValue.get(JNIJavaVMInitArgs.class);
 
@@ -272,7 +272,7 @@ public class DebuggingOnDemandHandler implements Signal.Handler {
                         return;
                     }
                     long threadId = JDWPBridgeImpl.getIds().toId(thread);
-                    ResidentJDWP.LOGGER.log("[StartDeathSupport] threadStarted[" + threadId + "](" + thread.getName() + ")");
+                    ResidentJDWP.LOGGER.log(() -> "[StartDeathSupport] threadStarted[" + threadId + "](" + thread.getName() + ")");
                     try (JNIMethodScope _ = new JNIMethodScope("JDWPServer::onThreadStart", currentThreadJniEnv())) {
                         jdwpEventHandler.onThreadStart(threadId);
                     }
@@ -292,7 +292,7 @@ public class DebuggingOnDemandHandler implements Signal.Handler {
                         return;
                     }
                     long threadId = JDWPBridgeImpl.getIds().toId(thread);
-                    ResidentJDWP.LOGGER.log("[StartDeathSupport] threadDied[" + threadId + "](" + thread.getName() + ")");
+                    ResidentJDWP.LOGGER.log(() -> "[StartDeathSupport] threadDied[" + threadId + "](" + thread.getName() + ")");
                     try (JNIMethodScope _ = new JNIMethodScope("JDWPServer::onThreadDeath", currentThreadJniEnv())) {
                         jdwpEventHandler.onThreadDeath(threadId);
                     }

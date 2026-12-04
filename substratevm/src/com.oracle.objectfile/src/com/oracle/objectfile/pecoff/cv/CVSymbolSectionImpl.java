@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2020, 2020, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2020, 2026, Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2020, 2020, Red Hat Inc. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
@@ -96,7 +96,7 @@ public final class CVSymbolSectionImpl extends CVSectionImpl {
         /* Write all records. */
         for (CVSymbolRecord record : cvRecords) {
             pos = CVUtil.align4(pos);
-            log("  [0x%08x] %s", pos, record.toString());
+            log("  [0x%08x] %s", pos, record);
             record.logContents();
             pos = record.computeFullContents(buffer, pos);
         }
