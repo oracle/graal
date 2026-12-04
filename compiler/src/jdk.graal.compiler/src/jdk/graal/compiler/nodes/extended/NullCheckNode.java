@@ -66,14 +66,14 @@ public final class NullCheckNode extends ImplicitNullCheckNode implements LIRLow
 
     public static NullCheckNode create(ValueNode object, JavaConstant deoptReasonAndAction, JavaConstant deoptSpeculation) {
         // Try to uncompress a compressed object before applying null check.
-        NullCheckNode nullCheck = tryUseUncompressedNullCheck(object);
+        NullCheckNode nullCheck = tryUseUncompressedNullCheck(object, deoptReasonAndAction, deoptSpeculation);
         if (nullCheck != null) {
             return nullCheck;
         }
         return new NullCheckNode(object, deoptReasonAndAction, deoptSpeculation);
     }
 
-    private static NullCheckNode tryUseUncompressedNullCheck(ValueNode value) {
+    private static NullCheckNode tryUseUncompressedNullCheck(ValueNode value, JavaConstant deoptReasonAndAction, JavaConstant deoptSpeculation) {
         Stamp stamp = value.stamp(NodeView.DEFAULT);
         // Do nothing if the value is not a compressed pointer.
         if (!(stamp instanceof AbstractPointerStamp) || !((AbstractPointerStamp) stamp).isCompressed()) {
@@ -101,7 +101,7 @@ public final class NullCheckNode extends ImplicitNullCheckNode implements LIRLow
         CompressionNode compression = (CompressionNode) uncompressed.copyWithInputs(false);
         compression = graph.addOrUniqueWithInputs(compression);
         OffsetAddressNode address = graph.addOrUniqueWithInputs(OffsetAddressNode.create(compression));
-        return new NullCheckNode(address);
+        return new NullCheckNode(address, deoptReasonAndAction, deoptSpeculation);
     }
 
     @Override
