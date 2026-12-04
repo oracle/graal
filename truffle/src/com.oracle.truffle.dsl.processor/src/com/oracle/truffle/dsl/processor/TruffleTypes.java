@@ -425,6 +425,7 @@ public class TruffleTypes {
     public static final String BytecodeSupport_Name = "com.oracle.truffle.api.bytecode.BytecodeSupport";
     public static final String BytecodeSupport_ConstantsBuffer_Name = "com.oracle.truffle.api.bytecode.BytecodeSupport.ConstantsBuffer";
     public static final String BytecodeSupport_CloneReferenceList_Name = "com.oracle.truffle.api.bytecode.BytecodeSupport.CloneReferenceList";
+    public static final String BytecodeSupport_LazyCyclicAssumption_Name = "com.oracle.truffle.api.bytecode.BytecodeSupport.LazyCyclicAssumption";
 
     public static final String ConstantOperand_Name = "com.oracle.truffle.api.bytecode.ConstantOperand";
     public static final String ContinuationResult_Name = "com.oracle.truffle.api.bytecode.ContinuationResult";
@@ -502,6 +503,7 @@ public class TruffleTypes {
     public final DeclaredType BytecodeSupport = c.getDeclaredTypeOptional(BytecodeSupport_Name);
     public final DeclaredType BytecodeSupport_ConstantsBuffer = c.getDeclaredTypeOptional(BytecodeSupport_ConstantsBuffer_Name);
     public final DeclaredType BytecodeSupport_CloneReferenceList = c.getDeclaredTypeOptional(BytecodeSupport_CloneReferenceList_Name);
+    public final DeclaredType BytecodeSupport_LazyCyclicAssumption = c.getDeclaredTypeOptional(BytecodeSupport_LazyCyclicAssumption_Name);
     public final DeclaredType ConstantOperand = c.getDeclaredTypeOptional(ConstantOperand_Name);
     public final DeclaredType ContinuationResult = c.getDeclaredTypeOptional(ContinuationResult_Name);
     public final DeclaredType ContinuationRootNode = c.getDeclaredTypeOptional(ContinuationRootNode_Name);

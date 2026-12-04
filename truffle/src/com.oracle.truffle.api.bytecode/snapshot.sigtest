@@ -288,6 +288,7 @@ hfds parser
 CLSS public final com.oracle.truffle.api.bytecode.BytecodeSupport
 innr public final static CloneReferenceList
 innr public final static ConstantsBuffer
+innr public final static LazyCyclicAssumption
 supr java.lang.Object
 
 CLSS public final static com.oracle.truffle.api.bytecode.BytecodeSupport$CloneReferenceList<%0 extends java.lang.Object>
@@ -308,6 +309,14 @@ meth public java.lang.Object[] materialize()
 meth public void clear()
 supr java.lang.Object
 hfds EMPTY,EMPTY_ARRAY,HASH_THRESHOLD,INITIAL_CAPACITY,MAX_CAPACITY,constants,keys,maxSize,size,values
+
+CLSS public final static com.oracle.truffle.api.bytecode.BytecodeSupport$LazyCyclicAssumption
+ outer com.oracle.truffle.api.bytecode.BytecodeSupport
+cons public init()
+meth public com.oracle.truffle.api.Assumption getAssumption(java.lang.String)
+meth public void invalidate(java.lang.String)
+supr java.lang.Object
+hfds CURRENT,current
 
 CLSS public final !enum com.oracle.truffle.api.bytecode.BytecodeTier
 fld public final static com.oracle.truffle.api.bytecode.BytecodeTier CACHED

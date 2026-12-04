@@ -198,12 +198,16 @@ final class AbstractBytecodeNodeElement extends AbstractElement {
         this.add(new CodeExecutableElement(Set.of(ABSTRACT), arrayOf(type(int.class)), "getBranchProfiles"));
         if (parent.model.usesBoxingElimination()) {
             this.add(new CodeExecutableElement(Set.of(ABSTRACT), arrayOf(type(byte.class)), "getLocalTags"));
-            /**
+            /*
              * Even though tags are only cached on cached nodes, all nodes need to implement these
              * methods, because the callee does not know if the node is cached/uncached.
              */
             getCachedLocalTagInternal = this.add(createGetCachedLocalTagInternal());
             setCachedLocalTagInternal = this.add(createSetCachedLocalTagInternal());
+            if (parent.model.hasYieldOperation()) {
+                var getAssumption = this.add(new CodeExecutableElement(Set.of(), types.Assumption, "getCurrentStableTagsAssumption"));
+                getAssumption.createBuilder().startReturn().string("null").end();
+            }
         } else {
             getCachedLocalTagInternal = null;
             setCachedLocalTagInternal = null;
