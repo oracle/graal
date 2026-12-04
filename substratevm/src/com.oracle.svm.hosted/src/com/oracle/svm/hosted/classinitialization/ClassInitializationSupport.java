@@ -118,6 +118,14 @@ import jdk.vm.ci.meta.ResolvedJavaType;
 @SingletonTraits(access = BuildtimeAccessOnly.class, layeredCallbacks = NoLayeredCallbacks.class, other = PartiallyLayerAware.class)
 public class ClassInitializationSupport implements JVMCIRuntimeClassInitializationSupport {
 
+    /** A user-facing failure caused specifically by executing a class initializer at build time. */
+    @SuppressWarnings("serial")
+    public static final class ClassInitializationException extends UserError.UserException {
+        ClassInitializationException(String message, Throwable cause) {
+            super(message, cause);
+        }
+    }
+
     private static final String GUEST_CLASS_INITIALIZATION_UTIL_CLASS_NAME = "com.oracle.svm.guest.hosted.classinitialization.ClassInitializationUtil";
 
     /**
@@ -282,7 +290,7 @@ public class ClassInitializationSupport implements JVMCIRuntimeClassInitializati
      * Returns the computed init kind for {@code type}, which can differ from the configured init
      * kind returned by {@link #specifiedInitKindFor(ResolvedJavaType)}.
      */
-    InitKind computedInitKindFor(ResolvedJavaType type) {
+    public InitKind computedInitKindFor(ResolvedJavaType type) {
         return classInitKinds.get(normalizeType(type));
     }
 
@@ -298,8 +306,11 @@ public class ClassInitializationSupport implements JVMCIRuntimeClassInitializati
     }
 
     /** Returns all types of a single {@link InitKind}. */
-    Set<ResolvedJavaType> classesWithKind(InitKind kind) {
-        return classInitKinds.entrySet().stream().filter(e -> e.getValue() == kind).map(Map.Entry::getKey).collect(Collectors.toSet());
+    public Set<ResolvedJavaType> classesWithKind(InitKind kind) {
+        return classInitKinds.entrySet().stream()
+                        .filter(e -> e.getValue() == kind)
+                        .map(Map.Entry::getKey)
+                        .collect(Collectors.toSet());
     }
 
     /**
@@ -338,6 +349,15 @@ public class ClassInitializationSupport implements JVMCIRuntimeClassInitializati
     }
 
     /**
+     * Returns {@code true} if the provided type and all of its class-initialization dependencies
+     * can be initialized at image build time. An unsuccessful computation is not memoized, so this
+     * query does not assign run-time initialization to unspecified dependencies.
+     */
+    public boolean canInitializeAtBuildTime(ResolvedJavaType type) {
+        return computeInitKindAndMaybeInitializeClass(normalizeType(type), false) == InitKind.BUILD_TIME;
+    }
+
+    /**
      * Ensure class is initialized. Report class initialization errors in a user-friendly way if
      * class initialization fails.
      */
@@ -370,7 +390,7 @@ public class ClassInitializationSupport implements JVMCIRuntimeClassInitializati
                 String msg = "Class initialization of " + JVMCIReflectionUtil.getTypeName(type) + " failed. " +
                                 LinkAtBuildTimeSupport.singleton().errorMessageFor(type) + " " +
                                 instructionsToInitializeAtRuntime(type);
-                throw UserError.abort(ex, "%s", msg);
+                throw new ClassInitializationException(msg, ex);
             }
 
             if (allowErrors) {
@@ -381,7 +401,7 @@ public class ClassInitializationSupport implements JVMCIRuntimeClassInitializati
                 JavaConstant details = access.invokeStatic(guestFormatExceptionInInitializerError, exception);
                 msg += access.asHostString(details);
             }
-            throw UserError.abort(ex, "%s", msg);
+            throw new ClassInitializationException(msg, ex);
         }
     }
 
@@ -643,7 +663,7 @@ public class ClassInitializationSupport implements JVMCIRuntimeClassInitializati
         return result;
     }
 
-    String reasonForClass(ResolvedJavaType type) {
+    public String reasonForClass(ResolvedJavaType type) {
         ResolvedJavaType guestType = normalizeType(type);
         InitKind initKind = classInitKinds.get(guestType);
         String reason = classInitializationConfiguration.lookupReason(JVMCIReflectionUtil.getTypeName(guestType));

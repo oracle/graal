@@ -2381,6 +2381,7 @@ driver_exe_build_args = driver_build_args + svm_experimental_options([
     '-H:-ParseRuntimeOptions',
     f'-R:{max_heap_size_flag}',
 ]) + [
+    '--initialize-at-run-time=com.oracle.truffle',
     '--initialize-at-run-time=com.oracle.svm.shared.util.LogUtils',
 ]
 
@@ -2600,6 +2601,9 @@ libgraal_build_args = [
 
     # Need jdk.internal.module.Modules to do exporting
     '-J--add-exports=java.base/jdk.internal.module=ALL-UNNAMED',
+
+    # The libgraal loader links FieldOffsetsTransformer in its unnamed module before feature callbacks.
+    '-J--add-exports=org.graalvm.nativeimage/org.graalvm.nativeimage.impl=ALL-UNNAMED',
 
     # This is the truffle:TRUFFLE_COMPILER dependency that defines
     # the Truffle compiler API.
@@ -2969,7 +2973,7 @@ mx_sdk_vm.register_graalvm_component(mx_sdk_vm.GraalVmJreComponent(
             links=['bin/<exe:native-image-configure>'], # retain the previous name as a symlink
             jar_distributions=['substratevm:SVM_CONFIGURE'],
             main_class='com.oracle.svm.configure.ConfigurationTool',
-            build_args=svm_experimental_options([
+            build_args=['--initialize-at-run-time=com.oracle.truffle'] + svm_experimental_options([
                 '-H:-ParseRuntimeOptions',
                 '-H:+TreatAllTypeReachableConditionsAsTypeReached',
             ]),
