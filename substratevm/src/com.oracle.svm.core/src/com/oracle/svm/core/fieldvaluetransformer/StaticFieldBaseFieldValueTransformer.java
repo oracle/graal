@@ -28,7 +28,7 @@ import com.oracle.svm.shared.BuildPhaseProvider;
 import com.oracle.svm.core.StaticFieldsSupport;
 import com.oracle.svm.core.annotate.RecomputeFieldValue.Kind;
 
-import org.graalvm.nativeimage.impl.FieldValueTransformerRequiresUniverse;
+import org.graalvm.nativeimage.hosted.FieldValueTransformerRequiresUniverse;
 
 import jdk.graal.compiler.nodes.ValueNode;
 import jdk.graal.compiler.nodes.spi.CoreProviders;

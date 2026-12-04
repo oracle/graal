@@ -27,7 +27,7 @@ package com.oracle.svm.hosted.classinitialization.pbti;
 import org.graalvm.collections.Equivalence;
 import org.graalvm.collections.Pair;
 import org.graalvm.nativeimage.ImageSingletons;
-import org.graalvm.nativeimage.impl.FieldValueTransformerRequiresUniverse;
+import org.graalvm.nativeimage.hosted.FieldValueTransformerRequiresUniverse;
 import org.graalvm.nativeimage.impl.clinit.ClassInitializationTracking;
 
 import com.oracle.graal.pointsto.constraints.UnsupportedPlatformException;

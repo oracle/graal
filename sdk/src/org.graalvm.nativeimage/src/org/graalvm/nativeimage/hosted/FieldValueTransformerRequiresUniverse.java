@@ -38,7 +38,7 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-package org.graalvm.nativeimage.impl;
+package org.graalvm.nativeimage.hosted;
 
 /**
  * Marker interface to denote that a field value transformer
@@ -62,8 +62,6 @@ package org.graalvm.nativeimage.impl;
  * This marker interface can be used on external code, but is mostly relevant for internal transformers.
  * It is placed in this package in order to be available for {@code jdk.graal.compiler.libgraal.LibGraalFeature}.
  * </p>
- *
- * @since 25.7
  */
 public interface FieldValueTransformerRequiresUniverse {
 }

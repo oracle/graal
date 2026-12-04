@@ -26,7 +26,7 @@ package com.oracle.svm.core.reflect.target;
 
 import java.lang.reflect.Executable;
 
-import org.graalvm.nativeimage.impl.FieldValueTransformerRequiresUniverse;
+import org.graalvm.nativeimage.hosted.FieldValueTransformerRequiresUniverse;
 
 import com.oracle.svm.core.annotate.RecomputeFieldValue;
 import com.oracle.svm.core.reflect.SubstrateAccessor;
