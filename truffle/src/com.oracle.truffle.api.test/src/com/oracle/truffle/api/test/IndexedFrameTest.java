@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2021, 2022, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2021, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -45,6 +45,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
@@ -271,16 +272,11 @@ public class IndexedFrameTest {
         assertTrue("Expected error message '" + expected + "', but was '" + e.getMessage() + "'.", e.getMessage().contains(expected));
     }
 
-    private static void assertIndexOutOfBounds(int index, IndexOutOfBoundsException e) {
-        assertTrue("Expected: Index " + index + " to be out of bounds.", e.getMessage().contains("Index " + index));
-    }
-
     private static final String ASSERTION_ERROR_EXPECTED = "Should have thrown assertion error";
     private static final String SWITCH_STATIC_NON_STATIC = "Cannot switch between static and non-static slot kind";
     private static final String NON_STATIC_READ_OF_STATIC_SLOT = "Unexpected non-static read of static frame slot";
     private static final String STATIC_WRITE_OF_NON_STATIC_SLOT = "Unexpected static write of non-static frame slot";
     private static final String NON_STATIC_WRITE_OF_STATIC_SLOT = "Unexpected non-static write of static frame slot";
-    private static final String OUT_OF_BOUNDS_EXPECTED = "Expected out of bounds exception";
 
     @Test
     public void testNoStaticFrame() {
@@ -1051,236 +1047,67 @@ public class IndexedFrameTest {
 
         FrameDescriptor descriptor = builder.build();
 
+        // HotSpot fast-throw bounds exceptions may have no message. Check only the exception type.
         testWithFrames(descriptor, frame -> {
-            try {
-                frame.setIntStatic(-1, 42);
-                fail(OUT_OF_BOUNDS_EXPECTED);
-            } catch (IndexOutOfBoundsException e) {
-                assertIndexOutOfBounds(-1, e);
-            }
-            try {
-                frame.setIntStatic(1, 42);
-                fail(OUT_OF_BOUNDS_EXPECTED);
-            } catch (IndexOutOfBoundsException e) {
-                assertIndexOutOfBounds(1, e);
-            }
-            try {
-                frame.getIntStatic(-1);
-                fail(OUT_OF_BOUNDS_EXPECTED);
-            } catch (IndexOutOfBoundsException e) {
-                assertIndexOutOfBounds(-1, e);
-            }
-            try {
-                frame.getIntStatic(1);
-                fail(OUT_OF_BOUNDS_EXPECTED);
-            } catch (IndexOutOfBoundsException e) {
-                assertIndexOutOfBounds(1, e);
-            }
+            assertThrows(IndexOutOfBoundsException.class, () -> frame.setIntStatic(-1, 42));
+            assertThrows(IndexOutOfBoundsException.class, () -> frame.setIntStatic(1, 42));
+            assertThrows(IndexOutOfBoundsException.class, () -> frame.getIntStatic(-1));
+            assertThrows(IndexOutOfBoundsException.class, () -> frame.getIntStatic(1));
 
-            try {
-                frame.setIntStatic(0, 0);
-                frame.copyPrimitiveStatic(0, 1);
-                fail(OUT_OF_BOUNDS_EXPECTED);
-            } catch (IndexOutOfBoundsException e) {
-                assertIndexOutOfBounds(1, e);
-            }
-            try {
-                frame.setIntStatic(0, 0);
-                frame.copyPrimitiveStatic(1, 0);
-                fail(OUT_OF_BOUNDS_EXPECTED);
-            } catch (IndexOutOfBoundsException e) {
-                assertIndexOutOfBounds(1, e);
-            }
-            try {
-                frame.setIntStatic(0, 0);
-                frame.copyPrimitiveStatic(0, -1);
-                fail(OUT_OF_BOUNDS_EXPECTED);
-            } catch (IndexOutOfBoundsException e) {
-                assertIndexOutOfBounds(-1, e);
-            }
-            try {
-                frame.setIntStatic(0, 0);
-                frame.copyPrimitiveStatic(-1, 0);
-                fail(OUT_OF_BOUNDS_EXPECTED);
-            } catch (IndexOutOfBoundsException e) {
-                assertIndexOutOfBounds(-1, e);
-            }
+            frame.setIntStatic(0, 0);
+            assertThrows(IndexOutOfBoundsException.class, () -> frame.copyPrimitiveStatic(0, 1));
+            frame.setIntStatic(0, 0);
+            assertThrows(IndexOutOfBoundsException.class, () -> frame.copyPrimitiveStatic(1, 0));
+            frame.setIntStatic(0, 0);
+            assertThrows(IndexOutOfBoundsException.class, () -> frame.copyPrimitiveStatic(0, -1));
+            frame.setIntStatic(0, 0);
+            assertThrows(IndexOutOfBoundsException.class, () -> frame.copyPrimitiveStatic(-1, 0));
 
-            try {
-                frame.setObjectStatic(0, null);
-                frame.copyObjectStatic(0, 1);
-                fail(OUT_OF_BOUNDS_EXPECTED);
-            } catch (IndexOutOfBoundsException e) {
-                assertIndexOutOfBounds(1, e);
-            }
-            try {
-                frame.setObjectStatic(0, null);
-                frame.copyObjectStatic(1, 0);
-                fail(OUT_OF_BOUNDS_EXPECTED);
-            } catch (IndexOutOfBoundsException e) {
-                assertIndexOutOfBounds(1, e);
-            }
-            try {
-                frame.setObjectStatic(0, null);
-                frame.copyObjectStatic(0, -1);
-                fail(OUT_OF_BOUNDS_EXPECTED);
-            } catch (IndexOutOfBoundsException e) {
-                assertIndexOutOfBounds(-1, e);
-            }
-            try {
-                frame.setObjectStatic(0, null);
-                frame.copyObjectStatic(-1, 0);
-                fail(OUT_OF_BOUNDS_EXPECTED);
-            } catch (IndexOutOfBoundsException e) {
-                assertIndexOutOfBounds(-1, e);
-            }
+            frame.setObjectStatic(0, null);
+            assertThrows(IndexOutOfBoundsException.class, () -> frame.copyObjectStatic(0, 1));
+            frame.setObjectStatic(0, null);
+            assertThrows(IndexOutOfBoundsException.class, () -> frame.copyObjectStatic(1, 0));
+            frame.setObjectStatic(0, null);
+            assertThrows(IndexOutOfBoundsException.class, () -> frame.copyObjectStatic(0, -1));
+            frame.setObjectStatic(0, null);
+            assertThrows(IndexOutOfBoundsException.class, () -> frame.copyObjectStatic(-1, 0));
 
-            try {
-                frame.copyStatic(0, 1);
-                fail(OUT_OF_BOUNDS_EXPECTED);
-            } catch (IndexOutOfBoundsException e) {
-                assertIndexOutOfBounds(1, e);
-            }
-            try {
-                frame.copyStatic(1, 0);
-                fail(OUT_OF_BOUNDS_EXPECTED);
-            } catch (IndexOutOfBoundsException e) {
-                assertIndexOutOfBounds(1, e);
-            }
-            try {
-                frame.copyStatic(0, -1);
-                fail(OUT_OF_BOUNDS_EXPECTED);
-            } catch (IndexOutOfBoundsException e) {
-                assertIndexOutOfBounds(-1, e);
-            }
-            try {
-                frame.copyStatic(-1, 0);
-                fail(OUT_OF_BOUNDS_EXPECTED);
-            } catch (IndexOutOfBoundsException e) {
-                assertIndexOutOfBounds(-1, e);
-            }
+            assertThrows(IndexOutOfBoundsException.class, () -> frame.copyStatic(0, 1));
+            assertThrows(IndexOutOfBoundsException.class, () -> frame.copyStatic(1, 0));
+            assertThrows(IndexOutOfBoundsException.class, () -> frame.copyStatic(0, -1));
+            assertThrows(IndexOutOfBoundsException.class, () -> frame.copyStatic(-1, 0));
 
-            try {
-                frame.setIntStatic(0, 0);
-                frame.swapPrimitiveStatic(0, 1);
-                fail(OUT_OF_BOUNDS_EXPECTED);
-            } catch (IndexOutOfBoundsException e) {
-                assertIndexOutOfBounds(1, e);
-            }
-            try {
-                frame.setIntStatic(0, 0);
-                frame.swapPrimitiveStatic(1, 0);
-                fail(OUT_OF_BOUNDS_EXPECTED);
-            } catch (IndexOutOfBoundsException e) {
-                assertIndexOutOfBounds(1, e);
-            }
-            try {
-                frame.setIntStatic(0, 0);
-                frame.swapPrimitiveStatic(0, -1);
-                fail(OUT_OF_BOUNDS_EXPECTED);
-            } catch (IndexOutOfBoundsException e) {
-                assertIndexOutOfBounds(-1, e);
-            }
-            try {
-                frame.setIntStatic(0, 0);
-                frame.swapPrimitiveStatic(-1, 0);
-                fail(OUT_OF_BOUNDS_EXPECTED);
-            } catch (IndexOutOfBoundsException e) {
-                assertIndexOutOfBounds(-1, e);
-            }
+            frame.setIntStatic(0, 0);
+            assertThrows(IndexOutOfBoundsException.class, () -> frame.swapPrimitiveStatic(0, 1));
+            frame.setIntStatic(0, 0);
+            assertThrows(IndexOutOfBoundsException.class, () -> frame.swapPrimitiveStatic(1, 0));
+            frame.setIntStatic(0, 0);
+            assertThrows(IndexOutOfBoundsException.class, () -> frame.swapPrimitiveStatic(0, -1));
+            frame.setIntStatic(0, 0);
+            assertThrows(IndexOutOfBoundsException.class, () -> frame.swapPrimitiveStatic(-1, 0));
 
-            try {
-                frame.setObjectStatic(0, null);
-                frame.swapObjectStatic(0, 1);
-                fail(OUT_OF_BOUNDS_EXPECTED);
-            } catch (IndexOutOfBoundsException e) {
-                assertIndexOutOfBounds(1, e);
-            }
-            try {
-                frame.setObjectStatic(0, null);
-                frame.swapObjectStatic(1, 0);
-                fail(OUT_OF_BOUNDS_EXPECTED);
-            } catch (IndexOutOfBoundsException e) {
-                assertIndexOutOfBounds(1, e);
-            }
-            try {
-                frame.setObjectStatic(0, null);
-                frame.swapObjectStatic(0, -1);
-                fail(OUT_OF_BOUNDS_EXPECTED);
-            } catch (IndexOutOfBoundsException e) {
-                assertIndexOutOfBounds(-1, e);
-            }
-            try {
-                frame.setObjectStatic(0, null);
-                frame.swapObjectStatic(-1, 0);
-                fail(OUT_OF_BOUNDS_EXPECTED);
-            } catch (IndexOutOfBoundsException e) {
-                assertIndexOutOfBounds(-1, e);
-            }
+            frame.setObjectStatic(0, null);
+            assertThrows(IndexOutOfBoundsException.class, () -> frame.swapObjectStatic(0, 1));
+            frame.setObjectStatic(0, null);
+            assertThrows(IndexOutOfBoundsException.class, () -> frame.swapObjectStatic(1, 0));
+            frame.setObjectStatic(0, null);
+            assertThrows(IndexOutOfBoundsException.class, () -> frame.swapObjectStatic(0, -1));
+            frame.setObjectStatic(0, null);
+            assertThrows(IndexOutOfBoundsException.class, () -> frame.swapObjectStatic(-1, 0));
 
-            try {
-                frame.swapStatic(0, 1);
-                fail(OUT_OF_BOUNDS_EXPECTED);
-            } catch (IndexOutOfBoundsException e) {
-                assertIndexOutOfBounds(1, e);
-            }
-            try {
-                frame.swapStatic(1, 0);
-                fail(OUT_OF_BOUNDS_EXPECTED);
-            } catch (IndexOutOfBoundsException e) {
-                assertIndexOutOfBounds(1, e);
-            }
-            try {
-                frame.swapStatic(0, -1);
-                fail(OUT_OF_BOUNDS_EXPECTED);
-            } catch (IndexOutOfBoundsException e) {
-                assertIndexOutOfBounds(-1, e);
-            }
-            try {
-                frame.swapStatic(-1, 0);
-                fail(OUT_OF_BOUNDS_EXPECTED);
-            } catch (IndexOutOfBoundsException e) {
-                assertIndexOutOfBounds(-1, e);
-            }
+            assertThrows(IndexOutOfBoundsException.class, () -> frame.swapStatic(0, 1));
+            assertThrows(IndexOutOfBoundsException.class, () -> frame.swapStatic(1, 0));
+            assertThrows(IndexOutOfBoundsException.class, () -> frame.swapStatic(0, -1));
+            assertThrows(IndexOutOfBoundsException.class, () -> frame.swapStatic(-1, 0));
 
-            try {
-                frame.clearPrimitiveStatic(-1);
-                fail(OUT_OF_BOUNDS_EXPECTED);
-            } catch (IndexOutOfBoundsException e) {
-                assertIndexOutOfBounds(-1, e);
-            }
-            try {
-                frame.clearPrimitiveStatic(1);
-                fail(OUT_OF_BOUNDS_EXPECTED);
-            } catch (IndexOutOfBoundsException e) {
-                assertIndexOutOfBounds(1, e);
-            }
+            assertThrows(IndexOutOfBoundsException.class, () -> frame.clearPrimitiveStatic(-1));
+            assertThrows(IndexOutOfBoundsException.class, () -> frame.clearPrimitiveStatic(1));
 
-            try {
-                frame.clearObjectStatic(-1);
-                fail(OUT_OF_BOUNDS_EXPECTED);
-            } catch (IndexOutOfBoundsException e) {
-                assertIndexOutOfBounds(-1, e);
-            }
-            try {
-                frame.clearObjectStatic(1);
-                fail(OUT_OF_BOUNDS_EXPECTED);
-            } catch (IndexOutOfBoundsException e) {
-                assertIndexOutOfBounds(1, e);
-            }
+            assertThrows(IndexOutOfBoundsException.class, () -> frame.clearObjectStatic(-1));
+            assertThrows(IndexOutOfBoundsException.class, () -> frame.clearObjectStatic(1));
 
-            try {
-                frame.clearStatic(-1);
-                fail(OUT_OF_BOUNDS_EXPECTED);
-            } catch (IndexOutOfBoundsException e) {
-                assertIndexOutOfBounds(-1, e);
-            }
-            try {
-                frame.clearStatic(1);
-                fail(OUT_OF_BOUNDS_EXPECTED);
-            } catch (IndexOutOfBoundsException e) {
-                assertIndexOutOfBounds(1, e);
-            }
+            assertThrows(IndexOutOfBoundsException.class, () -> frame.clearStatic(-1));
+            assertThrows(IndexOutOfBoundsException.class, () -> frame.clearStatic(1));
         });
     }
 
