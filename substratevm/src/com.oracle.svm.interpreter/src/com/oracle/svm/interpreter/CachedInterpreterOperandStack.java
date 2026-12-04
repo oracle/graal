@@ -24,86 +24,35 @@
  */
 package com.oracle.svm.interpreter;
 
-import static com.oracle.svm.espresso.classfile.Constants.JVM_ArrayType_Boolean;
-import static com.oracle.svm.espresso.classfile.Constants.JVM_ArrayType_Byte;
-import static com.oracle.svm.espresso.classfile.Constants.JVM_ArrayType_Char;
-import static com.oracle.svm.espresso.classfile.Constants.JVM_ArrayType_Double;
-import static com.oracle.svm.espresso.classfile.Constants.JVM_ArrayType_Float;
-import static com.oracle.svm.espresso.classfile.Constants.JVM_ArrayType_Int;
-import static com.oracle.svm.espresso.classfile.Constants.JVM_ArrayType_Long;
-import static com.oracle.svm.espresso.classfile.Constants.JVM_ArrayType_Short;
-
 import com.oracle.svm.interpreter.metadata.InterpreterUnresolvedSignature;
 import com.oracle.svm.shared.AlwaysInline;
 
 import jdk.graal.compiler.api.directives.GraalDirectives;
-import jdk.internal.misc.Unsafe;
 import jdk.vm.ci.meta.JavaKind;
 
 /**
- * Operand-stack overlay used by bytecode handlers. Up to two primitive slots are kept in the
- * threaded-handler state instead of being written to the frame. A long or double occupies two
- * slots, with its payload in the upper slot. Object values are always
- * materialized so that reference-map and stack-walking semantics remain unchanged. Profiling and
- * debugging use the materialized stack without caching primitives.
- *
- * The following diagram shows the slot layout and the state machine for one-slot primitive pushes
- * and pops. The inherited execution modes are defined in {@link InterpreterOperandStack}; this class
- * adds {@link #STATE_TOS_1} and {@link #STATE_TOS_2} for cached execution.
+ * Operand-stack overlay for threaded bytecode handlers. {@code top} is the first slot above
+ * the materialized operands. Cached operands start there and occupy the following logical slots:
  *
  * <pre>{@code
- * Slots from bottom to top (top is the first slot not stored in the frame):
- *
- * STATE_NORMAL   [ ... frame ... ] | top
- * STATE_TOS_1    [ ... frame ... ] | tosPrimitive0
- * STATE_TOS_2    [ ... frame ... ] | tosPrimitive0 | tosPrimitive1
- *                                ^ top
- *
- * One-slot primitives (int/float):
- *
- *                   +-----+
- *                   | pop |
- *     +---------------+   |
- *     | STATE_NORMAL  |<--+    // memory stack only
- *     +---------------+
- *       |           ^
- *       | push      | pop
- *       v           |
- *     +---------------+
- *     | STATE_TOS_1   |        // tosPrimitive0 is valid
- *     +---------------+
- *       |           ^
- *       | push      | pop
- *       v           |
- *     +---------------+
- * +-->| STATE_TOS_2   |        // tosPrimitive0 and tosPrimitive1 are valid
- * |   +---------------+
- * |     | push
- * +-----+
+ * State                  Logical slots    Valid fields (bottom to top)
+ * STATE_TOS_NARROW             1          tosPrimitive0
+ * STATE_TOS_NARROW_PAIR        2          tosPrimitive0, tosPrimitive1
+ * STATE_TOS_WIDE               2          tosPrimitive0 (all long or double bits)
+ * STATE_TOS_WIDE_PAIR          4          tosPrimitive0, tosPrimitive1 (all bits of each value)
  * }</pre>
  *
- * Pushing into a full cache spills the oldest slot to the frame. Long/double pushes spill existing
- * cached slots and use both cache slots; pops consume two slots, including a frame slot if only the
- * payload is cached. Flushing writes cached slots to the frame and resets the cache state to
- * {@link #STATE_NORMAL}. Object and return-address pushes flush first.
+ * A second consecutive wide push caches both values. A third wide push or a narrow push
+ * above wide operands flushes the cached wide values. Object and return-address pushes flush the cache.
+ * References always reside in the frame. Profiling and debugging keep all operands materialized.
  */
 final class CachedInterpreterOperandStack extends InterpreterOperandStack {
-    private static final Unsafe UNSAFE = Unsafe.getUnsafe();
+    static final int STATE_TOS_NARROW = 3;
+    static final int STATE_TOS_NARROW_PAIR = 4;
+    static final int STATE_TOS_WIDE = 5;
+    static final int STATE_TOS_WIDE_PAIR = 6;
 
-    /** Normal execution with one cached primitive slot in {@link #tosPrimitive0}. */
-    static final int STATE_TOS_1 = 3;
-    /** Normal execution with two cached primitive slots, ordered from bottom to top. */
-    static final int STATE_TOS_2 = 4;
-
-    /**
-     * Primitive bits for slot {@code top}, used in both cached states. This is the unused lower
-     * slot when a complete long or double is cached.
-     */
     private long tosPrimitive0;
-    /**
-     * Primitive bits for slot {@code top + 1}, used only in {@link #STATE_TOS_2}. Holds the payload
-     * when a complete long or double is cached. Inactive cache fields must not be observed.
-     */
     private long tosPrimitive1;
 
     @AlwaysInline("Expose the operand-stack overlay to escape analysis in interpreter entry")
@@ -111,11 +60,34 @@ final class CachedInterpreterOperandStack extends InterpreterOperandStack {
         super(top);
     }
 
-    /** Accepts the base execution modes and the two cached-slot states. */
+    /** Accepts the base execution modes and the cached states. */
     @Override
     @AlwaysInline("Keep state validation from materializing the operand stack")
     boolean isValidState(int candidateState) {
-        return candidateState >= STATE_NORMAL && candidateState <= STATE_TOS_2;
+        return candidateState >= STATE_NORMAL && candidateState <= STATE_TOS_WIDE_PAIR;
+    }
+
+    @Override
+    @AlwaysInline("Fold the verified top operand shape in each handler variant")
+    void checkTopOperandKind(JavaKind kind) {
+        // References live in the frame. Cached primitives constrain the width of the top operand.
+        boolean compatible = switch (state) {
+            case STATE_TOS_NARROW, STATE_TOS_NARROW_PAIR -> kind.isPrimitive() && !kind.needsTwoSlots();
+            case STATE_TOS_WIDE, STATE_TOS_WIDE_PAIR -> kind.needsTwoSlots();
+            default -> true;
+        };
+        if (!compatible) {
+            GraalDirectives.unreachable();
+        }
+    }
+
+    @Override
+    @AlwaysInline("Fold the verified receiver shape before resolving the field")
+    void checkInstanceFieldReceiver(boolean isStore) {
+        // References live in the frame. A store can have one cached value above its receiver.
+        if (state == STATE_TOS_NARROW_PAIR || state == STATE_TOS_WIDE_PAIR || (!isStore && (state == STATE_TOS_NARROW || state == STATE_TOS_WIDE))) {
+            GraalDirectives.unreachable();
+        }
     }
 
     /**
@@ -124,7 +96,7 @@ final class CachedInterpreterOperandStack extends InterpreterOperandStack {
     @Override
     @AlwaysInline("Keep InterpreterOperandStack virtual-expanded")
     long topForFrameStackOperation() {
-        assert state != STATE_TOS_1 && state != STATE_TOS_2;
+        assert state < STATE_TOS_NARROW;
         return super.topForFrameStackOperation();
     }
 
@@ -150,15 +122,24 @@ final class CachedInterpreterOperandStack extends InterpreterOperandStack {
     @AlwaysInline("Keep InterpreterOperandStack virtual-expanded")
     void materialize(InterpreterFrame frame) {
         switch (state) {
-            case STATE_TOS_1 -> {
+            case STATE_TOS_NARROW -> {
                 frame.setPrimitive(top, 0, tosPrimitive0);
                 top++;
                 state = STATE_NORMAL;
             }
-            case STATE_TOS_2 -> {
+            case STATE_TOS_NARROW_PAIR -> {
                 frame.setPrimitive(top, 0, tosPrimitive0);
                 frame.setPrimitive(top, 1, tosPrimitive1);
                 top += 2;
+                state = STATE_NORMAL;
+            }
+            case STATE_TOS_WIDE_PAIR -> {
+                super.pushLong(frame, tosPrimitive0);
+                super.pushLong(frame, tosPrimitive1);
+                state = STATE_NORMAL;
+            }
+            case STATE_TOS_WIDE -> {
+                super.pushLong(frame, tosPrimitive0);
                 state = STATE_NORMAL;
             }
             default -> {
@@ -175,8 +156,8 @@ final class CachedInterpreterOperandStack extends InterpreterOperandStack {
     @AlwaysInline("Kill dependencies on unused cached primitive values")
     void killUnusedFields() {
         switch (state) {
-            case STATE_TOS_1 -> tosPrimitive1 = GraalDirectives.unconstrainedValue();
-            case STATE_TOS_2 -> {
+            case STATE_TOS_NARROW, STATE_TOS_WIDE -> tosPrimitive1 = GraalDirectives.unconstrainedValue();
+            case STATE_TOS_NARROW_PAIR, STATE_TOS_WIDE_PAIR -> {
             }
             default -> {
                 tosPrimitive0 = GraalDirectives.unconstrainedValue();
@@ -189,20 +170,26 @@ final class CachedInterpreterOperandStack extends InterpreterOperandStack {
     @AlwaysInline("Keep InterpreterOperandStack virtual-expanded")
     void pushInt(InterpreterFrame frame, int value) {
         switch (state) {
-            case STATE_TOS_1 -> {
+            case STATE_TOS_NARROW -> {
                 tosPrimitive1 = value;
-                state = STATE_TOS_2;
+                state = STATE_TOS_NARROW_PAIR;
             }
-            case STATE_TOS_2 -> {
+            case STATE_TOS_NARROW_PAIR -> {
                 frame.setPrimitive(top, 0, tosPrimitive0);
                 tosPrimitive0 = tosPrimitive1;
                 tosPrimitive1 = value;
                 top++;
             }
+            case STATE_TOS_WIDE, STATE_TOS_WIDE_PAIR -> {
+                // With no mixed cache state, pushing an int shift count spills the long and the shift reloads it.
+                materialize(frame);
+                tosPrimitive0 = value;
+                state = STATE_TOS_NARROW;
+            }
             case STATE_PROFILING, STATE_DEBUGGING -> super.pushInt(frame, value);
             default -> {
                 tosPrimitive0 = value;
-                state = STATE_TOS_1;
+                state = STATE_TOS_NARROW;
             }
         }
     }
@@ -210,25 +197,15 @@ final class CachedInterpreterOperandStack extends InterpreterOperandStack {
     @Override
     @AlwaysInline("Keep InterpreterOperandStack virtual-expanded")
     void pushLong(InterpreterFrame frame, long value) {
-        switch (state) {
-            case STATE_TOS_1 -> {
-                frame.setPrimitive(top, 0, tosPrimitive0);
-                tosPrimitive1 = value;
-                top++;
-                state = STATE_TOS_2;
-            }
-            case STATE_TOS_2 -> {
-                frame.setPrimitive(top, 0, tosPrimitive0);
-                frame.setPrimitive(top, 1, tosPrimitive1);
-                tosPrimitive1 = value;
-                top += 2;
-            }
-            case STATE_PROFILING, STATE_DEBUGGING -> super.pushLong(frame, value);
-            default -> {
-                tosPrimitive0 = GraalDirectives.unconstrainedValue();
-                tosPrimitive1 = value;
-                state = STATE_TOS_2;
-            }
+        if (state == STATE_PROFILING || state == STATE_DEBUGGING) {
+            super.pushLong(frame, value);
+        } else if (state == STATE_TOS_WIDE) {
+            tosPrimitive1 = value;
+            state = STATE_TOS_WIDE_PAIR;
+        } else {
+            materialize(frame);
+            tosPrimitive0 = value;
+            state = STATE_TOS_WIDE;
         }
     }
 
@@ -252,77 +229,36 @@ final class CachedInterpreterOperandStack extends InterpreterOperandStack {
      */
     @Override
     @AlwaysInline("Keep the materialized state constant in the argument loop")
-    void popArguments(InterpreterFrame frame, byte[] argumentKinds, Object[] arguments, long initialArgumentIndex) {
+    void popArguments(InterpreterFrame frame, byte[] argumentKinds, Object[] arguments, long initialArgumentIndex, boolean hasStackReceiver) {
+        // A stack receiver is a materialized reference below all cached primitive arguments.
+        int firstParameter = hasStackReceiver ? 1 : 0;
         long argumentIndex = initialArgumentIndex;
-        if (state == STATE_TOS_1) {
-            if (argumentIndex >= 0) {
-                popArgument(frame, argumentKinds, arguments, argumentIndex);
-                argumentIndex--;
-                assert state == STATE_NORMAL;
-            } else {
+        if (state == STATE_TOS_NARROW_PAIR || state == STATE_TOS_WIDE_PAIR) {
+            if (!hasStackReceiver && argumentIndex < 0) {
                 materialize(frame);
                 return;
             }
-        } else if (state == STATE_TOS_2) {
-            if (argumentIndex >= 0) {
-                // Keep later decrements based on the index, not the original allocation length.
-                argumentIndex = GraalDirectives.opaque(argumentIndex);
-                int basicType = UNSAFE.getByte(argumentKinds, Unsafe.ARRAY_BYTE_BASE_OFFSET + argumentIndex * Unsafe.ARRAY_BYTE_INDEX_SCALE);
-                // Only merge category-1 cases before the second pop: they all leave STATE_TOS_1.
-                switch (basicType) {
-                    case JVM_ArrayType_Boolean, JVM_ArrayType_Byte, JVM_ArrayType_Short, JVM_ArrayType_Char, JVM_ArrayType_Int, JVM_ArrayType_Float -> {
-                        Object value = switch (basicType) {
-                            case JVM_ArrayType_Boolean -> popInt(frame) != 0;
-                            case JVM_ArrayType_Byte -> (byte) popInt(frame);
-                            case JVM_ArrayType_Short -> (short) popInt(frame);
-                            case JVM_ArrayType_Char -> (char) popInt(frame);
-                            case JVM_ArrayType_Int -> popInt(frame);
-                            case JVM_ArrayType_Float -> popFloat(frame);
-                            default -> throw InterpreterUtil.shouldNotReachHereAtRuntime();
-                        };
-                        UNSAFE.putReference(arguments, Unsafe.ARRAY_OBJECT_BASE_OFFSET + argumentIndex * Unsafe.ARRAY_OBJECT_INDEX_SCALE, value);
-                        argumentIndex--;
-                        assert state == STATE_TOS_1;
-                        if (argumentIndex >= 0) {
-                            popArgument(frame, argumentKinds, arguments, argumentIndex);
-                            argumentIndex--;
-                            assert state == STATE_NORMAL;
-                        } else {
-                            materialize(frame);
-                            return;
-                        }
-                    }
-                    case JVM_ArrayType_Long -> {
-                        UNSAFE.putReference(arguments, Unsafe.ARRAY_OBJECT_BASE_OFFSET + argumentIndex * Unsafe.ARRAY_OBJECT_INDEX_SCALE, popLong(frame));
-                        if (argumentIndex == 0) {
-                            killUnusedFields();
-                            return;
-                        }
-                        argumentIndex--;
-                        assert state == STATE_NORMAL;
-                    }
-                    case JVM_ArrayType_Double -> {
-                        UNSAFE.putReference(arguments, Unsafe.ARRAY_OBJECT_BASE_OFFSET + argumentIndex * Unsafe.ARRAY_OBJECT_INDEX_SCALE, popDouble(frame));
-                        if (argumentIndex == 0) {
-                            killUnusedFields();
-                            return;
-                        }
-                        argumentIndex--;
-                        assert state == STATE_NORMAL;
-                    }
-                    default -> throw InterpreterUtil.shouldNotReachHereAtRuntime();
-                }
-            } else {
+            // Keep later decrements based on the index, not the original allocation length.
+            argumentIndex = GraalDirectives.opaque(argumentIndex);
+            popArgument(frame, argumentKinds, arguments, argumentIndex);
+            argumentIndex--;
+            assert state == STATE_TOS_NARROW || state == STATE_TOS_WIDE;
+        }
+        if (state == STATE_TOS_NARROW || state == STATE_TOS_WIDE) {
+            if (!hasStackReceiver && argumentIndex < 0) {
                 materialize(frame);
                 return;
             }
+            popArgument(frame, argumentKinds, arguments, argumentIndex);
+            argumentIndex--;
+            assert state == STATE_NORMAL;
         }
         killUnusedFields();
         assert state == STATE_NORMAL || state == STATE_PROFILING || state == STATE_DEBUGGING;
         // Restore the entry mode before each pop so the compiler sees a fixed, non-cached state
         // inside the loop rather than merging cache-state transitions across iterations.
         int invocationState = state;
-        for (; GraalDirectives.injectBranchProbability(0.5, argumentIndex >= 0); argumentIndex--) {
+        for (; GraalDirectives.injectBranchProbability(0.5, argumentIndex >= firstParameter); argumentIndex--) {
             state = invocationState;
             popArgument(frame, argumentKinds, arguments, argumentIndex);
         }
@@ -357,13 +293,16 @@ final class CachedInterpreterOperandStack extends InterpreterOperandStack {
     @Override
     @AlwaysInline("Keep InterpreterOperandStack virtual-expanded")
     int popInt(InterpreterFrame frame) {
+        if (state == STATE_TOS_WIDE || state == STATE_TOS_WIDE_PAIR) {
+            GraalDirectives.unreachable();
+        }
         switch (state) {
-            case STATE_TOS_1 -> {
+            case STATE_TOS_NARROW -> {
                 state = STATE_NORMAL;
                 return (int) tosPrimitive0;
             }
-            case STATE_TOS_2 -> {
-                state = STATE_TOS_1;
+            case STATE_TOS_NARROW_PAIR -> {
+                state = STATE_TOS_NARROW;
                 return (int) tosPrimitive1;
             }
             default -> {
@@ -382,16 +321,16 @@ final class CachedInterpreterOperandStack extends InterpreterOperandStack {
     @AlwaysInline("Keep the cache state constant in the bulk int loop")
     void popInts(InterpreterFrame frame, int[] values) {
         int index = values.length - 1;
-        if (state == STATE_TOS_2) {
+        if (state == STATE_TOS_NARROW_PAIR) {
             if (index < 0) {
                 materialize(frame);
                 return;
             }
             values[index] = popInt(frame);
             index--;
-            assert state == STATE_TOS_1;
+            assert state == STATE_TOS_NARROW;
         }
-        if (state == STATE_TOS_1) {
+        if (state == STATE_TOS_NARROW) {
             if (index < 0) {
                 materialize(frame);
                 return;
@@ -399,6 +338,11 @@ final class CachedInterpreterOperandStack extends InterpreterOperandStack {
             values[index] = popInt(frame);
             index--;
             assert state == STATE_NORMAL;
+        }
+        if (state == STATE_TOS_WIDE || state == STATE_TOS_WIDE_PAIR) {
+            assert index < 0;
+            materialize(frame);
+            return;
         }
         killUnusedFields();
         assert state == STATE_NORMAL || state == STATE_PROFILING || state == STATE_DEBUGGING;
@@ -412,49 +356,25 @@ final class CachedInterpreterOperandStack extends InterpreterOperandStack {
 
     @Override
     @AlwaysInline("Keep InterpreterOperandStack virtual-expanded")
-    float popFloat(InterpreterFrame frame) {
-        switch (state) {
-            case STATE_TOS_1 -> {
-                state = STATE_NORMAL;
-                return Float.intBitsToFloat((int) tosPrimitive0);
-            }
-            case STATE_TOS_2 -> {
-                state = STATE_TOS_1;
-                return Float.intBitsToFloat((int) tosPrimitive1);
-            }
-            default -> {
-                float value = Float.intBitsToFloat((int) frame.getPrimitive(top, -1));
-                top--;
-                return value;
-            }
-        }
-    }
-
-    @Override
-    @AlwaysInline("Keep InterpreterOperandStack virtual-expanded")
     long popLong(InterpreterFrame frame) {
-        switch (state) {
-            case STATE_TOS_1 -> {
-                top--;
-                state = STATE_NORMAL;
-                return tosPrimitive0;
-            }
-            case STATE_TOS_2 -> {
-                state = STATE_NORMAL;
-                return tosPrimitive1;
-            }
-            default -> {
-                long value = frame.getPrimitive(top, -1);
-                top -= 2;
-                return value;
-            }
+        if (state == STATE_TOS_WIDE_PAIR) {
+            state = STATE_TOS_WIDE;
+            return tosPrimitive1;
         }
+        if (state == STATE_TOS_WIDE) {
+            state = STATE_NORMAL;
+            return tosPrimitive0;
+        }
+        if (state == STATE_TOS_NARROW || state == STATE_TOS_NARROW_PAIR) {
+            GraalDirectives.unreachable();
+        }
+        return super.popLong(frame);
     }
 
     @Override
     @AlwaysInline("Keep InterpreterOperandStack virtual-expanded")
     Object popObject(InterpreterFrame frame) {
-        if (state == STATE_TOS_1 || state == STATE_TOS_2) {
+        if (state >= STATE_TOS_NARROW) {
             // Objects are never cached, so verified bytecode cannot enter this variant.
             GraalDirectives.unreachable();
         }
@@ -465,12 +385,13 @@ final class CachedInterpreterOperandStack extends InterpreterOperandStack {
     @AlwaysInline("Keep InterpreterOperandStack virtual-expanded")
     void pop1(InterpreterFrame frame, boolean clear) {
         switch (state) {
-            case STATE_TOS_1 -> {
+            case STATE_TOS_NARROW -> {
                 state = STATE_NORMAL;
             }
-            case STATE_TOS_2 -> {
-                state = STATE_TOS_1;
+            case STATE_TOS_NARROW_PAIR -> {
+                state = STATE_TOS_NARROW;
             }
+            case STATE_TOS_WIDE, STATE_TOS_WIDE_PAIR -> GraalDirectives.unreachable();
             default -> {
                 if (clear) {
                     frame.setReference(top, -1, null);
@@ -484,14 +405,15 @@ final class CachedInterpreterOperandStack extends InterpreterOperandStack {
     @AlwaysInline("Keep InterpreterOperandStack virtual-expanded")
     void pop2(InterpreterFrame frame, boolean clear) {
         switch (state) {
-            case STATE_TOS_1 -> {
+            case STATE_TOS_NARROW -> {
                 if (clear) {
                     frame.setReference(top, -1, null);
                 }
                 top--;
                 state = STATE_NORMAL;
             }
-            case STATE_TOS_2 -> {
+            case STATE_TOS_WIDE_PAIR -> state = STATE_TOS_WIDE;
+            case STATE_TOS_NARROW_PAIR, STATE_TOS_WIDE -> {
                 state = STATE_NORMAL;
             }
             default -> {
@@ -507,114 +429,79 @@ final class CachedInterpreterOperandStack extends InterpreterOperandStack {
     @Override
     @AlwaysInline("Keep InterpreterOperandStack virtual-expanded")
     int peekInt(InterpreterFrame frame, long initialOffset) {
-        long offset = initialOffset;
-        switch (state) {
-            case STATE_TOS_2 -> {
-                if (offset == -1) {
-                    return (int) tosPrimitive1;
-                }
-                if (offset == -2) {
-                    return (int) tosPrimitive0;
-                }
-                offset += 2;
+        if (state == STATE_TOS_NARROW_PAIR) {
+            if (initialOffset == -1) {
+                return (int) tosPrimitive1;
             }
-            case STATE_TOS_1 -> {
-                if (offset == -1) {
-                    return (int) tosPrimitive0;
-                }
-                offset++;
-            }
-            default -> {
+            if (initialOffset == -2) {
+                return (int) tosPrimitive0;
             }
         }
-        assert offset < 0;
+        if (state == STATE_TOS_NARROW && initialOffset == -1) {
+            return (int) tosPrimitive0;
+        }
+        long offset = initialOffset + cachedSlotCount();
+        if (offset >= 0) {
+            GraalDirectives.unreachable();
+        }
         return (int) frame.getPrimitive(top, offset);
     }
 
     @Override
     @AlwaysInline("Keep InterpreterOperandStack virtual-expanded")
-    float peekFloat(InterpreterFrame frame, long initialOffset) {
-        long offset = initialOffset;
-        switch (state) {
-            case STATE_TOS_2 -> {
-                if (offset == -1) {
-                    return Float.intBitsToFloat((int) tosPrimitive1);
-                }
-                if (offset == -2) {
-                    return Float.intBitsToFloat((int) tosPrimitive0);
-                }
-                offset += 2;
-            }
-            case STATE_TOS_1 -> {
-                if (offset == -1) {
-                    return Float.intBitsToFloat((int) tosPrimitive0);
-                }
-                offset++;
-            }
-            default -> {
-            }
-        }
-        assert offset < 0;
-        return Float.intBitsToFloat((int) frame.getPrimitive(top, offset));
-    }
-
-    @Override
-    @AlwaysInline("Keep InterpreterOperandStack virtual-expanded")
     long peekLong(InterpreterFrame frame, long initialOffset) {
-        long offset = initialOffset;
-        switch (state) {
-            case STATE_TOS_2 -> {
-                if (offset == -1) {
-                    return tosPrimitive1;
-                }
-                if (offset == -2) {
-                    return tosPrimitive0;
-                }
-                offset += 2;
+        if (state == STATE_TOS_WIDE_PAIR) {
+            if (initialOffset == -1) {
+                return tosPrimitive1;
             }
-            case STATE_TOS_1 -> {
-                if (offset == -1) {
-                    return tosPrimitive0;
-                }
-                offset++;
-            }
-            default -> {
+            if (initialOffset == -3) {
+                return tosPrimitive0;
             }
         }
+        if (state == STATE_TOS_WIDE && initialOffset == -1) {
+            return tosPrimitive0;
+        }
+        long offset = initialOffset + cachedSlotCount();
         if (offset >= 0) {
             GraalDirectives.unreachable();
         }
-        return frame.getPrimitive(top, offset);
+        return super.peekLong(frame, offset);
     }
 
     @Override
     @AlwaysInline("Keep InterpreterOperandStack virtual-expanded")
     Object peekObject(InterpreterFrame frame, long initialOffset) {
-        long offset = initialOffset;
-        offset += switch (state) {
-            case STATE_TOS_1 -> 1;
-            case STATE_TOS_2 -> 2;
-            default -> 0;
-        };
+        long offset = initialOffset + cachedSlotCount();
         if (offset >= 0) {
             GraalDirectives.unreachable();
         }
         return frame.getReference(top, offset);
     }
 
+    @AlwaysInline("Keep InterpreterOperandStack virtual-expanded")
+    private int cachedSlotCount() {
+        return switch (state) {
+            case STATE_TOS_NARROW -> 1;
+            case STATE_TOS_NARROW_PAIR, STATE_TOS_WIDE -> 2;
+            case STATE_TOS_WIDE_PAIR -> 4;
+            default -> 0;
+        };
+    }
+
     @Override
     @AlwaysInline("Keep InterpreterOperandStack virtual-expanded")
     void dup1(InterpreterFrame frame) {
         switch (state) {
-            case STATE_TOS_1 -> {
+            case STATE_TOS_NARROW -> {
                 tosPrimitive1 = tosPrimitive0;
-                state = STATE_TOS_2;
+                state = STATE_TOS_NARROW_PAIR;
             }
-            case STATE_TOS_2 -> {
+            case STATE_TOS_NARROW_PAIR -> {
                 frame.setPrimitive(top, 0, tosPrimitive0);
                 tosPrimitive0 = tosPrimitive1;
                 top++;
             }
+            case STATE_TOS_WIDE, STATE_TOS_WIDE_PAIR -> GraalDirectives.unreachable();
             default -> {
                 copySlot(frame, -1, 0);
                 top++;
@@ -626,15 +513,16 @@ final class CachedInterpreterOperandStack extends InterpreterOperandStack {
     @AlwaysInline("Keep InterpreterOperandStack virtual-expanded")
     void dupx1(InterpreterFrame frame) {
         switch (state) {
-            case STATE_TOS_1 -> {
+            case STATE_TOS_NARROW -> {
                 copySlot(frame, -1, 0);
                 overwriteSlot(frame, -1, tosPrimitive0);
                 top++;
             }
-            case STATE_TOS_2 -> {
+            case STATE_TOS_NARROW_PAIR -> {
                 frame.setPrimitive(top, 0, tosPrimitive1);
                 top++;
             }
+            case STATE_TOS_WIDE, STATE_TOS_WIDE_PAIR -> GraalDirectives.unreachable();
             default -> {
                 super.dupx1(frame);
             }
@@ -645,17 +533,18 @@ final class CachedInterpreterOperandStack extends InterpreterOperandStack {
     @AlwaysInline("Keep InterpreterOperandStack virtual-expanded")
     void dupx2(InterpreterFrame frame) {
         switch (state) {
-            case STATE_TOS_1 -> {
+            case STATE_TOS_NARROW -> {
                 copySlot(frame, -1, 0);
                 copySlot(frame, -2, -1);
                 overwriteSlot(frame, -2, tosPrimitive0);
                 top++;
             }
-            case STATE_TOS_2 -> {
+            case STATE_TOS_NARROW_PAIR -> {
                 copySlot(frame, -1, 0);
                 overwriteSlot(frame, -1, tosPrimitive1);
                 top++;
             }
+            case STATE_TOS_WIDE, STATE_TOS_WIDE_PAIR -> GraalDirectives.unreachable();
             default -> {
                 super.dupx2(frame);
             }
@@ -666,15 +555,20 @@ final class CachedInterpreterOperandStack extends InterpreterOperandStack {
     @AlwaysInline("Keep InterpreterOperandStack virtual-expanded")
     void dup2(InterpreterFrame frame) {
         switch (state) {
-            case STATE_TOS_1 -> {
+            case STATE_TOS_NARROW -> {
                 frame.setPrimitive(top, 0, tosPrimitive0);
                 copySlot(frame, -1, 1);
                 top += 2;
             }
-            case STATE_TOS_2 -> {
+            case STATE_TOS_NARROW_PAIR -> {
                 frame.setPrimitive(top, 0, tosPrimitive0);
                 frame.setPrimitive(top, 1, tosPrimitive1);
                 top += 2;
+            }
+            case STATE_TOS_WIDE -> pushLong(frame, tosPrimitive0);
+            case STATE_TOS_WIDE_PAIR -> {
+                super.pushLong(frame, tosPrimitive0);
+                tosPrimitive0 = tosPrimitive1;
             }
             default -> {
                 super.dup2(frame);
@@ -686,17 +580,24 @@ final class CachedInterpreterOperandStack extends InterpreterOperandStack {
     @AlwaysInline("Keep InterpreterOperandStack virtual-expanded")
     void dup2x1(InterpreterFrame frame) {
         switch (state) {
-            case STATE_TOS_1 -> {
+            case STATE_TOS_NARROW -> {
                 copySlot(frame, -1, 1);
                 copySlot(frame, -2, 0);
                 copySlot(frame, -1, -2);
                 overwriteSlot(frame, -1, tosPrimitive0);
                 top += 2;
             }
-            case STATE_TOS_2 -> {
+            case STATE_TOS_NARROW_PAIR -> {
                 copySlot(frame, -1, 1);
                 overwriteSlot(frame, -1, tosPrimitive0);
                 overwriteSlot(frame, 0, tosPrimitive1);
+                top += 2;
+            }
+            case STATE_TOS_WIDE_PAIR -> GraalDirectives.unreachable();
+            case STATE_TOS_WIDE -> {
+                copySlot(frame, -1, 1);
+                frame.setReference(top, -1, null);
+                frame.setStackLong(top - 1, tosPrimitive0);
                 top += 2;
             }
             default -> {
@@ -709,7 +610,7 @@ final class CachedInterpreterOperandStack extends InterpreterOperandStack {
     @AlwaysInline("Keep InterpreterOperandStack virtual-expanded")
     void dup2x2(InterpreterFrame frame) {
         switch (state) {
-            case STATE_TOS_1 -> {
+            case STATE_TOS_NARROW -> {
                 copySlot(frame, -1, 1);
                 copySlot(frame, -2, 0);
                 copySlot(frame, -3, -1);
@@ -717,12 +618,24 @@ final class CachedInterpreterOperandStack extends InterpreterOperandStack {
                 overwriteSlot(frame, -2, tosPrimitive0);
                 top += 2;
             }
-            case STATE_TOS_2 -> {
+            case STATE_TOS_NARROW_PAIR -> {
                 copySlot(frame, -1, 1);
                 copySlot(frame, -2, 0);
                 overwriteSlot(frame, -2, tosPrimitive0);
                 overwriteSlot(frame, -1, tosPrimitive1);
                 top += 2;
+            }
+            case STATE_TOS_WIDE -> {
+                copySlot(frame, -2, 0);
+                copySlot(frame, -1, 1);
+                frame.setReference(top, -2, null);
+                frame.setReference(top, -1, null);
+                frame.setStackLong(top - 2, tosPrimitive0);
+                top += 2;
+            }
+            case STATE_TOS_WIDE_PAIR -> {
+                // Inserting the duplicate below the cached pair leaves both registers in place.
+                super.pushLong(frame, tosPrimitive1);
             }
             default -> {
                 super.dup2x2(frame);
@@ -734,17 +647,18 @@ final class CachedInterpreterOperandStack extends InterpreterOperandStack {
     @AlwaysInline("Keep InterpreterOperandStack virtual-expanded")
     void swap(InterpreterFrame frame) {
         switch (state) {
-            case STATE_TOS_1 -> {
+            case STATE_TOS_NARROW -> {
                 copySlot(frame, -1, 0);
                 overwriteSlot(frame, -1, tosPrimitive0);
                 top++;
                 state = STATE_NORMAL;
             }
-            case STATE_TOS_2 -> {
+            case STATE_TOS_NARROW_PAIR -> {
                 long value = tosPrimitive0;
                 tosPrimitive0 = tosPrimitive1;
                 tosPrimitive1 = value;
             }
+            case STATE_TOS_WIDE, STATE_TOS_WIDE_PAIR -> GraalDirectives.unreachable();
             default -> {
                 super.swap(frame);
             }
@@ -756,7 +670,7 @@ final class CachedInterpreterOperandStack extends InterpreterOperandStack {
     void clearOperandStack(InterpreterFrame frame) {
         tosPrimitive0 = 0;
         tosPrimitive1 = 0;
-        if (state == STATE_TOS_1 || state == STATE_TOS_2) {
+        if (state >= STATE_TOS_NARROW) {
             state = STATE_NORMAL;
         }
         super.clearOperandStack(frame);

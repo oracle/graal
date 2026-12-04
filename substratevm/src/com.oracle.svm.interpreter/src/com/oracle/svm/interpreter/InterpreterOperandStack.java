@@ -87,6 +87,14 @@ class InterpreterOperandStack {
         this.state = state;
     }
 
+    /** Marks a handler unreachable when the operand cache is incompatible with its top operand. */
+    void checkTopOperandKind(@SuppressWarnings("unused") JavaKind kind) {
+    }
+
+    /** An instance field receiver must be a reference, below the value for a store. */
+    void checkInstanceFieldReceiver(@SuppressWarnings("unused") boolean isStore) {
+    }
+
     /** Flushes cached operands to the frame, if any. */
     void flushCache(@SuppressWarnings("unused") InterpreterFrame frame) {
     }
@@ -170,10 +178,8 @@ class InterpreterOperandStack {
     }
 
     @AlwaysInline("Keep InterpreterOperandStack virtual-expanded")
-    float popFloat(InterpreterFrame frame) {
-        float value = Float.intBitsToFloat((int) frame.getPrimitive(top, -1));
-        top--;
-        return value;
+    final float popFloat(InterpreterFrame frame) {
+        return Float.intBitsToFloat(popInt(frame));
     }
 
     @AlwaysInline("Keep InterpreterOperandStack virtual-expanded")
@@ -231,7 +237,7 @@ class InterpreterOperandStack {
     }
 
     @AlwaysInline("Keep invocation argument stack transitions in bytecode-handler stubs")
-    final void popArguments(InterpreterFrame frame, byte[] argumentKinds, Object[] arguments, Object appendix) {
+    final void popArguments(InterpreterFrame frame, byte[] argumentKinds, Object[] arguments, Object appendix, boolean hasStackReceiver) {
         InterpreterUtil.guarantee(argumentKinds != null);
         // Subtract before widening to avoid retaining a long copy of the allocation length.
         long argumentIndex = arguments.length - 1;
@@ -240,13 +246,18 @@ class InterpreterOperandStack {
             UNSAFE.putReference(arguments, Unsafe.ARRAY_OBJECT_BASE_OFFSET + argumentIndex * Unsafe.ARRAY_OBJECT_INDEX_SCALE, appendix);
             argumentIndex--;
         }
-        popArguments(frame, argumentKinds, arguments, argumentIndex);
+        popArguments(frame, argumentKinds, arguments, argumentIndex, hasStackReceiver);
+        if (hasStackReceiver) {
+            assert arguments.length > 0 && argumentKinds[0] == JVM_ArrayType_Object;
+            UNSAFE.putReference(arguments, Unsafe.ARRAY_OBJECT_BASE_OFFSET, popObject(frame));
+        }
     }
 
     @AlwaysInline("Keep invocation argument stack transitions in bytecode-handler stubs")
-    void popArguments(InterpreterFrame frame, byte[] argumentKinds, Object[] arguments, long initialArgumentIndex) {
+    void popArguments(InterpreterFrame frame, byte[] argumentKinds, Object[] arguments, long initialArgumentIndex, boolean hasStackReceiver) {
+        int firstParameter = hasStackReceiver ? 1 : 0;
         long argumentIndex = initialArgumentIndex;
-        for (; GraalDirectives.injectBranchProbability(GraalDirectives.LIKELY_PROBABILITY, argumentIndex >= 0); argumentIndex--) {
+        for (; GraalDirectives.injectBranchProbability(GraalDirectives.LIKELY_PROBABILITY, argumentIndex >= firstParameter); argumentIndex--) {
             popArgument(frame, argumentKinds, arguments, argumentIndex);
         }
     }
@@ -318,8 +329,8 @@ class InterpreterOperandStack {
     }
 
     @AlwaysInline("Keep InterpreterOperandStack virtual-expanded")
-    float peekFloat(InterpreterFrame frame, long offset) {
-        return Float.intBitsToFloat((int) frame.getPrimitive(top, offset));
+    final float peekFloat(InterpreterFrame frame, long offset) {
+        return Float.intBitsToFloat(peekInt(frame, offset));
     }
 
     @AlwaysInline("Keep InterpreterOperandStack virtual-expanded")
