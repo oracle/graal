@@ -37,18 +37,47 @@ import com.oracle.svm.core.locks.VMCondition;
 import com.oracle.svm.core.locks.VMMutex;
 import com.oracle.svm.guest.staging.jdk.RuntimeSupport;
 import com.oracle.svm.guest.staging.log.Log;
+import com.oracle.svm.guest.staging.option.RuntimeOptionValues;
 import com.oracle.svm.interpreter.ristretto.RistrettoOptions;
+import com.oracle.svm.interpreter.ristretto.RistrettoUtils;
 
 import jdk.graal.compiler.core.CompilationWatchDog;
 import jdk.graal.compiler.core.common.CompilationIdentifier;
+import jdk.graal.compiler.nodes.graphbuilderconf.GraphBuilderConfiguration;
+import jdk.graal.compiler.options.OptionValues;
 
 public final class RistrettoCompilationManager {
-    private static final class RistrettoCompilerThread extends Thread implements RuntimeClassLoading.NoClassLoadingThread {
+    /** A compilation worker that owns its graph-builder plugin registrations for its lifetime. */
+    public abstract static class RistrettoCompilerThread extends Thread implements RuntimeClassLoading.NoClassLoadingThread {
+        private OptionValues registrationOptions;
+        private OptionValues lookupOptions;
+        private GraphBuilderConfiguration graphBuilderConfiguration;
+
+        protected RistrettoCompilerThread(Runnable target, String name) {
+            super(null, target, name, 0, false);
+        }
+
+        private GraphBuilderConfiguration configurationFor(OptionValues runtimeOptions, OptionValues compilationOptions) {
+            // Registration uses runtime options. The parent registry also remembers the
+            // DisableIntrinsics filter from the compilation options used for its first lookup.
+            if (registrationOptions != runtimeOptions || lookupOptions != compilationOptions) {
+                graphBuilderConfiguration = RistrettoUtils.createRistrettoGraphBuilderConfiguration(runtimeOptions);
+                registrationOptions = runtimeOptions;
+                lookupOptions = compilationOptions;
+            }
+            GraphBuilderConfiguration copy = graphBuilderConfiguration.copy();
+            copy.getPlugins().getInvocationPlugins().closeRegistration();
+            return copy;
+        }
+    }
+
+    private static final class QueueCompilerThread extends RistrettoCompilerThread {
+
         /**
          * Creates a worker without running application thread-local callbacks during startup.
          */
-        RistrettoCompilerThread(Runnable target, int workerIndex) {
-            super(null, target, "Ristretto Compiler-" + workerIndex, 0, false);
+        QueueCompilerThread(Runnable target, int workerIndex) {
+            super(target, "Ristretto Compiler-" + workerIndex);
             setDaemon(true);
             setUncaughtExceptionHandler((worker, failure) -> {
                 // Class loading is disabled on compiler threads, so skip application exception handlers.
@@ -78,6 +107,14 @@ public final class RistrettoCompilationManager {
                 }
             }
         }
+    }
+
+    public static GraphBuilderConfiguration getGraphBuilderConfiguration(OptionValues compilationOptions) {
+        OptionValues runtimeOptions = RuntimeOptionValues.singleton().get();
+        if (Thread.currentThread() instanceof RistrettoCompilerThread worker) {
+            return worker.configurationFor(runtimeOptions, compilationOptions);
+        }
+        return RistrettoUtils.createRistrettoGraphBuilderConfiguration(runtimeOptions);
     }
 
     /**
@@ -227,7 +264,7 @@ public final class RistrettoCompilationManager {
         compilationWatchDogReportCount = new AtomicLong();
         try {
             for (int i = 0; i < compilerThreadCount; i++) {
-                Thread worker = new RistrettoCompilerThread(this::runCompilerWorker, i);
+                Thread worker = new QueueCompilerThread(this::runCompilerWorker, i);
                 worker.start();
                 compilerThreads.add(worker);
             }
