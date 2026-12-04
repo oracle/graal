@@ -900,7 +900,9 @@ public class NativeImageGenerator {
          * from snippet lowering that would otherwise be missed.
          */
         Map<Constant, Object> embeddedConstants = codeCache.initAndGetEmbeddedConstants();
-        bb.getUniverse().getHeapVerifier().checkHeapSnapshot(debug, heap.hMetaAccess, "before heap layout", embeddedConstants);
+        var heapVerifier = bb.getUniverse().getHeapVerifier();
+        heapVerifier.checkHeapSnapshot(debug, heap.hMetaAccess, "before heap layout", embeddedConstants);
+        heapVerifier.releaseScannedObjects();
         bb.getUnsupportedFeatures().report(bb);
         /*
          * Seal shadow heap after final verification. Any modification to the shadow heap after this

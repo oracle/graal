@@ -74,7 +74,6 @@ public class HeapSnapshotVerifier {
         this.bb = bb;
         this.scanner = scanner;
         this.imageHeap = imageHeap;
-        scannedObjects = new ReusableSet();
         verbosity = Options.HeapVerifierVerbosity.getValue(bb.getOptions());
     }
 
@@ -115,7 +114,11 @@ public class HeapSnapshotVerifier {
         heapPatched = false;
         int reachableTypesBefore = bb.getUniverse().getReachableTypes();
         iterations++;
-        scannedObjects.reset();
+        if (scannedObjects == null) {
+            scannedObjects = new ReusableSet();
+        } else {
+            scannedObjects.reset();
+        }
         ObjectScanner objectScanner = installObjectScanner(metaAccess, executor, skipReachableCheck);
         executor.start();
         scanTypes(objectScanner);
@@ -126,13 +129,6 @@ public class HeapSnapshotVerifier {
             throw new RuntimeException(e);
         }
         executor.shutdown();
-        /*
-         * Do not keep the set of all scanned constants alive until the next verification run: the
-         * runs are far apart (the last run during analysis is followed by the rest of the analysis
-         * and universe building, which is where the builder's live heap peaks), and re-creating
-         * the set is cheap compared to scanning the heap.
-         */
-        scannedObjects = new ReusableSet();
         if (heapPatched) {
             info("Heap verification patched the heap snapshot.");
         } else {
@@ -166,6 +162,12 @@ public class HeapSnapshotVerifier {
     }
 
     public void cleanupAfterAnalysis() {
+        releaseScannedObjects();
+    }
+
+    /** Detaches the visited-object map when the current batch of verification passes is done. */
+    public final void releaseScannedObjects() {
+        scannedObjects = null;
     }
 
     protected final class ScanningObserver implements ObjectScanningObserver {
