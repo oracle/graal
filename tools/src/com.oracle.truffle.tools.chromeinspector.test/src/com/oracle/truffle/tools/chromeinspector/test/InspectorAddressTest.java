@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2019, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2019, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -133,12 +133,12 @@ public class InspectorAddressTest {
 
     @Test
     public void testPath() {
-        final String testPath = "testPath-" + SecureInspectorPathGenerator.getToken();
-        try (Context context = Context.newBuilder().option("inspect.Path", testPath).out(outOutput).build()) {
+        final String testPath = "testPath";
+        try (Context context = Context.newBuilder().option("inspect", "0").option("inspect.Path", testPath).out(outOutput).build()) {
             assert context != null;
         }
         String[] wsAddress = parseWSAddress(outOutput.toString());
-        assertAddress("127.0.0.1", "9229", "/" + testPath, wsAddress);
+        assertAddress("127.0.0.1", "?", "/" + testPath, wsAddress);
     }
 
     private static String[] parseWSAddress(String out) {

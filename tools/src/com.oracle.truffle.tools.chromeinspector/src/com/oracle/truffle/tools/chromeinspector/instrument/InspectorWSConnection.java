@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2018, 2021, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2018, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -33,13 +33,13 @@ public interface InspectorWSConnection {
 
     int getPort();
 
-    void consoleAPICall(Token token, String type, Object text);
+    void consoleAPICall(String path, String type, Object text);
 
-    default void closing(Token token) {
-        assert token != null;
+    default void closing(String path) {
+        assert path != null;
     }
 
-    void close(Token token) throws IOException;
+    void close(String path) throws IOException;
 
     default void dispose() {
     }

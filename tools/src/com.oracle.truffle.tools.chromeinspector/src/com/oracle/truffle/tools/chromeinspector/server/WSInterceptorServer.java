@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2019, 2021, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2019, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -27,7 +27,6 @@ package com.oracle.truffle.tools.chromeinspector.server;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 
-import com.oracle.truffle.tools.chromeinspector.instrument.Token;
 import org.graalvm.polyglot.io.MessageEndpoint;
 import org.graalvm.polyglot.io.MessageTransport;
 
@@ -39,14 +38,14 @@ import com.oracle.truffle.tools.chromeinspector.instrument.InspectorWSConnection
 public final class WSInterceptorServer implements InspectorWSConnection, MessageEndpoint {
 
     private final int port;
-    private final Token token;
+    private final String path;
     private final ConnectionWatcher connectionWatcher;
     private InspectServerSession iss;
     private MessageEndpoint inspectEndpoint;
 
-    public WSInterceptorServer(int port, Token token, InspectServerSession iss, ConnectionWatcher connectionWatcher) {
+    public WSInterceptorServer(int port, String path, InspectServerSession iss, ConnectionWatcher connectionWatcher) {
         this.port = port;
-        this.token = token;
+        this.path = path;
         this.connectionWatcher = connectionWatcher;
         this.iss = iss;
         iss.open(this);
@@ -74,15 +73,15 @@ public final class WSInterceptorServer implements InspectorWSConnection, Message
     }
 
     @Override
-    public void closing(Token tokenToClose) {
+    public void closing(String pathToClose) {
         iss.notifyClosing();
     }
 
     @Override
-    public void close(Token tokenToClose) throws IOException {
+    public void close(String pathToClose) throws IOException {
         iss.dispose();
         if (inspectEndpoint != null) {
-            if (tokenToClose.equals(this.token)) {
+            if (pathToClose.equals(path)) {
                 inspectEndpoint.sendClose();
             }
         }
@@ -94,7 +93,7 @@ public final class WSInterceptorServer implements InspectorWSConnection, Message
     }
 
     @Override
-    public void consoleAPICall(Token tokenToCall, String type, Object text) {
+    public void consoleAPICall(String sessionPath, String type, Object text) {
         iss.consoleAPICall(type, text);
     }
 
