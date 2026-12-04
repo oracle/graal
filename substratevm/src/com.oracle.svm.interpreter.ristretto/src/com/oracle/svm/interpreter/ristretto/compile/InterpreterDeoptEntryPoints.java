@@ -30,12 +30,14 @@ import org.graalvm.nativeimage.c.function.CodePointer;
 import org.graalvm.word.Pointer;
 
 import com.oracle.svm.core.FrameAccess;
+import com.oracle.svm.core.SkipStackOverflowCheck;
 import com.oracle.svm.shared.NeverInline;
 import com.oracle.svm.core.deopt.DeoptimizedFrame;
 import com.oracle.svm.core.deopt.Deoptimizer;
 import com.oracle.svm.jvmci.shared.meta.DeoptStub;
 import com.oracle.svm.guest.staging.log.Log;
 import com.oracle.svm.guest.staging.core.graal.KnownIntrinsics;
+import com.oracle.svm.guest.staging.core.stack.StackOverflowCheck;
 import com.oracle.svm.guest.staging.jdk.InternalVMMethod;
 import com.oracle.svm.interpreter.Interpreter;
 import com.oracle.svm.interpreter.InterpreterFrame;
@@ -137,110 +139,175 @@ public class InterpreterDeoptEntryPoints {
         }
     }
 
+    /**
+     * Guest code can still hold monitors during deoptimization. Frame reconstruction and VM
+     * cleanup can use the yellow zone. Each reconstructed frame protects it before the
+     * interpreter resolves an exception handler or runs guest code.
+     */
+    @SkipStackOverflowCheck
     @NeverInline("entry point for deopt to interpreter, access to stack pointer")
     public static void entryVoid(RistrettoDeoptimizedInterpreterFrame deoptFrame) throws Throwable {
-        if (Deoptimizer.Options.TraceDeoptimization.getValue()) {
-            Pointer baseSp = KnownIntrinsics.readCallerStackPointer();
-            traceCurrentCallerFrame("[buf/entryVoid]", baseSp);
+        StackOverflowCheck.singleton().makeYellowZoneAvailable();
+        try {
+            if (Deoptimizer.Options.TraceDeoptimization.getValue()) {
+                Pointer baseSp = KnownIntrinsics.readCallerStackPointer();
+                traceCurrentCallerFrame("[buf/entryVoid]", baseSp);
+            }
+            executeEntry(deoptFrame, "[buf/entryVoid]");
+        } finally {
+            StackOverflowCheck.singleton().protectYellowZone();
         }
-        executeEntry(deoptFrame, "[buf/entryVoid]");
     }
 
+    @SkipStackOverflowCheck
     @NeverInline("entry point for deopt to interpreter, access to stack pointer")
     public static int entryInt(RistrettoDeoptimizedInterpreterFrame deoptFrame) throws Throwable {
-        if (Deoptimizer.Options.TraceDeoptimization.getValue()) {
-            Pointer baseSp = KnownIntrinsics.readCallerStackPointer();
-            traceCurrentCallerFrame("[buf/entryInt]", baseSp);
+        StackOverflowCheck.singleton().makeYellowZoneAvailable();
+        try {
+            if (Deoptimizer.Options.TraceDeoptimization.getValue()) {
+                Pointer baseSp = KnownIntrinsics.readCallerStackPointer();
+                traceCurrentCallerFrame("[buf/entryInt]", baseSp);
+            }
+            Object returnValue = executeEntry(deoptFrame, "[buf/entryInt]");
+            assert returnValue instanceof Integer;
+            return (int) returnValue;
+        } finally {
+            StackOverflowCheck.singleton().protectYellowZone();
         }
-        Object returnValue = executeEntry(deoptFrame, "[buf/entryInt]");
-        assert returnValue instanceof Integer;
-        return (int) returnValue;
     }
 
+    @SkipStackOverflowCheck
     @NeverInline("entry point for deopt to interpreter, access to stack pointer")
     public static long entryLong(RistrettoDeoptimizedInterpreterFrame deoptFrame) throws Throwable {
-        if (Deoptimizer.Options.TraceDeoptimization.getValue()) {
-            Pointer baseSp = KnownIntrinsics.readCallerStackPointer();
-            traceCurrentCallerFrame("[buf/entryLong]", baseSp);
+        StackOverflowCheck.singleton().makeYellowZoneAvailable();
+        try {
+            if (Deoptimizer.Options.TraceDeoptimization.getValue()) {
+                Pointer baseSp = KnownIntrinsics.readCallerStackPointer();
+                traceCurrentCallerFrame("[buf/entryLong]", baseSp);
+            }
+            Object returnValue = executeEntry(deoptFrame, "[buf/entryLong]");
+            assert returnValue instanceof Long;
+            return (long) returnValue;
+        } finally {
+            StackOverflowCheck.singleton().protectYellowZone();
         }
-        Object returnValue = executeEntry(deoptFrame, "[buf/entryLong]");
-        assert returnValue instanceof Long;
-        return (long) returnValue;
     }
 
+    @SkipStackOverflowCheck
     @NeverInline("entry point for deopt to interpreter, access to stack pointer")
     public static float entryFloat(RistrettoDeoptimizedInterpreterFrame deoptFrame) throws Throwable {
-        if (Deoptimizer.Options.TraceDeoptimization.getValue()) {
-            Pointer baseSp = KnownIntrinsics.readCallerStackPointer();
-            traceCurrentCallerFrame("[buf/entryFloat]", baseSp);
+        StackOverflowCheck.singleton().makeYellowZoneAvailable();
+        try {
+            if (Deoptimizer.Options.TraceDeoptimization.getValue()) {
+                Pointer baseSp = KnownIntrinsics.readCallerStackPointer();
+                traceCurrentCallerFrame("[buf/entryFloat]", baseSp);
+            }
+            Object returnValue = executeEntry(deoptFrame, "[buf/entryFloat]");
+            assert returnValue instanceof Float;
+            return (float) returnValue;
+        } finally {
+            StackOverflowCheck.singleton().protectYellowZone();
         }
-        Object returnValue = executeEntry(deoptFrame, "[buf/entryFloat]");
-        assert returnValue instanceof Float;
-        return (float) returnValue;
     }
 
+    @SkipStackOverflowCheck
     @NeverInline("entry point for deopt to interpreter, access to stack pointer")
     public static double entryDouble(RistrettoDeoptimizedInterpreterFrame deoptFrame) throws Throwable {
-        if (Deoptimizer.Options.TraceDeoptimization.getValue()) {
-            Pointer baseSp = KnownIntrinsics.readCallerStackPointer();
-            traceCurrentCallerFrame("[buf/entryDouble]", baseSp);
+        StackOverflowCheck.singleton().makeYellowZoneAvailable();
+        try {
+            if (Deoptimizer.Options.TraceDeoptimization.getValue()) {
+                Pointer baseSp = KnownIntrinsics.readCallerStackPointer();
+                traceCurrentCallerFrame("[buf/entryDouble]", baseSp);
+            }
+            Object returnValue = executeEntry(deoptFrame, "[buf/entryDouble]");
+            assert returnValue instanceof Double;
+            return (double) returnValue;
+        } finally {
+            StackOverflowCheck.singleton().protectYellowZone();
         }
-        Object returnValue = executeEntry(deoptFrame, "[buf/entryDouble]");
-        assert returnValue instanceof Double;
-        return (double) returnValue;
     }
 
+    @SkipStackOverflowCheck
     @NeverInline("entry point for deopt to interpreter, access to stack pointer")
     public static boolean entryBoolean(RistrettoDeoptimizedInterpreterFrame deoptFrame) throws Throwable {
-        if (Deoptimizer.Options.TraceDeoptimization.getValue()) {
-            Pointer baseSp = KnownIntrinsics.readCallerStackPointer();
-            traceCurrentCallerFrame("[buf/entryBoolean]", baseSp);
+        StackOverflowCheck.singleton().makeYellowZoneAvailable();
+        try {
+            if (Deoptimizer.Options.TraceDeoptimization.getValue()) {
+                Pointer baseSp = KnownIntrinsics.readCallerStackPointer();
+                traceCurrentCallerFrame("[buf/entryBoolean]", baseSp);
+            }
+            Object returnValue = executeEntry(deoptFrame, "[buf/entryBoolean]");
+            assert returnValue instanceof Boolean;
+            return (boolean) returnValue;
+        } finally {
+            StackOverflowCheck.singleton().protectYellowZone();
         }
-        Object returnValue = executeEntry(deoptFrame, "[buf/entryBoolean]");
-        assert returnValue instanceof Boolean;
-        return (boolean) returnValue;
     }
 
+    @SkipStackOverflowCheck
     @NeverInline("entry point for deopt to interpreter, access to stack pointer")
     public static byte entryByte(RistrettoDeoptimizedInterpreterFrame deoptFrame) throws Throwable {
-        if (Deoptimizer.Options.TraceDeoptimization.getValue()) {
-            Pointer baseSp = KnownIntrinsics.readCallerStackPointer();
-            traceCurrentCallerFrame("[buf/entryByte]", baseSp);
+        StackOverflowCheck.singleton().makeYellowZoneAvailable();
+        try {
+            if (Deoptimizer.Options.TraceDeoptimization.getValue()) {
+                Pointer baseSp = KnownIntrinsics.readCallerStackPointer();
+                traceCurrentCallerFrame("[buf/entryByte]", baseSp);
+            }
+            Object returnValue = executeEntry(deoptFrame, "[buf/entryByte]");
+            assert returnValue instanceof Byte;
+            return (byte) returnValue;
+        } finally {
+            StackOverflowCheck.singleton().protectYellowZone();
         }
-        Object returnValue = executeEntry(deoptFrame, "[buf/entryByte]");
-        assert returnValue instanceof Byte;
-        return (byte) returnValue;
     }
 
+    @SkipStackOverflowCheck
     @NeverInline("entry point for deopt to interpreter, access to stack pointer")
     public static short entryShort(RistrettoDeoptimizedInterpreterFrame deoptFrame) throws Throwable {
-        if (Deoptimizer.Options.TraceDeoptimization.getValue()) {
-            Pointer baseSp = KnownIntrinsics.readCallerStackPointer();
-            traceCurrentCallerFrame("[buf/entryShort]", baseSp);
+        StackOverflowCheck.singleton().makeYellowZoneAvailable();
+        try {
+            if (Deoptimizer.Options.TraceDeoptimization.getValue()) {
+                Pointer baseSp = KnownIntrinsics.readCallerStackPointer();
+                traceCurrentCallerFrame("[buf/entryShort]", baseSp);
+            }
+            Object returnValue = executeEntry(deoptFrame, "[buf/entryShort]");
+            assert returnValue instanceof Short;
+            return (short) returnValue;
+        } finally {
+            StackOverflowCheck.singleton().protectYellowZone();
         }
-        Object returnValue = executeEntry(deoptFrame, "[buf/entryShort]");
-        assert returnValue instanceof Short;
-        return (short) returnValue;
     }
 
+    @SkipStackOverflowCheck
     @NeverInline("entry point for deopt to interpreter, access to stack pointer")
     public static char entryChar(RistrettoDeoptimizedInterpreterFrame deoptFrame) throws Throwable {
-        if (Deoptimizer.Options.TraceDeoptimization.getValue()) {
-            Pointer baseSp = KnownIntrinsics.readCallerStackPointer();
-            traceCurrentCallerFrame("[buf/entryChar]", baseSp);
+        StackOverflowCheck.singleton().makeYellowZoneAvailable();
+        try {
+            if (Deoptimizer.Options.TraceDeoptimization.getValue()) {
+                Pointer baseSp = KnownIntrinsics.readCallerStackPointer();
+                traceCurrentCallerFrame("[buf/entryChar]", baseSp);
+            }
+            Object returnValue = executeEntry(deoptFrame, "[buf/entryChar]");
+            assert returnValue instanceof Character;
+            return (char) returnValue;
+        } finally {
+            StackOverflowCheck.singleton().protectYellowZone();
         }
-        Object returnValue = executeEntry(deoptFrame, "[buf/entryChar]");
-        assert returnValue instanceof Character;
-        return (char) returnValue;
     }
 
+    @SkipStackOverflowCheck
     @NeverInline("entry point for deopt to interpreter, access to stack pointer")
     public static Object entryObject(RistrettoDeoptimizedInterpreterFrame deoptFrame) throws Throwable {
-        if (Deoptimizer.Options.TraceDeoptimization.getValue()) {
-            Pointer baseSp = KnownIntrinsics.readCallerStackPointer();
-            traceCurrentCallerFrame("[buf/entryObject]", baseSp);
+        StackOverflowCheck.singleton().makeYellowZoneAvailable();
+        try {
+            if (Deoptimizer.Options.TraceDeoptimization.getValue()) {
+                Pointer baseSp = KnownIntrinsics.readCallerStackPointer();
+                traceCurrentCallerFrame("[buf/entryObject]", baseSp);
+            }
+            return executeEntry(deoptFrame, "[buf/entryObject]");
+        } finally {
+            StackOverflowCheck.singleton().protectYellowZone();
         }
-        return executeEntry(deoptFrame, "[buf/entryObject]");
     }
 
     /**
@@ -268,7 +335,9 @@ public class InterpreterDeoptEntryPoints {
      * and the caller operand stack has not received that value yet. </br>
      * This resume path stays entirely in interpreter mode: each frame executes in interpreter
      * order, pending exceptions go through interpreter exception tables, and normal returns are
-     * written back into the caller operand stack before that caller continues.
+     * written back into the caller operand stack before that caller continues. The caller must
+     * make the yellow zone available so frame recovery and monitor cleanup can run safely even
+     * if the application has exhausted its normal stack space.
      */
     public static Object executeInterpreterFrames(RistrettoDeoptimizedInterpreterFrame deoptFrame, RistrettoVirtualInterpreterFrame current, Object pendingExceptionObject, boolean hasPendingException)
                     throws Throwable {
@@ -331,51 +400,57 @@ public class InterpreterDeoptEntryPoints {
             VMError.guarantee(!current.hasCallee(), "Pending return value must belong to the innermost reconstructed frame");
             VMError.guarantee(pendingException == null, "Pending return value must not coexist with a pending exception");
         }
-        if (pendingException != null) {
-            if (Deoptimizer.Options.TraceDeoptimization.getValue()) {
-                Log.log().string("[InterpreterDeoptEntryPoints] Handling pending exception with message=").string(pendingException.getMessage()).string(" and class=")
-                                .string(pendingException.getClass().getName()).string(" when deopting frame portion ").string(current.getMethod().getName()).newline();
-            }
-            ExceptionHandler handler = Interpreter.resolveExceptionHandler(current.getMethod(),
-                            current.getCurrentBci(), pendingException);
-            if (handler == null) {
-                /* Propagate the exception to the caller frame. */
-                throw pendingException;
+        StackOverflowCheck stackCheck = StackOverflowCheck.singleton();
+        stackCheck.protectYellowZone();
+        try {
+            if (pendingException != null) {
+                if (Deoptimizer.Options.TraceDeoptimization.getValue()) {
+                    Log.log().string("[InterpreterDeoptEntryPoints] Handling pending exception with message=").string(pendingException.getMessage()).string(" and class=")
+                                    .string(pendingException.getClass().getName()).string(" when deopting frame portion ").string(current.getMethod().getName()).newline();
+                }
+                ExceptionHandler handler = Interpreter.resolveExceptionHandler(current.getMethod(),
+                                current.getCurrentBci(), pendingException);
+                if (handler == null) {
+                    /* Propagate the exception to the caller frame. */
+                    throw pendingException;
+                } else {
+                    /*
+                     * The current frame is about to continue at its catch handler as if the bytecode
+                     * had just thrown. Clear any stale operand-stack state and rebuild the handler
+                     * entry stack, which is exactly one Throwable.
+                     */
+                    current.getFrame().clearOperandStack(startTop);
+                    startTop = current.getFrame().getOperandStackStart();
+                    current.getFrame().setStackObject(startTop, pendingException);
+                    startTop++;
+                    targetBci = Interpreter.beforeJumpSafepoint(targetBci, handler.getHandlerBCI());
+                }
             } else {
-                /*
-                 * The current frame is about to continue at its catch handler as if the bytecode
-                 * had just thrown. Clear any stale operand-stack state and rebuild the handler
-                 * entry stack, which is exactly one Throwable.
-                 */
-                current.getFrame().clearOperandStack(startTop);
-                startTop = current.getFrame().getOperandStackStart();
-                current.getFrame().setStackObject(startTop, pendingException);
-                startTop++;
-                targetBci = Interpreter.beforeJumpSafepoint(targetBci, handler.getHandlerBCI());
+                if (!inject && hasPendingReturnValue) {
+                    /*
+                     * We are at the innermost reconstructed frame for this deoptimized physical frame.
+                     * If compiled execution had already completed a call to a non-inlined callee before
+                     * deoptimization, that callee result may still be waiting in the saved machine
+                     * return registers instead of in this frame's operand stack. The deopt stub had to
+                     * snapshot those registers into {@code deoptFrame} before it restored the caller
+                     * stack and jumped into Java, because by the time we run here there is no reliable
+                     * late register read left to perform. Consume that one-shot saved machine result
+                     * now and treat it like a normal callee return.
+                     */
+                    VMError.guarantee(current.isAfterPop(), "Saved machine return values require an AfterPop top frame");
+                    returnValue = deoptFrame.consumePendingReturnValue();
+                    actualReturnKind = current.getCompiledReturnKind();
+                    inject = true;
+                }
+                if (inject) {
+                    startTop += injectReturnValue(current, startTop, returnValue, actualReturnKind);
+                }
             }
-        } else {
-            if (!inject && hasPendingReturnValue) {
-                /*
-                 * We are at the innermost reconstructed frame for this deoptimized physical frame.
-                 * If compiled execution had already completed a call to a non-inlined callee before
-                 * deoptimization, that callee result may still be waiting in the saved machine
-                 * return registers instead of in this frame's operand stack. The deopt stub had to
-                 * snapshot those registers into {@code deoptFrame} before it restored the caller
-                 * stack and jumped into Java, because by the time we run here there is no reliable
-                 * late register read left to perform. Consume that one-shot saved machine result
-                 * now and treat it like a normal callee return.
-                 */
-                VMError.guarantee(current.isAfterPop(), "Saved machine return values require an AfterPop top frame");
-                returnValue = deoptFrame.consumePendingReturnValue();
-                actualReturnKind = current.getCompiledReturnKind();
-                inject = true;
-            }
-            if (inject) {
-                startTop += injectReturnValue(current, startTop, returnValue, actualReturnKind);
-            }
-        }
 
-        return Interpreter.execute(current.getFrame(), targetBci, startTop);
+            return Interpreter.execute(current.getFrame(), targetBci, startTop);
+        } finally {
+            stackCheck.makeYellowZoneAvailable();
+        }
     }
 
     private static void logInjectedReturnValue(JavaKind returnKind, Object returnValue, int slot) {
