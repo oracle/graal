@@ -98,7 +98,7 @@ import jdk.graal.compiler.nodes.calc.IsNullNode;
 import jdk.graal.compiler.nodes.extended.ForeignCall;
 import jdk.graal.compiler.nodes.extended.GuardedNode;
 import jdk.graal.compiler.nodes.extended.GuardingNode;
-import jdk.graal.compiler.nodes.extended.LoadHubNode;
+import jdk.graal.compiler.nodes.extended.LoadHubOrNullNode;
 import jdk.graal.compiler.nodes.extended.ValueAnchorNode;
 import jdk.graal.compiler.nodes.java.ExceptionObjectNode;
 import jdk.graal.compiler.nodes.java.MethodCallTargetNode;
@@ -1156,8 +1156,10 @@ public class InliningUtil extends ValueMergeUtil {
     public static void insertTypeGuard(CoreProviders providers, Invoke invoke, ResolvedJavaType type, Speculation speculation) {
         try (DebugCloseable debug = invoke.asNode().withNodeSourcePosition()) {
             StructuredGraph graph = invoke.asNode().graph();
-            ValueNode nonNullReceiver = InliningUtil.nonNullReceiver(invoke);
-            LoadHubNode receiverHub = graph.unique(new LoadHubNode(providers.getStampProvider(), nonNullReceiver));
+            ValueNode receiver = invoke.callTarget().arguments().get(0);
+            GraalError.guarantee(receiver.getStackKind() == JavaKind.Object, "unexpected receiver kind %s", receiver.getStackKind());
+            // Use LoadHubOrNullNode here so that the null case is handled by the speculation path
+            LoadHubOrNullNode receiverHub = graph.unique(new LoadHubOrNullNode(providers.getStampProvider(), receiver));
             ConstantNode typeHub = ConstantNode.forConstant(receiverHub.stamp(NodeView.DEFAULT),
                             providers.getConstantReflection().asObjectHub(type), providers.getMetaAccess(), graph);
 
@@ -1165,6 +1167,7 @@ public class InliningUtil extends ValueMergeUtil {
             FixedGuardNode guard = graph.add(new FixedGuardNode(typeCheck, DeoptimizationReason.TypeCheckedInliningViolated, DeoptimizationAction.InvalidateReprofile, speculation, false));
             assert invoke.predecessor() != null;
 
+            ValueNode nonNullReceiver = InliningUtil.nonNullReceiver(invoke);
             ValueNode anchoredReceiver = InliningUtil.createAnchoredReceiver(graph, guard, type, nonNullReceiver, true);
             invoke.callTarget().replaceFirstInput(nonNullReceiver, anchoredReceiver);
 
