@@ -3,8 +3,8 @@
 This changelog summarizes major changes between GraalVM SDK versions. The main focus is on APIs exported by GraalVM SDK.
 
 ## Version 25.7
-* Custom target type mappings returning `null` for primitive conversions now throw `NullPointerException` during conversion.
-* Added `@HostAccess.Optimized` to improve Java-to-guest invocation performance with generated `Value.as` proxies, enabling Native Image runtime compilation to eliminate argument boxing and arrays across the transition.
+* GR-79503: Custom target type mappings returning `null` for primitive conversions now throw `NullPointerException` during conversion.
+* GR-79503: Added `@HostAccess.Optimized` to improve Java-to-guest invocation performance with generated `Value.as` proxies, enabling Native Image runtime compilation to eliminate argument boxing and arrays across the transition.
 * GR-81717: Contexts using the `CONSTRAINED` sandbox policy or stricter now default to the UTC time zone unless explicitly configured with `Context.Builder.timeZone`.
 * GR-35792: Calls between the host and internal polyglot isolates now use the Java Foreign Function and Memory API (Panama) by default.
   To use the Java Native Interface (JNI) instead, set the `engine.IsolateUsePanama` engine option to `false`.
