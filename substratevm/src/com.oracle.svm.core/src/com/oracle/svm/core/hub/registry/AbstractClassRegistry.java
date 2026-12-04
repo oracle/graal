@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025, 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2025, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -46,18 +46,15 @@ import jdk.vm.ci.meta.ResolvedJavaMethod;
 
 /**
  * A class registry is the VM-internal part of a {@link java.lang.ClassLoader}. It maps class names
- * to class objects, and contains entries for every class for which this loader has initiated class
- * loading.
+ * to class objects, and contains entries for every class for which the associated class loader has
+ * initiated loading.
  */
 public abstract class AbstractClassRegistry {
     private final EconomicMap<Symbol<Type>, Class<?>> aotClasses;
-    /**
-     * Classes for which this loader has been an initiating class loader. The values are either
-     * Class objects or Placeholder objects. Placeholder objects are only used by
-     * {@link AbstractRuntimeClassRegistry} and help detect {@link ClassCircularityError} by
-     * reserving the entry in the classloader before the class has been fully loaded. They might
-     * also be used to implement parallel class loading (GR-62338).
-     */
+    /// Classes for which the associated class loader is recorded as an initiating loader.
+    /// Values are Class objects or {@link AbstractRuntimeClassRegistry.Placeholder}s tracking
+    /// in-progress loading. A placeholder can also expose a registered class until all loading
+    /// operations finish, after which it is replaced by the Class object.
     protected final ConcurrentHashMap<Symbol<Type>, Object> runtimeClasses;
 
     @Stable private InterpreterJNIIdMaps interpreterJNIIdMaps;
@@ -83,9 +80,15 @@ public abstract class AbstractClassRegistry {
         if (aotClass != null || runtimeClasses == null) {
             return aotClass;
         }
-        Object maybeClass = runtimeClasses.get(name);
-        if (maybeClass instanceof Class<?> entry) {
-            return entry;
+        return getLoadedClass(runtimeClasses.get(name));
+    }
+
+    protected static Class<?> getLoadedClass(Object entry) {
+        if (entry instanceof Class<?> clazz) {
+            return clazz;
+        }
+        if (entry instanceof AbstractRuntimeClassRegistry.Placeholder placeholder) {
+            return placeholder.loadedClass;
         }
         return null;
     }

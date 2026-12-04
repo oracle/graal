@@ -183,6 +183,17 @@ public final class JavaThreads {
         return toTarget(thread).interrupted;
     }
 
+    /// Restore the current thread's interrupt status without invoking a user-defined Thread
+    /// override while the VM owns a class-loading claim.
+    public static void restoreCurrentThreadInterrupt() {
+        Thread current = Thread.currentThread();
+        if (isVirtual(current)) {
+            SubstrateUtil.cast(current, Target_java_lang_VirtualThread.class).interrupt();
+        } else {
+            toTarget(current).setInterrupt();
+        }
+    }
+
     /**
      * Indicates whether a thread is <em>truly</em> virtual, whereas {@link Thread#isVirtual()} also
      * returns {@code true} for platform threads of type {@code BoundVirtualThread}.

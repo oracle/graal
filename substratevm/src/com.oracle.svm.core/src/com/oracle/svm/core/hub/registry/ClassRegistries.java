@@ -310,10 +310,9 @@ public final class ClassRegistries implements ParsingContext {
     /**
      * This resolves the given class name. Expects dot-names.
      * <p>
-     * It may or may not throw a {@link ClassNotFoundException} if the class is not found: the boot
-     * class loader returns null while user-defined class loaders throw
-     * {@link ClassNotFoundException}. This approach avoids unnecessary exceptions during class
-     * loader delegation.
+     * A missing result can be represented as null or reported by the class loader with a
+     * {@link ClassNotFoundException}. Keep null through class loader delegation to avoid
+     * constructing an exception before a caller needs one.
      */
     private Object resolve(String name, ClassLoader loader) throws ClassNotFoundException {
         int arrayDimensions = 0;
