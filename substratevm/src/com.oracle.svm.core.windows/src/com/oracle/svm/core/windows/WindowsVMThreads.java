@@ -28,12 +28,10 @@ import static com.oracle.svm.shared.Uninterruptible.CALLED_FROM_UNINTERRUPTIBLE_
 
 import org.graalvm.nativeimage.IsolateThread;
 import org.graalvm.nativeimage.StackValue;
-import org.graalvm.nativeimage.c.type.CCharPointer;
 import org.graalvm.word.impl.Word;
 
 import com.oracle.svm.guest.staging.core.thread.OSThreadLocals;
 import com.oracle.svm.shared.singletons.AutomaticallyRegisteredImageSingleton;
-import com.oracle.svm.guest.staging.core.headers.LibC;
 import com.oracle.svm.core.thread.VMThreads;
 import com.oracle.svm.guest.staging.core.windows.headers.Process;
 import com.oracle.svm.guest.staging.core.windows.headers.SynchAPI;
@@ -50,7 +48,6 @@ import com.oracle.svm.shared.util.VMError;
 @AutomaticallyRegisteredImageSingleton(VMThreads.class)
 @SingletonTraits(access = RuntimeAccessOnly.class, layeredCallbacks = SingleLayer.class, layeredInstallationKind = InitialLayerOnly.class)
 public final class WindowsVMThreads extends VMThreads {
-
     @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
     @Override
     public OSThreadHandle getCurrentOSThreadHandle() {
@@ -112,11 +109,5 @@ public final class WindowsVMThreads extends VMThreads {
     @Override
     public boolean supportsNativeYieldAndSleep() {
         return true;
-    }
-
-    @Uninterruptible(reason = "Thread state not set up.")
-    @Override
-    public void failFatally(int code, CCharPointer message) {
-        LibC.exit(code);
     }
 }

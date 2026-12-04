@@ -28,16 +28,11 @@ import org.graalvm.nativeimage.ImageSingletons;
 import org.graalvm.nativeimage.IsolateThread;
 import org.graalvm.nativeimage.Platform;
 import org.graalvm.nativeimage.StackValue;
-import org.graalvm.nativeimage.c.function.CFunction;
-import org.graalvm.nativeimage.c.function.CFunction.Transition;
-import org.graalvm.nativeimage.c.type.CCharPointer;
 import org.graalvm.word.ComparableWord;
-import org.graalvm.word.PointerBase;
 import org.graalvm.word.impl.Word;
 
 import com.oracle.svm.guest.staging.core.thread.OSThreadLocals;
 import com.oracle.svm.shared.singletons.AutomaticallyRegisteredImageSingleton;
-import com.oracle.svm.guest.staging.core.headers.LibC;
 import com.oracle.svm.guest.staging.core.posix.PosixUtils;
 import com.oracle.svm.guest.staging.core.posix.headers.Pthread;
 import com.oracle.svm.guest.staging.core.posix.headers.Sched;
@@ -47,8 +42,6 @@ import com.oracle.svm.guest.staging.core.posix.headers.darwin.DarwinPthread;
 import com.oracle.svm.guest.staging.core.posix.linux.LinuxLibCHelper;
 import com.oracle.svm.core.thread.VMThreads;
 import com.oracle.svm.shared.util.TimeUtils;
-import com.oracle.svm.guest.staging.c.CGlobalData;
-import com.oracle.svm.guest.staging.c.CGlobalDataFactory;
 import com.oracle.svm.guest.staging.core.thread.OSThreadHandle;
 import com.oracle.svm.guest.staging.core.thread.OSThreadId;
 import com.oracle.svm.shared.Uninterruptible;
@@ -114,26 +107,6 @@ public final class PosixVMThreads extends VMThreads {
     @Override
     public boolean supportsNativeYieldAndSleep() {
         return true;
-    }
-
-    interface FILE extends PointerBase {
-    }
-
-    @CFunction(value = "fdopen", transition = Transition.NO_TRANSITION)
-    private static native FILE fdopen(int fd, CCharPointer mode);
-
-    @CFunction(value = "fprintfSD", transition = Transition.NO_TRANSITION)
-    private static native int fprintfSD(FILE stream, CCharPointer format, CCharPointer arg0, int arg1);
-
-    private static final CGlobalData<CCharPointer> FAIL_FATALLY_FDOPEN_MODE = CGlobalDataFactory.createCString("w");
-    private static final CGlobalData<CCharPointer> FAIL_FATALLY_MESSAGE_FORMAT = CGlobalDataFactory.createCString("Fatal error: %s (code %d)" + System.lineSeparator());
-
-    @Uninterruptible(reason = "Thread state not set up.")
-    @Override
-    public void failFatally(int code, CCharPointer message) {
-        FILE stderr = fdopen(2, FAIL_FATALLY_FDOPEN_MODE.get());
-        fprintfSD(stderr, FAIL_FATALLY_MESSAGE_FORMAT.get(), message, code);
-        LibC.exit(code);
     }
 
     @AutomaticallyRegisteredImageSingleton(ThreadLookup.class)
