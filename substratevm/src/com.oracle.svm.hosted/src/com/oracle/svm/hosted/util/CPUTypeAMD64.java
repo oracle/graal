@@ -105,14 +105,14 @@ public enum CPUTypeAMD64 implements CPUType {
     X86_64_V4("x86-64-v4", X86_64_V3, AVX512F, AVX512BW, AVX512CD, AVX512DQ, AVX512VL),
 
     // Intel selection
-    HASWELL("haswell", X86_64, AES, SSE3, SSSE3, SSE4_1, SSE4_2, POPCNT, CLMUL, AVX, F16C, AVX2, BMI1, BMI2, LZCNT, FMA),
+    HASWELL("haswell", X86_64_V3, AES, CLMUL),
     SKYLAKE("skylake", HASWELL, ADX, AMD_3DNOW_PREFETCH, FLUSHOPT),
     SKYLAKE_AVX512("skylake-avx512", SKYLAKE, PKU, AVX512F, AVX512CD, AVX512VL, AVX512BW, AVX512DQ, CLWB),
     ICELAKE_SERVER("icelake-server", SKYLAKE_AVX512, SHA, RDPID, GFNI, AVX512_VPCLMULQDQ, AVX512_VAES, AVX512_VBMI, AVX512_VBMI2, AVX512_IFMA),
     DIAMONDRAPIDS("diamondrapids", ICELAKE_SERVER, APX_F, AVX_IFMA, SHA512),
 
     // AMD selection
-    ZNVER3("znver3", X86_64_V3, AES, CLMUL, ADX, SSE4A, SHA, RDPID),
+    ZNVER3("znver3", X86_64_V3, AES, CLMUL, ADX, SSE4A, SHA, RDPID, FLUSHOPT, CLWB),
     ZNVER4("znver4", ZNVER3, AVX512F, AVX512BW, AVX512CD, AVX512DQ, AVX512VL, GFNI, AVX512_VPCLMULQDQ, AVX512_VAES, AVX512_VBMI, AVX512_VBMI2, AVX512_IFMA),
 
     // Special symbols
@@ -171,12 +171,13 @@ public enum CPUTypeAMD64 implements CPUType {
     }
 
     public static String getDefaultName(boolean printFallbackWarning) {
-        if (NATIVE.getFeatures().containsAll(X86_64_V3.getFeatures())) {
-            return X86_64_V3.getName();
+        CPUTypeAMD64 defaultTarget = HASWELL;
+        if (NATIVE.getFeatures().containsAll(defaultTarget.getFeatures())) {
+            return defaultTarget.getName();
         } else {
             if (printFallbackWarning) {
                 LogUtils.warning("The host machine does not support all features of '%s'. Falling back to '%s' for best compatibility.",
-                                X86_64_V3.getName(), SubstrateOptionsParser.commandArgument(NativeImageOptions.MicroArchitecture, COMPATIBILITY.getName()));
+                                defaultTarget.getName(), SubstrateOptionsParser.commandArgument(NativeImageOptions.MicroArchitecture, COMPATIBILITY.getName()));
             }
             return COMPATIBILITY.getName();
         }

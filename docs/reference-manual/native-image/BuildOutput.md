@@ -38,7 +38,7 @@ GraalVM Native Image: Generating 'helloworld' (executable)...
 [1/8] Initializing...                                           (4.4s @ 0.29GiB)
  Builder configuration:
  - Java version: 26+13, vendor version: Oracle GraalVM 26-dev+13.1
- - Graal compiler: optimization level: 2, target machine: x86-64-v3, PGO: ML-inferred
+ - Graal compiler: optimization level: 2, target machine: haswell, PGO: ML-inferred
  - C compiler: gcc (linux, x86_64, 13.3.0)
  - Assertions: enabled, system assertions: enabled
  - 1 user-specific feature(s):
@@ -124,7 +124,7 @@ The optimization level can be controlled with the `-O` option and defaults to `2
 Use `-Ob` to enable quick build mode, which speeds up the [compilation stage](#stage-compiling).
 This is useful during development to reduce image build time.
 Use `-Os` to optimize for size.
-The targeted machine type can be selected with the `-march` option and defaults to `x86-64-v3` on AMD64 and `armv8-a` on AArch64.
+The targeted machine type can be selected with the `-march` option and defaults to `haswell` on AMD64, `armv8.1-a+aes` on Linux AArch64, and `apple-m1` on macOS AArch64.
 See [here](#recommendation-cpu) for recommendations on how to use this option.
 
 On Oracle GraalVM, the line also shows information about [Profile-Guided Optimization (PGO)](#recommendation-pgo).
