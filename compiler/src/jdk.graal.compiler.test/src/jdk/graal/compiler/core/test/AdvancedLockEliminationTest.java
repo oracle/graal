@@ -24,6 +24,8 @@
  */
 package jdk.graal.compiler.core.test;
 
+import java.lang.reflect.Method;
+
 import org.junit.Assert;
 import org.junit.Test;
 
@@ -33,11 +35,14 @@ import jdk.graal.compiler.core.common.type.StampFactory;
 import jdk.graal.compiler.nodes.AbstractMergeNode;
 import jdk.graal.compiler.nodes.CompressionNode;
 import jdk.graal.compiler.nodes.FrameState;
+import jdk.graal.compiler.nodes.LoopBeginNode;
+import jdk.graal.compiler.nodes.LoopExitNode;
 import jdk.graal.compiler.nodes.PiNode;
 import jdk.graal.compiler.nodes.ReturnNode;
 import jdk.graal.compiler.nodes.StructuredGraph;
 import jdk.graal.compiler.nodes.StructuredGraph.AllowAssumptions;
 import jdk.graal.compiler.nodes.ValueNode;
+import jdk.graal.compiler.nodes.ValueProxyNode;
 import jdk.graal.compiler.nodes.calc.AddNode;
 import jdk.graal.compiler.nodes.debug.BlackholeNode;
 import jdk.graal.compiler.nodes.extended.ValueAnchorNode;
@@ -334,6 +339,79 @@ public class AdvancedLockEliminationTest extends GraalCompilerTest {
         new LateLockEliminationPhase().apply(graph);
         new SchedulePhase(graph.getOptions()).apply(graph, context);
         Assert.assertEquals("Monitor exit count with " + usageEdges + " usage edges", expectedExitCount, graph.getNodes(MonitorExitNode.TYPE).count());
+    }
+
+    @Test
+    public void testIfMergeCrossedProxyPoint() throws ReflectiveOperationException {
+        StructuredGraph graph = parseEager("testIfMerge3Snippet", AllowAssumptions.YES);
+        prepareLockCoarseningGraph(graph);
+        MonitorEnterNode enter = findMonitorEnterAfterMerge(graph);
+        AbstractMergeNode merge = (AbstractMergeNode) enter.predecessor();
+        Assert.assertTrue("The merge must have no usages: " + merge, merge.hasNoUsages());
+
+        // Only the predicate runs on this slice. The existing phase tests cover scheduling.
+        LoopExitNode exit = graph.add(new LoopExitNode(graph.add(new LoopBeginNode())));
+        graph.addBeforeFixed(enter, exit);
+        FrameState state = enter.stateBefore();
+        Assert.assertNotNull("Expected a frame state on the monitor enter: " + enter, state);
+        int objectSlot = -1;
+        for (int i = state.locksSize(); i < state.values().size(); i++) {
+            ValueNode value = state.values().get(i);
+            if (value != null && value.getStackKind() == JavaKind.Object) {
+                objectSlot = i;
+                break;
+            }
+        }
+        Assert.assertTrue("Expected an object value outside the lock slots: " + state, objectSlot >= 0);
+
+        int slot = objectSlot;
+        ValueProxyNode proxy = graph.addWithoutUnique(new ValueProxyNode(state.values().get(slot), exit));
+        Assert.assertSame("Expected the crossed exit to define the proxy", exit, proxy.proxyPoint());
+        Assert.assertTrue("An unused proxy must allow copying", canCopyMonitorEnter(enter, merge));
+
+        enter.setStateBefore(graph.add(state.duplicate((i, value) -> i == slot ? proxy : value)));
+        Assert.assertSame("The enter's frame state must use the proxy", proxy, enter.stateBefore().values().get(slot));
+        Assert.assertFalse("Copying the enter would move its frame state before the proxy point", canCopyMonitorEnter(enter, merge));
+    }
+
+    @Test
+    public void testIfMergeProxyValueBoundary() throws ReflectiveOperationException {
+        StructuredGraph graph = parseEager("testIfMerge3Snippet", AllowAssumptions.YES);
+        prepareLockCoarseningGraph(graph);
+        MonitorEnterNode enter = findMonitorEnterAfterMerge(graph);
+        AbstractMergeNode merge = (AbstractMergeNode) enter.predecessor();
+        Assert.assertTrue("The merge must have no usages: " + merge, merge.hasNoUsages());
+
+        ValueAnchorNode anchor = graph.add(new ValueAnchorNode());
+        graph.addBeforeFixed(enter, anchor);
+        LoopExitNode exit = graph.add(new LoopExitNode(graph.add(new LoopBeginNode())));
+        graph.addAfterFixed(enter, exit);
+        ValueNode value = graph.addWithoutUnique(new PiNode(graph.getParameter(0), StampFactory.forKind(JavaKind.Int), anchor));
+        ValueProxyNode proxy = graph.addWithoutUnique(new ValueProxyNode(value, exit));
+
+        // Following the proxy through its value would exceed the 32-edge search limit.
+        for (int i = 0; i < 33; i++) {
+            graph.addAfterFixed(exit, graph.add(new BlackholeNode(proxy)));
+        }
+        Assert.assertSame("Expected the anchor between the merge and enter", merge, anchor.predecessor());
+        Assert.assertSame("Expected the enter after the anchor", anchor, enter.predecessor());
+        Assert.assertSame("Expected the proxy point after the enter", exit, enter.next());
+        Assert.assertSame("Expected the downstream exit to define the proxy", exit, proxy.proxyPoint());
+        Assert.assertSame("Expected the crossed anchor's Pi as the proxy value", value, proxy.value());
+        Assert.assertEquals("Expected enough proxy usages to exceed the budget", 33, proxy.usages().filter(BlackholeNode.class).count());
+        Assert.assertTrue("The proxy's value edge must stop the walk", canCopyMonitorEnter(enter, merge));
+    }
+
+    private static MonitorEnterNode findMonitorEnterAfterMerge(StructuredGraph graph) {
+        MonitorEnterNode enter = graph.getNodes(MonitorEnterNode.TYPE).filter(node -> node.predecessor() instanceof AbstractMergeNode).first();
+        Assert.assertNotNull("Expected a monitor enter directly after a merge", enter);
+        return enter;
+    }
+
+    private static boolean canCopyMonitorEnter(MonitorEnterNode enter, AbstractMergeNode merge) throws ReflectiveOperationException {
+        Method method = LateLockEliminationPhase.class.getDeclaredMethod("canCopyMonitorEnter", MonitorEnterNode.class, AbstractMergeNode.class);
+        method.setAccessible(true);
+        return (boolean) method.invoke(null, enter, merge);
     }
 
     private MidTierContext prepareLockCoarseningGraph(StructuredGraph graph) {

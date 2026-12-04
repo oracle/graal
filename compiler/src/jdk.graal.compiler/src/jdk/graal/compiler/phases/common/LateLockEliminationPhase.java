@@ -35,6 +35,7 @@ import org.graalvm.collections.EconomicSet;
 import org.graalvm.collections.Equivalence;
 
 import jdk.graal.compiler.core.common.memory.MemoryOrderMode;
+import jdk.graal.compiler.debug.Assertions;
 import jdk.graal.compiler.debug.DebugContext;
 import jdk.graal.compiler.debug.GraalError;
 import jdk.graal.compiler.graph.Node;
@@ -78,7 +79,7 @@ import jdk.graal.compiler.phases.Phase;
 
 public class LateLockEliminationPhase extends Phase {
 
-    private static final int MAX_ENTER_USAGE_SEARCH_STEPS = 32;
+    private static final int MAX_ENTER_USAGE_SEARCH_EDGES = 32;
 
     static class Options {
         @Option(help = "")//
@@ -375,11 +376,21 @@ public class LateLockEliminationPhase extends Phase {
     }
 
     /**
-     * Checks all crossed definitions with one usage-edge budget. A dependency on a crossed
-     * definition or an incomplete walk keeps the monitor enter at its original position.
+     * Checks whether the monitor enter can be copied to the merge's predecessor ends with all
+     * inputs available at the new positions, including values referenced through its
+     * {@link FrameState}.
      * <p>
-     * In this example, the left path can keep the lock held. Copying the second enter onto the
-     * right path would make its {@link FrameState} depend on a fixed read that has yet to execute.
+     * The merge has no usages, so it defines no phis or other anchored values that the enter
+     * could require. The caller has established a straight sequence of reorderable fixed nodes
+     * between the merge and the enter. Copying the enter moves it ahead of that sequence.
+     * The check follows usage edges from those fixed nodes to look for dependencies. A single
+     * limit bounds the total number of usage edges examined. If the search reaches the enter
+     * or exhausts the limit before finishing, copying is rejected.
+     * <p>
+     * In the example below, coarsening would remove the exit on the left path and keep the lock
+     * held through the merge. The second enter, {@code E2}, would be replaced by a copy,
+     * {@code E2'}, on the right path. The frame state of {@code E2} contains {@code v}, which is
+     * produced by the fixed read after the merge.
      *
      * <pre>
      * Before coarsening                   After an incorrect copy
@@ -405,34 +416,33 @@ public class LateLockEliminationPhase extends Phase {
      * E2 --state--> S --local v--> v      E2' --state--> S --local v--> v
      * </pre>
      *
-     * The copy carries the same frame state {@code S}. Before the rewrite, the read dominates
-     * {@code E2}. After the rewrite, the read is downstream of {@code E2'} and cannot provide
-     * {@code v} there.
+     * Here, {@code S} is the frame state of {@code E2} and records {@code v} as a local variable.
+     * The copy retains {@code S}, so it still requires {@code v}. In the original graph, the read
+     * executes before {@code E2}. On the transformed right path, {@code E2'} would execute before
+     * the read, so {@code v} would be unavailable when its frame state is needed.
      */
     private static boolean canCopyMonitorEnter(MonitorEnterNode enter, AbstractMergeNode merge) {
-        // The merge has no usages. Definitions that strictly dominate it are available at
-        // the predecessor ends, so only the fixed nodes between the merge and enter can
-        // introduce unavailable inputs.
-        Node crossed = enter.predecessor();
-        while (crossed != merge && crossed.hasNoUsages()) {
-            crossed = crossed.predecessor();
+        assert merge.hasNoUsages() : Assertions.errorMessage(merge, merge.usages());
+        Node crossedFixedNode = enter.predecessor();
+        while (crossedFixedNode != merge && crossedFixedNode.hasNoUsages()) {
+            crossedFixedNode = crossedFixedNode.predecessor();
         }
-        if (crossed == merge) {
+        if (crossedFixedNode == merge) {
             return true;
         }
 
         ArrayDeque<Node> pending = new ArrayDeque<>();
         EconomicSet<Node> visited = EconomicSet.create(Equivalence.IDENTITY);
-        int remainingEdges = MAX_ENTER_USAGE_SEARCH_STEPS;
+        int remainingEdges = MAX_ENTER_USAGE_SEARCH_EDGES;
         // Drain one fixed root at a time so the queue size is also bounded by the edge budget.
-        for (; crossed != merge; crossed = crossed.predecessor()) {
-            if (crossed.hasNoUsages()) {
+        for (; crossedFixedNode != merge; crossedFixedNode = crossedFixedNode.predecessor()) {
+            if (crossedFixedNode.hasNoUsages()) {
                 continue;
             }
-            pending.addLast(crossed);
+            pending.addLast(crossedFixedNode);
             while (!pending.isEmpty()) {
-                Node input = pending.removeFirst();
-                for (Iterator<Node> usages = input.usages().iterator(); usages.hasNext();) {
+                Node current = pending.removeFirst();
+                for (Iterator<Node> usages = current.usages().iterator(); usages.hasNext();) {
                     if (remainingEdges == 0) {
                         return false;
                     }
@@ -441,9 +451,13 @@ public class LateLockEliminationPhase extends Phase {
                     if (usage == enter) {
                         return false;
                     }
-                    // Fixed nodes and phis have their own anchors. A proxy belongs to the
-                    // crossed region when this edge comes from the proxy point itself.
-                    if (usage instanceof FixedNode || usage instanceof PhiNode || (usage instanceof ProxyNode proxy && proxy.proxyPoint() != input)) {
+                    // Fixed nodes have their own control-flow positions. Crossed fixed nodes
+                    // are checked separately as roots, and phis are defined at their merges.
+                    if (usage instanceof FixedNode || usage instanceof PhiNode) {
+                        continue;
+                    }
+                    // A proxy is defined at its loop exit. Follow it from that exit.
+                    if (usage instanceof ProxyNode proxy && proxy.proxyPoint() != current) {
                         continue;
                     }
                     if (visited.add(usage)) {
