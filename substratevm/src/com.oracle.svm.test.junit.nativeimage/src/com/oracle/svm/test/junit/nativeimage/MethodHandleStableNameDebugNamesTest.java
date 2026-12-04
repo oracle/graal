@@ -67,16 +67,22 @@ public class MethodHandleStableNameDebugNamesTest extends MethodHandleStableName
     public void testRuntimeDebugNames() throws Throwable {
         Map<?, ?> debugNames = debugCache("DEBUG_NAMES");
         Map<?, ?> counters = debugCache("DEBUG_NAME_COUNTERS");
-        assertTrue("debug cache contains builder forms", debugNames.isEmpty());
-        assertTrue("debug counters contain builder history", counters.isEmpty());
+        try {
+            assertTrue("debug cache contains builder forms", debugNames.isEmpty());
+            assertTrue("debug counters contain builder history", counters.isEmpty());
 
-        MethodHandle identity = MethodHandles.identity(int.class);
-        String description = identity.toString();
-        assertTrue(description, description.contains("=Lambda("));
-        assertFalse("runtime formatting did not populate the debug cache", debugNames.isEmpty());
-        assertFalse("runtime formatting did not populate the counters", counters.isEmpty());
-        assertEquals(description, identity.toString());
-        assertEquals(42, (int) identity.invokeExact(42));
+            MethodHandle identity = MethodHandles.identity(int.class);
+            String description = identity.toString();
+            assertTrue(description, description.contains("=Lambda("));
+            assertFalse("runtime formatting did not populate the debug cache", debugNames.isEmpty());
+            assertFalse("runtime formatting did not populate the counters", counters.isEmpty());
+            assertEquals(description, identity.toString());
+            assertEquals(42, (int) identity.invokeExact(42));
+        } finally {
+            // Preserve the initial-cache assertions when the runner repeats this test.
+            debugNames.clear();
+            counters.clear();
+        }
     }
 
     private static Map<?, ?> debugCache(String name) throws ReflectiveOperationException {

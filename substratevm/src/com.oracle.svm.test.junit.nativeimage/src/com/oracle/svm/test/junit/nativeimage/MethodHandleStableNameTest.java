@@ -32,10 +32,15 @@ import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
+import java.lang.classfile.ClassFile;
+import java.lang.constant.ClassDesc;
+import java.lang.constant.ConstantDescs;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
+import java.util.Collections;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.graalvm.nativeimage.Platform;
@@ -146,6 +151,9 @@ public class MethodHandleStableNameTest {
                 testIntrinsicData();
                 testReceiverChecks();
                 testEntryNames();
+                testArrayLengths();
+                testFieldVolatility();
+                testEagerEntryNames();
             } catch (AssertionError e) {
                 throw e;
             } catch (Throwable e) {
@@ -296,14 +304,79 @@ public class MethodHandleStableNameTest {
             assertEquals(firstName + " " + secondName, entryName(first).equals(entryName(second)), baseName(firstName).equals(baseName(secondName)));
         }
 
+        /** Array lengths cannot change and distinguish profiles of otherwise opaque bindings. */
+        private void testArrayLengths() throws ReflectiveOperationException {
+            MethodHandle identity = MethodHandles.identity(Object.class);
+            String small = invokerName(identity.bindTo(new int[1]));
+            String large = invokerName(identity.bindTo(new int[1024]));
+            assertNotEquals("bound array lengths must distinguish invokers", baseName(small), baseName(large));
+        }
+
+        /** Same-named fields from different loaders can require different memory access semantics. */
+        private void testFieldVolatility() throws Throwable {
+            MethodHandles.Lookup lookup = MethodHandles.lookup();
+            Class<?> plain = fieldClass(false);
+            Class<?> volatileField = fieldClass(true);
+            plain.getField("value").setInt(null, 11);
+            volatileField.getField("value").setInt(null, 22);
+            MethodHandle plainGetter = lookup.findStaticGetter(plain, "value", int.class);
+            MethodHandle volatileGetter = lookup.findStaticGetter(volatileField, "value", int.class);
+            assertEquals(plainGetter.type(), volatileGetter.type());
+            assertEquals(11, (int) plainGetter.invokeExact());
+            assertEquals(22, (int) volatileGetter.invokeExact());
+            MethodHandle select = lookup.findStatic(MethodHandleStableNameTest.class, "select", UNARY);
+            String plainName = invokerName(MethodHandles.filterReturnValue(plainGetter, select));
+            String volatileName = invokerName(MethodHandles.filterReturnValue(volatileGetter, select));
+            assertNotEquals("field volatility must distinguish nested getters", baseName(plainName), baseName(volatileName));
+        }
+
+        private static Class<?> fieldClass(boolean isVolatile) {
+            byte[] bytes = ClassFile.of().build(ClassDesc.of("InvokerField"), builder -> builder.withFlags(Modifier.PUBLIC).withField("value", ConstantDescs.CD_int,
+                            Modifier.PUBLIC | Modifier.STATIC | (isVolatile ? Modifier.VOLATILE : 0)));
+            return new ClassLoader(TestFeature.class.getClassLoader()) {
+                Class<?> define() {
+                    return defineClass(null, bytes, 0, bytes.length);
+                }
+            }.define();
+        }
+
+        /** Large VarHandle invokers compile before the JDK assigns their descriptive debug name. */
+        private void testEagerEntryNames() throws ReflectiveOperationException {
+            if (!Boolean.getBoolean("java.lang.invoke.MethodHandle.DEBUG_NAMES")) {
+                return;
+            }
+            MethodType type = MethodType.methodType(Object.class, Collections.nCopies(252, Object.class));
+            Method makeForm = ReflectionUtil.lookupMethod(Class.forName("java.lang.invoke.Invokers"), "varHandleMethodInvokerHandleForm", MethodType.class, boolean.class);
+            Object first = makeForm.invoke(null, type, true);
+            Object basicType = ReflectionUtil.lookupMethod(MethodType.class, "basicType").invoke(type);
+            Object typeForm = ReflectionUtil.lookupMethod(MethodType.class, "form").invoke(basicType);
+            Object[] cache = ReflectionUtil.readField(typeForm.getClass(), "lambdaForms", typeForm);
+            int index = ReflectionUtil.readStaticField(typeForm.getClass(), "LF_VH_EX_INVOKER");
+            cache[index] = null;
+            Object second = makeForm.invoke(null, type, true);
+            assertNotSame(first, second);
+            Method lambdaName = ReflectionUtil.lookupMethod(first.getClass(), "lambdaName");
+            assertEquals(lambdaName.invoke(first), lambdaName.invoke(second));
+            String firstName = invokerFormName(first);
+            String secondName = invokerFormName(second);
+            Object firstEntry = ReflectionUtil.readField(first.getClass(), "vmentry", first);
+            Object secondEntry = ReflectionUtil.readField(second.getClass(), "vmentry", second);
+            Method getName = ReflectionUtil.lookupMethod(firstEntry.getClass(), "getName");
+            assertNotEquals(getName.invoke(firstEntry), getName.invoke(secondEntry));
+            assertNotEquals("compiled entry names must distinguish invokers", baseName(firstName), baseName(secondName));
+        }
+
         private String invokerName(MethodHandle handle) throws ReflectiveOperationException {
             customize(handle);
-            Object form = form(handle);
+            return invokerFormName(form(handle));
+        }
+
+        private String invokerFormName(Object form) throws ReflectiveOperationException {
             ReflectionUtil.lookupMethod(form.getClass(), "compileToBytecode").invoke(form);
-            Object entry = entry(handle);
+            Object entry = ReflectionUtil.readField(form.getClass(), "vmentry", form);
             Class<?> invoker = (Class<?>) ReflectionUtil.lookupMethod(entry.getClass(), "getDeclaringClass").invoke(entry);
             String name = ((JVMCIFeatureAccess.BeforeAnalysisAccess) access).getMetaAccess().lookupJavaType(invoker).getName();
-            assertTrue(name, name.startsWith("Ljava/lang/invoke/LambdaForm$MH.s"));
+            assertTrue(name, name.startsWith("Ljava/lang/invoke/LambdaForm$MH.s") || name.startsWith("Ljava/lang/invoke/LambdaForm$VH.s"));
             return name;
         }
 

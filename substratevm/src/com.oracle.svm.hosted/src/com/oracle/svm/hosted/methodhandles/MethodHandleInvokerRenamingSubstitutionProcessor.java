@@ -58,6 +58,7 @@ import com.oracle.svm.shared.util.BasedOnJDKClass;
 import com.oracle.svm.shared.util.VMError;
 import com.oracle.svm.shared.util.ReflectionUtil;
 
+import jdk.vm.ci.meta.ResolvedJavaMethod;
 import jdk.vm.ci.meta.ResolvedJavaType;
 import org.graalvm.collections.EconomicSet;
 
@@ -94,6 +95,8 @@ public class MethodHandleInvokerRenamingSubstitutionProcessor extends Substituti
     private static final Method MEMBER_NAME_GET_DECLARING_CLASS_METHOD = ReflectionUtil.lookupMethod(MEMBER_NAME_CLASS, "getDeclaringClass");
     private static final Method MEMBER_NAME_GET_NAME_METHOD = ReflectionUtil.lookupMethod(MEMBER_NAME_CLASS, "getName");
     private static final Method MEMBER_NAME_GET_METHOD_OR_FIELD_TYPE_METHOD = ReflectionUtil.lookupMethod(MEMBER_NAME_CLASS, "getMethodOrFieldType");
+    private static final Method MEMBER_NAME_IS_FIELD_METHOD = ReflectionUtil.lookupMethod(MEMBER_NAME_CLASS, "isField");
+    private static final Method MEMBER_NAME_IS_VOLATILE_METHOD = ReflectionUtil.lookupMethod(MEMBER_NAME_CLASS, "isVolatile");
     private static final Method MEMBER_NAME_GET_REFERENCE_KIND_METHOD = ReflectionUtil.lookupMethod(MEMBER_NAME_CLASS, "getReferenceKind");
     private static final Class<?> METHOD_HANDLE_NATIVES_CLASS = ReflectionUtil.lookupClass(false, "java.lang.invoke.MethodHandleNatives");
     private static final Method METHOD_HANDLE_NATIVES_REF_KIND_NAME_METHOD = ReflectionUtil.lookupMethod(METHOD_HANDLE_NATIVES_CLASS, "refKindName", byte.class);
@@ -103,7 +106,6 @@ public class MethodHandleInvokerRenamingSubstitutionProcessor extends Substituti
     private static final Field LAMBDA_FORM_ARITY_FIELD = ReflectionUtil.lookupField(LAMBDA_FORM_CLASS, "arity");
     private static final Field LAMBDA_FORM_RESULT_FIELD = ReflectionUtil.lookupField(LAMBDA_FORM_CLASS, "result");
     private static final Field LAMBDA_FORM_KIND_FIELD = ReflectionUtil.lookupField(LAMBDA_FORM_CLASS, "kind");
-    private static final Method LAMBDA_FORM_LAMBDA_NAME_METHOD = ReflectionUtil.lookupMethod(LAMBDA_FORM_CLASS, "lambdaName");
     private static final Class<?> BASIC_TYPE_CLASS = ReflectionUtil.lookupClass(false, "java.lang.invoke.LambdaForm$BasicType");
     private static final Class<?> NAME_CLASS = ReflectionUtil.lookupClass(false, "java.lang.invoke.LambdaForm$Name");
     private static final Field NAME_TYPE_FIELD = ReflectionUtil.lookupField(NAME_CLASS, "type");
@@ -185,17 +187,19 @@ public class MethodHandleInvokerRenamingSubstitutionProcessor extends Substituti
             Object lambdaForm;
             StringBuilder key = new StringBuilder();
             key.append(isDirect ? "DMH" : isVarHandle ? "VH" : "MH").append('\n');
+            // A form's debug name can change after compilation. Key the actual generated methods.
+            Arrays.stream(original.getDeclaredMethods(false)).map(ResolvedJavaMethod::getName).sorted().forEach(name -> appendString(key, "entry", name));
             Class<?> clazz = OriginalClassProvider.getJavaClass(original);
             Object classData = CLASS_GET_CLASS_DATA_METHOD.invoke(clazz);
             if (LAMBDA_FORM_CLASS.isInstance(classData)) {
                 lambdaForm = classData;
-                appendInvokerForm(key, lambdaForm, state, isDirect);
+                appendLambdaForm(key, lambdaForm, state, !isDirect);
             } else if (classData instanceof List<?> list) {
                 VMError.guarantee(list.size() > 1, "The classData cannot be a list with fewer than 2 elements.");
                 lambdaForm = list.get(0);
                 VMError.guarantee(LAMBDA_FORM_CLASS.isInstance(lambdaForm), "Expected classData to contain LambdaForm at the start of the list: %s", classData);
                 key.append("classDataList:").append(list.size()).append('\n');
-                appendInvokerForm(key, lambdaForm, state, isDirect);
+                appendLambdaForm(key, lambdaForm, state, !isDirect);
                 if (isDirect) {
                     VMError.guarantee(list.size() == 2);
                     Object customizedHandle = list.get(1);
@@ -233,15 +237,6 @@ public class MethodHandleInvokerRenamingSubstitutionProcessor extends Substituti
             throw VMError.shouldNotReachHere(e);
         }
         return new MethodHandleInvokerSubstitutionType(original, findStableName(structuralKey, isDirect, isVarHandle, state.opaque));
-    }
-
-    /**
-     * The generated entry point is named after the invoker's form. Debug names, which the JDK
-     * enables with any of its method handle debugging switches, add a discovery-order counter.
-     */
-    private static void appendInvokerForm(StringBuilder key, Object lambdaForm, KeyState state, boolean isDirect) throws ReflectiveOperationException {
-        appendString(key, "entry", (String) LAMBDA_FORM_LAMBDA_NAME_METHOD.invoke(lambdaForm));
-        appendLambdaForm(key, lambdaForm, state, !isDirect);
     }
 
     /**
@@ -330,6 +325,10 @@ public class MethodHandleInvokerRenamingSubstitutionProcessor extends Substituti
         appendString(key, "name", name);
         appendString(key, "type", type instanceof MethodType methodType ? methodDescriptor(methodType, state) : descriptor((Class<?>) type, state));
         appendString(key, "refKind", refKindName);
+        if ((boolean) MEMBER_NAME_IS_FIELD_METHOD.invoke(memberName)) {
+            // Same-named fields can use plain or volatile access in different defining loaders.
+            key.append("volatile:").append(MEMBER_NAME_IS_VOLATILE_METHOD.invoke(memberName)).append('\n');
+        }
         key.append("}\n");
     }
 
@@ -436,9 +435,12 @@ public class MethodHandleInvokerRenamingSubstitutionProcessor extends Substituti
         } else if (value instanceof Enum<?> enumValue) {
             appendString(key, "Enum", descriptor(enumValue.getDeclaringClass(), state) + "." + enumValue.name());
         } else {
-            // Application objects (including arrays) can change after the handle is bound.
+            // Application objects (including array contents) can change after the handle is bound.
             state.opaque = true;
             appendString(key, "opaque", descriptor(value.getClass(), state));
+            if (value.getClass().isArray()) {
+                key.append("length:").append(Array.getLength(value)).append('\n');
+            }
         }
     }
 
@@ -489,7 +491,8 @@ public class MethodHandleInvokerRenamingSubstitutionProcessor extends Substituti
     /**
      * An opaque key cannot tell invokers apart across image builds, so in a layered build its name
      * carries the layer number. An extension layer then never binds such an invoker to a type of a
-     * previous layer, which could belong to an invoker with different bound values.
+     * previous layer, which could belong to an invoker with different bound values. GR-82659 tracks
+     * relinking these invokers and their bound constants instead of duplicating them across layers.
      */
     private String findStableName(String structuralKey, boolean isDirect, boolean isVarHandle, boolean opaque) {
         String baseName = digest(structuralKey);
@@ -539,16 +542,13 @@ public class MethodHandleInvokerRenamingSubstitutionProcessor extends Substituti
      * that share a structural key receive their suffixes in discovery order (see
      * {@link #findStableName}), so their names can be swapped between image builds. That is harmless
      * only when the key has no opaque values, because the invokers then behave alike. A name derived
-     * from an opaque key is reported stable only when it carries the layer number, because no other
-     * layer then binds it, whatever its duplicate suffix.
+     * from an opaque key remains unstable even when layer-qualified, so the layer writer can
+     * diagnose the duplication when name-conflict diagnostics are enabled.
      */
     public boolean isNameAlwaysStable(String methodHandleName) {
         AtomicInteger count = nameDuplicateCounts.get(methodHandleName);
         VMError.guarantee(count != null, "Method handle name %s was not assigned by this processor.", methodHandleName);
-        if (opaqueNames.contains(methodHandleName)) {
-            return ImageLayerBuildingSupport.buildingImageLayer();
-        }
-        return count.get() == 1;
+        return count.get() == 1 && !opaqueNames.contains(methodHandleName);
     }
 
     boolean checkAllTypeNames() {
