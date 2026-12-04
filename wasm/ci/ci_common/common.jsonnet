@@ -163,6 +163,7 @@ local graal_suite_root = root_ci.graal_suite_root;
   },
 
   bench_graalwasm_emsdk_full:: self.wabt_emsdk + self.setup_emsdk + {
+    notify_groups+:: ['bench_triage'],
     environment+: {
       BENCH_RESULTS_FILE_PATH : 'bench-results.json',
     },
