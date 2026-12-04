@@ -1158,7 +1158,8 @@ public class InliningUtil extends ValueMergeUtil {
             StructuredGraph graph = invoke.asNode().graph();
             ValueNode receiver = invoke.callTarget().arguments().get(0);
             GraalError.guarantee(receiver.getStackKind() == JavaKind.Object, "unexpected receiver kind %s", receiver.getStackKind());
-            // Use LoadHubOrNullNode here so that the null case is handled by the speculation path
+            // Use the original receiver so the type guard does not depend on the null guard.
+            // Guard scheduling can then prioritize the speculation, including for a null receiver.
             LoadHubOrNullNode receiverHub = graph.unique(new LoadHubOrNullNode(providers.getStampProvider(), receiver));
             ConstantNode typeHub = ConstantNode.forConstant(receiverHub.stamp(NodeView.DEFAULT),
                             providers.getConstantReflection().asObjectHub(type), providers.getMetaAccess(), graph);

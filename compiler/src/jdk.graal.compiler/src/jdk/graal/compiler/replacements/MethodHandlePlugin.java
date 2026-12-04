@@ -59,6 +59,8 @@ public class MethodHandlePlugin implements NodePlugin {
         this.safeForDeoptimization = safeForDeoptimization;
     }
 
+    // Preserve explicit exception handling through delayed target resolution. Otherwise the macro
+    // can recreate a deopt-on-exception invoke even after profiling has observed an exception.
     protected boolean withExceptionEdge(GraphBuilderContext b) {
         return b.needsExplicitException();
     }
