@@ -176,7 +176,7 @@ public class CountedLoopInfo {
      * Determines if the {@link InductionVariable} {@link #getBodyIV()} and
      * {@link #getLimitCheckedIV()} can have different signs and we are an inverted loops. Together
      * with unsigned loops this can cause problems. See
-     * {@link Loop#invertedLoopComplexSignednessRange(Loop.IfPosition, jdk.graal.compiler.core.common.calc.Condition, InductionVariable, boolean)}
+     * {@link Loop#invertedLoopComplexSignednessRange(Loop.IfPosition, jdk.graal.compiler.core.common.calc.Condition, InductionVariable, boolean, ValueNode)}
      * for details.
      */
     private boolean invertedLoopComplexSignednessRange;

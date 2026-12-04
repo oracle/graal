@@ -150,8 +150,25 @@ public class OptimizeOffsetAddressPhase extends PostRunCanonicalizationPhase<Cor
     }
 
     /**
-     * Match the node pattern described in the class javadoc and replace with the new
-     * {@link ZeroExtendNode}.
+     * Match the node pattern described in the class javadoc and replace with the new {@link ZeroExtendNode}.
+     *
+     * <p>The nonnegative range proof must cover every reachable value of the phi, including the
+     * value at a head-counted loop's exit. For example:
+     *
+     * <pre>{@code
+     * int i = 1;
+     * while (i >= 0) {
+     *     use(i);
+     *     i -= 2;
+     * }
+     * long offset = Integer.toUnsignedLong(i + 1);
+     * }</pre>
+     *
+     * <p>The body extremum is 1, but the phi also takes the exit value -1. The original offset is
+     * {@code ZeroExtend(-1 + 1) == 0}. Replacing it with {@code ZeroExtend(-1) + 1} would instead
+     * produce 4294967296. Hence the constant-range case checks {@code extremum + stride} for a
+     * head-counted loop. A tail-counted loop exits directly from its last body iteration, where
+     * the header phi still has its extremum value; the next IV value is a separate node.
      */
     private static void tryOptimize(ZeroExtendNode zeroExtendNode, Loop loop) {
         if (zeroExtendNode.getInputBits() == INT_BITS && zeroExtendNode.getResultBits() == ADDRESS_BITS &&
@@ -197,7 +214,11 @@ public class OptimizeOffsetAddressPhase extends PostRunCanonicalizationPhase<Cor
                         long stride = inductionVariable.constantStride();
                         long extremum = inductionVariable.constantExtremum();
 
-                        if (init >= 0 && extremum >= 0) {
+                        // A head-loop phi also takes the next value on exit; a tail-loop phi exits
+                        // at its extremum. The exit value may feed an address after the loop.
+                        // The long sum must fit the phi's nonnegative int range, even for unsigned loops.
+                        if (init >= 0 && extremum >= 0 &&
+                                        (countedLoopInfo.isInverted() || extremum + stride >= 0 && extremum + stride <= Integer.MAX_VALUE)) {
                             long shortestTrip = (extremum - init) / stride + 1;
                             if (countedLoopInfo.constantMaxTripCount().equals(shortestTrip)) {
                                 // Since the initial value and the extremum value are both positive,
@@ -208,9 +229,13 @@ public class OptimizeOffsetAddressPhase extends PostRunCanonicalizationPhase<Cor
                             }
                         }
                     }
-                    // An unsigned upward loop with a positive limit can only enter the body while
-                    // its limit-checked IV is positive.
-                    if ((!countedLoopInfo.isUnsignedCheck() || ((IntegerStamp) countedLoopInfo.getTripCountLimit().stamp(NodeView.DEFAULT)).isPositive()) &&
+                    // An unsigned positive limit only bounds values in continuing iterations.
+                    // Include their following update to cover the complete phi range. An exclusive
+                    // test continues at most from limit - 1; an inclusive test can reach limit.
+                    IntegerStamp limitStamp = (IntegerStamp) countedLoopInfo.getLimit().stamp(NodeView.DEFAULT);
+                    IntegerStamp strideStamp = (IntegerStamp) inductionVariable.strideNode().stamp(NodeView.DEFAULT);
+                    long maxValueAfterUpdate = limitStamp.upperBound() - (countedLoopInfo.isLimitIncluded() ? 0 : 1) + strideStamp.upperBound();
+                    if ((!countedLoopInfo.isUnsignedCheck() || limitStamp.isPositive() && maxValueAfterUpdate <= Integer.MAX_VALUE) &&
                                     countedLoopInfo.getLimitCheckedIV() == inductionVariable &&
                                     inductionVariable.direction() == InductionVariable.Direction.Up &&
                                     (countedLoopInfo.getOverFlowGuard() != null || countedLoopInfo.counterNeverOverflows())) {

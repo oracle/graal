@@ -66,8 +66,22 @@ public final class LoopBeginNode extends AbstractMergeNode implements IterableNo
     protected int unswitches;
     protected int splits;
     protected int peelings;
-    protected boolean compilerInverted;
+
+    /**
+     * Identifies one compiler inversion and the tail test moved by it. Immutable node data allows
+     * body-only duplication to replace the header with an ordinary begin without remapping a graph
+     * edge. Cloned headers retain their inversion history, but cloned tests clear the association
+     * because their entry protection may differ. An unrelated replacement exit must also prove
+     * entry protection independently.
+     */
+    static final class InversionId {
+        private InversionId() {
+        }
+    }
+
+    private InversionId inversionId;
     protected LoopType loopType;
+    protected boolean tailCountedPreMainPost;
     protected int unrollFactor;
     protected int countedDescendantCloneFactor;
     protected boolean osrLoop;
@@ -408,6 +422,39 @@ public final class LoopBeginNode extends AbstractMergeNode implements IterableNo
         return (loopType == LoopType.POST_LOOP);
     }
 
+    /**
+     * Records that this main or post loop was split from a tail-counted loop. The restriction is
+     * about preserving exit destinations, rather than preferring tail counting for optimization.
+     * For example, a loop can initially be counted by {@code ++trips < 400}, while its head test
+     * {@code (int) i < limit} narrows a {@code long} counter. After the pre loop, that narrowing can
+     * become lossless and expose a head-counted IV. The main/post control flow is then schematically:
+     *
+     * <pre>{@code
+     * mainAndPost: {
+     *     do { // main loop
+     *         if (i >= limit) {
+     *             break mainAndPost; // original head exit: all iterations are done
+     *         }
+     *         use(i++);
+     *     } while (++trips < mainLimit);
+     *     postLoop(i, trips); // tail exit: finish the remaining iterations
+     * }
+     * }</pre>
+     *
+     * <p>Partial unrolling adjusts the counted limit to leave iterations for the post loop. If it
+     * switched to the newly countable head test and adjusted {@code limit}, that earlier exit would
+     * skip the post loop instead. Keep counting by the original tail exit; if it is no longer
+     * countable, do not fall back to the head exit of this split structure.
+     */
+    public void setTailCountedPreMainPost() {
+        assert isMainLoop() || isPostLoop();
+        tailCountedPreMainPost = true;
+    }
+
+    public boolean isTailCountedPreMainPost() {
+        return tailCountedPreMainPost;
+    }
+
     public int getUnrollFactor() {
         return unrollFactor;
     }
@@ -638,12 +685,16 @@ public final class LoopBeginNode extends AbstractMergeNode implements IterableNo
     }
 
     public boolean isCompilerInverted() {
-        return compilerInverted;
+        return inversionId != null;
     }
 
     public void setCompilerInverted() {
-        assert !compilerInverted;
-        compilerInverted = true;
+        assert inversionId == null;
+        inversionId = new InversionId();
+    }
+
+    InversionId getInversionId() {
+        return inversionId;
     }
 
     @Override

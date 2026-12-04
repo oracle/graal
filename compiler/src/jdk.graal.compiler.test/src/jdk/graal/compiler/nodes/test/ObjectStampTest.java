@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2014, 2022, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2014, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -29,6 +29,10 @@ import jdk.graal.compiler.core.common.type.ObjectStamp;
 import jdk.graal.compiler.core.common.type.Stamp;
 import jdk.graal.compiler.core.common.type.StampFactory;
 import jdk.graal.compiler.core.common.type.TypeReference;
+import jdk.graal.compiler.nodes.ConstantNode;
+import jdk.graal.compiler.nodes.LogicConstantNode;
+import jdk.graal.compiler.nodes.LogicNode;
+import jdk.graal.compiler.nodes.java.InstanceOfNode;
 import org.junit.Assert;
 import org.junit.Test;
 
@@ -53,6 +57,33 @@ public class ObjectStampTest extends AbstractObjectStampTest {
         AbstractObjectStamp trustedObjectStamp = (AbstractObjectStamp) trusted;
         Assert.assertNotNull(trustedObjectStamp.type());
         Assert.assertTrue("Should be an interface", trustedObjectStamp.type().isInterface());
+    }
+
+    @Test
+    public void testNullableExactAbstractType() {
+        for (Class<?> type : new Class<?>[]{E.class, I.class}) {
+            ObjectStamp nullable = new ObjectStamp(getMetaAccess().lookupJavaType(type), true, false, false, false);
+            Assert.assertTrue("Null remains a value of an exact " + type.getName() + " stamp", nullable.hasValues());
+            Assert.assertEquals("An exact " + type.getName() + " stamp can only contain null", StampFactory.alwaysNull(), nullable);
+            Assert.assertEquals("An exact non-null " + type.getName() + " stamp is empty", StampFactory.empty(JavaKind.Object),
+                            new ObjectStamp(getMetaAccess().lookupJavaType(type), true, true, false, false));
+        }
+        // Arrays remain instantiable when their component type is abstract or an interface.
+        for (Class<?> type : new Class<?>[]{A.class, E[].class, I[].class}) {
+            ObjectStamp concrete = new ObjectStamp(getMetaAccess().lookupJavaType(type), true, false, false, false);
+            Assert.assertTrue("An exact " + type.getName() + " stamp has non-null values", concrete.hasValues());
+            Assert.assertFalse("An exact " + type.getName() + " stamp also admits non-null values", concrete.alwaysNull());
+            Assert.assertEquals("Keep the exact type for " + type.getName(), getMetaAccess().lookupJavaType(type), concrete.type());
+        }
+    }
+
+    @Test
+    public void testNullMatchesExactAbstractType() {
+        for (Class<?> type : new Class<?>[]{A.class, E.class, I.class}) {
+            LogicNode check = InstanceOfNode.createAllowNull(TypeReference.createExactTrusted(getMetaAccess().lookupJavaType(type)), ConstantNode.defaultForKind(JavaKind.Object), null,
+                            null);
+            Assert.assertTrue("An allow-null exact check must accept null for " + type.getName(), check instanceof LogicConstantNode constant && constant.getValue());
+        }
     }
 
     @Test

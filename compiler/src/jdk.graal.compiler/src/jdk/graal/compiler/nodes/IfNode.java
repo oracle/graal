@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2009, 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2009, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -124,6 +124,28 @@ public final class IfNode extends ControlSplitNode implements Simplifiable, LIRL
     @Successor AbstractBeginNode falseSuccessor;
     @Input(InputType.Condition) LogicNode condition;
     protected BranchProbabilityData profileData;
+
+    /**
+     * Identity of the inversion that moved this test to the tail. Cloning clears this association
+     * because a copied test can have different entry protection. A newly exposed exit must also
+     * establish first-iteration protection independently.
+     */
+    private LoopBeginNode.InversionId invertedLoopId;
+
+    public boolean isInvertedLoopTest(LoopBeginNode loop) {
+        return invertedLoopId != null && invertedLoopId == loop.getInversionId();
+    }
+
+    public void setInvertedLoop(LoopBeginNode loop) {
+        assert loop.isCompilerInverted();
+        invertedLoopId = loop.getInversionId();
+    }
+
+    @Override
+    protected void afterClone(Node other) {
+        super.afterClone(other);
+        invertedLoopId = null;
+    }
 
     public LogicNode condition() {
         return condition;

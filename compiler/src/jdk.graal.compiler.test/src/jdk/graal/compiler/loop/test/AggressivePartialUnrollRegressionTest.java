@@ -386,4 +386,143 @@ public class AggressivePartialUnrollRegressionTest extends GraalCompilerTest {
         }, createCanonicalizerPhase()).apply(g, getDefaultHighTierContext());
         createCanonicalizerPhase().apply(g, getDefaultHighTierContext());
     }
+
+    private void assertLoopsCanExit(String snippet, OptionValues options) {
+        StructuredGraph graph = getFinalGraph(getResolvedJavaMethod(snippet), options);
+        LoopInversionRegressionTest.assertLoopsReachReturn(graph, snippet);
+    }
+
+    /** The shape of the fuzzer finding: the tested value is also used in the body. */
+    public static long shortInclusiveSnippet(long n) {
+        long s = 0;
+        int cnt = 0;
+        final int limit = (int) (n << 2);
+        for (long i = -1; GraalDirectives.injectIterationCount(100, (short) i <= limit); i++) {
+            int x = (short) i;
+            s = s * 3 + x;
+            GraalDirectives.sideEffect(x);
+            if (GraalDirectives.injectBranchProbability(0.001, ++cnt >= 200)) {
+                break;
+            }
+        }
+        return s * 31 + cnt;
+    }
+
+    @Test
+    public void testShortInclusive() {
+        assertLoopsCanExit("shortInclusiveSnippet", getInitialOptions());
+        // Cover zero and two iterations, then exits just before and at the 200-iteration cap.
+        test("shortInclusiveSnippet", -1L);
+        test("shortInclusiveSnippet", 0L);
+        test("shortInclusiveSnippet", 49L);
+        test("shortInclusiveSnippet", 50L);
+    }
+
+    /* Nested negative counters exercise head/tail re-detection; the cap exit is never taken. */
+    public static long nestedCapSnippet(long d) {
+        long s = 0;
+        long t = 0;
+        int oc = 0;
+        int tot = 0;
+        for (long o = -3; GraalDirectives.injectBranchProbability(0.6, oc < (d & 3) + 1); o += -2, oc++) {
+            int ic = 0;
+            for (long i = o; GraalDirectives.injectBranchProbability(0.95, i >= o - 63); i += (o | 1)) {
+                t = i;
+                s += i * o;
+                if (GraalDirectives.injectBranchProbability(0.01, ++ic >= 64)) {
+                    break;
+                }
+            }
+            tot += ic;
+        }
+        return s * 31 + tot + t;
+    }
+
+    /* Returns the number of iterations of the inner loops only. */
+    public static long nestedCountSnippet(long d) {
+        long s = 0;
+        int oc = 0;
+        int tot = 0;
+        for (long o = -3; GraalDirectives.injectBranchProbability(0.6, oc < (d & 3) + 1); o += -2, oc++) {
+            int ic = 0;
+            for (long i = o; GraalDirectives.injectBranchProbability(0.95, i >= o - 63); i += (o | 1)) {
+                s += i * o;
+                if (GraalDirectives.injectBranchProbability(0.01, ++ic >= 64)) {
+                    break;
+                }
+            }
+            tot += ic;
+        }
+        return tot + (s & 1);
+    }
+
+    /* The int variant. */
+    public static long nestedIntSnippet(int d) {
+        long s = 0;
+        int t = 0;
+        int oc = 0;
+        int tot = 0;
+        for (int o = -3; GraalDirectives.injectBranchProbability(0.6, oc < (d & 3) + 1); o += -2, oc++) {
+            int ic = 0;
+            for (int i = o; GraalDirectives.injectBranchProbability(0.95, i >= o - 63); i += (o | 1)) {
+                t = i;
+                s += (long) i * o;
+                if (GraalDirectives.injectBranchProbability(0.01, ++ic >= 64)) {
+                    break;
+                }
+            }
+            tot += ic;
+        }
+        return s * 31 + tot + t;
+    }
+
+    static final long[] NESTED_VALUES = {0, 1, 2, 3, 5, 6, 7, 64, 199, -1, -3, Integer.MAX_VALUE, Integer.MIN_VALUE, Long.MAX_VALUE, Long.MIN_VALUE + 3};
+
+    OptionValues nestedForceUnrollOptions() {
+        return new OptionValues(getInitialOptions(), AggressivePartialUnrollPhase.Options.ForceUnroll, true);
+    }
+
+    private void testNestedIntValues(OptionValues options, String snippet) {
+        assertLoopsCanExit(snippet, options);
+        for (long value : NESTED_VALUES) {
+            test(options, snippet, (int) value);
+        }
+    }
+
+    private void testNestedLongValues(OptionValues options, String snippet) {
+        assertLoopsCanExit(snippet, options);
+        for (long value : NESTED_VALUES) {
+            test(options, snippet, value);
+        }
+    }
+
+    @Test
+    public void testNestedCap() {
+        testNestedLongValues(nestedForceUnrollOptions(), "nestedCapSnippet");
+    }
+
+    @Test
+    public void testNestedCount() {
+        testNestedLongValues(nestedForceUnrollOptions(), "nestedCountSnippet");
+    }
+
+    @Test
+    public void testNestedInt() {
+        testNestedIntValues(nestedForceUnrollOptions(), "nestedIntSnippet");
+    }
+
+    @Test
+    public void testNestedCapDefault() {
+        testNestedLongValues(getInitialOptions(), "nestedCapSnippet");
+    }
+
+    @Test
+    public void testNestedCountDefault() {
+        testNestedLongValues(getInitialOptions(), "nestedCountSnippet");
+    }
+
+    @Test
+    public void testNestedIntDefault() {
+        testNestedIntValues(getInitialOptions(), "nestedIntSnippet");
+    }
 }

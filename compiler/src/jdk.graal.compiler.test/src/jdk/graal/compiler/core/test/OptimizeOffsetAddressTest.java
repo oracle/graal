@@ -26,9 +26,12 @@ package jdk.graal.compiler.core.test;
 
 import java.util.Arrays;
 
+import org.junit.Assert;
 import org.junit.Assume;
 import org.junit.Test;
 
+import jdk.graal.compiler.api.directives.GraalDirectives;
+import jdk.graal.compiler.core.common.GraalOptions;
 import jdk.graal.compiler.core.phases.CommunityCompilerConfiguration;
 import jdk.graal.compiler.graph.Graph;
 import jdk.graal.compiler.graph.iterators.NodeIterable;
@@ -39,6 +42,7 @@ import jdk.graal.compiler.nodes.PhiNode;
 import jdk.graal.compiler.nodes.StructuredGraph;
 import jdk.graal.compiler.nodes.calc.AddNode;
 import jdk.graal.compiler.nodes.calc.ZeroExtendNode;
+import jdk.graal.compiler.nodes.loop.LoopsData;
 import jdk.graal.compiler.nodes.util.GraphUtil;
 import jdk.graal.compiler.options.OptionValues;
 import jdk.graal.compiler.phases.common.CanonicalizerPhase;
@@ -162,7 +166,7 @@ public class OptimizeOffsetAddressTest extends GraalCompilerTest {
     }
 
     static int unsignedIVPositiveLimit(byte[] array, int limit) {
-        int positiveLimit = limit & 0x3fffffff;
+        int positiveLimit = limit & Integer.MAX_VALUE;
         int sum = 0;
         for (int i = 16; Integer.compareUnsigned(i, positiveLimit) < 0; i++) {
             int index = i - 16;
@@ -203,6 +207,103 @@ public class OptimizeOffsetAddressTest extends GraalCompilerTest {
         test("unsignedIVStaysPositive", array);
     }
 
+    static int descendingTailIVStaysPositive(byte[] array) {
+        int i = 3;
+        int sum = 0;
+        do {
+            sum += array[i + 3];
+            GraalDirectives.sideEffect();
+        } while (i-- > 0);
+        return sum;
+    }
+
+    @Test
+    public void testDescendingTailIVStaysPositive() {
+        StructuredGraph graph = getAfterMidTierGraph("descendingTailIVStaysPositive",
+                        new OptionValues(getInitialOptions(), GraalOptions.FullUnroll, false, GraalOptions.LoopPeeling, false));
+        LoopsData loopsData = getDefaultLowTierContext().getLoopsDataProvider().getLoopsData(graph);
+        loopsData.detectCountedLoops();
+        Assert.assertEquals(1, loopsData.countedLoops().size());
+        assertTrue(loopsData.countedLoops().get(0).counted().isInverted());
+        Assert.assertEquals(4L, loopsData.countedLoops().get(0).counted().constantMaxTripCount().asLong());
+
+        assertTrue(zeroExtendPhis(graph).isEmpty());
+        new OptimizeOffsetAddressPhase(createCanonicalizerPhase()).apply(graph, getDefaultLowTierContext());
+        // The tail-loop phi takes 3, 2, 1, 0; its exit value is 0, not the next update -1.
+        assertFalse(zeroExtendPhis(graph).isEmpty());
+        byte[] array = new byte[8];
+        Arrays.fill(array, (byte) 1);
+        test("descendingTailIVStaysPositive", array);
+    }
+
+    static int unsignedHeadExitWraps(byte[] array) {
+        int sum = 0;
+        int i = Integer.MAX_VALUE - 1;
+        for (; Integer.compareUnsigned(i, Integer.MAX_VALUE) < 0; i += Integer.MAX_VALUE) {
+            int index = i + 3;
+            if (index >= 0 && index < array.length) {
+                sum += array[index];
+            }
+            GraalDirectives.sideEffect();
+        }
+        int index = i + 3;
+        if (index >= 0 && index < array.length) {
+            sum += array[index];
+        }
+        return sum;
+    }
+
+    @Test
+    public void testUnsignedHeadExitWraps() {
+        OptionValues options = new OptionValues(getInitialOptions(), GraalOptions.FullUnroll, false, GraalOptions.LoopPeeling, false,
+                        LoopInversionPhase.Options.LoopInversion, false, AggressivePartialUnrollPhase.Options.AggressivePartialUnroll, false,
+                        InjectLoopCounterStampsPhase.Options.OptLoopPhiStamps, false, LoopVectorizationPhase.Options.VectorizeLoops, false);
+        StructuredGraph graph = getAfterMidTierGraph("unsignedHeadExitWraps", options);
+        LoopsData loopsData = getDefaultLowTierContext().getLoopsDataProvider().getLoopsData(graph);
+        loopsData.detectCountedLoops();
+        Assert.assertEquals(1, loopsData.countedLoops().size());
+        var counted = loopsData.countedLoops().get(0).counted();
+        assertFalse(counted.isInverted());
+        assertTrue(counted.isUnsignedCheck());
+        Assert.assertEquals(Integer.MAX_VALUE - 1L, counted.getLimitCheckedIV().constantInit());
+        Assert.assertEquals(Integer.MAX_VALUE, counted.getLimitCheckedIV().constantStride());
+        Assert.assertEquals(Integer.MAX_VALUE - 1L, counted.getLimitCheckedIV().constantExtremum());
+        Assert.assertEquals(1L, counted.constantMaxTripCount().asLong());
+        assertTrue(counted.ivCanNeverOverflow(counted.getLimitCheckedIV()));
+
+        assertTrue(zeroExtendPhis(graph).isEmpty());
+        new OptimizeOffsetAddressPhase(createCanonicalizerPhase()).apply(graph, getDefaultLowTierContext());
+        // The long sum is positive, but the int phi exits at -3 and i + 3 is zero.
+        assertTrue(zeroExtendPhis(graph).isEmpty());
+        test(options, "unsignedHeadExitWraps", new byte[]{42});
+    }
+
+    static int unsignedIVPositiveLimitInclusive(byte[] array, int limit) {
+        int positiveLimit = limit & 0x3fffffff;
+        int sum = 0;
+        for (int i = 16; Integer.compareUnsigned(i, positiveLimit) <= 0; i++) {
+            int index = i - 16;
+            if (index >= 0 && index < array.length) {
+                sum += array[index];
+            }
+        }
+        return sum;
+    }
+
+    @Test
+    public void testUnsignedIVPositiveLimitInclusive() {
+        StructuredGraph graph = getAfterMidTierGraph("unsignedIVPositiveLimitInclusive");
+        LoopsData loopsData = getDefaultLowTierContext().getLoopsDataProvider().getLoopsData(graph);
+        loopsData.detectCountedLoops();
+        Assert.assertEquals(1, loopsData.countedLoops().size());
+        assertTrue(loopsData.countedLoops().get(0).counted().isLimitIncluded());
+        assertTrue(loopsData.countedLoops().get(0).counted().isUnsignedCheck());
+        assertTrue(zeroExtendPhis(graph).isEmpty());
+        new OptimizeOffsetAddressPhase(createCanonicalizerPhase()).apply(graph, getDefaultLowTierContext());
+        assertFalse(zeroExtendPhis(graph).isEmpty());
+        test("unsignedIVPositiveLimitInclusive", new byte[]{42}, 16);
+    }
+
     private void assertNoNewZeroExtendPhi(String snippet) {
         StructuredGraph graph = getAfterMidTierGraph(snippet);
 
@@ -212,8 +313,12 @@ public class OptimizeOffsetAddressTest extends GraalCompilerTest {
     }
 
     private StructuredGraph getAfterMidTierGraph(String snippet) {
+        return getAfterMidTierGraph(snippet, getInitialOptions());
+    }
+
+    private StructuredGraph getAfterMidTierGraph(String snippet, OptionValues initialOptions) {
         // Preserve the scalar address expressions tested by OptimizeOffsetAddressPhase.
-        OptionValues options = new OptionValues(getInitialOptions(), LoopVectorizationPhase.Options.VectorizeLoops, false,
+        OptionValues options = new OptionValues(initialOptions, LoopVectorizationPhase.Options.VectorizeLoops, false,
                         InjectLoopCounterStampsPhase.Options.OptLoopPhiStamps, false,
                         LoopInversionPhase.Options.LoopInversion, false,
                         // Keep aggressive unrolling from changing the graph before the phase under test runs.
