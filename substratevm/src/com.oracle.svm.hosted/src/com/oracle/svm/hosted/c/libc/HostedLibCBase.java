@@ -24,17 +24,17 @@
  */
 package com.oracle.svm.hosted.c.libc;
 
-import com.oracle.svm.hosted.LibCSpecificGuestValue;
 import java.util.List;
 import java.util.Locale;
 
 import org.graalvm.nativeimage.ImageSingletons;
 import org.graalvm.nativeimage.Platform;
 
-import com.oracle.svm.core.c.libc.LibCBase;
-import com.oracle.svm.core.c.libc.LibCSpecific;
+import com.oracle.svm.core.GuestLibCSupport;
+import com.oracle.svm.hosted.LibCSpecificGuestValue;
 import com.oracle.svm.hosted.image.AbstractImage;
-import com.oracle.svm.util.GuestAccess;
+import com.oracle.svm.shared.c.libc.LibCBase;
+import com.oracle.svm.shared.c.libc.LibCSpecific;
 import com.oracle.svm.util.GuestAnnotationAccess;
 import com.oracle.svm.util.JVMCIReflectionUtil;
 
@@ -46,7 +46,7 @@ import jdk.vm.ci.meta.annotation.Annotated;
 public interface HostedLibCBase extends LibCBase {
 
     static HostedLibCBase singleton() {
-        return (HostedLibCBase) ImageSingletons.lookup(LibCBase.class);
+        return (HostedLibCBase) LibCBase.singleton();
     }
 
     static boolean containsLibCAnnotation(Annotated element) {
@@ -58,10 +58,9 @@ public interface HostedLibCBase extends LibCBase {
         if (targetLibC == null) {
             return false;
         }
-        LibCBase currentLibC = ImageSingletons.lookup(LibCBase.class);
-        var currentLibCType = GuestAccess.get().lookupType(currentLibC.getClass());
-        for (var libCType : targetLibC.value()) {
-            if (libCType.isAssignableFrom(currentLibCType)) {
+        ResolvedJavaType selectedLibCType = GuestLibCSupport.getSelectedLibCType();
+        for (ResolvedJavaType libCType : targetLibC.value()) {
+            if (libCType.isAssignableFrom(selectedLibCType)) {
                 return true;
             }
         }

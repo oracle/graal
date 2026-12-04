@@ -32,10 +32,10 @@ import org.graalvm.nativeimage.Platforms;
 import org.graalvm.nativeimage.c.CContext;
 
 import com.oracle.svm.core.SubstrateOptions;
-import com.oracle.svm.core.c.libc.LibCBase;
-import com.oracle.svm.core.c.libc.MuslLibC;
+import com.oracle.svm.shared.c.libc.LibCBase;
 import com.oracle.svm.core.g1.G1Options;
 import com.oracle.svm.core.g1.G1Support;
+import com.oracle.svm.shared.c.libc.MuslLibC;
 
 /** Determines which native libraries are included when building a native image that uses the G1. */
 @Platforms(Platform.HOSTED_ONLY.class)

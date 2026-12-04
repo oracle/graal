@@ -118,7 +118,6 @@ import com.oracle.svm.core.BuildPhaseProviderImpl;
 import com.oracle.svm.core.ClassLoaderSupport;
 import com.oracle.svm.core.ForeignSupport;
 import com.oracle.svm.core.FutureDefaultsOptions;
-import com.oracle.svm.core.GuestImageSingletonSupport;
 import com.oracle.svm.core.LinkerInvocation;
 import com.oracle.svm.core.MethodRefHolder;
 import com.oracle.svm.core.MissingRegistrationSupport;
@@ -126,12 +125,6 @@ import com.oracle.svm.core.OS;
 import com.oracle.svm.core.ParsingReason;
 import com.oracle.svm.core.SubstrateOptions;
 import com.oracle.svm.core.SubstrateTarget;
-import com.oracle.svm.core.c.libc.BionicLibC;
-import com.oracle.svm.core.c.libc.GLibC;
-import com.oracle.svm.core.c.libc.LibCBase;
-import com.oracle.svm.core.c.libc.MuslLibC;
-import com.oracle.svm.core.c.libc.NoLibC;
-import com.oracle.svm.core.c.libc.TemporaryBuildDirectoryProvider;
 import com.oracle.svm.core.c.struct.OffsetOf;
 import com.oracle.svm.core.cpufeature.RuntimeCPUFeatureCheck;
 import com.oracle.svm.core.graal.EconomyGraalConfiguration;
@@ -170,7 +163,6 @@ import com.oracle.svm.core.util.ExitStatus;
 import com.oracle.svm.core.util.InterruptImageBuilding;
 import com.oracle.svm.core.util.UserError;
 import com.oracle.svm.core.util.UserErrorSupportImpl;
-import com.oracle.svm.guest.staging.config.SubstrateGuestLibC;
 import com.oracle.svm.guest.staging.jdk.RuntimeSupport;
 import com.oracle.svm.guest.staging.meta.MethodOffset;
 import com.oracle.svm.guest.staging.meta.MethodPointer;
@@ -272,7 +264,8 @@ import com.oracle.svm.hosted.util.CPUTypeAArch64;
 import com.oracle.svm.hosted.util.CPUTypeAMD64;
 import com.oracle.svm.hosted.util.CPUTypeRISCV64;
 import com.oracle.svm.shared.ImageLayerBuildingSupportProvider;
-import com.oracle.svm.shared.c.libc.LibCKind;
+import com.oracle.svm.shared.c.libc.LibCBase;
+import com.oracle.svm.shared.c.libc.NoLibC;
 import com.oracle.svm.shared.option.HostedOptionValues;
 import com.oracle.svm.shared.option.OptionClassFilter;
 import com.oracle.svm.shared.option.SubstrateOptionsParser;
@@ -287,7 +280,6 @@ import com.oracle.svm.shared.util.SubstrateUtil;
 import com.oracle.svm.shared.util.VMError;
 import com.oracle.svm.util.GuestAccess;
 import com.oracle.svm.util.ImageBuildStatistics;
-import com.oracle.svm.util.JVMCIReflectionUtil;
 import com.oracle.svm.util.JVMCIRuntimeClassInitializationSupport;
 import jdk.graal.compiler.api.replacements.SnippetReflectionProvider;
 import jdk.graal.compiler.core.common.GraalOptions;
@@ -348,7 +340,6 @@ import jdk.vm.ci.code.CodeCacheProvider;
 import jdk.vm.ci.code.TargetDescription;
 import jdk.vm.ci.meta.Constant;
 import jdk.vm.ci.meta.ConstantReflectionProvider;
-import jdk.vm.ci.meta.JavaConstant;
 import jdk.vm.ci.meta.JavaKind;
 import jdk.vm.ci.meta.MetaAccessProvider;
 import jdk.vm.ci.meta.MethodHandleAccessProvider;
@@ -1155,9 +1146,7 @@ public class NativeImageGenerator {
                 featureHandler.forEachFeature(feature -> feature.afterRegistration(access));
                 DynamicAccessSupport.setRegistrationSealed();
                 setDefaultLibCIfMissing();
-                if (Platform.includedIn(Platform.LINUX.class)) {
-                    setupGuestLibC();
-                }
+                GuestImageGeneratorSupport.installLibC(LibCBase.singleton());
                 MainEntryPoint accessMainEntryPoint = access.getMainEntryPoint();
                 if (accessMainEntryPoint != null) {
                     setAndVerifyMainEntryPoint(accessMainEntryPoint, entryPoints);
@@ -1329,27 +1318,6 @@ public class NativeImageGenerator {
             /* Install a second singleton registry in the guest context. */
             GuestImageGeneratorSupport.installSingletonRegistry(imageLayerSupport);
         }
-    }
-
-    /**
-     * Installs the guest-owned target Linux libc identity derived from the authoritative builder
-     * selection. Only the enum name crosses the context boundary; the enum value and singleton are
-     * created in the guest context. The singleton is used only while folding guest queries during
-     * image building; the folded boolean constants are what remain in runtime code.
-     */
-    @Platforms(Platform.LINUX.class)
-    private static void setupGuestLibC() {
-        GuestAccess access = GuestAccess.get();
-        LibCKind kind = switch (LibCBase.singleton()) {
-            case GLibC _ -> LibCKind.GLIBC;
-            case MuslLibC _ -> LibCKind.MUSL;
-            case BionicLibC _ -> LibCKind.BIONIC;
-            case NoLibC _ -> LibCKind.NONE;
-            case LibCBase libC -> throw VMError.shouldNotReachHere("Unknown target libc implementation: " + libC.getClass().getName());
-        };
-        ResolvedJavaMethod ctor = JVMCIReflectionUtil.getDeclaredConstructor(access.getProviders().getMetaAccess(), SubstrateGuestLibC.class, String.class);
-        JavaConstant guestLibC = access.invoke(ctor, null, access.asGuestString(kind.name()));
-        GuestImageSingletonSupport.add(SubstrateGuestLibC.class, guestLibC);
     }
 
     /**

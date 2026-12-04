@@ -24,6 +24,8 @@
  */
 package com.oracle.svm.core.windows.headers;
 
+import com.oracle.svm.guest.staging.core.windows.headers.WindowsDirectives;
+
 // Checkstyle: stop
 
 import org.graalvm.nativeimage.c.CContext;

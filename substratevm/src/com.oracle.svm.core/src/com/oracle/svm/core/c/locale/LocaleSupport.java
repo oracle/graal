@@ -33,9 +33,9 @@ import org.graalvm.word.Pointer;
 import org.graalvm.word.UnsignedWord;
 import org.graalvm.word.impl.Word;
 
+import com.oracle.svm.core.GuestLibCSupport;
 import com.oracle.svm.core.SubstrateOptions;
 import com.oracle.svm.shared.singletons.AutomaticallyRegisteredImageSingleton;
-import com.oracle.svm.core.headers.LibC;
 import com.oracle.svm.core.jdk.SystemPropertiesSupport;
 import com.oracle.svm.core.jdk.UserSystemProperty;
 import com.oracle.svm.shared.Uninterruptible;
@@ -84,7 +84,7 @@ public class LocaleSupport {
 
     @Fold
     static boolean isSystemSpecificLocaleSupported() {
-        return LibC.isSupported() && SubstrateOptions.UseSystemLocale.getValue();
+        return GuestLibCSupport.isSupported() && SubstrateOptions.UseSystemLocale.getValue();
     }
 
     /** Called once per isolate. Only the first invocation executes the C++ code. */

@@ -40,8 +40,6 @@ import org.graalvm.nativeimage.MissingReflectionRegistrationError;
 import org.graalvm.nativeimage.Platform;
 import org.graalvm.nativeimage.Platforms;
 import org.graalvm.nativeimage.impl.RuntimeStateTrimConfig;
-import org.graalvm.nativeimage.c.type.CCharPointer;
-import org.graalvm.nativeimage.c.type.CCharPointerPointer;
 import org.graalvm.word.LocationIdentity;
 import org.graalvm.word.Pointer;
 import org.graalvm.word.UnsignedWord;
@@ -64,7 +62,6 @@ import com.oracle.svm.guest.staging.core.c.NonmovableArray;
 import com.oracle.svm.guest.staging.core.heap.Heap;
 import com.oracle.svm.core.heap.ReferenceAccess;
 import com.oracle.svm.core.heap.InstanceReferenceMapEncoder;
-import com.oracle.svm.core.headers.LibC;
 import com.oracle.svm.core.hub.DynamicHubUtils;
 import com.oracle.svm.core.hub.ImageReflectionMetadata;
 import com.oracle.svm.core.hub.PredefinedClassesSupport;
@@ -232,42 +229,6 @@ final class GuestStagingDependencyBridgeImpl implements GuestStagingDependencyBr
     public boolean shouldParseRuntimeOptions(boolean isCompilationIsolate) {
         return SubstrateOptions.ParseRuntimeOptions.getValue() ||
                         RuntimeCompilation.isEnabled() && SubstrateOptions.SupportCompileInIsolates.getValue() && isCompilationIsolate;
-    }
-
-    @Override
-    @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
-    public boolean isLibCSupported() {
-        return LibC.isSupported();
-    }
-
-    @Override
-    @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
-    public int libcErrno() {
-        return LibC.errno();
-    }
-
-    @Override
-    @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
-    public void libcSetErrno(int value) {
-        LibC.setErrno(value);
-    }
-
-    @Override
-    @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
-    public int libcIsDigit(int value) {
-        return LibC.isdigit(value);
-    }
-
-    @Override
-    @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
-    public UnsignedWord libcStrlen(CCharPointer string) {
-        return LibC.strlen(string);
-    }
-
-    @Override
-    @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
-    public UnsignedWord libcStrtoull(CCharPointer string, CCharPointerPointer endPtr, int base) {
-        return LibC.strtoull(string, endPtr, base);
     }
 
     @Override

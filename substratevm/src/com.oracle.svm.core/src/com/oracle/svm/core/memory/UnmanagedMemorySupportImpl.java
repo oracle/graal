@@ -31,18 +31,17 @@ import org.graalvm.word.UnsignedWord;
 import org.graalvm.word.impl.Word;
 
 import com.oracle.svm.core.feature.InternalFeature;
-import com.oracle.svm.core.headers.LibCSupport;
 import com.oracle.svm.core.imagelayer.ImageLayerBuildingSupport;
-import com.oracle.svm.core.imagelayer.LayeredFoldResolver;
+import com.oracle.svm.guest.staging.core.headers.LibCSupport;
 import com.oracle.svm.shared.Uninterruptible;
 import com.oracle.svm.shared.feature.AutomaticallyRegisteredFeature;
+import com.oracle.svm.shared.imagelayer.LayeredGuestFoldResolver;
+import com.oracle.svm.shared.meta.GuestFold;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.AllAccess;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.SingleLayer;
 import com.oracle.svm.shared.singletons.traits.SingletonLayeredInstallationKind.InitialLayerOnly;
 import com.oracle.svm.shared.singletons.traits.SingletonTraits;
 import com.oracle.svm.shared.util.UnsignedUtils;
-
-import jdk.graal.compiler.api.replacements.Fold;
 
 /**
  * Delegates to the libc-specific memory management functions. Some platforms use a different
@@ -79,7 +78,7 @@ class UnmanagedMemorySupportImpl implements UnmanagedMemorySupport {
         libc().free(ptr);
     }
 
-    @Fold(resolver = LayeredFoldResolver.InitialLayer.class)
+    @GuestFold(resolver = LayeredGuestFoldResolver.INITIAL_LAYER)
     static LibCSupport libc() {
         return ImageSingletons.lookup(LibCSupport.class);
     }

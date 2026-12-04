@@ -31,8 +31,8 @@ import org.graalvm.nativeimage.c.constant.CConstant;
 import org.graalvm.nativeimage.c.function.CFunction;
 import org.graalvm.nativeimage.c.type.CCharPointer;
 
-import com.oracle.svm.core.c.libc.GLibC;
-import com.oracle.svm.core.c.libc.LibCSpecific;
+import com.oracle.svm.shared.c.libc.GLibC;
+import com.oracle.svm.shared.c.libc.LibCSpecific;
 
 // Checkstyle: stop
 
@@ -62,32 +62,32 @@ public class Locale {
     @CConstant
     public static native int LC_MESSAGES();
 
-    @LibCSpecific(value = GLibC.class)
+    @LibCSpecific(GLibC.class)
     @Platforms(Platform.LINUX.class)
     @CConstant
     public static native int LC_PAPER();
 
-    @LibCSpecific(value = GLibC.class)
+    @LibCSpecific(GLibC.class)
     @Platforms(Platform.LINUX.class)
     @CConstant
     public static native int LC_NAME();
 
-    @LibCSpecific(value = GLibC.class)
+    @LibCSpecific(GLibC.class)
     @Platforms(Platform.LINUX.class)
     @CConstant
     public static native int LC_ADDRESS();
 
-    @LibCSpecific(value = GLibC.class)
+    @LibCSpecific(GLibC.class)
     @Platforms(Platform.LINUX.class)
     @CConstant
     public static native int LC_TELEPHONE();
 
-    @LibCSpecific(value = GLibC.class)
+    @LibCSpecific(GLibC.class)
     @Platforms(Platform.LINUX.class)
     @CConstant
     public static native int LC_MEASUREMENT();
 
-    @LibCSpecific(value = GLibC.class)
+    @LibCSpecific(GLibC.class)
     @Platforms(Platform.LINUX.class)
     @CConstant
     public static native int LC_IDENTIFICATION();

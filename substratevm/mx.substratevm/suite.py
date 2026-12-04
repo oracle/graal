@@ -1602,6 +1602,43 @@ suite = {
             "jacoco" : "exclude",
         },
 
+        # Keep the platform dependency boundaries even though these projects ship in the same module.
+        "com.oracle.svm.guest.staging.core.posix": {
+            "subDir": "src",
+            "sourceDirs": ["src"],
+            "dependencies": [
+                "com.oracle.svm.guest.staging",
+                "sdk:NATIVEIMAGE",
+                "SVM_SHARED",
+            ],
+            "checkstyle": "com.oracle.svm.core",
+            "javaCompliance" : "21+",
+            "annotationProcessors": [
+                "compiler:GRAAL_PROCESSOR",
+                "SVM_PROCESSOR",
+            ],
+            "workingSets": "SVM",
+            "jacoco" : "exclude",
+        },
+
+        "com.oracle.svm.guest.staging.core.windows": {
+            "subDir": "src",
+            "sourceDirs": ["src"],
+            "dependencies": [
+                "com.oracle.svm.guest.staging",
+                "sdk:NATIVEIMAGE",
+                "SVM_SHARED",
+            ],
+            "checkstyle": "com.oracle.svm.core",
+            "javaCompliance" : "21+",
+            "annotationProcessors": [
+                "compiler:GRAAL_PROCESSOR",
+                "SVM_PROCESSOR",
+            ],
+            "workingSets": "SVM",
+            "jacoco" : "exclude",
+        },
+
         "com.oracle.svm.jvmci.guest.staging": {
             "subDir": "src",
             "sourceDirs": ["src"],
@@ -2421,6 +2458,8 @@ suite = {
             "description" : "Transitional module that is loaded in the builder and the guest context",
             "dependencies": [
                 "com.oracle.svm.guest.staging",
+                "com.oracle.svm.guest.staging.core.posix",
+                "com.oracle.svm.guest.staging.core.windows",
             ],
             "distDependencies": [
                 "sdk:NATIVEIMAGE",

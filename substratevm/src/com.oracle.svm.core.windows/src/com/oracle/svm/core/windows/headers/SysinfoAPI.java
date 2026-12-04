@@ -24,6 +24,8 @@
  */
 package com.oracle.svm.core.windows.headers;
 
+import com.oracle.svm.guest.staging.core.windows.headers.WindowsDirectives;
+
 import static org.graalvm.nativeimage.c.function.CFunction.Transition.NO_TRANSITION;
 
 import org.graalvm.nativeimage.c.CContext;
@@ -35,7 +37,7 @@ import org.graalvm.nativeimage.c.type.CCharPointer;
 import org.graalvm.word.PointerBase;
 
 import com.oracle.svm.core.windows.headers.WinBase.FILETIME;
-import com.oracle.svm.core.windows.headers.WindowsLibC.WCharPointer;
+import com.oracle.svm.guest.staging.core.windows.headers.WindowsLibC.WCharPointer;
 
 // Checkstyle: stop
 

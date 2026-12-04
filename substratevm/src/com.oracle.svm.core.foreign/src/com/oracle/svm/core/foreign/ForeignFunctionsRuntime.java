@@ -61,18 +61,19 @@ import org.graalvm.word.Pointer;
 import org.graalvm.word.impl.Word;
 
 import com.oracle.svm.core.ForeignSupport;
+import com.oracle.svm.core.GuestLibCSupport;
 import com.oracle.svm.guest.staging.c.function.FunctionPointerHolder;
 import com.oracle.svm.core.MissingRegistrationUtils;
 import com.oracle.svm.core.OS;
 import com.oracle.svm.core.SubstrateOptions;
 import com.oracle.svm.core.SubstrateTarget;
 import com.oracle.svm.guest.staging.c.function.InvokeJavaFunctionPointer;
+import com.oracle.svm.guest.staging.core.headers.LibC;
 import com.oracle.svm.core.foreign.AbiUtils.TrampolineTemplate;
 import com.oracle.svm.core.foreign.phases.SubstrateOptimizeSharedArenaAccessPhase.OptimizeSharedArenaConfig;
 import com.oracle.svm.core.graal.code.PreparedSignature;
 import com.oracle.svm.core.graal.code.PreparedSignature.ArgumentAdaptation;
 import com.oracle.svm.core.graal.code.SubstrateBackendWithAssembler;
-import com.oracle.svm.core.headers.LibC;
 import com.oracle.svm.core.headers.WindowsAPIs;
 import com.oracle.svm.core.image.DisallowedImageHeapObjects.DisallowedObjectReporter;
 import com.oracle.svm.core.imagelayer.LayeredFoldResolver;
@@ -163,7 +164,7 @@ public class ForeignFunctionsRuntime implements ForeignSupport, OptimizeSharedAr
     @Fold(resolver = LayeredFoldResolver.InitialLayer.class)
     public static boolean isLibcSupported() {
         VMError.guarantee(BuildPhaseProvider.isSetupFinished());
-        return LibC.isSupported();
+        return GuestLibCSupport.isSupported();
     }
 
     @Fold(resolver = LayeredFoldResolver.InitialLayer.class)

@@ -34,18 +34,26 @@ import org.graalvm.nativeimage.impl.AnnotationExtractor;
 import org.graalvm.nativeimage.impl.RuntimeClassInitializationSupport;
 
 import com.oracle.svm.core.GuestImageSingletonSupport;
+import com.oracle.svm.core.GuestLibCSupport;
 import com.oracle.svm.core.SubstrateTarget;
 import com.oracle.svm.core.config.ObjectLayoutCompilerSupport;
+import com.oracle.svm.core.imagelayer.ImageLayerBuildingSupport;
 import com.oracle.svm.core.layeredimagesingleton.LoadedLayeredImageSingletonInfo;
 import com.oracle.svm.core.util.UserError;
 import com.oracle.svm.guest.staging.ArgsSupport;
-import com.oracle.svm.guest.staging.core.heap.GCCauseSupport;
 import com.oracle.svm.guest.staging.IsolateArgumentParser;
 import com.oracle.svm.guest.staging.JavaMainSupport;
 import com.oracle.svm.guest.staging.config.SubstrateGuestTarget;
+import com.oracle.svm.guest.staging.core.headers.LibCSupport;
+import com.oracle.svm.guest.staging.core.heap.GCCauseSupport;
 import com.oracle.svm.hosted.classinitialization.ClassInitializationSupport;
 import com.oracle.svm.hosted.imagelayer.HostedImageLayerBuildingSupport;
 import com.oracle.svm.shared.ImageLayerBuildingSupportProvider;
+import com.oracle.svm.shared.c.libc.BionicLibC;
+import com.oracle.svm.shared.c.libc.GLibC;
+import com.oracle.svm.shared.c.libc.LibCBase;
+import com.oracle.svm.shared.c.libc.MuslLibC;
+import com.oracle.svm.shared.c.libc.NoLibC;
 import com.oracle.svm.shared.config.ObjectLayout;
 import com.oracle.svm.shared.config.ObjectLayout.IdentityHashMode;
 import com.oracle.svm.shared.util.VMError;
@@ -62,10 +70,117 @@ import jdk.vm.ci.meta.ResolvedJavaType;
  * Creates and registers guest-context state needed while setting up an image build.
  */
 final class GuestImageGeneratorSupport {
+    private static final String LINUX_LIBC_SUPPORT_CLASS_NAME = "com.oracle.svm.guest.staging.core.posix.linux.LinuxLibCSupport";
+    private static final String BIONIC_LIBC_SUPPORT_CLASS_NAME = "com.oracle.svm.guest.staging.core.posix.linux.BionicLibCSupport";
+    private static final String DARWIN_LIBC_SUPPORT_CLASS_NAME = "com.oracle.svm.guest.staging.core.posix.darwin.DarwinLibCSupport";
+    private static final String WINDOWS_LIBC_SUPPORT_CLASS_NAME = "com.oracle.svm.guest.staging.core.windows.WindowsLibCSupport";
     private static final String WINDOWS_ARGS_SUPPORT_CLASS_NAME = "com.oracle.svm.core.windows.WindowsJavaMainWrapperArgsSupport";
 
     /** Prevents instantiation. */
     private GuestImageGeneratorSupport() {
+    }
+
+    /// Installs the target libc identity and service in the guest singleton registry.
+    ///
+    /// [HostedLibCFeature.afterRegistration][com.oracle.svm.hosted.c.libc.HostedLibCFeature#afterRegistration]
+    /// selects and registers the authoritative builder identity under [LibCBase]. If no
+    /// platform-specific selection is made,
+    /// [NativeImageGenerator.setDefaultLibCIfMissing][NativeImageGenerator#setDefaultLibCIfMissing]
+    /// registers [NoLibC] instead.
+    ///
+    /// With non-isolated VMAccess, the builder and guest share the singleton registry, so the
+    /// builder registration already provides the identity and a second
+    /// [ImageSingletons.add][ImageSingletons#add] under
+    /// [LibCBase] would violate the unique-key contract. Fully isolated VMAccess has a separate
+    /// guest registry, where an equivalent guest-owned identity must be constructed and registered.
+    ///
+    /// @param selectedLibC the authoritative builder-selected libc identity
+    static void installLibC(LibCBase selectedLibC) {
+        if (GuestAccess.get().isFullyIsolated()) {
+            installLibCIdentity(selectedLibC);
+        }
+        GuestLibCSupport.install(installLibCSupport(selectedLibC));
+    }
+
+    /**
+     * Installs the guest-owned target libc identity derived from the authoritative builder
+     * selection. The selected implementation is constructed in the guest context rather than
+     * transferring the builder singleton. The singleton is used only while folding guest queries
+     * during image building; the folded constants are what remain in runtime code.
+     *
+     * @param selectedLibC the authoritative builder-selected libc identity
+     */
+    private static void installLibCIdentity(LibCBase selectedLibC) {
+        GuestAccess access = GuestAccess.get();
+        ResolvedJavaType implementationType = access.lookupType(getLibCIdentityClass(selectedLibC));
+        JavaConstant guestLibC = JVMCIReflectionUtil.newInstance(implementationType);
+        GuestImageSingletonSupport.add(LibCBase.class, guestLibC);
+    }
+
+    /** Returns the shared identity class corresponding to the builder-selected libc. */
+    private static Class<? extends LibCBase> getLibCIdentityClass(LibCBase selectedLibC) {
+        if (selectedLibC instanceof GLibC) {
+            return GLibC.class;
+        } else if (selectedLibC instanceof MuslLibC) {
+            return MuslLibC.class;
+        } else if (selectedLibC instanceof BionicLibC) {
+            return BionicLibC.class;
+        } else if (selectedLibC instanceof NoLibC) {
+            return NoLibC.class;
+        }
+        throw VMError.shouldNotReachHere("Unknown target libc implementation: " + selectedLibC.getClass().getName());
+    }
+
+    /**
+     * Installs the target libc service in the guest singleton registry and returns its immutable
+     * availability for builder-side use.
+     * <p>
+     * The selected implementation is constructed in the guest context only for the first image
+     * build. Extension layers retain the initial service through the initial-layer {@code GuestFold}
+     * result and do not construct a replacement guest object.
+     *
+     * @param selectedLibC the authoritative builder-selected libc identity
+     * @return whether target-specific libc runtime support is available in the guest
+     */
+    private static boolean installLibCSupport(LibCBase selectedLibC) {
+        GuestAccess access = GuestAccess.get();
+        ResolvedJavaType implementationType = getLibCSupportImplementationType(access, selectedLibC);
+        boolean supported = implementationType != null;
+        if (ImageLayerBuildingSupport.firstImageBuild() && supported) {
+            JavaConstant libCSupport;
+            try {
+                libCSupport = JVMCIReflectionUtil.newInstance(implementationType);
+            } catch (InvocationException ex) {
+                throw VMError.shouldNotReachHere("Error creating libc support in the guest context", ex);
+            }
+            GuestImageSingletonSupport.add(LibCSupport.class, libCSupport);
+        }
+        return supported;
+    }
+
+    /** Returns the guest type that implements libc support, or {@code null} on unsupported platforms. */
+    private static ResolvedJavaType getLibCSupportImplementationType(GuestAccess access, LibCBase selectedLibC) {
+        String implementationClassName;
+        if (Platform.includedIn(Platform.LINUX.class)) {
+            if (selectedLibC instanceof BionicLibC) {
+                implementationClassName = BIONIC_LIBC_SUPPORT_CLASS_NAME;
+            } else if (selectedLibC instanceof GLibC || selectedLibC instanceof MuslLibC) {
+                implementationClassName = LINUX_LIBC_SUPPORT_CLASS_NAME;
+            } else {
+                throw VMError.shouldNotReachHere("No libc selected for a Linux target");
+            }
+        } else if (Platform.includedIn(Platform.DARWIN.class)) {
+            implementationClassName = DARWIN_LIBC_SUPPORT_CLASS_NAME;
+        } else if (Platform.includedIn(Platform.WINDOWS.class)) {
+            implementationClassName = WINDOWS_LIBC_SUPPORT_CLASS_NAME;
+        } else {
+            return null;
+        }
+
+        ResolvedJavaType implementationType = access.lookupType(implementationClassName);
+        VMError.guarantee(implementationType != null, "Could not resolve guest libc support implementation %s for target platform %s", implementationClassName,
+                        ImageSingletons.lookup(Platform.class).getClass().getName());
+        return implementationType;
     }
 
     /**

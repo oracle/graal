@@ -38,7 +38,7 @@ import org.graalvm.word.impl.Word;
 import com.oracle.graal.pointsto.reports.ReportUtils;
 import com.oracle.svm.core.SubstrateOptions;
 import com.oracle.svm.core.VM;
-import com.oracle.svm.core.c.libc.LibCBase;
+import com.oracle.svm.shared.c.libc.LibCBase;
 import com.oracle.svm.core.feature.InternalFeature;
 import com.oracle.svm.core.imagelayer.ImageLayerBuildingSupport;
 import com.oracle.svm.guest.staging.c.CGlobalData;
@@ -97,7 +97,7 @@ public class VMFeature implements InternalFeature {
                     out.println("Using native toolchain:");
                     ImageSingletons.lookup(CCompilerInvoker.class).compilerInfo.dump(x -> out.println("   " + x));
                 }
-                out.println("Using CLibrary: " + ImageSingletons.lookup(LibCBase.class).getClass().getName());
+                out.println("Using CLibrary: " + LibCBase.singleton().getClass().getName());
             });
         }
 
@@ -112,7 +112,7 @@ public class VMFeature implements InternalFeature {
                                         ImageSingletons.lookup(VM.class).vendorVersion, VERSION_INFO_SYMBOL_NAME));
 
         addCGlobalDataString("Target.Platform", ImageSingletons.lookup(Platform.class).getClass().getName());
-        addCGlobalDataString("Target.LibC", ImageSingletons.lookup(LibCBase.class).getClass().getName());
+        addCGlobalDataString("Target.LibC", LibCBase.singleton().getClass().getName());
         addCGlobalDataString("Java.Version", System.getProperty("java.version"));
 
         addCGlobalDataString("Target.Libraries", String.join("|", nativeLibraries.getLibraries()));
