@@ -47,6 +47,7 @@ import com.oracle.svm.hosted.SVMHost;
 import com.oracle.svm.hosted.bootstrap.BootstrapMethodConfiguration;
 import com.oracle.svm.interpreter.InterpreterFeature;
 import com.oracle.svm.hosted.code.RestrictHeapAccessCalleesImpl;
+import com.oracle.svm.hosted.substitute.SubstitutionMethod;
 import com.oracle.svm.interpreter.metadata.BytecodeStream;
 import com.oracle.svm.interpreter.metadata.Bytecodes;
 import com.oracle.svm.shared.option.HostedOptionValues;
@@ -61,6 +62,7 @@ import jdk.vm.ci.meta.JavaMethod;
 import jdk.vm.ci.meta.JavaType;
 import jdk.vm.ci.meta.MetaAccessProvider;
 import jdk.vm.ci.meta.ResolvedJavaMethod;
+import jdk.vm.ci.meta.ResolvedJavaType;
 import jdk.vm.ci.meta.UnresolvedJavaField;
 
 /** Inspects whether raw preserved bytecodes can execute without registering analysis roots. */
@@ -126,7 +128,10 @@ final class PreservedBytecodeEligibility {
         if (!InterpreterFeature.executableByInterpreter(method)) {
             return "it is not callable or executable by the interpreter";
         }
-        if (hostVM.isCoreType(method.getDeclaringClass())) {
+        // A method substitution can expose a JDK holder while its bytecodes belong to SVM.
+        ResolvedJavaMethod wrapped = method.getWrapped();
+        ResolvedJavaType bytecodeHolder = wrapped instanceof SubstitutionMethod substitution ? substitution.getAnnotated().getDeclaringClass() : wrapped.getDeclaringClass();
+        if (hostVM.isCoreType(method.getDeclaringClass()) || hostVM.isCoreType(bytecodeHolder)) {
             return "its declaring type is an SVM core type";
         }
         if (!InterpreterFeature.callableByInterpreter(method, metaAccess)) {
@@ -375,8 +380,10 @@ final class PreservedBytecodeEligibility {
         byte[] code = method.getCode();
         try {
             return switch (opcode) {
-                case Bytecodes.NEW, Bytecodes.ANEWARRAY, Bytecodes.MULTIANEWARRAY, Bytecodes.CHECKCAST, Bytecodes.INSTANCEOF,
-                                Bytecodes.INVOKEVIRTUAL, Bytecodes.INVOKEINTERFACE, Bytecodes.INVOKESTATIC, Bytecodes.INVOKESPECIAL -> lookupBytecodeReferencedType(method, bci, opcode);
+                case Bytecodes.NEW, Bytecodes.ANEWARRAY, Bytecodes.MULTIANEWARRAY, Bytecodes.CHECKCAST, Bytecodes.INSTANCEOF, Bytecodes.INVOKEVIRTUAL, Bytecodes.INVOKEINTERFACE,
+                                Bytecodes.INVOKESTATIC, Bytecodes.INVOKESPECIAL -> {
+                    yield lookupBytecodeReferencedType(method, bci, opcode);
+                }
                 case Bytecodes.LDC, Bytecodes.LDC_W, Bytecodes.LDC2_W -> pool.lookupConstant(BytecodeStream.readCPI(code, bci));
                 case Bytecodes.GETFIELD, Bytecodes.GETSTATIC, Bytecodes.PUTFIELD, Bytecodes.PUTSTATIC -> pool.lookupField(BytecodeStream.readCPI(code, bci), method, opcode);
                 default -> null;

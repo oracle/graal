@@ -64,7 +64,9 @@ public final class RistrettoMethodHandleAccessProvider implements MethodHandleAc
     public ResolvedJavaMethod resolveInvokeBasicTarget(JavaConstant methodHandle, boolean forceBytecodeGeneration) {
         Object value = snippetReflectionProvider.asObject(Object.class, methodHandle);
         if (value instanceof MethodHandle handle) {
-            return asRistrettoMethod(MethodHandleInterpreterUtils.extractVMEntry(handle));
+            // Preparing a missing entry can load a class on the compiler thread.
+            var entry = forceBytecodeGeneration ? MethodHandleInterpreterUtils.extractVMEntry(handle) : MethodHandleInterpreterUtils.peekVMEntry(handle);
+            return entry == null ? null : asRistrettoMethod(entry);
         }
         return null;
     }
