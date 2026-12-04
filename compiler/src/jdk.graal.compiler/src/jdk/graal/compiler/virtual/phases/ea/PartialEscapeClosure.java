@@ -126,7 +126,7 @@ public abstract class PartialEscapeClosure<BlockT extends PartialEscapeBlockStat
     private boolean reuseVirtualObjectIds;
     /** Lazily tracks eligible allocation sites by node identity. */
     private EconomicMap<ValueNode, VirtualizationSite> virtualizationSites;
-    /** Replaced descriptors whose IDs also need clearing if the traversal is discarded. */
+    /** Descriptors whose IDs were reused during this traversal. Registering one again requires a retry. */
     private ArrayList<VirtualObjectNode> retiredVirtualObjects;
     /** Retained until the enclosing traversal observes a retry, even if a virtualizer handles the exception. */
     private RetryWithoutVirtualObjectIdReuse requestedRetry;
@@ -182,20 +182,6 @@ public abstract class PartialEscapeClosure<BlockT extends PartialEscapeBlockStat
             throw requestRetry();
         }
         reuseVirtualObjectIds = false;
-    }
-
-    /**
-     * Clears IDs assigned during a discarded traversal. A virtualizer may retain a descriptor
-     * that was never added to the graph, so scanning the graph when the next closure starts
-     * would miss it.
-     */
-    void resetVirtualObjectIds() {
-        for (VirtualObjectNode virtual : virtualObjects) {
-            virtual.resetObjectId();
-        }
-        for (VirtualObjectNode virtual : retiredVirtualObjects) {
-            virtual.resetObjectId();
-        }
     }
 
     /**
