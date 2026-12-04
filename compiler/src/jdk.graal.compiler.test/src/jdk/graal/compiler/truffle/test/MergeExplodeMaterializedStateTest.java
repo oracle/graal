@@ -185,7 +185,7 @@ public class MergeExplodeMaterializedStateTest extends GraalCompilerTest {
         }
 
         void decodeExploded(EncodedGraph encodedGraph) {
-            recordGraphElements(encodedGraph);
+            recordGraphElements(encodedGraph, null);
             MethodScope methodScope = new MethodScope(null, graph, encodedGraph, LoopExplosionKind.MERGE_EXPLODE) {
             };
             methodScope.currentLoopScope = createInitialLoopScope(methodScope, null);

@@ -49,6 +49,7 @@ import jdk.graal.compiler.java.BytecodeParserOptions;
 import jdk.graal.compiler.nodes.AbstractBeginNode;
 import jdk.graal.compiler.nodes.CompanionObjectEncoder;
 import jdk.graal.compiler.nodes.EncodedGraph;
+import jdk.graal.compiler.nodes.GraphEncoder;
 import jdk.graal.compiler.nodes.InliningLog;
 import jdk.graal.compiler.nodes.InvokeNode;
 import jdk.graal.compiler.nodes.StructuredGraph;
@@ -197,6 +198,10 @@ public class PEGraphDecoderTest extends GraalCompilerTest {
         return accountingCallee(input) + accountingCallee(input + 1);
     }
 
+    private static int accountingOuter(int input) {
+        return accountingCaller(input) + accountingCaller(input + 1);
+    }
+
     @Test
     public void testDecodedMethodAccounting() {
         OptionValues options = new OptionValues(getInitialOptions(), BytecodeParserOptions.InlineDuringParsing, false);
@@ -210,6 +215,26 @@ public class PEGraphDecoderTest extends GraalCompilerTest {
             Assert.assertEquals(List.of(callee, callee), caller.getInlinedMethods());
             Assert.assertEquals(caller.method().getCodeSize() + 2 * callee.getCodeSize(), caller.getBytecodeSize());
         }
+    }
+
+    @Test
+    public void testPreviouslyInlinedMethodAccounting() {
+        OptionValues options = new OptionValues(getInitialOptions(), BytecodeParserOptions.InlineDuringParsing, true);
+        ResolvedJavaMethod caller = getResolvedJavaMethod("accountingCaller");
+        ResolvedJavaMethod callee = getResolvedJavaMethod("accountingCallee");
+        StructuredGraph parsed = parseAndInlineAll("accountingCaller", options);
+        Assert.assertEquals(List.of(callee, callee), parsed.getInlinedMethods());
+        EconomicMap<ResolvedJavaMethod, EncodedGraph> cache = EconomicMap.create();
+        cache.put(caller, GraphEncoder.encodeSingleGraph(parsed, getTarget().arch));
+        options = new OptionValues(options, BytecodeParserOptions.InlineDuringParsing, false);
+
+        StructuredGraph decoded = test("accountingCaller", cache, options);
+        Assert.assertEquals(List.of(callee, callee), decoded.getInlinedMethods());
+        Assert.assertEquals(caller.getCodeSize() + 2 * callee.getCodeSize(), decoded.getBytecodeSize());
+
+        StructuredGraph outer = test("accountingOuter", cache, options);
+        Assert.assertEquals(List.of(caller, callee, callee, caller, callee, callee), outer.getInlinedMethods());
+        Assert.assertEquals(outer.method().getCodeSize() + 2 * caller.getCodeSize() + 4 * callee.getCodeSize(), outer.getBytecodeSize());
     }
 
     /**
