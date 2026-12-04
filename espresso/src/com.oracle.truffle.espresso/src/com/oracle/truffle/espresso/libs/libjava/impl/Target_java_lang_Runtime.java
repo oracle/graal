@@ -22,6 +22,7 @@
  */
 package com.oracle.truffle.espresso.libs.libjava.impl;
 
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.espresso.libs.libjava.LibJava;
 import com.oracle.truffle.espresso.runtime.EspressoContext;
 import com.oracle.truffle.espresso.runtime.staticobject.StaticObject;
@@ -44,6 +45,7 @@ public final class Target_java_lang_Runtime {
     }
 
     @Substitution(hasReceiver = true)
+    @TruffleBoundary
     public static void gc(@SuppressWarnings("unused") @JavaType(Runtime.class) StaticObject self, @Inject EspressoContext context) {
         if (context.getEnv().isNativeAccessAllowed()) {
             System.gc();
