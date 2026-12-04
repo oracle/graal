@@ -47,6 +47,12 @@ import jdk.vm.ci.meta.ResolvedJavaField;
 import jdk.vm.ci.meta.ResolvedJavaMethod;
 import jdk.vm.ci.meta.ResolvedJavaType;
 
+/**
+ * Known types for Truffle guest compilation. Keep named lookups in sync with
+ * {@code OptimizedTruffleRuntime.initGuestLookupTypes()}. On HotSpot, scheduling the first guest
+ * compilation loads those types before compilation runs; the interpreter does not need them at
+ * runtime startup. Shared host types are included in the guest map.
+ */
 @SuppressWarnings("this-escape")
 public class KnownTruffleTypes extends AbstractKnownTruffleTypes {
 
@@ -210,7 +216,7 @@ public class KnownTruffleTypes extends AbstractKnownTruffleTypes {
     protected final ConstantReflectionProvider constantReflection;
 
     public KnownTruffleTypes(TruffleCompilerRuntime runtime, MetaAccessProvider metaAccess, ConstantReflectionProvider constantReflection) {
-        super(runtime, metaAccess);
+        super(runtime::resolveType, metaAccess);
         this.constantReflection = constantReflection;
 
         FrameSlotKind_tagIndexToJavaKind = createJavaKindByTagIndex(new ResolvedJavaField[]{

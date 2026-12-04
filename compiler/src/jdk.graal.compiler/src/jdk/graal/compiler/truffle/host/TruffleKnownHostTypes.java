@@ -33,8 +33,10 @@ import jdk.vm.ci.meta.ResolvedJavaMethod;
 import jdk.vm.ci.meta.ResolvedJavaType;
 
 /**
- * Known truffle types only needed for host compilation. For types needed during Truffle guest
- * compilation see {@link KnownTruffleTypes}.
+ * Known types for Truffle host compilation. Keep named lookups in sync with
+ * {@code OptimizedTruffleRuntime.initHostLookupTypes()}. Host optimizations can run after Truffle
+ * runtime initialization but before the first guest compilation, so these types must already be
+ * loaded when the runtime is registered. For guest compilation types, see {@link KnownTruffleTypes}.
  */
 public final class TruffleKnownHostTypes extends AbstractKnownTruffleTypes {
 
@@ -57,8 +59,8 @@ public final class TruffleKnownHostTypes extends AbstractKnownTruffleTypes {
     public final ResolvedJavaType BytecodeInterpreterFetchOpcode = lookupType("com.oracle.truffle.api.HostCompilerDirectives$BytecodeInterpreterFetchOpcode");
     public final ResolvedJavaType BytecodeInterpreterSwitchBoundary = lookupTypeOptional("com.oracle.truffle.api.HostCompilerDirectives$BytecodeInterpreterSwitchBoundary");
     public final ResolvedJavaType InliningCutoff = lookupType("com.oracle.truffle.api.HostCompilerDirectives$InliningCutoff");
-    public final ResolvedJavaType InliningRoot = lookupTypeOptional("com.oracle.truffle.api.HostCompilerDirectives$InliningRoot");
-    public final ResolvedJavaType CompilerDirectives_EarlyInline = lookupTypeOptional("com.oracle.truffle.api.CompilerDirectives$EarlyInline");
+    public final ResolvedJavaType InliningRoot = lookupType("com.oracle.truffle.api.HostCompilerDirectives$InliningRoot");
+    public final ResolvedJavaType CompilerDirectives_EarlyInline = lookupType("com.oracle.truffle.api.CompilerDirectives$EarlyInline");
 
     public final ResolvedJavaType HostCompilerDirectives = lookupTypeCached("com.oracle.truffle.api.HostCompilerDirectives");
     public final ResolvedJavaMethod HostCompilerDirectives_inInterpreterFastPath = findMethod(HostCompilerDirectives, "inInterpreterFastPath");
@@ -66,7 +68,7 @@ public final class TruffleKnownHostTypes extends AbstractKnownTruffleTypes {
     // Checkstyle: resume field name check
 
     protected TruffleKnownHostTypes(TruffleCompilerRuntime runtime, MetaAccessProvider metaAccess) {
-        super(runtime, metaAccess);
+        super(runtime::resolveHostType, metaAccess);
     }
 
     /**

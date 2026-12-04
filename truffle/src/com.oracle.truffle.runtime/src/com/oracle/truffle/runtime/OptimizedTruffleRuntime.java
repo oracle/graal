@@ -186,7 +186,8 @@ public abstract class OptimizedTruffleRuntime implements TruffleRuntime, Truffle
 
     private EngineCacheSupport engineCacheSupport;
     private final Iterable<Class<?>> extraLookupTypes;
-    private UnmodifiableEconomicMap<String, Class<?>> lookupTypes;
+    private final UnmodifiableEconomicMap<String, Class<?>> hostLookupTypes;
+    private UnmodifiableEconomicMap<String, Class<?>> guestLookupTypes;
     private final FloodControlHandler floodControlHandler;
     private final List<OptionDescriptors> extensionOptionDescriptors;
     protected volatile OptionDescriptors engineOptions;
@@ -198,6 +199,7 @@ public abstract class OptimizedTruffleRuntime implements TruffleRuntime, Truffle
     public OptimizedTruffleRuntime(TruffleCompilationSupport compilationSupport, Iterable<Class<?>> extraLookupTypes) {
         this.compilationSupport = compilationSupport;
         this.extraLookupTypes = extraLookupTypes;
+        this.hostLookupTypes = initHostLookupTypes();
         List<OptionDescriptors> options = new ArrayList<>();
         EngineCacheSupport support = loadEngineCacheSupport(options);
         this.engineCacheSupport = support == null ? new EngineCacheSupport.Disabled() : support;
@@ -237,16 +239,19 @@ public abstract class OptimizedTruffleRuntime implements TruffleRuntime, Truffle
     }
 
     /**
-     * Returns a set of classes that need to be initialized before compilations can be performed.
+     * Loads the guest compilation lookup types if needed and returns all known types, including
+     * the host compilation types.
+     *
+     * @return the classes known to the Truffle compiler
      */
     public final Iterable<Class<?>> getLookupTypes() {
-        return getLookupTypesMap().getValues();
+        return getGuestLookupTypes().getValues();
     }
 
-    private UnmodifiableEconomicMap<String, Class<?>> getLookupTypesMap() {
-        UnmodifiableEconomicMap<String, Class<?>> map = this.lookupTypes;
+    private UnmodifiableEconomicMap<String, Class<?>> getGuestLookupTypes() {
+        UnmodifiableEconomicMap<String, Class<?>> map = this.guestLookupTypes;
         if (map == null) {
-            this.lookupTypes = map = initLookupTypes(extraLookupTypes);
+            this.guestLookupTypes = map = initGuestLookupTypes();
         }
         return map;
     }
@@ -347,9 +352,41 @@ public abstract class OptimizedTruffleRuntime implements TruffleRuntime, Truffle
         return bestFactory;
     }
 
-    @SuppressWarnings("deprecation")
-    private static UnmodifiableEconomicMap<String, Class<?>> initLookupTypes(Iterable<Class<?>> extraTypes) {
+    /*
+     * Keep this map in sync with the named types in TruffleKnownHostTypes. Truffle host
+     * optimizations only run once the runtime has been initialized and registered, but can run
+     * before any guest compilation is scheduled. Load these types during runtime initialization so
+     * that every libgraal isolate can find them without loading them on a compiler thread.
+     */
+    private static UnmodifiableEconomicMap<String, Class<?>> initHostLookupTypes() {
         EconomicMap<String, Class<?>> m = EconomicMap.create();
+        for (Class<?> c : new Class<?>[]{
+                        OptimizedCallTarget.class,
+                        CompilerDirectives.class,
+                        CompilerDirectives.TruffleBoundary.class,
+                        CompilerDirectives.EarlyInline.class,
+                        HostCompilerDirectives.class,
+                        HostCompilerDirectives.BytecodeInterpreterSwitch.class,
+                        HostCompilerDirectives.BytecodeInterpreterFetchOpcode.class,
+                        HostCompilerDirectives.BytecodeInterpreterHandler.class,
+                        HostCompilerDirectives.BytecodeInterpreterHandlerConfig.class,
+                        HostCompilerDirectives.InliningCutoff.class,
+                        HostCompilerDirectives.InliningRoot.class,
+        }) {
+            m.put(c.getName(), c);
+        }
+        return m;
+    }
+
+    /*
+     * Keep this map in sync with the named types in KnownTruffleTypes. It includes the host map
+     * for types shared by both compilation modes. On HotSpot, scheduling the first guest
+     * compilation loads these types before the compiler runs, so engines that only interpret do
+     * not have to load guest-only types at runtime startup.
+     */
+    @SuppressWarnings("deprecation")
+    private UnmodifiableEconomicMap<String, Class<?>> initGuestLookupTypes() {
+        EconomicMap<String, Class<?>> m = EconomicMap.create(hostLookupTypes);
         for (Class<?> c : new Class<?>[]{
                         Node.class,
                         Node.Child.class,
@@ -357,22 +394,11 @@ public abstract class OptimizedTruffleRuntime implements TruffleRuntime, Truffle
                         RootNode.class,
                         UnexpectedResultException.class,
                         SlowPathException.class,
-                        OptimizedCallTarget.class,
                         OptimizedDirectCallNode.class,
                         OptimizedAssumption.class,
-                        HostCompilerDirectives.class,
-                        CompilerDirectives.class,
                         CompilerDirectives.CompilationFinal.class,
-                        CompilerDirectives.TruffleBoundary.class,
                         CompilerDirectives.ValueType.class,
-                        CompilerDirectives.EarlyInline.class,
                         CompilerDirectives.EarlyEscapeAnalysis.class,
-                        HostCompilerDirectives.BytecodeInterpreterSwitch.class,
-                        HostCompilerDirectives.BytecodeInterpreterFetchOpcode.class,
-                        HostCompilerDirectives.BytecodeInterpreterHandler.class,
-                        HostCompilerDirectives.BytecodeInterpreterHandlerConfig.class,
-                        HostCompilerDirectives.InliningCutoff.class,
-                        HostCompilerDirectives.InliningRoot.class,
                         InlineDecision.class,
                         CompilerAsserts.class,
                         ExactMath.class,
@@ -420,7 +446,7 @@ public abstract class OptimizedTruffleRuntime implements TruffleRuntime, Truffle
         // initialize values
         FrameSlotKind.values();
 
-        for (Class<?> c : extraTypes) {
+        for (Class<?> c : extraLookupTypes) {
             m.put(c.getName(), c);
         }
         for (TruffleTypes s : TruffleRuntimeServices.load(TruffleTypes.class)) {
@@ -481,12 +507,22 @@ public abstract class OptimizedTruffleRuntime implements TruffleRuntime, Truffle
      */
     @Override
     public ResolvedJavaType resolveType(MetaAccessProvider metaAccess, String className, boolean required) {
-        Class<?> c = getLookupTypesMap().get(className);
+        return resolveLookupType(metaAccess, className, required, getGuestLookupTypes(), "initGuestLookupTypes");
+    }
+
+    @Override
+    public ResolvedJavaType resolveHostType(MetaAccessProvider metaAccess, String className, boolean required) {
+        return resolveLookupType(metaAccess, className, required, hostLookupTypes, "initHostLookupTypes");
+    }
+
+    private static ResolvedJavaType resolveLookupType(MetaAccessProvider metaAccess, String className, boolean required, UnmodifiableEconomicMap<String, Class<?>> types,
+                    String initializer) {
+        Class<?> c = types.get(className);
         if (c == null) {
             if (!required) {
                 return null;
             }
-            String msg = String.format("%s (need to update %s.initLookupTypes?)", className, OptimizedTruffleRuntime.class.getName());
+            String msg = String.format("%s (need to update %s.%s?)", className, OptimizedTruffleRuntime.class.getName(), initializer);
             throw new NoClassDefFoundError(msg);
         }
         ResolvedJavaType type = metaAccess.lookupJavaType(c);
