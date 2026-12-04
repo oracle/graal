@@ -66,7 +66,6 @@ jobs:
     name: Native Tests
     needs: build-graalvm
     runs-on: ubuntu-22.04
-    if: (github.event_name == 'schedule' && github.repository == 'oracle/graal') || (github.event_name != 'schedule')
     steps:
     - name: Checkout oracle/graal
       uses: actions/checkout@v7.0.1
