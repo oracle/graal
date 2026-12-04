@@ -252,7 +252,7 @@ public abstract class AbstractAnalysisEngine implements BigBang {
 
     @Override
     public void cleanupAfterAnalysis() {
-        executor.discardPendingOperations();
+        executor.closeAfterAnalysis();
         universe.getTypes().forEach(AnalysisType::cleanupAfterAnalysis);
         universe.getFields().forEach(AnalysisField::cleanupAfterAnalysis);
         universe.getMethods().forEach(AnalysisMethod::cleanupAfterAnalysis);

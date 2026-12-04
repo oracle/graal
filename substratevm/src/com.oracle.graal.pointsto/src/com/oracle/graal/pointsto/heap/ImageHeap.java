@@ -48,9 +48,7 @@ public class ImageHeap {
      */
     private final ConcurrentHashMap<JavaConstant, /* ImageHeapConstant */ Object> objectsCache;
     /** Store a mapping from types to object snapshots. */
-    private final Map<AnalysisType, Set<ImageHeapConstant>> reachableObjects;
-    /** Set by {@link #releaseReachableObjects()}. */
-    private volatile boolean reachableObjectsReleased;
+    private volatile Map<AnalysisType, Set<ImageHeapConstant>> reachableObjects;
 
     /*
      * Note on the idea of merging the heapObjects and typesToObjects maps:
@@ -106,13 +104,13 @@ public class ImageHeap {
     }
 
     public Set<ImageHeapConstant> getReachableObjects(AnalysisType type) {
-        checkReachableObjectsAvailable();
-        return reachableObjects.getOrDefault(type, Collections.emptySet());
+        return getReachableObjects().getOrDefault(type, Collections.emptySet());
     }
 
     public Map<AnalysisType, Set<ImageHeapConstant>> getReachableObjects() {
-        checkReachableObjectsAvailable();
-        return reachableObjects;
+        Map<AnalysisType, Set<ImageHeapConstant>> index = reachableObjects;
+        AnalysisError.guarantee(index != null, "The reachable objects index was already released after analysis.");
+        return index;
     }
 
     /**
@@ -123,21 +121,18 @@ public class ImageHeap {
      * set per type).
      */
     public void releaseReachableObjects() {
-        reachableObjectsReleased = true;
-        reachableObjects.clear();
-    }
-
-    private void checkReachableObjectsAvailable() {
-        AnalysisError.guarantee(!reachableObjectsReleased, "The reachable objects index was already released after analysis.");
+        getReachableObjects();
+        reachableObjects = null;
     }
 
     public boolean addReachableObject(AnalysisType type, ImageHeapConstant heapObj) {
         assert heapObj.isReachable() : heapObj;
-        if (reachableObjectsReleased) {
+        Map<AnalysisType, Set<ImageHeapConstant>> index = reachableObjects;
+        if (index == null) {
             /* Objects that become reachable after the analysis (e.g., by heap verification patches) need not be indexed. */
             return true;
         }
-        Set<ImageHeapConstant> objectSet = reachableObjects.computeIfAbsent(type, t -> ConcurrentHashMap.newKeySet());
+        Set<ImageHeapConstant> objectSet = index.computeIfAbsent(type, t -> ConcurrentHashMap.newKeySet());
         return objectSet.add(heapObj);
     }
 }
