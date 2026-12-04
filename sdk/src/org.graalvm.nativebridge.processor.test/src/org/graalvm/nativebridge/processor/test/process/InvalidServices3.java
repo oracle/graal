@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2025, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -43,19 +43,30 @@ package org.graalvm.nativebridge.processor.test.process;
 import org.graalvm.nativebridge.ForeignObject;
 import org.graalvm.nativebridge.GenerateProcessToProcessBridge;
 import org.graalvm.nativebridge.GenerateProcessToProcessFactory;
+import org.graalvm.nativebridge.Services;
 import org.graalvm.nativebridge.processor.test.ExpectError;
 import org.graalvm.nativebridge.processor.test.LocalService;
 import org.graalvm.nativebridge.processor.test.Service;
 import org.graalvm.nativebridge.processor.test.TestMarshallerConfig;
 
-@ExpectError("Configuration mismatch: `InvalidServices3Service` is listed in `@GenerateProcessToProcessFactory.services`, but its `@GenerateProcessToProcessBridge.factory` attribute does not match `InvalidServices3Factory1`.%n" +
-                "To resolve this, set `@GenerateProcessToProcessBridge.factory = InvalidServices3Factory1` in `InvalidServices3Service`.")
-@GenerateProcessToProcessFactory(marshallers = TestMarshallerConfig.class, initialService = InvalidServices3Service.class, services = {InvalidServices3Service.class})
+@ExpectError({"`InvalidServices3Service` is listed in `@Services`, but its `@GenerateProcessToProcessBridge.factory` does not refer to `InvalidServices3Factory1`.%n" +
+                "To resolve this, set `@GenerateProcessToProcessBridge.factory = InvalidServices3Factory1` on `InvalidServices3Service`.",
+                "Invalid initial service registration: The `@GenerateProcessToProcessBridge.factory` of initial service `InvalidServices3Service` does not refer to `InvalidServices3Factory1`.%n" +
+                                "To resolve this, set `@GenerateProcessToProcessBridge.factory = InvalidServices3Factory1` on `InvalidServices3Service`."
+})
+@GenerateProcessToProcessFactory(marshallers = TestMarshallerConfig.class, initialService = InvalidServices3Service.class)
+@Services(InvalidServices3Service.class)
 final class InvalidServices3Factory1 {
 }
 
-@GenerateProcessToProcessFactory(marshallers = TestMarshallerConfig.class, initialService = InvalidServices3Service.class, services = {InvalidServices3Service.class})
+@GenerateProcessToProcessFactory(marshallers = TestMarshallerConfig.class, initialService = InvalidServices3Service.class)
 final class InvalidServices3Factory2 {
+}
+
+@ExpectError("Invalid initial service registration: The `@GenerateProcessToProcessBridge.factory` of initial service `InvalidServices3Service` does not refer to `InvalidServices3Factory3`.%n" +
+                "To resolve this, set `@GenerateProcessToProcessBridge.factory = InvalidServices3Factory3` on `InvalidServices3Service`.")
+@GenerateProcessToProcessFactory(marshallers = TestMarshallerConfig.class, initialService = InvalidServices3Service.class)
+final class InvalidServices3Factory3 {
 }
 
 @GenerateProcessToProcessBridge(factory = InvalidServices3Factory2.class, implementation = LocalService.class)

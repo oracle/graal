@@ -560,7 +560,7 @@ def nativebridge_benchmark(args):
 
 class NativeBridgeArchiveParticipant:
 
-    providersRE = re.compile(r'(?:META-INF/versions/([1-9][0-9]*)/)?META-INF/jni-entry-points/(.+)')
+    providersRE = re.compile(r'(?:META-INF/versions/([1-9][0-9]*)/)?META-INF/nativebridge-entry-points/(.+)')
 
     def __opened__(self, arc, srcArc, services):
         self.services = services

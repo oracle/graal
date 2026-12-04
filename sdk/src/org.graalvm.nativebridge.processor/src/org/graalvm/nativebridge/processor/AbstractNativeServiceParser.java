@@ -40,7 +40,6 @@
  */
 package org.graalvm.nativebridge.processor;
 
-import javax.lang.model.type.DeclaredType;
 import java.util.Objects;
 
 abstract class AbstractNativeServiceParser extends AbstractServiceParser {
@@ -49,76 +48,5 @@ abstract class AbstractNativeServiceParser extends AbstractServiceParser {
                     Configuration myConfiguration, Configuration otherConfiguration) {
         super(processor, typeCache, endPointMethodProvider, Objects.requireNonNull(myConfiguration), Objects.requireNonNull(otherConfiguration));
 
-    }
-
-    abstract static class NativeTypeCache extends NativeBridgeTypeCache {
-        final DeclaredType cCharPointer;
-        final DeclaredType cCharPointerBinaryOutput;
-        final DeclaredType generateHSToNativeBridge;
-        final DeclaredType generateHSToNativeFactory;
-        final DeclaredType generateNativeToHSBridge;
-        final DeclaredType generateNativeToNativeBridge;
-        final DeclaredType generateNativeToNativeFactory;
-        final DeclaredType hsIsolate;
-        final DeclaredType hsIsolateThread;
-        final DeclaredType hSPeer;
-        final DeclaredType imageInfo;
-        final DeclaredType jBooleanArray;
-        final DeclaredType jByteArray;
-        final DeclaredType jCharArray;
-        final DeclaredType jClass;
-        final DeclaredType jDoubleArray;
-        final DeclaredType jFloatArray;
-        final DeclaredType jIntArray;
-        final DeclaredType jLongArray;
-        final DeclaredType jObject;
-        final DeclaredType jObjectArray;
-        final DeclaredType jShortArray;
-        final DeclaredType jString;
-        final DeclaredType jThrowable;
-        final DeclaredType jniEnv;
-        final DeclaredType jniMethodScope;
-        final DeclaredType jniUtil;
-        final DeclaredType nativeIsolate;
-        final DeclaredType nativePeer;
-        final DeclaredType stackValue;
-        final DeclaredType unmanagedMemory;
-        final DeclaredType wordFactory;
-
-        NativeTypeCache(AbstractProcessor processor) {
-            super(processor);
-            this.cCharPointer = processor.getDeclaredType("org.graalvm.nativeimage.c.type.CCharPointer");
-            this.cCharPointerBinaryOutput = processor.getDeclaredType("org.graalvm.nativebridge.BinaryOutput.CCharPointerBinaryOutput");
-            this.generateHSToNativeBridge = processor.getDeclaredType(HotSpotToNativeServiceParser.GENERATE_HOTSPOT_TO_NATIVE_ANNOTATION);
-            this.generateHSToNativeFactory = processor.getDeclaredType(HotSpotToNativeFactoryParser.GENERATE_HOTSPOT_TO_NATIVE_ANNOTATION);
-            this.generateNativeToHSBridge = processor.getDeclaredType(NativeToHotSpotServiceParser.GENERATE_NATIVE_TO_HOTSPOT_ANNOTATION);
-            this.generateNativeToNativeBridge = processor.getDeclaredType(NativeToNativeServiceParser.GENERATE_NATIVE_TO_NATIVE_ANNOTATION);
-            this.generateNativeToNativeFactory = processor.getDeclaredType(NativeToNativeFactoryParser.GENERATE_NATIVE_TO_NATIVE_ANNOTATION);
-            this.hsIsolate = processor.getDeclaredType("org.graalvm.nativebridge.HSIsolate");
-            this.hsIsolateThread = processor.getDeclaredType("org.graalvm.nativebridge.HSIsolateThread");
-            this.hSPeer = processor.getDeclaredType("org.graalvm.nativebridge.HSPeer");
-            this.imageInfo = processor.getDeclaredType("org.graalvm.nativeimage.ImageInfo");
-            this.jBooleanArray = processor.getDeclaredType("org.graalvm.jniutils.JNI.JBooleanArray");
-            this.jByteArray = processor.getDeclaredType("org.graalvm.jniutils.JNI.JByteArray");
-            this.jCharArray = processor.getDeclaredType("org.graalvm.jniutils.JNI.JCharArray");
-            this.jClass = processor.getDeclaredType("org.graalvm.jniutils.JNI.JClass");
-            this.jDoubleArray = processor.getDeclaredType("org.graalvm.jniutils.JNI.JDoubleArray");
-            this.jFloatArray = processor.getDeclaredType("org.graalvm.jniutils.JNI.JFloatArray");
-            this.jIntArray = processor.getDeclaredType("org.graalvm.jniutils.JNI.JIntArray");
-            this.jLongArray = processor.getDeclaredType("org.graalvm.jniutils.JNI.JLongArray");
-            this.jObject = processor.getDeclaredType("org.graalvm.jniutils.JNI.JObject");
-            this.jObjectArray = processor.getDeclaredType("org.graalvm.jniutils.JNI.JObjectArray");
-            this.jShortArray = processor.getDeclaredType("org.graalvm.jniutils.JNI.JShortArray");
-            this.jString = processor.getDeclaredType("org.graalvm.jniutils.JNI.JString");
-            this.jThrowable = processor.getDeclaredType("org.graalvm.jniutils.JNI.JThrowable");
-            this.jniEnv = processor.getDeclaredType("org.graalvm.jniutils.JNI.JNIEnv");
-            this.jniMethodScope = processor.getDeclaredType("org.graalvm.jniutils.JNIMethodScope");
-            this.jniUtil = processor.getDeclaredType("org.graalvm.jniutils.JNIUtil");
-            this.nativeIsolate = processor.getDeclaredType("org.graalvm.nativebridge.NativeIsolate");
-            this.nativePeer = processor.getDeclaredType("org.graalvm.nativebridge.NativePeer");
-            this.stackValue = processor.getDeclaredType("org.graalvm.nativeimage.StackValue");
-            this.unmanagedMemory = processor.getDeclaredType("org.graalvm.nativeimage.UnmanagedMemory");
-            this.wordFactory = processor.getDeclaredType("org.graalvm.word.WordFactory");
-        }
     }
 }

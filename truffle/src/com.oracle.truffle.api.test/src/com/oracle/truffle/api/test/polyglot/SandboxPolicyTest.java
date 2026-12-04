@@ -94,6 +94,7 @@ import com.oracle.truffle.tck.tests.TruffleTestAssumptions;
 @RunWith(Parameterized.class)
 public class SandboxPolicyTest {
 
+    private static final String ISOLATE_UNSUPPORTED_MESSAGE = "Polyglot isolate execution was requested by";
     private static final String MISSING_ISOLATE_LIBRARY_MESSAGE = "No native isolate library is available for the requested language(s)";
     private static final String UNSUPPORTED_ISOLATE_POLICY_MESSAGE = "but the current Truffle runtime only supports the TRUSTED or CONSTRAINED sandbox policies.";
 
@@ -178,7 +179,8 @@ public class SandboxPolicyTest {
             engine.close();
             return true;
         } catch (IllegalArgumentException iae) {
-            if (iae.getMessage().startsWith(MISSING_ISOLATE_LIBRARY_MESSAGE)) {
+            String message = iae.getMessage();
+            if (message.startsWith(ISOLATE_UNSUPPORTED_MESSAGE) || message.startsWith(MISSING_ISOLATE_LIBRARY_MESSAGE)) {
                 return false;
             } else {
                 throw iae;
@@ -1140,10 +1142,11 @@ public class SandboxPolicyTest {
     }
 
     private static boolean filterUnsupportedIsolate(Configuration configuration, IllegalArgumentException exception) {
+        String message = exception.getMessage();
         if (configuration.sandboxPolicy.isStricterOrEqual(SandboxPolicy.ISOLATED)) {
-            if (!configuration.supportsIsolatedPolicy && exception.getMessage().contains(String.format(UNSUPPORTED_ISOLATE_POLICY_MESSAGE, configuration.sandboxPolicy))) {
+            if (!configuration.supportsIsolatedPolicy && message.contains(String.format(UNSUPPORTED_ISOLATE_POLICY_MESSAGE, configuration.sandboxPolicy))) {
                 return false;
-            } else if (!configuration.hasIsolateLibrary && exception.getMessage().startsWith(MISSING_ISOLATE_LIBRARY_MESSAGE)) {
+            } else if (!configuration.hasIsolateLibrary && (message.startsWith(ISOLATE_UNSUPPORTED_MESSAGE) || message.startsWith(MISSING_ISOLATE_LIBRARY_MESSAGE))) {
                 return false;
             }
         }

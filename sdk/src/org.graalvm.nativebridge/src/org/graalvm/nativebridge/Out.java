@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2021, 2023, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2021, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -48,7 +48,9 @@ import java.lang.annotation.Target;
 /**
  * Configures an array parameter as an out-parameter. For an out-parameter, the array value is
  * copied over the boundary from a called method. It may be combined with {@link In} for in-out
- * parameters. Example showing the configuration for
+ * parameters. On a Panama bridge, both annotations on an array must specify the same offset and
+ * length parameters (or omit them on both). {@link #trimToResult()} may still limit copy-back.
+ * Example showing the configuration for
  * {@link java.io.OutputStream#write(byte[], int, int)}.
  *
  * <pre>

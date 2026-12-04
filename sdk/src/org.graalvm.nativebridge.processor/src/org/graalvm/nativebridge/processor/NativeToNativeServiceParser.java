@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2021, 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -40,57 +40,33 @@
  */
 package org.graalvm.nativebridge.processor;
 
-import javax.lang.model.element.AnnotationMirror;
-import javax.lang.model.element.ExecutableElement;
-import javax.lang.model.element.VariableElement;
-import javax.lang.model.type.DeclaredType;
-import javax.lang.model.type.TypeKind;
-import javax.lang.model.util.Types;
-import java.util.Collection;
+import java.util.ArrayList;
 import java.util.List;
-import java.util.Set;
 
-import org.graalvm.nativebridge.processor.HotSpotToNativeServiceParser.HotSpotToNativeServiceDefinitionData;
-import org.graalvm.nativebridge.processor.HotSpotToNativeServiceParser.HotSpotToNativeEndPointMethodProvider;
-
-final class NativeToNativeServiceParser extends AbstractNativeServiceParser {
+final class NativeToNativeServiceParser extends CompositeParser {
 
     static final String GENERATE_NATIVE_TO_NATIVE_ANNOTATION = "org.graalvm.nativebridge.GenerateNativeToNativeBridge";
 
-    private NativeToNativeServiceParser(NativeBridgeProcessor processor, HotSpotToNativeTypeCache typeCache) {
-        super(processor, typeCache, new HotSpotToNativeEndPointMethodProvider(processor.typeUtils(), typeCache),
-                        createConfiguration(processor.typeUtils(), typeCache),
-                        NativeToHotSpotServiceParser.createConfiguration(typeCache));
+    private NativeToNativeServiceParser(NativeBridgeProcessor processor,
+                    NativeBridgeTypeCache types,
+                    List<? extends AbstractNativeServiceParser> delegates) {
+        super(processor, types, ((NativeTypeCache) types).generateHSToNativeBridge, delegates);
     }
 
     @Override
-    HotSpotToNativeTypeCache getTypeCache() {
-        return (HotSpotToNativeTypeCache) super.getTypeCache();
-    }
-
-    @Override
-    AbstractBridgeGenerator createGenerator(DefinitionData definitionData) {
-        return new NativeToNativeServiceGenerator(this, getTypeCache(), (HotSpotToNativeServiceDefinitionData) definitionData);
-    }
-
-    @Override
-    ServiceDefinitionData createDefinitionData(DeclaredType annotatedType, AnnotationMirror annotation, DeclaredType serviceType,
-                    DeclaredType peerType, DeclaredType factoryClass, boolean mutable, Collection<MethodData> toGenerate,
-                    List<? extends VariableElement> annotatedTypeConstructorParams, List<? extends CodeBuilder.Parameter> peerConstructorParams,
-                    ExecutableElement customDispatchAccessor, ExecutableElement customReceiverAccessor, DeclaredType marshallerConfig,
-                    MarshallerData throwableMarshaller, Set<DeclaredType> annotationsToIgnore, Set<DeclaredType> annotationsForMarshallerLookup) {
-        DeclaredType centryPointPredicate = (DeclaredType) getAnnotationValue(getFactoryRegistration(factoryClass), "include");
-        return new HotSpotToNativeServiceDefinitionData(annotatedType, serviceType, peerType, factoryClass, mutable, toGenerate, annotatedTypeConstructorParams, peerConstructorParams,
-                        customDispatchAccessor, customReceiverAccessor, centryPointPredicate, marshallerConfig, throwableMarshaller, annotationsToIgnore, annotationsForMarshallerLookup);
+    @SuppressWarnings("unchecked")
+    DefinitionData createCompositeDefinition(List<DefinitionData> results) {
+        List<AbstractServiceParser.ServiceDefinitionData> factoryDefinitions = (List<AbstractServiceParser.ServiceDefinitionData>) (List<?>) results;
+        return CompositeServiceDefinition.create(factoryDefinitions);
     }
 
     static NativeToNativeServiceParser create(NativeBridgeProcessor processor) {
-        return new NativeToNativeServiceParser(processor, new HotSpotToNativeTypeCache(processor));
-    }
-
-    static Configuration createConfiguration(Types types, NativeTypeCache typeCache) {
-        return new Configuration(typeCache.generateNativeToNativeBridge, Set.of(typeCache.generateNativeToNativeFactory),
-                        typeCache.nativePeer,
-                        List.of(CodeBuilder.newParameter(typeCache.nativeIsolate, "isolate"), CodeBuilder.newParameter(types.getPrimitiveType(TypeKind.LONG), "handle")));
+        List<AbstractNativeServiceParser> delegates = new ArrayList<>();
+        NativeTypeCache typeCache = new NativeTypeCache(processor);
+        delegates.add(new NativeToNativeJNIServiceParser(processor, typeCache));
+        if (processor.supportsPanama()) {
+            delegates.add(new NativeToNativePanamaServiceParser(processor, new PanamaTypeCache(processor)));
+        }
+        return new NativeToNativeServiceParser(processor, typeCache, delegates);
     }
 }

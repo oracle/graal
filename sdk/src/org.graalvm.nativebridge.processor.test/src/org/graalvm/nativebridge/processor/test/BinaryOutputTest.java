@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2021, 2023, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2021, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -43,15 +43,80 @@ package org.graalvm.nativebridge.processor.test;
 import org.graalvm.nativebridge.BinaryInput;
 import org.graalvm.nativebridge.BinaryOutput;
 import org.graalvm.nativebridge.BinaryOutput.ByteArrayBinaryOutput;
+import org.graalvm.nativebridge.BinaryOutput.CCharPointerBinaryOutput;
+import org.graalvm.nativeimage.ImageInfo;
+import org.graalvm.nativeimage.c.type.CCharPointer;
+import org.graalvm.word.WordFactory;
 import org.junit.Assert;
+import org.junit.Assume;
 import org.junit.Test;
 
+import java.lang.foreign.Arena;
+import java.lang.foreign.MemorySegment;
 import java.util.Arrays;
 import java.util.Random;
 
 public class BinaryOutputTest {
 
     private static final Random RANDOM = new Random();
+
+    @Test
+    public void testCCharPointerWriteRejectsPositionOverflow() {
+        // No storage is accessed: the skip fits the advertised capacity and both writes must fail.
+        CCharPointer address = ImageInfo.inImageCode() ? WordFactory.nullPointer() : null;
+        CCharPointerBinaryOutput output = BinaryOutput.create(address, Integer.MAX_VALUE, false);
+        output.skip(Integer.MAX_VALUE);
+        Assert.assertThrows(IndexOutOfBoundsException.class, () -> output.write(42));
+        Assert.assertThrows(IndexOutOfBoundsException.class, () -> output.write(new byte[]{42}, 0, 1));
+        Assert.assertEquals(Integer.MAX_VALUE, output.getPosition());
+        Assert.assertEquals(Integer.MAX_VALUE, output.getCapacity());
+    }
+
+    @Test
+    public void testCCharPointerSkipRejectsClosedOutput() {
+        Assume.assumeTrue(ImageInfo.inImageCode());
+        CCharPointerBinaryOutput output = CCharPointerBinaryOutput.create(8);
+        output.close();
+        Assert.assertThrows(IllegalStateException.class, () -> output.skip(1));
+        Assert.assertThrows(IllegalStateException.class, output::getPosition);
+    }
+
+    @Test
+    public void testByteArraySkipPreservesPositionOnFailure() {
+        byte[] backing = new byte[8];
+        verifySkipPreservesPositionOnFailure(BinaryOutput.create(backing), backing);
+    }
+
+    @Test
+    public void testMemorySegmentSkipPreservesPositionOnFailure() {
+        byte[] backing = new byte[8];
+        verifySkipPreservesPositionOnFailure(BinaryOutput.create(Arena.global(), MemorySegment.ofArray(backing)), backing);
+    }
+
+    private static void verifySkipPreservesPositionOnFailure(BinaryOutput output, byte[] backing) {
+        Assert.assertThrows(IllegalArgumentException.class, () -> output.skip(-1));
+        Assert.assertEquals(0, output.getPosition());
+        output.skip(1);
+        Assert.assertThrows(IndexOutOfBoundsException.class, () -> output.skip(Integer.MAX_VALUE));
+        Assert.assertEquals(1, output.getPosition());
+        Assert.assertEquals(backing.length, output.getCapacity());
+        output.write(42);
+        output.write(new byte[]{43, 44}, 0, 2);
+        Assert.assertEquals(4, output.getPosition());
+        Assert.assertArrayEquals(new byte[]{0, 42, 43, 44, 0, 0, 0, 0}, backing);
+    }
+
+    @Test
+    public void testMemorySegmentWritePreservesPositionAfterScopeClose() {
+        BinaryOutput output;
+        try (Arena arena = Arena.ofConfined()) {
+            output = BinaryOutput.create(arena, 8);
+            output.write(42);
+        }
+        Assert.assertThrows(IllegalStateException.class, () -> output.write(43));
+        Assert.assertThrows(IllegalStateException.class, () -> output.write(new byte[]{43}, 0, 1));
+        Assert.assertEquals(1, output.getPosition());
+    }
 
     @Test
     public void testWriteBoolean() {

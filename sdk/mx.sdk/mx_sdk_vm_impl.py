@@ -1172,18 +1172,23 @@ class GraalVmProject(mx.Project):
 
 
 class GraalVmNativeProperties(GraalVmProject):
-    def __init__(self, component, image_config, stage1=False, **kw_args):
+    def __init__(self, component, image_config, stage1=False, extra_image_deps=None, extra_image_deps_excludes=None, **kw_args):
         """
         :type component: mx_sdk.GraalVmComponent | None
         :type image_config: mx_sdk.AbstractNativeImageConfig
         :type stage1: bool
+        :param list[str] extra_image_deps: additional distributions for the macro's image path
+        :param list[str] extra_image_deps_excludes: distributions (and their dependencies) to exclude
+            from the extra image path
         """
         self.image_config = image_config
         self.stage1 = stage1
+        self.extra_image_deps = list(extra_image_deps or ())
+        self.extra_image_deps_excludes = list(extra_image_deps_excludes or ())
         # With Java > 8 there are cases where image_config.get_add_exports is getting called in
         # mx_sdk_vm_impl.NativePropertiesBuildTask.contents. This only works after the jar_distributions
         # are made into proper modules. Therefore they have to be specified as dependencies here.
-        deps = list(image_config.jar_distributions)
+        deps = list(image_config.jar_distributions) + self.extra_image_deps
         super().__init__(component, GraalVmNativeProperties.project_name(image_config, stage1), deps=deps, **kw_args)
 
     @staticmethod
@@ -1285,7 +1290,11 @@ class NativePropertiesBuildTask(mx.ProjectBuildTask):
                 build_args += _get_svm_support().get_debug_flags(image_config)
             link_at_build_time_index = len(build_args)
 
-            location_classpath = self._get_location_classpath()
+            location_classpath = self._get_location_classpath()[:]
+            if self.subject.extra_image_deps:
+                extra_classpath = graalvm_home_relative_classpath(self.subject.extra_image_deps, dirname(self._graalvm_location), graal_vm=self._graalvm_dist,
+                                                                exclude_names=self.implicit_excludes + self.subject.extra_image_deps_excludes)
+                location_classpath.extend(path for path in extra_classpath.split(os.pathsep) if path and path not in location_classpath)
             graalvm_home = _get_graalvm_archive_path("", self._graalvm_dist)
 
             if isinstance(image_config, mx_sdk.LibraryConfig):
@@ -2720,7 +2729,14 @@ def mx_register_dynamic_suite_constituents(register_project, register_distributi
                     library_project = GraalVmLibrary(component, GraalVmNativeImage.project_name(library_config), [], library_config)
                     register_project(library_project)
                     if _rebuildable_image(library_config):
-                        register_project(GraalVmNativeProperties(component, library_config))
+                        extra_image_deps = ['truffle:TRUFFLE_ISOLATE'] if isinstance(library_config, mx_sdk.LanguageLibraryConfig) and component.name != 'Java on Truffle' else []
+                        # TRUFFLE_API is already on the legacy driver's builder module path.
+                        # Adding it to the image path via TRUFFLE_ISOLATE would process its
+                        # native-image.properties and request the Unchained truffle-svm macro,
+                        # which is not necessarily available in legacy configurations.
+                        extra_image_deps_excludes = ['truffle:TRUFFLE_API'] if extra_image_deps else []
+                        register_project(GraalVmNativeProperties(component, library_config, extra_image_deps=extra_image_deps,
+                                                                extra_image_deps_excludes=extra_image_deps_excludes))
                     else:
                         with_non_rebuildable_configs = True
                     if library_config.add_to_module:
@@ -2795,7 +2811,11 @@ def mx_register_dynamic_suite_constituents(register_project, register_distributi
                     for launcher_config in _get_launcher_configs(component):
                         register_project(GraalVmNativeProperties(component, launcher_config, stage1=True, defaultBuild=False))
                     for library_config in _get_library_configs(component):
-                        register_project(GraalVmNativeProperties(component, library_config, stage1=True, defaultBuild=False))
+                        extra_image_deps = ['truffle:TRUFFLE_ISOLATE'] if isinstance(library_config, mx_sdk.LanguageLibraryConfig) and component.name != 'Java on Truffle' else []
+                        # Keep the final macro's builder-provided TRUFFLE_API exclusion in stage1 as well.
+                        extra_image_deps_excludes = ['truffle:TRUFFLE_API'] if extra_image_deps else []
+                        register_project(GraalVmNativeProperties(component, library_config, stage1=True, extra_image_deps=extra_image_deps,
+                                                                extra_image_deps_excludes=extra_image_deps_excludes, defaultBuild=False))
         register_distribution(get_stage1_graalvm_distribution())
 
     if register_project:

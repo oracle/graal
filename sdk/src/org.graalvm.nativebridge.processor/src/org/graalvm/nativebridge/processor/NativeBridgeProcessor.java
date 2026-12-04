@@ -61,6 +61,7 @@ import java.util.stream.Collectors;
 
 import javax.annotation.processing.RoundEnvironment;
 import javax.annotation.processing.SupportedAnnotationTypes;
+import javax.lang.model.SourceVersion;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.Modifier;
@@ -84,7 +85,9 @@ import org.graalvm.nativebridge.processor.AbstractServiceParser.ServiceDefinitio
                 NativeToNativeFactoryParser.GENERATE_NATIVE_TO_NATIVE_ANNOTATION,
                 ProcessToProcessServiceParser.GENERATE_FOREIGN_PROCESS_ANNOTATION,
                 ProcessToProcessFactoryParser.GENERATE_FOREIGN_PROCESS_ANNOTATION,
-                JNIEntryPointParser.JNI_ENTRY_POINT_ANNOTATION
+                JNIEntryPointParser.JNI_ENTRY_POINT_ANNOTATION,
+                PanamaEntryPointParser.PANAMA_ENTRY_POINT_ANNOTATION,
+                ServicesParser.SERVICES_ANNOTATION
 })
 public final class NativeBridgeProcessor extends AbstractProcessor {
 
@@ -100,6 +103,8 @@ public final class NativeBridgeProcessor extends AbstractProcessor {
         result.put(ProcessToProcessServiceParser.GENERATE_FOREIGN_PROCESS_ANNOTATION, ProcessToProcessServiceParser::create);
         result.put(NativeToHotSpotServiceParser.GENERATE_NATIVE_TO_HOTSPOT_ANNOTATION, NativeToHotSpotServiceParser::create);
         result.put(JNIEntryPointParser.JNI_ENTRY_POINT_ANNOTATION, JNIEntryPointParser::create);
+        result.put(PanamaEntryPointParser.PANAMA_ENTRY_POINT_ANNOTATION, PanamaEntryPointParser::create);
+        result.put(ServicesParser.SERVICES_ANNOTATION, ServicesParser::create);
         return Collections.unmodifiableMap(result);
     }
 
@@ -107,6 +112,18 @@ public final class NativeBridgeProcessor extends AbstractProcessor {
     private final Map<Element, Set<DSLError>> emittedErrors = new HashMap<>();
 
     public NativeBridgeProcessor() {
+    }
+
+    boolean supportsPanama() {
+        SourceVersion sourceVersion = processingEnv.getSourceVersion();
+        final SourceVersion release22;
+        try {
+            release22 = SourceVersion.valueOf("RELEASE_22");
+        } catch (IllegalArgumentException e) {
+            // Running on a JDK which does not support RELEASE_22
+            return false;
+        }
+        return sourceVersion.compareTo(release22) >= 0;
     }
 
     @Override
@@ -208,7 +225,7 @@ public final class NativeBridgeProcessor extends AbstractProcessor {
                 currentCompilationUnit = new CurrentCompilationUnit(parser, element);
                 DefinitionData data = parser.parse(element);
                 if (data == null) {
-                    // Parsing error
+                    // Parsing error or nothing to generate
                     continue;
                 }
                 into.computeIfAbsent(data.annotatedElement, (k) -> new ArrayList<>()).add(new AbstractMap.SimpleImmutableEntry<>(parser, data));
@@ -264,13 +281,7 @@ public final class NativeBridgeProcessor extends AbstractProcessor {
     }
 
     private void generateSharedCustomDispatchFactory(CodeBuilder builder, NativeBridgeTypeCache typeCache, List<AbstractBridgeGenerator> generators) {
-        List<AbstractServiceGenerator> generatorsWithCommonFactory = new ArrayList<>();
-        for (AbstractBridgeGenerator generator : generators) {
-            AbstractServiceGenerator serviceGenerator = (AbstractServiceGenerator) generator;
-            if (serviceGenerator.supportsCommonFactory()) {
-                generatorsWithCommonFactory.add(serviceGenerator);
-            }
-        }
+        List<AbstractServiceGenerator> generatorsWithCommonFactory = collectCommonFactoryGenerators(generators);
         if (!generatorsWithCommonFactory.isEmpty()) {
             builder.lineEnd("");
             Types types = processingEnv.getTypeUtils();
@@ -282,7 +293,7 @@ public final class NativeBridgeProcessor extends AbstractProcessor {
             DeclaredType peerType = types.getDeclaredType((TypeElement) typeCache.clazz.asElement(), types.getWildcardType(typeCache.peer, null));
             CharSequence peerTypeParameter = "peerType";
             parameters.add(CodeBuilder.newParameter(peerType, peerTypeParameter));
-            builder.methodStart(EnumSet.of(Modifier.STATIC), AbstractNativeServiceGenerator.FACTORY_METHOD_NAME, primaryDefinition.annotatedType, parameters, Collections.emptyList());
+            builder.methodStart(EnumSet.of(Modifier.STATIC), AbstractJNIServiceGenerator.FACTORY_METHOD_NAME, primaryDefinition.annotatedType, parameters, Collections.emptyList());
             builder.indent();
             boolean first = true;
             for (AbstractServiceGenerator generator : generatorsWithCommonFactory) {
@@ -296,13 +307,7 @@ public final class NativeBridgeProcessor extends AbstractProcessor {
     }
 
     private static void generateSharedFactory(CodeBuilder builder, NativeBridgeTypeCache typeCache, List<AbstractBridgeGenerator> generators) {
-        List<AbstractServiceGenerator> generatorsWithCommonFactory = new ArrayList<>();
-        for (AbstractBridgeGenerator generator : generators) {
-            AbstractServiceGenerator serviceGenerator = (AbstractServiceGenerator) generator;
-            if (serviceGenerator.supportsCommonFactory()) {
-                generatorsWithCommonFactory.add(serviceGenerator);
-            }
-        }
+        List<AbstractServiceGenerator> generatorsWithCommonFactory = collectCommonFactoryGenerators(generators);
         if (!generatorsWithCommonFactory.isEmpty()) {
             builder.lineEnd("");
             List<CodeBuilder.Parameter> formalParameters = new ArrayList<>();
@@ -314,7 +319,7 @@ public final class NativeBridgeProcessor extends AbstractProcessor {
             }
             CharSequence peerParameter = "peer";
             formalParameters.add(CodeBuilder.newParameter(typeCache.peer, peerParameter));
-            builder.methodStart(EnumSet.of(Modifier.STATIC), AbstractNativeServiceGenerator.FACTORY_METHOD_NAME, primaryDefinition.annotatedType, formalParameters, Collections.emptyList());
+            builder.methodStart(EnumSet.of(Modifier.STATIC), AbstractJNIServiceGenerator.FACTORY_METHOD_NAME, primaryDefinition.annotatedType, formalParameters, Collections.emptyList());
             builder.indent();
             boolean first = true;
             for (AbstractServiceGenerator generator : generatorsWithCommonFactory) {
@@ -337,6 +342,12 @@ public final class NativeBridgeProcessor extends AbstractProcessor {
             builder.dedent();
             builder.line("}");
         }
+    }
+
+    private static List<AbstractServiceGenerator> collectCommonFactoryGenerators(List<AbstractBridgeGenerator> generators) {
+        return generators.stream().flatMap((g) -> g.unwrap().stream()).//
+                        map((g) -> (AbstractServiceGenerator) g).//
+                        filter(AbstractServiceGenerator::supportsCommonFactory).toList();
     }
 
     private static void generateIsolateTypeBranch(CodeBuilder builder, AbstractServiceGenerator generator, CharSequence peerTypeParameter, boolean first) {

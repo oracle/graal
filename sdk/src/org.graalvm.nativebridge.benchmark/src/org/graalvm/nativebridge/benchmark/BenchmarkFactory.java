@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2025, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -46,12 +46,12 @@ import org.graalvm.nativebridge.GenerateProcessToProcessFactory;
 import org.graalvm.nativebridge.IsolateCreateException;
 import org.graalvm.nativebridge.NativeIsolateConfig;
 import org.graalvm.nativebridge.ProcessIsolateConfig;
+import org.graalvm.nativebridge.Services;
 
 @GenerateHotSpotToNativeFactory(marshallers = BenchmarkMarshallerConfig.class, initialService = ForeignService.class)
 @GenerateNativeToNativeFactory(marshallers = BenchmarkMarshallerConfig.class, initialService = ForeignService.class)
-@GenerateProcessToProcessFactory(marshallers = BenchmarkMarshallerConfig.class, initialService = ForeignService.class, services = {
-                ForeignService.class
-})
+@GenerateProcessToProcessFactory(marshallers = BenchmarkMarshallerConfig.class, initialService = ForeignService.class)
+@Services(ForeignService.class)
 final class BenchmarkFactory {
 
     static Service createNonIsolated() {

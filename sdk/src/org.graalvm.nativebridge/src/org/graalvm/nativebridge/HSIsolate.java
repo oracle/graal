@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2025, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -75,11 +75,12 @@ public final class HSIsolate extends Isolate<HSIsolateThread> {
     /**
      * Gets the {@link HSIsolate} object.
      *
-     * @throws IllegalStateException when {@link NativeIsolate} does not exist.
+     * @throws IllegalStateException when {@link HSIsolate} instance is not yet initialized.
+     * @see #create(JNIEnv)
      */
     public static HSIsolate get() {
         HSIsolate result = instance;
-        if (instance == null) {
+        if (result == null) {
             throw new IllegalStateException("HSIsolate was not initialized.");
         }
         return result;

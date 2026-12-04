@@ -40,14 +40,7 @@
  */
 package org.graalvm.nativebridge.processor;
 
-import javax.lang.model.element.AnnotationMirror;
-import javax.lang.model.element.Element;
-import javax.lang.model.element.ElementKind;
-import javax.lang.model.element.ExecutableElement;
-import javax.lang.model.element.TypeElement;
-import javax.lang.model.type.DeclaredType;
-
-final class JNIEntryPointParser extends AbstractBridgeParser {
+final class JNIEntryPointParser extends AbstractEntryPointParser {
 
     static final String JNI_ENTRY_POINT_ANNOTATION = "org.graalvm.jniutils.JNIEntryPoint";
 
@@ -56,53 +49,11 @@ final class JNIEntryPointParser extends AbstractBridgeParser {
     }
 
     @Override
-    DefinitionData parseElement(Element element) {
-        ExecutableElement method = (ExecutableElement) element;
-        TypeElement enclosingElement = (TypeElement) method.getEnclosingElement();
-        return new JNIEntryPointDefinitionData((DeclaredType) enclosingElement.asType());
-    }
-
-    @Override
     AbstractBridgeGenerator createGenerator(DefinitionData definitionData) {
         return new JNIEntryPointGenerator(this, definitionData, getTypeCache());
     }
 
-    @Override
-    TypeCache getTypeCache() {
-        return (TypeCache) super.getTypeCache();
-    }
-
-    @Override
-    protected void checkAnnotatedType(Element annotatedElement) {
-        if (annotatedElement.getKind() != ElementKind.METHOD && annotatedElement.getKind() != ElementKind.CONSTRUCTOR) {
-            AnnotationMirror annotation = processor.getAnnotation(annotatedElement, handledAnnotationType);
-            emitError(annotatedElement, annotation, "JNIEntryPoint annotation can be used only on methods or constructors. " +
-                            "To resolve this, remove the annotation.");
-        }
-    }
-
     static JNIEntryPointParser create(NativeBridgeProcessor processor) {
         return new JNIEntryPointParser(processor, new TypeCache(processor));
-    }
-
-    static final class TypeCache extends BaseTypeCache {
-
-        final DeclaredType jniEntryPoint;
-        final DeclaredType jniEntryPointProvider;
-
-        TypeCache(NativeBridgeProcessor processor) {
-            super(processor);
-            this.jniEntryPoint = processor.getDeclaredType(JNI_ENTRY_POINT_ANNOTATION);
-            this.jniEntryPointProvider = processor.getDeclaredType("org.graalvm.jniutils.JNIEntryPointProvider");
-        }
-    }
-
-    static final class JNIEntryPointDefinitionData extends DefinitionData {
-
-        boolean excluded;
-
-        JNIEntryPointDefinitionData(DeclaredType enclosingElement) {
-            super(enclosingElement, MarshallerData.NO_MARSHALLER);
-        }
     }
 }

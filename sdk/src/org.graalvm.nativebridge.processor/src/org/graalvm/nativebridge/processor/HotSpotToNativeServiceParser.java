@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2021, 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -40,173 +40,35 @@
  */
 package org.graalvm.nativebridge.processor;
 
-import javax.lang.model.element.AnnotationMirror;
-import javax.lang.model.element.ExecutableElement;
-import javax.lang.model.element.VariableElement;
-import javax.lang.model.type.DeclaredType;
-import javax.lang.model.type.PrimitiveType;
-import javax.lang.model.type.TypeKind;
-import javax.lang.model.type.TypeMirror;
-import javax.lang.model.util.Types;
-import java.util.ArrayList;
-import java.util.Collection;
-import java.util.List;
-import java.util.Set;
+import org.graalvm.nativebridge.processor.AbstractServiceParser.ServiceDefinitionData;
 
-final class HotSpotToNativeServiceParser extends AbstractNativeServiceParser {
+import java.util.ArrayList;
+import java.util.List;
+
+final class HotSpotToNativeServiceParser extends CompositeParser {
 
     static final String GENERATE_HOTSPOT_TO_NATIVE_ANNOTATION = "org.graalvm.nativebridge.GenerateHotSpotToNativeBridge";
 
-    private HotSpotToNativeServiceParser(NativeBridgeProcessor processor, HotSpotToNativeTypeCache typeCache) {
-        super(processor, typeCache, new HotSpotToNativeEndPointMethodProvider(processor.typeUtils(), typeCache),
-                        createConfiguration(processor.env().getTypeUtils(), typeCache),
-                        NativeToHotSpotServiceParser.createConfiguration(typeCache));
+    private HotSpotToNativeServiceParser(NativeBridgeProcessor processor,
+                    NativeBridgeTypeCache types,
+                    List<? extends AbstractNativeServiceParser> delegates) {
+        super(processor, types, ((NativeTypeCache) types).generateHSToNativeBridge, delegates);
     }
 
     @Override
-    HotSpotToNativeTypeCache getTypeCache() {
-        return (HotSpotToNativeTypeCache) super.getTypeCache();
-    }
-
-    @Override
-    AbstractBridgeGenerator createGenerator(DefinitionData definitionData) {
-        return new HotSpotToNativeServiceGenerator(this, getTypeCache(), (HotSpotToNativeServiceDefinitionData) definitionData);
-    }
-
-    @Override
-    ServiceDefinitionData createDefinitionData(DeclaredType annotatedType, AnnotationMirror annotation, DeclaredType serviceType,
-                    DeclaredType peerType, DeclaredType factoryClass, boolean mutable, Collection<MethodData> toGenerate,
-                    List<? extends VariableElement> annotatedTypeConstructorParams, List<? extends CodeBuilder.Parameter> peerConstructorParams,
-                    ExecutableElement customDispatchAccessor, ExecutableElement customReceiverAccessor, DeclaredType marshallerConfig,
-                    MarshallerData throwableMarshaller, Set<DeclaredType> annotationsToIgnore, Set<DeclaredType> annotationsForMarshallerLookup) {
-        DeclaredType centryPointPredicate = (DeclaredType) getAnnotationValue(getFactoryRegistration(factoryClass), "include");
-        return new HotSpotToNativeServiceDefinitionData(annotatedType, serviceType, peerType, factoryClass, mutable, toGenerate, annotatedTypeConstructorParams,
-                        peerConstructorParams, customDispatchAccessor, customReceiverAccessor, centryPointPredicate, marshallerConfig,
-                        throwableMarshaller, annotationsToIgnore, annotationsForMarshallerLookup);
+    @SuppressWarnings("unchecked")
+    DefinitionData createCompositeDefinition(List<DefinitionData> results) {
+        List<ServiceDefinitionData> factoryDefinitions = (List<ServiceDefinitionData>) (List<?>) results;
+        return CompositeServiceDefinition.create(factoryDefinitions);
     }
 
     static HotSpotToNativeServiceParser create(NativeBridgeProcessor processor) {
-        return new HotSpotToNativeServiceParser(processor, new HotSpotToNativeTypeCache(processor));
-    }
-
-    static Configuration createConfiguration(Types types, NativeTypeCache typeCache) {
-        return new Configuration(typeCache.generateHSToNativeBridge, Set.of(typeCache.generateHSToNativeFactory),
-                        typeCache.nativePeer,
-                        List.of(CodeBuilder.newParameter(typeCache.nativeIsolate, "isolate"), CodeBuilder.newParameter(types.getPrimitiveType(TypeKind.LONG), "handle")));
-    }
-
-    static final class HotSpotToNativeServiceDefinitionData extends ServiceDefinitionData {
-
-        final DeclaredType centryPointPredicate;
-
-        HotSpotToNativeServiceDefinitionData(DeclaredType annotatedType, DeclaredType serviceType, DeclaredType peerType, DeclaredType factory,
-                        boolean mutable, Collection<MethodData> toGenerate, List<? extends VariableElement> annotatedTypeConstructorParams,
-                        List<? extends CodeBuilder.Parameter> peerConstructorParams, ExecutableElement delegateAccessor,
-                        ExecutableElement receiverAccessor, DeclaredType centryPointPredicate, DeclaredType marshallerConfig,
-                        MarshallerData throwableMarshaller, Set<DeclaredType> ignoreAnnotations, Set<DeclaredType> marshallerAnnotations) {
-            super(annotatedType, serviceType, peerType, factory, mutable, toGenerate, annotatedTypeConstructorParams, peerConstructorParams, delegateAccessor, receiverAccessor,
-                            marshallerConfig, throwableMarshaller, ignoreAnnotations, marshallerAnnotations);
-            this.centryPointPredicate = centryPointPredicate;
+        List<AbstractNativeServiceParser> delegates = new ArrayList<>();
+        NativeTypeCache typeCache = new NativeTypeCache(processor);
+        delegates.add(new HotSpotToNativeJNIServiceParser(processor, typeCache));
+        if (processor.supportsPanama()) {
+            delegates.add(new HotSpotToNativePanamaServiceParser(processor, new PanamaTypeCache(processor)));
         }
-    }
-
-    static final class HotSpotToNativeEndPointMethodProvider extends AbstractEndPointMethodProvider {
-
-        private final Types types;
-        private final HotSpotToNativeTypeCache typeCache;
-
-        HotSpotToNativeEndPointMethodProvider(Types types, HotSpotToNativeTypeCache typeCache) {
-            this.types = types;
-            this.typeCache = typeCache;
-        }
-
-        @Override
-        TypeMirror getEntryPointMethodParameterType(MarshallerData marshaller, TypeMirror type) {
-            return switch (marshaller.kind) {
-                case CUSTOM -> types.getArrayType(types.getPrimitiveType(TypeKind.BYTE));
-                case PEER_REFERENCE -> {
-                    if (marshaller.sameDirection) {
-                        yield types.getPrimitiveType(TypeKind.LONG);
-                    } else {
-                        yield typeCache.object;
-                    }
-                }
-                case VALUE -> type;
-                case REFERENCE -> {
-                    if (marshaller.sameDirection) {
-                        TypeMirror longType = types.getPrimitiveType(TypeKind.LONG);
-                        yield type.getKind() == TypeKind.ARRAY ? types.getArrayType(longType) : longType;
-                    } else {
-                        yield type;
-                    }
-                }
-            };
-        }
-
-        @Override
-        TypeMirror getEndPointMethodParameterType(MarshallerData marshaller, TypeMirror type) {
-            return Utilities.jniTypeForJavaType(getEntryPointMethodParameterType(marshaller, type), types, typeCache);
-        }
-
-        @Override
-        String getEntryPointMethodName(MethodData methodData) {
-            return methodData.element.getSimpleName() + "0";
-        }
-
-        @Override
-        String getEndPointMethodName(MethodData methodData) {
-            return methodData.element.getSimpleName().toString();
-        }
-
-        @Override
-        List<TypeMirror> getEntryPointSignature(MethodData methodData, boolean hasCustomDispatch) {
-            List<TypeMirror> params = new ArrayList<>();
-            PrimitiveType longType = types.getPrimitiveType(TypeKind.LONG);
-            params.add(longType);
-            params.add(longType);
-            int nonReceiverParameterStart = hasCustomDispatch ? 1 : 0;
-            List<? extends TypeMirror> parameterTypes = methodData.type.getParameterTypes();
-            boolean hasMarshallerData = false;
-            for (int i = nonReceiverParameterStart; i < parameterTypes.size(); i++) {
-                MarshallerData marshallerData = methodData.getParameterMarshaller(i);
-                TypeMirror parameterType = parameterTypes.get(i);
-                if (AbstractNativeServiceGenerator.isBinaryMarshallable(marshallerData, parameterType, true)) {
-                    hasMarshallerData = true;
-                } else {
-                    TypeMirror nativeMethodParameter = getEntryPointMethodParameterType(marshallerData, parameterType);
-                    params.add(nativeMethodParameter);
-                }
-            }
-            if (hasMarshallerData) {
-                params.add(types.getArrayType(types.getPrimitiveType(TypeKind.BYTE)));
-            }
-            return params;
-        }
-
-        @Override
-        List<TypeMirror> getEndPointSignature(MethodData methodData, TypeMirror serviceType, boolean hasCustomDispatch) {
-            List<TypeMirror> params = new ArrayList<>();
-            params.add(typeCache.jniEnv);
-            params.add(typeCache.jClass);
-            params.add(types.getPrimitiveType(TypeKind.LONG));
-            params.add(types.getPrimitiveType(TypeKind.LONG));
-            List<? extends TypeMirror> methodParameters = methodData.type.getParameterTypes();
-            int parameterStartIndex = hasCustomDispatch ? 1 : 0;
-            int marshalledDataCount = 0;
-            for (int i = parameterStartIndex; i < methodParameters.size(); i++) {
-                MarshallerData marshallerData = methodData.getParameterMarshaller(i);
-                TypeMirror parameterType = methodParameters.get(i);
-                if (AbstractNativeServiceGenerator.isBinaryMarshallable(marshallerData, parameterType, true)) {
-                    marshalledDataCount++;
-                } else {
-                    TypeMirror cType = getEndPointMethodParameterType(marshallerData, parameterType);
-                    params.add(cType);
-                }
-            }
-            if (marshalledDataCount > 0) {
-                params.add(typeCache.jByteArray);
-            }
-            return params;
-        }
+        return new HotSpotToNativeServiceParser(processor, typeCache, delegates);
     }
 }

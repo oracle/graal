@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2024, 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2024, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -57,6 +57,7 @@ import java.util.Collection;
 import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
@@ -76,7 +77,7 @@ final class ProcessToProcessServiceGenerator extends AbstractServiceGenerator {
     ProcessToProcessServiceGenerator(ProcessToProcessServiceParser parser, ProcessToProcessTypeCache typeCache, ServiceDefinitionData definitionData) {
         super(parser, typeCache, definitionData);
         this.typeCache = typeCache;
-        this.factoryMethod = resolveFactoryMethod(FACTORY_METHOD_NAME, START_POINT_SIMPLE_NAME, END_POINT_SIMPLE_NAME);
+        this.factoryMethod = resolveFactoryMethod(definitionData, parser.types, FACTORY_METHOD_NAME, START_POINT_SIMPLE_NAME, END_POINT_SIMPLE_NAME);
     }
 
     @Override
@@ -191,7 +192,7 @@ final class ProcessToProcessServiceGenerator extends AbstractServiceGenerator {
         List<? extends TypeMirror> formalParameterTypes = methodData.type.getParameterTypes();
         boolean hasOutParameters = false;
         List<MarshalledParameter> allParameters = new ArrayList<>();
-        allParameters.add(new MarshalledParameter(receiverProcessPeer, typeCache.processPeer, false, MarshallerData.reference(typeCache.processPeer, false, true, null, null)));
+        allParameters.add(new MarshalledParameter(receiverProcessPeer, typeCache.processPeer, false, MarshallerData.reference(typeCache.processPeer, false, true, null, null, types)));
         for (int i = nonReceiverParameterStart; i < formalParameters.size(); i++) {
             VariableElement formalParameter = formalParameters.get(i);
             TypeMirror formalParameterType = formalParameterTypes.get(i);
@@ -349,12 +350,8 @@ final class ProcessToProcessServiceGenerator extends AbstractServiceGenerator {
         }
     }
 
-    private static boolean isOutParameter(MarshallerData marshaller, TypeMirror type) {
-        return isBinaryMarshallable(marshaller, type) && marshaller.out != null;
-    }
-
-    private static boolean isBinaryMarshallable(MarshallerData marshaller, TypeMirror type) {
-        return marshaller.isCustom() || ((marshaller.isReference() || marshaller.isValue()) && type.getKind() == TypeKind.ARRAY);
+    private boolean isOutParameter(MarshallerData marshaller, TypeMirror type) {
+        return getParser().endPointMethodProvider.isBinaryMarshallable(marshaller, type) && marshaller.out != null;
     }
 
     private boolean generateExportedMethodIdFields(CodeBuilder builder) {
@@ -401,16 +398,7 @@ final class ProcessToProcessServiceGenerator extends AbstractServiceGenerator {
 
     private String methodId(MethodData method) {
         String name = getParser().endPointMethodProvider.getEndPointMethodName(method);
-        StringBuilder upperCaseName = new StringBuilder();
-        for (int i = 0; i < name.length(); i++) {
-            char c = name.charAt(i);
-            if (i != 0 && Character.isUpperCase(c)) {
-                upperCaseName.append("_");
-            } else {
-                c = Character.toUpperCase(c);
-            }
-            upperCaseName.append(c);
-        }
+        CharSequence upperCaseName = Utilities.javaConstantName(name);
         return String.format("%s_ID", upperCaseName);
     }
 
@@ -498,6 +486,13 @@ final class ProcessToProcessServiceGenerator extends AbstractServiceGenerator {
         }
 
         generateUnmarshallParameters(builder, isolateVar, binaryInputVar, allParameters);
+        Map<String, CharSequence> offsetOverrides = rangedArrayOffsetOverrides(methodData);
+        for (int i = parameterStartIndex; i < parameters.size(); i++) {
+            CharSequence override = offsetOverrides.get(parameters.get(i).getSimpleName().toString());
+            if (override != null) {
+                actualParameters[i] = override;
+            }
+        }
 
         CharSequence methodName = methodData.receiverMethod != null ? methodData.receiverMethod : methodData.element.getSimpleName();
         TypeMirror returnType = methodData.type.getReturnType();
@@ -628,7 +623,7 @@ final class ProcessToProcessServiceGenerator extends AbstractServiceGenerator {
                         if (hasExplicitLength) {
                             builder.lineStart().invoke(binaryOutputVar, "writeBoolean", "false").lineEnd(";");
                         } else {
-                            builder.lineStart().invoke(binaryOutputVar, "writeInt", "-1").lineEnd(";");
+                            builder.lineStart().invoke(binaryOutputVar, "writeInt", NULL_ARRAY_LENGTH).lineEnd(";");
                         }
                         builder.dedent();
                         builder.line("}");
@@ -653,7 +648,7 @@ final class ProcessToProcessServiceGenerator extends AbstractServiceGenerator {
                         if (existingResultVar == null) {
                             builder.lineStart().write(resultType).space().write(useResultVar).lineEnd(";");
                         }
-                        builder.lineStart().write("if (").write(resultLengthVar).write(" != -1) ").lineEnd("{");
+                        builder.lineStart().write("if (").write(resultLengthVar).write(" != ").write(NULL_ARRAY_LENGTH).lineEnd(") {");
                         builder.indent();
                         builder.lineStart().write(useResultVar).write(" = ").newArray(componentType, resultLengthVar).lineEnd(";");
                         builder.lineStart().invoke(binaryInputVar, method, useResultVar, "0", resultLengthVar).lineEnd(";");
@@ -746,7 +741,7 @@ final class ProcessToProcessServiceGenerator extends AbstractServiceGenerator {
                         } else {
                             length = formalParameter + "Length";
                             builder.lineStart().write(types.getPrimitiveType(TypeKind.INT)).space().write(length).write(" = ").invoke(binaryInputVar, "readInt").lineEnd(";");
-                            nonNullCondition = new CodeBuilder(builder).write(length).write(" != -1").build();
+                            nonNullCondition = new CodeBuilder(builder).write(length).write(" != ").write(NULL_ARRAY_LENGTH).build();
                         }
                         builder.lineStart().write(parameterType).space().write(formalParameter).lineEnd(";");
                         builder.lineStart().write("if (").write(nonNullCondition).lineEnd(") {");
@@ -783,7 +778,7 @@ final class ProcessToProcessServiceGenerator extends AbstractServiceGenerator {
                         builder.dedent();
                         builder.line("} else {");
                         builder.indent();
-                        builder.lineStart().invoke(binaryOutputVar, "writeInt", "-1").lineEnd(";");
+                        builder.lineStart().invoke(binaryOutputVar, "writeInt", NULL_ARRAY_LENGTH).lineEnd(";");
                         builder.dedent();
                         builder.line("}");
                     } else {
@@ -915,7 +910,7 @@ final class ProcessToProcessServiceGenerator extends AbstractServiceGenerator {
                 TypeMirror componentType = ((ArrayType) type).getComponentType();
                 CharSequence resultLenVar = resultVar + "Length";
                 builder.lineStart().write(types.getPrimitiveType(TypeKind.INT)).space().write(resultLenVar).write(" = ").invoke(binaryInputVar, "readInt").lineEnd(";");
-                builder.lineStart("if (").write(resultLenVar).write(" != -1) ").lineEnd("{");
+                builder.lineStart("if (").write(resultLenVar).write(" != ").write(NULL_ARRAY_LENGTH).lineEnd(") {");
                 builder.indent();
                 builder.lineStart(resultVar).write(" = ").newArray(componentType, resultLenVar).lineEnd(";");
                 if (writeArrayPolicy == WriteArrayPolicy.STORE) {
@@ -938,7 +933,7 @@ final class ProcessToProcessServiceGenerator extends AbstractServiceGenerator {
                 builder.dedent();
                 builder.line("} else {");
                 builder.indent();
-                builder.lineStart().invoke(binaryOutputVar, "writeInt", "-1").lineEnd(";");
+                builder.lineStart().invoke(binaryOutputVar, "writeInt", NULL_ARRAY_LENGTH).lineEnd(";");
                 builder.dedent();
                 builder.line("}");
             }
@@ -1212,7 +1207,7 @@ final class ProcessToProcessServiceGenerator extends AbstractServiceGenerator {
 
             @Override
             void marshallParameter(CodeBuilder builder, TypeMirror parameterType, CharSequence formalParameter, CharSequence binaryOutputVar) {
-                writeCustomObject(builder, parameterType, formalParameter, binaryOutputVar);
+                writeCustomObjectParameter(builder, parameterType, formalParameter, binaryOutputVar);
             }
 
             @Override
@@ -1256,7 +1251,7 @@ final class ProcessToProcessServiceGenerator extends AbstractServiceGenerator {
 
             @Override
             void marshallOutParameter(CodeBuilder builder, TypeMirror parameterType, CharSequence formalParameter, CharSequence binaryOutputVar, CharSequence resultVar) {
-                writeCustomObjectUpdate(builder, parameterType, formalParameter, binaryOutputVar);
+                writeCustomObjectUpdate(builder, parameterType, formalParameter, binaryOutputVar, resultVar);
             }
 
             @Override

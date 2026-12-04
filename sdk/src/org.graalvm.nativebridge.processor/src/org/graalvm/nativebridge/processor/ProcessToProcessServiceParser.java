@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2024, 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2024, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -42,7 +42,6 @@ package org.graalvm.nativebridge.processor;
 
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.ExecutableElement;
-import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.TypeKind;
@@ -76,31 +75,6 @@ final class ProcessToProcessServiceParser extends AbstractServiceParser {
                         annotationsForMarshallerLookup);
     }
 
-    private void verifyFactoryClass(DeclaredType annotatedType, AnnotationMirror annotation, DeclaredType factoryClass) {
-        if (factoryClass == null) {
-            return;
-        }
-        TypeElement annotatedElement = (TypeElement) annotatedType.asElement();
-        TypeElement factoryElement = (TypeElement) factoryClass.asElement();
-        AnnotationMirror factoryRegistration = processor.getAnnotation(factoryElement, getTypeCache().generateProcessToProcessFactory);
-        if (factoryRegistration == null) {
-            return;
-        }
-        List<DeclaredType> services = AbstractProcessor.getAnnotationValueList(factoryRegistration, "services", DeclaredType.class);
-        services.add((DeclaredType) getAnnotationValue(factoryRegistration, "initialService"));
-        for (DeclaredType service : services) {
-            if (types.isSameType(annotatedType, service)) {
-                return;
-            }
-        }
-        CharSequence serviceName = Utilities.getTypeName(annotatedType);
-        CharSequence factoryName = Utilities.getTypeName(factoryClass);
-        CharSequence factoryRegistrationName = Utilities.getTypeName(getTypeCache().generateProcessToProcessFactory);
-        emitError(annotatedElement, annotation, "Invalid service registration: The service definition `%s` is not listed in `@%s.services` of `%s`.%n" +
-                        "To resolve this, include `%s` in the `services` attribute of `@%s` in `%s`.",
-                        serviceName, factoryRegistrationName, factoryName, serviceName, factoryRegistrationName, factoryName);
-    }
-
     @Override
     AbstractBridgeGenerator createGenerator(DefinitionData definitionData) {
         return new ProcessToProcessServiceGenerator(this, getTypeCache(), (ServiceDefinitionData) definitionData);
@@ -120,6 +94,11 @@ final class ProcessToProcessServiceParser extends AbstractServiceParser {
 
         ForeignProcessEndPointMethodProvider(ProcessToProcessTypeCache typeCache) {
             this.typeCache = typeCache;
+        }
+
+        @Override
+        boolean isBinaryMarshallable(MarshallerData marshaller, TypeMirror type) {
+            return marshaller.isCustom() || ((marshaller.isReference() || marshaller.isValue()) && type.getKind() == TypeKind.ARRAY);
         }
 
         @Override
@@ -155,6 +134,11 @@ final class ProcessToProcessServiceParser extends AbstractServiceParser {
         @Override
         TypeMirror getEndPointMethodParameterType(MarshallerData marshaller, TypeMirror type) {
             throw new UnsupportedOperationException("Foreign process bridge has all parameters marshalled.");
+        }
+
+        @Override
+        CharSequence getSymbolOverloadSuffix(MethodData methodData, boolean hasCustomDispatch) {
+            return "";
         }
     }
 }

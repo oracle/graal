@@ -92,6 +92,15 @@ abstract class AbstractBridgeParser {
 
     abstract DefinitionData parseElement(Element element);
 
+    /**
+     * Returns {@code true} if the {@code service} is annotated with {@code bridgeAnnotationType}
+     * referring to the {@code factory}.
+     */
+    final boolean hasBridgeAnnotation(Element service, DeclaredType bridgeAnnotationType, DeclaredType factory) {
+        AnnotationMirror bridgeAnnotation = processor.getAnnotation(service, bridgeAnnotationType);
+        return bridgeAnnotation != null && getAnnotationValue(bridgeAnnotation, "factory") instanceof DeclaredType bridgeFactory && types.isSameType(factory, bridgeFactory);
+    }
+
     abstract AbstractBridgeGenerator createGenerator(DefinitionData definitionData);
 
     final void emitError(Element element, AnnotationMirror mirror, String format, Object... params) {
@@ -157,6 +166,14 @@ abstract class AbstractBridgeParser {
             this.throwableMarshaller = Objects.requireNonNull(throwableMarshaller, "ThrowableMarshaller must be non-null");
         }
 
+        <T extends DefinitionData> T as(Class<T> clazz) {
+            if (clazz.isInstance(this)) {
+                return clazz.cast(this);
+            } else {
+                return null;
+            }
+        }
+
         Iterable<? extends Element> getVerifiedElements() {
             return List.of(annotatedElement);
         }
@@ -171,10 +188,11 @@ abstract class AbstractBridgeParser {
             CUSTOM,
         }
 
-        static final MarshallerData NO_MARSHALLER = new MarshallerData(Kind.VALUE, null, null, false, true, null, null, null, null, null);
+        static final MarshallerData NO_MARSHALLER = new MarshallerData(Kind.VALUE, null, null, false, true, null, null, null, null, null, null);
 
         final Kind kind;
         final TypeMirror forType;
+        private final Types types;
         final AbstractServiceParser.DirectionData in;
         final AbstractServiceParser.DirectionData out;
         final List<? extends AnnotationMirror> annotations; // only for CUSTOM
@@ -186,9 +204,10 @@ abstract class AbstractBridgeParser {
 
         private MarshallerData(Kind kind, TypeMirror forType, String name,
                         boolean useCustomReceiverAccessor, boolean sameDirection, AbstractServiceParser.DirectionData in, AbstractServiceParser.DirectionData out,
-                        List<? extends AnnotationMirror> annotations, VariableElement nonDefaultReceiver, ExecutableElement customDispatchFactory) {
+                        List<? extends AnnotationMirror> annotations, VariableElement nonDefaultReceiver, ExecutableElement customDispatchFactory, Types types) {
             this.kind = kind;
             this.forType = forType;
+            this.types = types;
             this.name = name;
             this.useCustomReceiverAccessor = useCustomReceiverAccessor;
             this.sameDirection = sameDirection;
@@ -207,6 +226,10 @@ abstract class AbstractBridgeParser {
             return kind == Kind.REFERENCE;
         }
 
+        boolean isPeerReference() {
+            return kind == Kind.PEER_REFERENCE;
+        }
+
         boolean isValue() {
             return kind == Kind.VALUE;
         }
@@ -220,41 +243,43 @@ abstract class AbstractBridgeParser {
                 return false;
             }
             MarshallerData that = (MarshallerData) o;
-            return kind == that.kind && Objects.equals(forType, that.forType) && Objects.equals(name, that.name) && Objects.equals(annotations, that.annotations);
+            boolean sameForType = forType == null ? that.forType == null : that.forType != null && types.isSameType(forType, that.forType);
+            return kind == that.kind && sameForType && Objects.equals(name, that.name) && Objects.equals(annotations, that.annotations);
         }
 
         @Override
         public int hashCode() {
-            return Objects.hash(forType, name);
+            return Objects.hash(kind, name, annotations);
         }
 
         static MarshallerData annotatedPrimitiveArray(AbstractServiceParser.DirectionData in, AbstractServiceParser.DirectionData out) {
-            return in == null && out == null ? NO_MARSHALLER : new MarshallerData(Kind.VALUE, null, null, false, true, in, out, Collections.emptyList(), null, null);
+            return in == null && out == null ? NO_MARSHALLER : new MarshallerData(Kind.VALUE, null, null, false, true, in, out, Collections.emptyList(), null, null, null);
         }
 
-        static MarshallerData marshalled(TypeMirror forType, AbstractServiceParser.DirectionData in, AbstractServiceParser.DirectionData out, List<? extends AnnotationMirror> annotations) {
+        static MarshallerData marshalled(TypeMirror forType, AbstractServiceParser.DirectionData in, AbstractServiceParser.DirectionData out, List<? extends AnnotationMirror> annotations,
+                        Types types) {
             TypeMirror useType = forType;
             while (useType.getKind() == TypeKind.ARRAY) {
                 useType = ((ArrayType) useType).getComponentType();
             }
             String name = marshallerName(useType, annotations);
-            return new MarshallerData(Kind.CUSTOM, useType, name, false, true, in, out, annotations, null, null);
+            return new MarshallerData(Kind.CUSTOM, useType, name, false, true, in, out, annotations, null, null, types);
         }
 
         static MarshallerData reference(DeclaredType startPointType, boolean useCustomReceiverAccessor,
-                        boolean sameDirection, VariableElement nonDefaultReceiver, ExecutableElement customDispatchFactory) {
+                        boolean sameDirection, VariableElement nonDefaultReceiver, ExecutableElement customDispatchFactory, Types types) {
             return new MarshallerData(Kind.REFERENCE, startPointType, null, useCustomReceiverAccessor,
-                            sameDirection, null, null, Collections.emptyList(), nonDefaultReceiver, customDispatchFactory);
+                            sameDirection, null, null, Collections.emptyList(), nonDefaultReceiver, customDispatchFactory, types);
         }
 
         static MarshallerData referenceArray(DeclaredType startPointType, AbstractServiceParser.DirectionData in, AbstractServiceParser.DirectionData out,
-                        boolean useCustomReceiverAccessor, boolean sameDirection, VariableElement nonDefaultReceiver, ExecutableElement customDispatchFactory) {
+                        boolean useCustomReceiverAccessor, boolean sameDirection, VariableElement nonDefaultReceiver, ExecutableElement customDispatchFactory, Types types) {
             return new MarshallerData(Kind.REFERENCE, startPointType, null, useCustomReceiverAccessor,
-                            sameDirection, in, out, Collections.emptyList(), nonDefaultReceiver, customDispatchFactory);
+                            sameDirection, in, out, Collections.emptyList(), nonDefaultReceiver, customDispatchFactory, types);
         }
 
         static MarshallerData peerReference(boolean sameDirection) {
-            return new MarshallerData(Kind.PEER_REFERENCE, null, null, false, sameDirection, null, null, null, null, null);
+            return new MarshallerData(Kind.PEER_REFERENCE, null, null, false, sameDirection, null, null, null, null, null, null);
         }
     }
 
@@ -271,9 +296,14 @@ abstract class AbstractBridgeParser {
         final DeclaredType list;
         final DeclaredType map;
         final DeclaredType math;
+        final DeclaredType methodHandle;
+        final DeclaredType methodHandles;
+        final DeclaredType methodHandlesLookup;
+        final DeclaredType methodType;
         final DeclaredType object;
         final DeclaredType objects;
         final DeclaredType override;
+        final DeclaredType reflectiveOperationException;
         final DeclaredType runtimeException;
         final DeclaredType string;
         final DeclaredType suppressWarnings;
@@ -295,9 +325,14 @@ abstract class AbstractBridgeParser {
             this.list = processor.getDeclaredType("java.util.List");
             this.map = processor.getDeclaredType("java.util.Map");
             this.math = processor.getDeclaredType("java.lang.Math");
+            this.methodHandle = processor.getDeclaredType("java.lang.invoke.MethodHandle");
+            this.methodHandles = processor.getDeclaredType("java.lang.invoke.MethodHandles");
+            this.methodHandlesLookup = processor.getDeclaredType("java.lang.invoke.MethodHandles.Lookup");
+            this.methodType = processor.getDeclaredType("java.lang.invoke.MethodType");
             this.object = processor.getDeclaredType("java.lang.Object");
             this.objects = processor.getDeclaredType("java.util.Objects");
             this.override = processor.getDeclaredType("java.lang.Override");
+            this.reflectiveOperationException = processor.getDeclaredType("java.lang.ReflectiveOperationException");
             this.runtimeException = processor.getDeclaredType("java.lang.RuntimeException");
             this.string = processor.getDeclaredType("java.lang.String");
             this.suppressWarnings = processor.getDeclaredType("java.lang.SuppressWarnings");

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2024, 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2024, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -56,6 +56,11 @@ abstract class ForeignPointTest implements PointTest, ForeignObject {
 
     @Override
     public abstract int[] reverse(@Out(arrayOffsetParameter = "from", arrayLengthParameter = "len") int[] args, int from, int len);
+
+    @Override
+    public abstract int updateRange(
+                    @In(arrayOffsetParameter = "offset", arrayLengthParameter = "count") @Out(arrayOffsetParameter = "offset", arrayLengthParameter = "count", trimToResult = true) int[] data,
+                    int offset, int count);
 
     @Override
     public abstract Point in(Point point);

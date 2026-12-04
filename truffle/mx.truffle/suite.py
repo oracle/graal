@@ -291,7 +291,6 @@ suite = {
       "sourceDirs" : ["src"],
       "dependencies" : [
         "sdk:POLYGLOT",
-        "sdk:NATIVEBRIDGE",
         "com.oracle.truffle.api.bytecode",
         "com.oracle.truffle.api.impl.asm",
       ],
@@ -308,7 +307,6 @@ suite = {
         ],
       },
       "annotationProcessors" : [
-        "sdk:NATIVEBRIDGE_PROCESSOR",
         "TRUFFLE_DSL_PROCESSOR",
       ],
       "checkstyle" : "com.oracle.truffle.api",
@@ -325,6 +323,26 @@ suite = {
       "overlayTarget" : "com.oracle.truffle.polyglot",
       "checkPackagePrefix" : "false",
       "multiReleaseJarVersion" : "22",
+      "checkstyle" : "com.oracle.truffle.api",
+      "javaCompliance" : "22+",
+      "workingSets" : "API,Truffle",
+      "graalCompilerSourceEdition": "ignore",
+    },
+
+    "com.oracle.truffle.polyglot.isolate" : {
+      "subDir" : "src",
+      "sourceDirs" : ["src"],
+      "dependencies" : [
+        "TRUFFLE_API",
+        "sdk:NATIVEBRIDGE",
+      ],
+      "requires" : [
+        "java.logging",
+      ],
+      "annotationProcessors" : [
+        "sdk:NATIVEBRIDGE_PROCESSOR",
+        "TRUFFLE_DSL_PROCESSOR",
+      ],
       "checkstyle" : "com.oracle.truffle.api",
       "javaCompliance" : "22+",
       "workingSets" : "API,Truffle",
@@ -434,7 +452,6 @@ suite = {
       "subDir" : "src",
       "sourceDirs" : ["src"],
       "dependencies" : [
-        "sdk:NATIVEBRIDGE",
         "TRUFFLE_TCK_TESTS",
         "TRUFFLE_API",
         "TRUFFLE_SL",
@@ -459,6 +476,24 @@ suite = {
       "checkstyle" : "com.oracle.truffle.dsl.processor",
       "javaCompliance" : "17+",
       "annotationProcessors" : ["TRUFFLE_DSL_PROCESSOR"],
+      "workingSets" : "API,Truffle,Test",
+      "jacoco" : "exclude",
+      "graalCompilerSourceEdition": "ignore",
+    },
+
+    "com.oracle.truffle.polyglot.isolate.test" : {
+      "subDir" : "src",
+      "sourceDirs" : ["src"],
+      "dependencies" : [
+        "com.oracle.truffle.api.test",
+        "sdk:NATIVEBRIDGE",
+      ],
+      "requires" : ["java.logging", "jdk.management"],
+      "annotationProcessors" : ["TRUFFLE_DSL_PROCESSOR"],
+      "checkPackagePrefix" : "false",
+      "checkstyle" : "com.oracle.truffle.dsl.processor",
+      "javaCompliance" : "22+",
+      "testProject" : True,
       "workingSets" : "API,Truffle,Test",
       "jacoco" : "exclude",
       "graalCompilerSourceEdition": "ignore",
@@ -2085,7 +2120,6 @@ suite = {
           "static java.sql", # java.sql.date java.sql.Time, see HostSqlTypes
           "org.graalvm.collections",
           "org.graalvm.nativeimage",
-          "static org.graalvm.nativebridge",
         ],
         "exports" : [
           # Unqualified exports
@@ -2117,7 +2151,6 @@ suite = {
 
           # Qualified exports
           "com.oracle.truffle.object to com.oracle.truffle.enterprise, org.graalvm.truffle.runtime, com.oracle.truffle.enterprise, org.graalvm.truffle.runtime.svm, com.oracle.truffle.enterprise.svm",
-          "com.oracle.truffle.polyglot.isolate to org.graalvm.truffle.runtime.svm",
           "com.oracle.truffle.object.enterprise to com.oracle.truffle.enterprise",
           # GR-64984: Exports to com.oracle.truffle.enterprise are only needed for jdk21.
         ],
@@ -2133,7 +2166,7 @@ suite = {
           "com.oracle.truffle.api.library.provider.EagerExportProvider",
           "com.oracle.truffle.api.instrumentation.provider.TruffleInstrumentProvider",
           "com.oracle.truffle.api.strings.provider.JCodingsProvider",
-          "org.graalvm.jniutils.JNIEntryPointProvider",
+          "com.oracle.truffle.api.impl.PolyglotIsolateAccessProvider",
         ],
       },
 
@@ -2158,12 +2191,7 @@ suite = {
       ],
       "distDependencies" : [
         "sdk:COLLECTIONS",
-        "sdk:JNIUTILS",
-        "sdk:NATIVEBRIDGE",
         "sdk:POLYGLOT"
-      ],
-      "optionalDependencies" : [
-        "sdk:NATIVEBRIDGE",
       ],
       "description" : "Truffle is a multi-language framework for executing dynamic languages\nthat achieves high performance when combined with Graal.",
       "javadocType": "api",
@@ -2181,6 +2209,37 @@ suite = {
       # Deploy the modular jar specified by "moduleInfo.closed"
       #"moduleInfo" : "closed",
       #}
+    },
+
+    "TRUFFLE_ISOLATE" : {
+      "subDir" : "src",
+      "javaCompliance" : "22+",
+      "dependencies" : [
+        "com.oracle.truffle.polyglot.isolate",
+      ],
+      "distDependencies" : [
+        "TRUFFLE_API",
+        "sdk:NATIVEBRIDGE",
+      ],
+      "moduleInfo" : {
+        "name" : "org.graalvm.truffle.isolate",
+        "requires" : [
+          "java.logging",
+        ],
+        "exports" : [
+          "com.oracle.truffle.polyglot.isolate to org.graalvm.truffle.runtime.svm",
+        ],
+        "uses" : [
+          "org.graalvm.jniutils.JNIEntryPointProvider",
+          "org.graalvm.nativebridge.PanamaEntryPointProvider",
+        ],
+      },
+      "description" : "Optional polyglot isolate support for Truffle on JDK 22 and later.",
+      "maven" : {
+        "tag" : ["default", "public"],
+      },
+      "useModulePath" : True,
+      "graalCompilerSourceEdition": "ignore",
     },
 
     "TRUFFLE_ATTACH_GRAALVM_SUPPORT" : {
@@ -2598,7 +2657,6 @@ suite = {
          "GUAVA"
        ],
        "distDependencies" : [
-         "sdk:NATIVEBRIDGE",
          "TRUFFLE_API",
          "TRUFFLE_SL",
          "TRUFFLE_TCK_COMMON",
@@ -2611,6 +2669,21 @@ suite = {
       "unittestConfig": "truffle",
       "maven" : False,
       "graalCompilerSourceEdition": "ignore",
+     },
+
+     "TRUFFLE_ISOLATE_TEST" : {
+       "subDir" : "src",
+       "javaCompliance" : "22+",
+       "dependencies" : [
+         "com.oracle.truffle.polyglot.isolate.test"
+       ],
+       "distDependencies" : [
+         "TRUFFLE_TEST",
+         "sdk:NATIVEBRIDGE"
+       ],
+       "unittestConfig": "truffle",
+       "maven" : False,
+       "graalCompilerSourceEdition": "ignore",
      },
 
      "TRUFFLE_MICRO_BENCHMARKS" : {

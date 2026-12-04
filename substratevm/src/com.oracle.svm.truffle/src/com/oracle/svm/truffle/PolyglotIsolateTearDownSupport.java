@@ -76,10 +76,18 @@ final class PolyglotIsolateTearDownSupport {
      * This method is intended for internal use only as it is unsafe.
      */
     @Uninterruptible(reason = "Heap base and thread register are not set up.")
-    @CEntryPoint(name = "Java_com_oracle_truffle_polyglot_isolate_PolyglotNativeIsolateHandler_tearDownIsolate", include = OptionalTrufflePolyglotGuestFeatureEnabled.class)
+    @CEntryPoint(name = "Java_com_oracle_truffle_polyglot_isolate_JNIPolyglotNativeIsolateHandler_tearDownIsolate", include = OptionalTrufflePolyglotGuestFeatureEnabled.class)
     @CEntryPointOptions(prologue = NoPrologue.class, epilogue = NoEpilogue.class)
     @SuppressWarnings("unused")
     private static int tearDownIsolate(JNIEnv jniEnv, JClass clazz, IsolateThread isolateThread) {
+        return ImageSingletons.lookup(PolyglotIsolateTearDownSupport.class).detachAllThreadsAndTearDownIsolateFunction.get().call(isolateThread);
+    }
+
+    @Uninterruptible(reason = "Heap base and thread register are not set up.")
+    @CEntryPoint(name = "Panama_com_oracle_truffle_polyglot_isolate_PanamaPolyglotNativeIsolateHandler_tearDownIsolate", include = OptionalTrufflePolyglotGuestFeatureEnabled.class)
+    @CEntryPointOptions(prologue = NoPrologue.class, epilogue = NoEpilogue.class)
+    @SuppressWarnings("unused")
+    private static int tearDownIsolate(IsolateThread isolateThread) {
         return ImageSingletons.lookup(PolyglotIsolateTearDownSupport.class).detachAllThreadsAndTearDownIsolateFunction.get().call(isolateThread);
     }
 

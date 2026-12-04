@@ -47,7 +47,7 @@ import java.util.Objects;
  *
  * @see NativeIsolate#enter()
  */
-public final class NativeIsolateThread extends AbstractIsolateThread {
+public sealed class NativeIsolateThread extends AbstractIsolateThread permits PanamaNativeIsolateThread {
 
     private final NativeIsolate isolate;
     final long isolateThread;

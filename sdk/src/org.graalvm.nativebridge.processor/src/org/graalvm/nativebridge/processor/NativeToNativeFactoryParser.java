@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2025, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -40,42 +40,34 @@
  */
 package org.graalvm.nativebridge.processor;
 
-import javax.lang.model.element.AnnotationMirror;
-import javax.lang.model.type.DeclaredType;
+import java.util.ArrayList;
+import java.util.List;
 
-import org.graalvm.nativebridge.processor.HotSpotToNativeFactoryParser.HotSpotToNativeFactoryDefinitionData;
-
-import static org.graalvm.nativebridge.processor.HotSpotToNativeFactoryParser.getNativeIsolateHandler;
-
-final class NativeToNativeFactoryParser extends AbstractFactoryParser {
+final class NativeToNativeFactoryParser extends CompositeParser {
 
     static final String GENERATE_NATIVE_TO_NATIVE_ANNOTATION = "org.graalvm.nativebridge.GenerateNativeToNativeFactory";
 
-    private NativeToNativeFactoryParser(NativeBridgeProcessor processor, HotSpotToNativeTypeCache typeCache,
-                    DeclaredType factoryAnnotationType, DeclaredType serviceAnnotationType) {
-        super(processor, typeCache, factoryAnnotationType, serviceAnnotationType);
+    NativeToNativeFactoryParser(NativeBridgeProcessor processor,
+                    NativeBridgeTypeCache types,
+                    List<? extends AbstractFactoryParser> delegates) {
+        super(processor, types, ((NativeTypeCache) types).generateNativeToNativeFactory, delegates);
     }
 
     @Override
-    HotSpotToNativeTypeCache getTypeCache() {
-        return (HotSpotToNativeTypeCache) super.getTypeCache();
-    }
-
-    @Override
-    FactoryDefinitionData createDefinition(DeclaredType annotatedType, AnnotationMirror annotation, DeclaredType initialService, DeclaredType implementation,
-                    DeclaredType marshallerConfig, MarshallerData throwableMarshaller) {
-        DeclaredType centryPointPredicate = (DeclaredType) getAnnotationValue(annotation, "include");
-        DeclaredType nativeIsolateHandler = getNativeIsolateHandler(this, annotatedType, annotation);
-        return new HotSpotToNativeFactoryDefinitionData(annotatedType, initialService, implementation, marshallerConfig, throwableMarshaller, centryPointPredicate, nativeIsolateHandler);
-    }
-
-    @Override
-    AbstractBridgeGenerator createGenerator(DefinitionData definitionData) {
-        return new NativeToNativeFactoryGenerator(this, (HotSpotToNativeFactoryDefinitionData) definitionData, getTypeCache());
+    @SuppressWarnings("unchecked")
+    DefinitionData createCompositeDefinition(List<DefinitionData> results) {
+        List<AbstractFactoryParser.FactoryDefinitionData> factoryDefinitions = (List<AbstractFactoryParser.FactoryDefinitionData>) (List<?>) results;
+        return CompositeFactoryDefinition.create(factoryDefinitions);
     }
 
     static NativeToNativeFactoryParser create(NativeBridgeProcessor processor) {
-        HotSpotToNativeTypeCache typeCache = new HotSpotToNativeTypeCache(processor);
-        return new NativeToNativeFactoryParser(processor, typeCache, typeCache.generateNativeToNativeFactory, typeCache.generateNativeToNativeBridge);
+        List<AbstractFactoryParser> delegates = new ArrayList<>();
+        NativeTypeCache typeCache = new NativeTypeCache(processor);
+        delegates.add(new NativeToNativeJNIFactoryParser(processor, typeCache, typeCache.generateNativeToNativeFactory, typeCache.generateNativeToNativeBridge));
+        if (processor.supportsPanama()) {
+            delegates.add(new NativeToNativePanamaFactoryParser(processor, new PanamaTypeCache(processor), typeCache.generateNativeToNativeFactory,
+                            typeCache.generateNativeToNativeBridge));
+        }
+        return new NativeToNativeFactoryParser(processor, typeCache, delegates);
     }
 }

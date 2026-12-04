@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2021, 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2021, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -43,8 +43,8 @@ package org.graalvm.nativebridge;
 import java.util.Objects;
 
 /**
- * Encapsulates a handle to an object in a native image heap where the object's lifetime is bound to
- * the lifetime of the {@link NativePeer} instance. At some point, after a {@link NativePeer} is
+ * Encapsulates a handle to an object in a native-image isolate accessed through JNI. The object's
+ * lifetime is bound to the lifetime of the {@link NativePeer} instance. At some point, after a {@link NativePeer} is
  * garbage collected, a call is made to release the handle, allowing the corresponding object in the
  * native image heap to be collected.
  */
@@ -52,7 +52,7 @@ public final class NativePeer extends Peer {
 
     private final NativeIsolate isolate;
     private final long objectHandle;
-    private final CleanerImpl cleaner;
+    private final NativePeerCleaner cleaner;
 
     /**
      * Creates a new {@link NativePeer}.
@@ -63,13 +63,16 @@ public final class NativePeer extends Peer {
     @SuppressWarnings("this-escape")
     NativePeer(NativeIsolate isolate, long objectHandle) {
         this.isolate = Objects.requireNonNull(isolate, "Isolate must be non-null");
+        if (isolate instanceof PanamaNativeIsolate) {
+            throw new IllegalArgumentException("Use PanamaNativePeer for a Panama native isolate.");
+        }
         this.objectHandle = objectHandle;
-        this.cleaner = new CleanerImpl(this);
+        this.cleaner = new NativePeerCleaner(this, isolate, objectHandle);
         this.cleaner.register();
     }
 
     @Override
-    CleanerImpl getCleaner() {
+    NativePeerCleaner getCleaner() {
         return cleaner;
     }
 
@@ -86,25 +89,5 @@ public final class NativePeer extends Peer {
     @Override
     public String toString() {
         return "NativePeer{ isolate = " + isolate + ", handle = " + objectHandle + '}';
-    }
-
-    private static final class CleanerImpl extends ForeignObjectCleaner<NativePeer> {
-
-        private final long handle;
-
-        CleanerImpl(NativePeer nativePeer) {
-            super(nativePeer, nativePeer.isolate);
-            this.handle = nativePeer.getHandle();
-        }
-
-        @Override
-        public String toString() {
-            return "NativePeerCleaner{ isolate = " + getIsolate() + ", handle = " + handle + '}';
-        }
-
-        @Override
-        protected void cleanUp(IsolateThread isolateThread) {
-            ((NativeIsolate) getIsolate()).releaseObjectHandle.applyAsLong(((NativeIsolateThread) isolateThread).getIsolateThreadId(), handle);
-        }
     }
 }

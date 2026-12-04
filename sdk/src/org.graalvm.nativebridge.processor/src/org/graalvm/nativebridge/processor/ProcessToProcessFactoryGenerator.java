@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2025, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -40,32 +40,26 @@
  */
 package org.graalvm.nativebridge.processor;
 
-import org.graalvm.nativebridge.processor.ProcessToProcessFactoryParser.ProcessToProcessFactoryDefinitionData;
-
 import javax.lang.model.element.Modifier;
-import javax.lang.model.element.TypeElement;
 import javax.lang.model.type.ArrayType;
 import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
-import javax.lang.model.util.Types;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
 
-final class ProcessToProcessFactoryGenerator extends AbstractBridgeGenerator {
+import org.graalvm.nativebridge.processor.ProcessToProcessFactoryParser.ProcessToProcessFactoryDefinitionData;
+
+final class ProcessToProcessFactoryGenerator extends AbstractFactoryGenerator {
 
     private static final String START_POINT_FACTORY_SIMPLE_NAME = "ProcessToProcessFactoryStartPoint";
     private static final String END_POINT_FACTORY_SIMPLE_NAME = "ProcessToProcessFactoryEndPoint";
-    private static final String SERVICE_ORDERING_FIELD = "SERVICE_ORDERING";
     private static final String DISPATCH_HANDLERS_FIELD = "DISPATCH_HANDLERS";
     private static final String SERVICE_SCOPE_FIELD = "SERVICE_SCOPE";
 
-    private final Types types;
-
     ProcessToProcessFactoryGenerator(ProcessToProcessFactoryParser parser, ProcessToProcessFactoryDefinitionData definitionData, ProcessToProcessTypeCache typeCache) {
         super(parser, definitionData, typeCache);
-        this.types = parser.types;
     }
 
     @Override
@@ -93,10 +87,13 @@ final class ProcessToProcessFactoryGenerator extends AbstractBridgeGenerator {
 
     @Override
     void generateImpl(CodeBuilder builder, CharSequence targetClassSimpleName) {
+        ProcessToProcessFactoryDefinitionData definition = getDefinition();
+        if (definition.generateServiceIds) {
+            builder.lineEnd("");
+            generateServiceIds(builder, START_POINT_FACTORY_SIMPLE_NAME, definition.services);
+        }
         builder.lineEnd("");
-        generateServiceOrderingMap(builder);
-        builder.lineEnd("");
-        generateLookupServiceId(builder);
+        generateDispatchHandlers(builder);
         builder.lineEnd("");
         generateFactoryStartPoint(builder, targetClassSimpleName);
         builder.lineEnd("");
@@ -163,55 +160,28 @@ final class ProcessToProcessFactoryGenerator extends AbstractBridgeGenerator {
         builder.line("}");
     }
 
-    private void generateServiceOrderingMap(CodeBuilder builder) {
-        CharSequence classIdVar = "classId";
-        DeclaredType classType = types.getDeclaredType((TypeElement) getTypeCache().clazz.asElement(), types.getWildcardType(null, null));
-        DeclaredType integerType = (DeclaredType) types.boxedClass(types.getPrimitiveType(TypeKind.INT)).asType();
-        DeclaredType mapType = types.getDeclaredType((TypeElement) getTypeCache().map.asElement(), classType, integerType);
+    private void generateDispatchHandlers(CodeBuilder builder) {
         ArrayType dispatchHandlersType = types.getArrayType(getTypeCache().dispatchHandler);
-        builder.lineStart().writeModifiers(Set.of(Modifier.PRIVATE, Modifier.STATIC, Modifier.FINAL)).space().write(mapType).space().write(SERVICE_ORDERING_FIELD).lineEnd(";");
         builder.lineStart().writeModifiers(Set.of(Modifier.PRIVATE, Modifier.STATIC, Modifier.FINAL)).space().write(dispatchHandlersType).space().write(DISPATCH_HANDLERS_FIELD).lineEnd(";");
         builder.lineEnd("");
         builder.line("static {");
         builder.indent();
         List<DeclaredType> services = getDefinition().services;
-        builder.lineStart().write(types.getPrimitiveType(TypeKind.INT)).space().write(classIdVar).write(" = 0").lineEnd(";");
-        builder.lineStart(SERVICE_ORDERING_FIELD).write(" = ").newInstance((DeclaredType) types.erasure(getTypeCache().hashMap), List.of()).lineEnd(";");
         builder.lineStart(DISPATCH_HANDLERS_FIELD).write(" = ").newArray(getTypeCache().dispatchHandler, Integer.toString(services.size() + 1)).lineEnd(";");
-        CharSequence getAndIncClassId = new CodeBuilder(builder).write(classIdVar).write("++").build();
-        builder.lineStart().invoke(SERVICE_ORDERING_FIELD, "put", START_POINT_FACTORY_SIMPLE_NAME + ".class", classIdVar).lineEnd(";");
-        builder.lineStart().arrayElement(DISPATCH_HANDLERS_FIELD, getAndIncClassId).write(" = ").write(END_POINT_FACTORY_SIMPLE_NAME).write("::").write("dispatch").lineEnd(";");
+        int index = 0;
+        builder.lineStart().arrayElement(DISPATCH_HANDLERS_FIELD, Integer.toString(index++)).write(" = ").write(END_POINT_FACTORY_SIMPLE_NAME).write("::").write("dispatch").lineEnd(";");
         for (DeclaredType service : services) {
-            CharSequence serviceClassLiteral = new CodeBuilder(builder).classLiteral(service).build();
-            builder.lineStart().invoke(SERVICE_ORDERING_FIELD, "put", serviceClassLiteral, classIdVar).lineEnd(";");
-            CharSequence targetClass;
-            if (getParser().isHandWritten(service.asElement())) {
-                targetClass = new CodeBuilder(builder).write(service).build();
+            CharSequence handler;
+            if (getParser().hasBridgeAnnotation(service.asElement(), getTypeCache().generateProcessToProcessBridge, getDefinition().annotatedType)) {
+                handler = new CodeBuilder(builder).write(service).write("Gen").write("::").write("dispatch").build();
+            } else if (getParser().isHandWritten(service.asElement())) {
+                handler = new CodeBuilder(builder).write(service).write("::").write("dispatch").build();
             } else {
-                targetClass = new CodeBuilder(builder).write(service).write("Gen").build();
+                // The service is registered for other directions only
+                handler = "null";
             }
-            builder.lineStart().arrayElement(DISPATCH_HANDLERS_FIELD, getAndIncClassId).write(" = ").write(targetClass).write("::").write("dispatch").lineEnd(";");
+            builder.lineStart().arrayElement(DISPATCH_HANDLERS_FIELD, Integer.toString(index++)).write(" = ").write(handler).lineEnd(";");
         }
-        builder.dedent();
-        builder.line("}");
-    }
-
-    private void generateLookupServiceId(CodeBuilder builder) {
-        DeclaredType foreignObjectClass = types.getDeclaredType((TypeElement) getTypeCache().clazz.asElement(), types.getWildcardType(null, null));
-        CharSequence foreignObjectVar = "foreignObject";
-        CodeBuilder.Parameter[] params = new CodeBuilder.Parameter[]{CodeBuilder.newParameter(foreignObjectClass, foreignObjectVar)};
-        builder.methodStart(Set.of(Modifier.STATIC), "lookupServiceId", types.getPrimitiveType(TypeKind.INT), List.of(params), List.of());
-        builder.indent();
-        CharSequence idVar = "id";
-        builder.lineStart().write(types.getPrimitiveType(TypeKind.INT)).space().write(idVar).write(" = ").invoke(SERVICE_ORDERING_FIELD, "getOrDefault", foreignObjectVar, "-1").lineEnd(";");
-        builder.lineStart("if (").write(idVar).lineEnd(" == -1) {");
-        builder.indent();
-        CharSequence message = new CodeBuilder(builder).stringLiteral("Unregistered foreign object ").write(" + ").write(foreignObjectVar).write(" + ").stringLiteral(
-                        ". Add the class into @GenerateProcessToProcessFactory.services in the " + Utilities.getSimpleName(getDefinition().annotatedType) + " registration.").build();
-        builder.lineStart("throw ").newInstance(getTypeCache().illegalArgumentException, message).lineEnd(";");
-        builder.dedent();
-        builder.line("}");
-        builder.lineStart("return ").write(idVar).lineEnd(";");
         builder.dedent();
         builder.line("}");
     }
@@ -247,7 +217,7 @@ final class ProcessToProcessFactoryGenerator extends AbstractBridgeGenerator {
         builder.lineStart("return ").invoke(binaryInputVar, "readLong").lineEnd(";");
         builder.dedent();
         CharSequence isolateDeathVar = "isolateDeathException";
-        builder.lineStart("} catch(").write(getTypeCache().isolateDeathException).space().write(isolateDeathVar).lineEnd(") {");
+        builder.lineStart("} catch (").write(getTypeCache().isolateDeathException).space().write(isolateDeathVar).lineEnd(") {");
         builder.indent();
         builder.lineStart("throw ").newInstance(getTypeCache().isolateCreateException, isolateDeathVar).lineEnd(";");
         builder.dedent();
@@ -294,7 +264,7 @@ final class ProcessToProcessFactoryGenerator extends AbstractBridgeGenerator {
         builder.methodStart(Set.of(Modifier.PRIVATE, Modifier.STATIC), "initializeIsolate", getTypeCache().binaryOutput, List.of(isolateParameter, binaryInputParameter), List.of());
         builder.indent();
         builder.lineStart().write(getTypeCache().binaryOutput).space().write(binaryOutputVar).write(" = ").invokeStatic(getTypeCache().binaryOutput, "claimBuffer", binaryInputVar).lineEnd(";");
-        CharSequence initialObject = createCustomObject(builder, getDefinition().implementation);
+        CharSequence initialObject = createCustomObject(builder, types, getDefinition().implementation, List.of(), List.of());
         CharSequence createRef = new CodeBuilder(builder).invokeStatic(getTypeCache().referenceHandles, "create", initialObject).build();
         builder.lineStart().invoke(binaryOutputVar, "writeLong", createRef).lineEnd(";");
         builder.lineStart("return ").write(binaryOutputVar).lineEnd(";");
@@ -312,7 +282,7 @@ final class ProcessToProcessFactoryGenerator extends AbstractBridgeGenerator {
         builder.lineStart().invokeStatic(getTypeCache().referenceHandles, "remove", objectHandleVar).lineEnd(";");
         builder.lineStart(resultVar).write(" = ").write("0").lineEnd(";");
         builder.dedent();
-        builder.lineStart("} catch(").write(getTypeCache().throwable).space().write("throwable) ").lineEnd("{");
+        builder.lineStart("} catch (").write(getTypeCache().throwable).space().write("throwable) ").lineEnd("{");
         builder.indent();
         builder.lineStart().write(resultVar).write(" = 1").lineEnd(";");
         builder.dedent();

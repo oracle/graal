@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2025, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -55,18 +55,18 @@ import org.graalvm.nativebridge.processor.test.Service;
 @GenerateNativeToNativeBridge(factory = ForeignServiceFactory.class)
 @GenerateNativeToHotSpotBridge(factory = ForeignServiceFactory.class)
 @IsolateDeathHandler(InvalidIsolateDeathHandler5TestHandler.class)
-@ExpectError("The class specified in the `@IsolateDeathHandler` annotation must declare an accessible static void method named `handleIsolateDeath`. " +
+@ExpectError("The class specified in the `@IsolateDeathHandler` annotation must declare an accessible static method named `handleIsolateDeath` with `RuntimeException` return type. " +
                 "This method must accept two parameters: the receiver object and an `IsolateDeathException`. " +
                 "It must throw either a Java unchecked exception or an exception declared by the annotated method.%n" +
                 "To resolve this, add the following method to InvalidIsolateDeathHandler5TestHandler:%n" +
-                "  static void handleIsolateDeath(Object receiver, IsolateDeathException exception)")
+                "  static RuntimeException handleIsolateDeath(Object receiver, IsolateDeathException exception)")
 abstract class InvalidIsolateDeathHandler5Test implements ForeignObject, Service {
 }
 
 final class InvalidIsolateDeathHandler5TestHandler {
 
     @SuppressWarnings("unused")
-    static void handleIsolateDeath(String receiver, IsolateDeathException exception) {
+    static RuntimeException handleIsolateDeath(String receiver, IsolateDeathException exception) {
         throw new RuntimeException();
     }
 }

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2024, 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2024, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -43,6 +43,8 @@ package org.graalvm.nativebridge.processor.test.marshaller;
 public interface PointTest {
 
     int[] reverse(int[] args, int from, int len);
+
+    int updateRange(int[] data, int offset, int count);
 
     Point in(Point point);
 

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2025, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -48,7 +48,7 @@ import org.graalvm.nativebridge.processor.test.LocalService;
 import org.graalvm.nativebridge.processor.test.Service;
 import org.graalvm.nativebridge.processor.test.TestMarshallerConfig;
 
-@GenerateProcessToProcessFactory(marshallers = TestMarshallerConfig.class, initialService = InvalidServices2Service1.class, services = {InvalidServices2Service1.class})
+@GenerateProcessToProcessFactory(marshallers = TestMarshallerConfig.class, initialService = InvalidServices2Service1.class)
 final class InvalidServices2 {
 }
 
@@ -56,8 +56,8 @@ final class InvalidServices2 {
 abstract class InvalidServices2Service1 implements ForeignObject, Service {
 }
 
-@ExpectError("Invalid service registration: The service definition `InvalidServices2Service2` is not listed in `@GenerateProcessToProcessFactory.services` of `InvalidServices2`.%n" +
-                "To resolve this, include `InvalidServices2Service2` in the `services` attribute of `@GenerateProcessToProcessFactory` in `InvalidServices2`.")
+@ExpectError("Invalid service registration: The service definition `InvalidServices2Service2` is not listed in `@Services` of `InvalidServices2`.%n" +
+                "To resolve this, include `InvalidServices2Service2` in the `Services` annotation in `InvalidServices2`.")
 @GenerateProcessToProcessBridge(factory = InvalidServices2.class)
 abstract class InvalidServices2Service2 implements ForeignObject, Service {
 }

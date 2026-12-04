@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2025, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -46,12 +46,9 @@ import org.graalvm.nativebridge.processor.test.ExpectError;
 import org.graalvm.nativebridge.processor.test.Service;
 import org.graalvm.nativebridge.processor.test.TestMarshallerConfig;
 
-@ExpectError({"Missing required annotation: Initial service `InvalidServices1Service` must be annotated with `@GenerateProcessToProcessBridge`.%n" +
-                "To resolve this, add `@GenerateProcessToProcessBridge` to `InvalidServices1Service`.",
-                "Invalid service registration: `InvalidServices1Service` is listed in `@GenerateProcessToProcessFactory.services` but is missing the required `@GenerateProcessToProcessBridge` annotation.%n" +
-                                "To resolve this, annotate `InvalidServices1Service` with `@GenerateProcessToProcessBridge`."
-})
-@GenerateProcessToProcessFactory(marshallers = TestMarshallerConfig.class, initialService = InvalidServices1Service.class, services = {InvalidServices1Service.class})
+@ExpectError("Missing required annotation: Initial service `InvalidServices1Service` must be annotated with `@GenerateProcessToProcessBridge`.%n" +
+                "To resolve this, add `@GenerateProcessToProcessBridge` to `InvalidServices1Service`.")
+@GenerateProcessToProcessFactory(marshallers = TestMarshallerConfig.class, initialService = InvalidServices1Service.class)
 final class InvalidServices1 {
 }
 

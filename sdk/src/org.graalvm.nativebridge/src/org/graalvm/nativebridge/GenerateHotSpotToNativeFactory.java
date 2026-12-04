@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2025, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -90,8 +90,18 @@ public @interface GenerateHotSpotToNativeFactory {
 
     /**
      * Customizes the creation and disposal of a native isolate for an initial service. The class
-     * must either have an accessible no-argument constructor or a static {@code getInstance()}
-     * method with no arguments that returns the {@code NativeIsolateHandler} instance.
+     * must have either an accessible constructor or an accessible static {@code getInstance()}
+     * method returning the {@code NativeIsolateHandler} instance. The constructor or method takes
+     * either a single {@link NativeIsolateConfig} parameter, receiving the configuration of the
+     * isolate being created, or no parameters. The variant taking the {@link NativeIsolateConfig}
+     * is preferred when both exist. A new handler instance is requested for each created isolate.
+     * <p>
+     * When the factory is compiled with source level 22 or later, the generated factory also
+     * supports the Panama transport, selected at runtime by supplying a
+     * {@link PanamaNativeIsolateConfig}. In this case the class must implement
+     * {@code PanamaNativeIsolateHandler}, whose methods
+     * receive the isolate library symbol lookup and are used instead of the
+     * {@link NativeIsolateHandler} methods when the Panama transport is used.
      *
      * @see NativeIsolateHandler
      */

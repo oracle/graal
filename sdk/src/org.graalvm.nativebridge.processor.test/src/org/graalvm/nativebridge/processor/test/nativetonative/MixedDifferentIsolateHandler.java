@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2025, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -46,10 +46,12 @@ import org.graalvm.nativebridge.GenerateHotSpotToNativeFactory;
 import org.graalvm.nativebridge.GenerateNativeToNativeBridge;
 import org.graalvm.nativebridge.GenerateNativeToNativeFactory;
 import org.graalvm.nativebridge.NativeIsolateConfig;
-import org.graalvm.nativebridge.NativeIsolateHandler;
+import org.graalvm.nativebridge.PanamaNativeIsolateHandler;
 import org.graalvm.nativebridge.processor.test.LocalService;
 import org.graalvm.nativebridge.processor.test.Service;
 import org.graalvm.nativebridge.processor.test.TestMarshallerConfig;
+
+import java.lang.foreign.SymbolLookup;
 
 @GenerateHotSpotToNativeFactory(marshallers = TestMarshallerConfig.class, initialService = MixedDifferentIsolateHandlerService.class, isolateHandler = IsolateHandlerImpl1.class)
 @GenerateNativeToNativeFactory(marshallers = TestMarshallerConfig.class, initialService = MixedDifferentIsolateHandlerService.class, isolateHandler = IsolateHandlerImpl2.class)
@@ -61,7 +63,27 @@ final class MixedDifferentIsolateHandler {
 abstract class MixedDifferentIsolateHandlerService implements ForeignObject, Service {
 }
 
-final class IsolateHandlerImpl1 implements NativeIsolateHandler {
+@GenerateHotSpotToNativeFactory(marshallers = TestMarshallerConfig.class, initialService = MixedDefaultHostHandlerService.class)
+@GenerateNativeToNativeFactory(marshallers = TestMarshallerConfig.class, initialService = MixedDefaultHostHandlerService.class, isolateHandler = IsolateHandlerImpl1.class)
+final class MixedDefaultHostHandler {
+}
+
+@GenerateHotSpotToNativeBridge(factory = MixedDefaultHostHandler.class, implementation = LocalService.class)
+@GenerateNativeToNativeBridge(factory = MixedDefaultHostHandler.class, implementation = LocalService.class)
+abstract class MixedDefaultHostHandlerService implements ForeignObject, Service {
+}
+
+@GenerateHotSpotToNativeFactory(marshallers = TestMarshallerConfig.class, initialService = MixedDefaultNativeHandlerService.class, isolateHandler = IsolateHandlerImpl1.class)
+@GenerateNativeToNativeFactory(marshallers = TestMarshallerConfig.class, initialService = MixedDefaultNativeHandlerService.class)
+final class MixedDefaultNativeHandler {
+}
+
+@GenerateHotSpotToNativeBridge(factory = MixedDefaultNativeHandler.class, implementation = LocalService.class)
+@GenerateNativeToNativeBridge(factory = MixedDefaultNativeHandler.class, implementation = LocalService2.class)
+abstract class MixedDefaultNativeHandlerService implements ForeignObject, Service {
+}
+
+final class IsolateHandlerImpl1 implements PanamaNativeIsolateHandler {
 
     @Override
     public long createIsolate(NativeIsolateConfig config) {
@@ -70,11 +92,21 @@ final class IsolateHandlerImpl1 implements NativeIsolateHandler {
 
     @Override
     public int tearDownIsolate(long isolateAddress, long isolateThreadAddress) {
+        throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public long createIsolate(NativeIsolateConfig config, SymbolLookup isolateLibrary) {
+        throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public int tearDownIsolate(SymbolLookup isolateLibrary, long isolateAddress, long isolateThreadAddress) {
         throw new UnsupportedOperationException();
     }
 }
 
-final class IsolateHandlerImpl2 implements NativeIsolateHandler {
+final class IsolateHandlerImpl2 implements PanamaNativeIsolateHandler {
 
     @Override
     public long createIsolate(NativeIsolateConfig config) {
@@ -83,6 +115,16 @@ final class IsolateHandlerImpl2 implements NativeIsolateHandler {
 
     @Override
     public int tearDownIsolate(long isolateAddress, long isolateThreadAddress) {
+        throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public long createIsolate(NativeIsolateConfig config, SymbolLookup isolateLibrary) {
+        throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public int tearDownIsolate(SymbolLookup isolateLibrary, long isolateAddress, long isolateThreadAddress) {
         throw new UnsupportedOperationException();
     }
 }

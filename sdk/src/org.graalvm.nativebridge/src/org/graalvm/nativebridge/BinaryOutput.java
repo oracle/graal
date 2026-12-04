@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2022, 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2022, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -47,9 +47,13 @@ import org.graalvm.nativeimage.c.type.CTypeConversion;
 import org.graalvm.word.WordFactory;
 
 import java.io.Closeable;
+import java.lang.foreign.MemorySegment;
+import java.lang.foreign.SegmentAllocator;
+import java.lang.foreign.ValueLayout;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.Objects;
+import java.util.function.Supplier;
 
 /**
  * A buffer used by the {@link BinaryMarshaller} to marshall parameters and results passed by value.
@@ -187,9 +191,21 @@ public abstract class BinaryOutput {
     /**
      * Reserves a buffer space. The reserved space can be used for out parameters.
      *
-     * @param numberOfBytes number of bytes to reserve.
+     * @param numberOfBytes number of bytes to reserve
+     * @throws IllegalArgumentException if {@code numberOfBytes} is negative
+     * @throws IndexOutOfBoundsException if the new position would exceed {@link Integer#MAX_VALUE}
      */
     public abstract void skip(int numberOfBytes);
+
+    final int checkedEndPosition(int count) {
+        if (count < 0) {
+            throw new IllegalArgumentException("Negative byte count: " + count);
+        }
+        if (count > Integer.MAX_VALUE - pos) {
+            throw new IndexOutOfBoundsException("Position " + pos + " plus " + count + " bytes exceeds the maximum capacity");
+        }
+        return pos + count;
+    }
 
     /**
      * Writes a string using a modified UTF-8 encoding in a machine-independent manner.
@@ -278,6 +294,13 @@ public abstract class BinaryOutput {
     public int getPosition() {
         return pos;
     }
+
+    /**
+     * Returns this buffer's capacity, the number of bytes the buffer can hold without growing. The
+     * capacity is always greater than or equal to the {@link #getPosition() position}. Writing
+     * past the capacity grows the buffer, which may move its content to a new location.
+     */
+    public abstract int getCapacity();
 
     /**
      * Returns <code>true</code> if a value is a typed value writable using
@@ -500,11 +523,51 @@ public abstract class BinaryOutput {
     }
 
     /**
+     * Creates an output with a newly allocated backing segment. The output uses the same allocator
+     * if it needs more space.
+     *
+     * @param allocator the allocator for the initial segment and any larger replacements
+     * @param initialSize the initial capacity in bytes, which must be nonnegative
+     * @return an empty segment-backed output
+     */
+    public static MemorySegmentBinaryOutput create(SegmentAllocator allocator, int initialSize) {
+        return new MemorySegmentBinaryOutput(allocator, initialSize);
+    }
+
+    /**
+     * Creates an output that writes into existing memory starting at offset zero. No allocation is
+     * needed while the data fits in the initial segment.
+     *
+     * @param allocator the allocator to use when the output outgrows its backing segment
+     * @param initialSegment the caller's writable segment, at most {@link Integer#MAX_VALUE} bytes
+     * @return an empty output initially backed by {@code initialSegment}
+     */
+    public static MemorySegmentBinaryOutput create(SegmentAllocator allocator, MemorySegment initialSegment) {
+        return new MemorySegmentBinaryOutput(allocator, initialSegment);
+    }
+
+    /**
+     * Creates an output that writes into existing memory starting at offset zero. The first write
+     * or skip that requires more space obtains an allocator from the supplier on the calling
+     * thread. Subsequent allocations reuse that allocator.
+     *
+     * @param allocatorSupplier supplies a non-null allocator whose resources the caller manages
+     * @param initialSegment the caller's writable segment, at most {@link Integer#MAX_VALUE} bytes
+     * @return an empty output initially backed by {@code initialSegment}
+     * @see MemorySegmentBinaryOutput#getAllocator()
+     */
+    public static MemorySegmentBinaryOutput create(Supplier<SegmentAllocator> allocatorSupplier, MemorySegment initialSegment) {
+        return new MemorySegmentBinaryOutput(allocatorSupplier, initialSegment);
+    }
+
+    /**
      * Creates a {@link BinaryOutput} by consuming the internal storage of {@code binaryInput}.
      * After this call, {@code binaryInput} is in a moved-from state and must not be used further.
      * The returned {@link BinaryOutput} type corresponds to the type of {@code binaryInput}. If
      * {@code binaryInput} is byte array-based, a {@link ByteArrayBinaryOutput} will be created. If
-     * {@code binaryInput} is raw memory-based, a {@link CCharPointerBinaryOutput} will be created.
+     * {@code binaryInput} is backed by a C pointer, a {@link CCharPointerBinaryOutput} will be created.
+     *
+     * @throws IllegalArgumentException if the input is not backed by a byte array or a C pointer
      */
     public static BinaryOutput claimBuffer(BinaryInput binaryInput) {
         if (binaryInput instanceof BinaryInput.ByteArrayBinaryInput arrayInput) {
@@ -539,23 +602,32 @@ public abstract class BinaryOutput {
         }
 
         @Override
+        public int getCapacity() {
+            return buffer.length;
+        }
+
+        @Override
         public void write(int b) {
-            ensureCapacity(pos + 1);
+            if (pos >= buffer.length) {
+                ensureCapacity(checkedEndPosition(1));
+            }
             buffer[pos] = (byte) b;
-            pos += 1;
+            pos++;
         }
 
         @Override
         public void write(byte[] b, int off, int len) {
-            ensureCapacity(pos + len);
+            int end = checkedEndPosition(len);
+            ensureCapacity(end);
             System.arraycopy(b, off, buffer, pos, len);
-            pos += len;
+            pos = end;
         }
 
         @Override
         public void skip(int numberOfBytes) {
-            ensureCapacity(pos + numberOfBytes);
-            pos += numberOfBytes;
+            int end = checkedEndPosition(numberOfBytes);
+            ensureCapacity(end);
+            pos = end;
         }
 
         /**
@@ -615,6 +687,12 @@ public abstract class BinaryOutput {
         }
 
         @Override
+        public int getCapacity() {
+            checkClosed();
+            return length;
+        }
+
+        @Override
         public int getPosition() {
             checkClosed();
             return super.getPosition();
@@ -631,8 +709,11 @@ public abstract class BinaryOutput {
         @Override
         public void write(int b) {
             checkClosed();
-            ensureCapacity(pos + 1);
-            address.write(pos++, (byte) b);
+            if (pos >= length) {
+                ensureCapacity(checkedEndPosition(1));
+            }
+            address.write(pos, (byte) b);
+            pos++;
         }
 
         @Override
@@ -641,7 +722,8 @@ public abstract class BinaryOutput {
             if ((off | len | b.length) < 0 || b.length - off < len) {
                 throw new IndexOutOfBoundsException("offset: " + off + ", length: " + len + ", array length: " + b.length);
             }
-            ensureCapacity(pos + len);
+            int end = checkedEndPosition(len);
+            ensureCapacity(end);
             if (len > BYTEBUFFER_COPY_FROM_ARRAY_THRESHOLD) {
                 if (byteBufferView == null) {
                     byteBufferView = CTypeConversion.asByteBuffer(address, length);
@@ -653,13 +735,20 @@ public abstract class BinaryOutput {
                     address.write(pos + i, b[off + i]);
                 }
             }
-            pos += len;
+            pos = end;
         }
 
+        /**
+         * {@inheritDoc}
+         *
+         * @throws IllegalStateException if the buffer is closed
+         */
         @Override
         public void skip(int numberOfBytes) {
-            ensureCapacity(pos + numberOfBytes);
-            pos += numberOfBytes;
+            checkClosed();
+            int end = checkedEndPosition(numberOfBytes);
+            ensureCapacity(end);
+            pos = end;
         }
 
         /**
@@ -717,6 +806,111 @@ public abstract class BinaryOutput {
          */
         public static CCharPointerBinaryOutput create(int initialSize) {
             return new CCharPointerBinaryOutput(UnmanagedMemory.malloc(initialSize), initialSize, true);
+        }
+    }
+
+    /**
+     * Writes directly to a memory segment. When the output needs more space, it copies the written
+     * prefix into a larger segment and continues writing there. Use {@link #getMemorySegment()}
+     * after marshalling to obtain the complete result.
+     * <p>
+     * The output neither releases segments nor closes the allocator. The caller manages their
+     * lifetimes, for example by using an arena scoped to the foreign call.
+     */
+    public static final class MemorySegmentBinaryOutput extends BinaryOutput {
+
+        private final Supplier<SegmentAllocator> allocatorSupplier;
+        private SegmentAllocator allocator;
+        private int length;
+        private MemorySegment segment;
+
+        private MemorySegmentBinaryOutput(SegmentAllocator allocator, int initialSize) {
+            this.allocatorSupplier = null;
+            this.allocator = Objects.requireNonNull(allocator, "Allocator must not be null");
+            this.length = initialSize;
+            this.segment = allocator.allocate(initialSize);
+        }
+
+        private MemorySegmentBinaryOutput(SegmentAllocator allocator, MemorySegment segment) {
+            this.allocatorSupplier = null;
+            this.allocator = Objects.requireNonNull(allocator, "Allocator must not be null");
+            this.length = (int) segment.byteSize();
+            this.segment = segment;
+        }
+
+        private MemorySegmentBinaryOutput(Supplier<SegmentAllocator> allocatorSupplier, MemorySegment segment) {
+            this.allocatorSupplier = Objects.requireNonNull(allocatorSupplier, "AllocatorSupplier must not be null");
+            this.length = (int) segment.byteSize();
+            this.segment = segment;
+        }
+
+        @Override
+        public int getCapacity() {
+            return length;
+        }
+
+        /**
+         * Returns a view of the written prefix without copying it. Its size is fixed at the current
+         * {@linkplain #getPosition() position}. If the output grows, an earlier view still refers
+         * to the previous backing segment.
+         *
+         * @return the written prefix of the current segment
+         */
+        public MemorySegment getMemorySegment() {
+            return segment.asSlice(0, pos);
+        }
+
+        /**
+         * Returns the allocator without invoking the supplier.
+         *
+         * @return the allocator passed to the factory or obtained from the supplier, or {@code null}
+         *         if the output has not yet obtained an allocator from the supplier
+         */
+        public SegmentAllocator getAllocator() {
+            return allocator;
+        }
+
+        @Override
+        public void write(int b) {
+            if (pos >= length) {
+                ensureCapacity(checkedEndPosition(1));
+            }
+            segment.set(ValueLayout.JAVA_BYTE, pos, (byte) b);
+            pos++;
+        }
+
+        @Override
+        public void write(byte[] b, int off, int len) {
+            if ((off | len | b.length) < 0 || b.length - off < len) {
+                throw new IndexOutOfBoundsException("offset: " + off + ", length: " + len + ", array length: " + b.length);
+            }
+            int end = checkedEndPosition(len);
+            ensureCapacity(end);
+            MemorySegment.copy(b, off, segment, ValueLayout.JAVA_BYTE, pos, len);
+            pos = end;
+        }
+
+        @Override
+        public void skip(int numberOfBytes) {
+            int end = checkedEndPosition(numberOfBytes);
+            ensureCapacity(end);
+            pos = end;
+        }
+
+        private void ensureCapacity(int neededCapacity) {
+            if (neededCapacity - length > 0) {
+                int newCapacity = length << 1;
+                if (newCapacity - neededCapacity < 0) {
+                    newCapacity = neededCapacity;
+                }
+                if (allocator == null) {
+                    allocator = allocatorSupplier.get();
+                }
+                MemorySegment newSegment = allocator.allocate(newCapacity);
+                MemorySegment.copy(segment, 0, newSegment, 0, pos);
+                segment = newSegment;
+                length = newCapacity;
+            }
         }
     }
 }

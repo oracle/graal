@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2024, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2024, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -217,7 +217,7 @@ public final class MarshallerConfig {
 
         private static <T> void insert(Map<Class<? extends Annotation>, List<Pair<Class<?>, T>>> into, Class<?> type, Class<? extends Annotation> annotationType, T marshaller) {
             verifyAnnotation(annotationType);
-            List<Pair<Class<?>, T>> types = into.computeIfAbsent(annotationType, (k) -> new LinkedList<>());
+            List<Pair<Class<?>, T>> types = into.computeIfAbsent(annotationType, (@SuppressWarnings("unused") var k) -> new LinkedList<>());
             Pair<Class<?>, T> toInsert = Pair.create(type, marshaller);
             boolean inserted = false;
             for (ListIterator<Pair<Class<?>, T>> it = types.listIterator(); it.hasNext();) {

@@ -301,7 +301,7 @@ public final class ProcessIsolate extends AbstractIsolate<ProcessIsolateThread> 
             // success is false
         } finally {
             if (success) {
-                isolates.computeIfPresent(isolatePid, (id, processIsolate) -> (processIsolate == ProcessIsolate.this ? null : processIsolate));
+                isolates.computeIfPresent(isolatePid, (@SuppressWarnings("unused") var id, var processIsolate) -> (processIsolate == ProcessIsolate.this ? null : processIsolate));
             }
         }
         return success;
@@ -336,7 +336,11 @@ public final class ProcessIsolate extends AbstractIsolate<ProcessIsolateThread> 
             BinaryOutput out;
             boolean success = false;
             try {
-                out = dispatchHandlers[handlerIndex].dispatch(messageId, isolate, in);
+                DispatchHandler handler = dispatchHandlers[handlerIndex];
+                if (handler == null) {
+                    throw new IllegalArgumentException("The service with id " + handlerIndex + " does not support process-to-process calls.");
+                }
+                out = handler.dispatch(messageId, isolate, in);
                 success = true;
             } catch (Throwable t) {
                 out = ByteArrayBinaryOutput.claimBuffer(in);

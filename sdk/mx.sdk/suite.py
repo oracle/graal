@@ -622,7 +622,7 @@ suite = {
       "requires" : [
       ],
       "checkstyle" : "org.graalvm.word",
-      "javaCompliance" : "17+",
+      "javaCompliance" : "22+",
     },
     "org.graalvm.nativebridge.processor" : {
       "subDir" : "src",
@@ -649,7 +649,7 @@ suite = {
         "NATIVEBRIDGE_PROCESSOR",
       ],
       "checkstyle" : "org.graalvm.word",
-      "javaCompliance" : "17+",
+      "javaCompliance" : "22+",
       "workingSets" : "Graal,Test",
       "jacoco" : "exclude",
       "testProject" : True,
@@ -665,7 +665,7 @@ suite = {
         "NATIVEBRIDGE_PROCESSOR",
       ],
       "checkstyle" : "org.graalvm.word",
-      "javaCompliance" : "17+",
+      "javaCompliance" : "22+",
       "workingSets" : "Graal,Test",
       "jacoco" : "exclude",
       "testProject" : True,
@@ -1142,7 +1142,7 @@ suite = {
           "org.graalvm.polyglot.management",
           "org.graalvm.polyglot",
           "org.graalvm.options",
-          "org.graalvm.polyglot.impl to org.graalvm.truffle, com.oracle.truffle.enterprise",
+          "org.graalvm.polyglot.impl to org.graalvm.truffle, org.graalvm.truffle.isolate, com.oracle.truffle.enterprise",
         ],
         "uses" : [
           "org.graalvm.polyglot.impl.AbstractPolyglotImpl"

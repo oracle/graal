@@ -41,98 +41,31 @@
 package org.graalvm.nativebridge.processor;
 
 import org.graalvm.nativebridge.processor.AbstractBridgeParser.DefinitionData;
-import org.graalvm.nativebridge.processor.JNIEntryPointParser.JNIEntryPointDefinitionData;
-import org.graalvm.nativebridge.processor.JNIEntryPointParser.TypeCache;
-import org.graalvm.nativebridge.processor.NativeBridgeProcessor.CompilationUnit;
-import org.graalvm.nativebridge.processor.NativeBridgeProcessor.CompilationUnitFactory;
+import org.graalvm.nativebridge.processor.AbstractEntryPointParser.TypeCache;
+import org.graalvm.nativebridge.processor.AbstractEntryPointParser.EntryPointDefinitionData;
 
-import javax.lang.model.element.Element;
 import javax.lang.model.element.Modifier;
-import javax.lang.model.element.PackageElement;
-import javax.lang.model.element.TypeElement;
 import java.util.EnumSet;
 import java.util.List;
 
-final class JNIEntryPointGenerator extends AbstractBridgeGenerator {
+final class JNIEntryPointGenerator extends AbstractEntryPointGenerator {
 
     JNIEntryPointGenerator(AbstractBridgeParser parser, DefinitionData definition, TypeCache typeCache) {
-        super(parser, definition, typeCache);
-    }
-
-    @Override
-    void generateAPI(CodeBuilder builder, CharSequence targetClassSimpleName) {
-    }
-
-    @Override
-    TypeCache getTypeCache() {
-        return (TypeCache) super.getTypeCache();
-    }
-
-    @Override
-    JNIEntryPointDefinitionData getDefinition() {
-        return (JNIEntryPointDefinitionData) super.getDefinition();
+        super(parser, definition, typeCache, "JNIProvider", typeCache.jniEntryPointProvider);
     }
 
     @Override
     void generateImpl(CodeBuilder builder, CharSequence targetClassSimpleName) {
-        JNIEntryPointDefinitionData definition = getDefinition();
+        EntryPointDefinitionData definition = getDefinition();
         if (definition.excluded) {
             return;
         }
         CharSequence annotatedTypeBinaryName = getParser().processor.env().getElementUtils().getBinaryName(definition.annotatedElement);
         builder.lineStart().annotation(getTypeCache().override, null).lineEnd("");
-        builder.methodStart(EnumSet.of(Modifier.PUBLIC, Modifier.FINAL), "getClassName", getTypeCache().string, List.of(), List.of());
+        builder.methodStart(EnumSet.of(Modifier.PUBLIC), "getClassName", getTypeCache().string, List.of(), List.of());
         builder.indent();
         builder.lineStart("return ").stringLiteral(annotatedTypeBinaryName).lineEnd(";");
         builder.dedent();
         builder.line("}");
-    }
-
-    @Override
-    void configureMultipleDefinitions(List<DefinitionData> otherDefinitions) {
-        if (!getDefinition().excluded) {
-            for (DefinitionData otherDefinition : otherDefinitions) {
-                if (otherDefinition instanceof JNIEntryPointDefinitionData jniEntryPointDefinitionData) {
-                    jniEntryPointDefinitionData.excluded = true;
-                }
-            }
-        }
-    }
-
-    @Override
-    CompilationUnitFactory getCompilationUnitFactory() {
-        return new CompilationUnitFactory() {
-            @Override
-            public NativeBridgeProcessor.CompilationUnit createCompilationUnit(NativeBridgeProcessor processor, TypeElement annotatedElement) {
-                PackageElement owner = Utilities.getEnclosingPackageElement(annotatedElement);
-                CodeBuilder builder = new CodeBuilder(owner, processor.typeUtils(), getTypeCache());
-                String name = "";
-                for (Element current = annotatedElement; current.getKind().isClass() || current.getKind().isInterface(); current = current.getEnclosingElement()) {
-                    String simpleName = current.getSimpleName().toString();
-                    if (name.isEmpty()) {
-                        name = simpleName;
-                    } else {
-                        name = simpleName + name;
-                    }
-                }
-                name = name + "JNIProvider";
-                builder.classStart(EnumSet.of(Modifier.PUBLIC, Modifier.FINAL), name, null, List.of(getTypeCache().jniEntryPointProvider));
-                builder.indent();
-                String service = Utilities.getQualifiedName(getTypeCache().jniEntryPointProvider);
-                /*
-                 * Write a per-provider registration file under META-INF/jni-entry-points/ instead
-                 * of directly into META-INF/services/. Each file is named after the provider class
-                 * and contains the service interface it implements.
-                 *
-                 * During archiving, NativeBridgeArchiveParticipant (mx_sdk.py) collects all files
-                 * from META-INF/jni-entry-points/ and merges them into the canonical
-                 * META-INF/services/ entries.
-                 *
-                 * The indirection is required for correctness under incremental compilation.
-                 */
-                processor.createRegistrationFile("jni-entry-points", owner.getQualifiedName() + "." + name, service, annotatedElement);
-                return new CompilationUnit(processor, builder, annotatedElement, name);
-            }
-        };
     }
 }

@@ -114,6 +114,46 @@ abstract class AbstractServiceParser extends AbstractBridgeParser {
                         throwableMarshaller, annotationsToIgnore, annotationsForMarshallerLookup);
     }
 
+    /**
+     * Verifies that the service is registered in its factory, either listed in the factory
+     * {@code @Services} annotation or used as the initial service of one of the factory annotations
+     * of this parser configuration. Bridges addressing services by a service id assigned by the
+     * factory must call this method, because an unregistered service has no id.
+     */
+    final void verifyFactoryClass(DeclaredType annotatedType, AnnotationMirror annotation, DeclaredType factoryClass) {
+        if (factoryClass == null) {
+            return;
+        }
+        TypeElement annotatedElement = (TypeElement) annotatedType.asElement();
+        TypeElement factoryElement = (TypeElement) factoryClass.asElement();
+
+        List<DeclaredType> services;
+        AnnotationMirror servicesAnnotation = processor.getAnnotation(factoryElement, getTypeCache().services);
+        if (servicesAnnotation == null) {
+            services = new ArrayList<>();
+        } else {
+            services = AbstractProcessor.getAnnotationValueList(servicesAnnotation, "value", DeclaredType.class);
+        }
+        for (DeclaredType factoryAnnotationType : myConfiguration.getFactoryAnnotationTypes()) {
+            AnnotationMirror factoryRegistration = processor.getAnnotation(factoryElement, factoryAnnotationType);
+            if (factoryRegistration != null) {
+                services.add((DeclaredType) getAnnotationValue(factoryRegistration, "initialService"));
+            }
+        }
+
+        for (DeclaredType service : services) {
+            if (types.isSameType(annotatedType, service)) {
+                return;
+            }
+        }
+        CharSequence serviceName = Utilities.getTypeName(annotatedType);
+        CharSequence servicesAnnotationName = Utilities.getTypeName(getTypeCache().services);
+        CharSequence factoryName = Utilities.getTypeName(factoryClass);
+        emitError(annotatedElement, annotation, "Invalid service registration: The service definition `%s` is not listed in `@%s` of `%s`.%n" +
+                        "To resolve this, include `%s` in the `%s` annotation in `%s`.",
+                        serviceName, servicesAnnotationName, factoryName, serviceName, servicesAnnotationName, factoryName);
+    }
+
     @Override
     NativeBridgeTypeCache getTypeCache() {
         return (NativeBridgeTypeCache) super.getTypeCache();
@@ -184,7 +224,7 @@ abstract class AbstractServiceParser extends AbstractBridgeParser {
         IsolateDeathHandlerDefinition isolateDeathHandler = findIsolateDeathHandler(annotatedType, annotatedElement);
         Collection<MethodData> toGenerate = createMethodData(annotatedType, serviceType, methods, customDispatch,
                         processor.getAnnotation(annotatedElement, getTypeCache().idempotent) != null, alwaysByLocalReference, alwaysByRemoteReference, isolateDeathHandler);
-        MarshallerData throwableMarshaller = MarshallerData.marshalled(getTypeCache().throwable, null, null, Collections.emptyList());
+        MarshallerData throwableMarshaller = MarshallerData.marshalled(getTypeCache().throwable, null, null, Collections.emptyList(), types);
         if (hasErrors()) {
             return null;
         }
@@ -207,6 +247,11 @@ abstract class AbstractServiceParser extends AbstractBridgeParser {
                 return res;
             }
         }
+        return null;
+    }
+
+    @SuppressWarnings("unused")
+    String validateMethodParameter(VariableElement parameter, MarshallerData marshallerData) {
         return null;
     }
 
@@ -640,7 +685,14 @@ abstract class AbstractServiceParser extends AbstractBridgeParser {
                     boolean customDispatch, Map<String, DeclaredType> alwaysByLocalReference, Map<String, DeclaredType> alwaysByRemoteReference) {
         List<MarshallerData> res = new ArrayList<>(parameterTypes.size());
         for (int i = 0; i < parameters.size(); i++) {
-            res.add(lookupMarshaller(method, parameterTypes.get(i), parameters.get(i).getAnnotationMirrors(), customDispatch, alwaysByLocalReference, alwaysByRemoteReference));
+            VariableElement parameter = parameters.get(i);
+            TypeMirror type = parameterTypes.get(i);
+            MarshallerData marshaller = lookupMarshaller(method, type, parameter.getAnnotationMirrors(), customDispatch, alwaysByLocalReference, alwaysByRemoteReference);
+            String error = validateMethodParameter(parameter, marshaller);
+            if (error != null) {
+                emitError(method, null, error);
+            }
+            res.add(marshaller);
         }
         return res;
     }
@@ -678,7 +730,7 @@ abstract class AbstractServiceParser extends AbstractBridgeParser {
             } else {
                 List<? extends AnnotationMirror> annotations = filterMarshallerAnnotations(annotationMirrors, ignoreAnnotations);
                 annotations.stream().map(AnnotationMirror::getAnnotationType).forEach(marshallerAnnotations::add);
-                res = MarshallerData.marshalled(type, findDirectionModifier(annotationMirrors, getTypeCache().in), findDirectionModifier(annotationMirrors, getTypeCache().out), annotations);
+                res = MarshallerData.marshalled(type, findDirectionModifier(annotationMirrors, getTypeCache().in), findDirectionModifier(annotationMirrors, getTypeCache().out), annotations, types);
             }
         }
         return res;
@@ -742,9 +794,9 @@ abstract class AbstractServiceParser extends AbstractBridgeParser {
             return MarshallerData.referenceArray(referenceType,
                             findDirectionModifier(parameterAnnotationMirrors, getTypeCache().in),
                             findDirectionModifier(parameterAnnotationMirrors, getTypeCache().out),
-                            useCustomReceiverAccessor, sameDirection, nonDefaultReceiver, customDispatchFactory);
+                            useCustomReceiverAccessor, sameDirection, nonDefaultReceiver, customDispatchFactory, types);
         } else {
-            return MarshallerData.reference(referenceType, useCustomReceiverAccessor, sameDirection, nonDefaultReceiver, customDispatchFactory);
+            return MarshallerData.reference(referenceType, useCustomReceiverAccessor, sameDirection, nonDefaultReceiver, customDispatchFactory, types);
         }
     }
 
@@ -875,7 +927,8 @@ abstract class AbstractServiceParser extends AbstractBridgeParser {
     }
 
     private IsolateDeathHandlerDefinition findIsolateDeathHandler(DeclaredType definitionType, Element annotatedElement) {
-        AnnotationMirror handledAnnotation = processor.getAnnotation(annotatedElement, getTypeCache().isolateDeathHandler);
+        NativeBridgeTypeCache tc = getTypeCache();
+        AnnotationMirror handledAnnotation = processor.getAnnotation(annotatedElement, tc.isolateDeathHandler);
         if (handledAnnotation == null) {
             return null;
         }
@@ -888,14 +941,14 @@ abstract class AbstractServiceParser extends AbstractBridgeParser {
                             method.getParameters().size() == 2) {
                 ExecutableType methodType = (ExecutableType) method.asType();
                 TypeMirror returnType = methodType.getReturnType();
-                if (!types.isSameType(types.getNoType(TypeKind.VOID), returnType)) {
+                if (!types.isSubtype(returnType, tc.runtimeException)) {
                     continue;
                 }
                 List<? extends TypeMirror> translateParameterTypes = methodType.getParameterTypes();
                 if (!types.isAssignable(definitionType, translateParameterTypes.get(0))) {
                     continue;
                 }
-                if (!types.isSameType(getTypeCache().isolateDeathException, translateParameterTypes.get(1))) {
+                if (!types.isSameType(tc.isolateDeathException, translateParameterTypes.get(1))) {
                     continue;
                 }
                 found = method;
@@ -907,11 +960,11 @@ abstract class AbstractServiceParser extends AbstractBridgeParser {
             checkedExceptions = found.getThrownTypes().stream().map((t) -> (DeclaredType) types.erasure(t)).filter(this::isChecked).toList();
         } else {
             emitError(annotatedElement, handledAnnotation,
-                            "The class specified in the `@IsolateDeathHandler` annotation must declare an accessible static void method named `handleIsolateDeath`. " +
+                            "The class specified in the `@IsolateDeathHandler` annotation must declare an accessible static method named `handleIsolateDeath` with `RuntimeException` return type. " +
                                             "This method must accept two parameters: the receiver object and an `IsolateDeathException`. " +
                                             "It must throw either a Java unchecked exception or an exception declared by the annotated method.%n" +
                                             "To resolve this, add the following method to %s:%n" +
-                                            "  static void handleIsolateDeath(Object receiver, IsolateDeathException exception)",
+                                            "  static RuntimeException handleIsolateDeath(Object receiver, IsolateDeathException exception)",
                             Utilities.getTypeName(handler));
             return null;
         }
@@ -1060,6 +1113,10 @@ abstract class AbstractServiceParser extends AbstractBridgeParser {
             this.trimToResult = trimToResult;
         }
 
+        boolean hasSameRange(DirectionData other) {
+            return Objects.equals(offsetParameter, other.offsetParameter) && Objects.equals(lengthParameter, other.lengthParameter);
+        }
+
         @Override
         public int hashCode() {
             return Objects.hash(offsetParameter, lengthParameter, trimToResult);
@@ -1074,9 +1131,7 @@ abstract class AbstractServiceParser extends AbstractBridgeParser {
                 return false;
             }
             DirectionData other = (DirectionData) obj;
-            return Objects.equals(offsetParameter, other.offsetParameter) &&
-                            Objects.equals(lengthParameter, other.lengthParameter) &&
-                            trimToResult == other.trimToResult;
+            return hasSameRange(other) && trimToResult == other.trimToResult;
         }
 
         @Override
@@ -1147,7 +1202,7 @@ abstract class AbstractServiceParser extends AbstractBridgeParser {
         final List<? extends VariableElement> annotatedTypeConstructorParams;
         final List<? extends CodeBuilder.Parameter> peerConstructorParams;
 
-        final Collection<? extends MethodData> toGenerate;
+        final Collection<MethodData> toGenerate;
         final ExecutableElement customDispatchAccessor;
         final ExecutableElement customReceiverAccessor;
         final DeclaredType marshallerConfig;
@@ -1258,6 +1313,8 @@ abstract class AbstractServiceParser extends AbstractBridgeParser {
 
     abstract static class AbstractEndPointMethodProvider {
 
+        abstract boolean isBinaryMarshallable(MarshallerData marshaller, TypeMirror type);
+
         abstract TypeMirror getEntryPointMethodParameterType(MarshallerData marshaller, TypeMirror type);
 
         abstract TypeMirror getEndPointMethodParameterType(MarshallerData marshaller, TypeMirror type);
@@ -1269,6 +1326,8 @@ abstract class AbstractServiceParser extends AbstractBridgeParser {
         abstract List<TypeMirror> getEntryPointSignature(MethodData methodData, boolean hasCustomDispatch);
 
         abstract List<TypeMirror> getEndPointSignature(MethodData methodData, TypeMirror serviceType, boolean hasCustomDispatch);
+
+        abstract CharSequence getSymbolOverloadSuffix(MethodData methodData, boolean hasCustomDispatch);
     }
 
     private record Signature(List<? extends TypeMirror> parameterTypes) {
