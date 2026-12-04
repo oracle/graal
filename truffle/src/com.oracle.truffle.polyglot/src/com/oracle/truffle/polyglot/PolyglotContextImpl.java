@@ -496,8 +496,8 @@ final class PolyglotContextImpl implements com.oracle.truffle.polyglot.PolyglotI
     private final List<PolyglotContextImpl> childContexts = new ArrayList<>();
     List<Source> sourcesToInvalidate;  // Non null only during content pre-initialization
 
-    final AtomicLong volatileStatementCounter = new AtomicLong();
     long statementCounter;
+    volatile AtomicLong atomicStatementCounter;
     final long statementLimit;
     private volatile Object contextBoundLoggers;
 
@@ -553,7 +553,6 @@ final class PolyglotContextImpl implements com.oracle.truffle.polyglot.PolyglotI
         this.subProcesses = new HashSet<>();
         this.statementLimit = config.limits != null && config.limits.statementLimit != 0 ? config.limits.statementLimit : Long.MAX_VALUE - 1;
         this.statementCounter = statementLimit;
-        this.volatileStatementCounter.set(statementLimit);
         this.threadLocalActions = new PolyglotThreadLocalActions(this);
 
         maybeInitializeHostLanguage(contexts);
@@ -747,6 +746,28 @@ final class PolyglotContextImpl implements com.oracle.truffle.polyglot.PolyglotI
 
     OptionValues getInstrumentContextOptions(PolyglotInstrument instrument) {
         return config.getInstrumentOptionValues(instrument);
+    }
+
+    AtomicLong getAtomicStatementCounter() {
+        AtomicLong counter = atomicStatementCounter;
+        if (counter == null) {
+            // An inner context or a multi-threaded context on this engine can require atomic counting.
+            CompilerDirectives.transferToInterpreter();
+            return initializeAtomicStatementCounter();
+        }
+        return counter;
+    }
+
+    @TruffleBoundary
+    private synchronized AtomicLong initializeAtomicStatementCounter() {
+        if (atomicStatementCounter == null) {
+            /*
+             * The plain counter holds the remaining budget. Its writer may still be executing,
+             * so the value observed during this one-time transfer is best effort.
+             */
+            atomicStatementCounter = new AtomicLong(statementCounter);
+        }
+        return atomicStatementCounter;
     }
 
     public void resetLimits() {
@@ -1554,8 +1575,9 @@ final class PolyglotContextImpl implements com.oracle.truffle.polyglot.PolyglotI
         singleThreaded = false;
         singleThreadValue.invalidate();
 
-        long statementsExecuted = statementLimit - statementCounter;
-        volatileStatementCounter.getAndAdd(-statementsExecuted);
+        if (parent == null) {
+            initializeAtomicStatementCounter();
+        }
     }
 
     private PolyglotThreadInfo createThreadInfo(Thread current, PolyglotThreadTask polyglotThreadTask) throws PolyglotThreadAccessException {
@@ -2495,16 +2517,16 @@ final class PolyglotContextImpl implements com.oracle.truffle.polyglot.PolyglotI
 
     private Object[] getContextHeapRoots() {
         List<Object> heapRoots = new ArrayList<>();
-        addRootPointersForContext(heapRoots);
-        addRootPointersForStackFrames(heapRoots);
-        return heapRoots.toArray();
+        List<PolyglotContextImpl> contextsToWalk = new ArrayList<>();
+        addRootPointersForContext(heapRoots, contextsToWalk);
+        PolyglotStackFramesRetriever.populateHeapRoots(contextsToWalk, heapRoots);
+        synchronized (heapRoots) {
+            return heapRoots.toArray();
+        }
     }
 
-    private void addRootPointersForStackFrames(List<Object> heapRoots) {
-        PolyglotStackFramesRetriever.populateHeapRoots(this, heapRoots);
-    }
-
-    private void addRootPointersForContext(List<Object> heapRoots) {
+    private void addRootPointersForContext(List<Object> heapRoots, List<PolyglotContextImpl> contextsToWalk) {
+        contextsToWalk.add(this);
         synchronized (this) {
             for (PolyglotLanguageContext context : contexts) {
                 if (context.isCreated()) {
@@ -2529,7 +2551,7 @@ final class PolyglotContextImpl implements com.oracle.truffle.polyglot.PolyglotI
             childContextStartPoints = childContexts.toArray(new PolyglotContextImpl[childContexts.size()]);
         }
         for (PolyglotContextImpl childCtx : childContextStartPoints) {
-            childCtx.addRootPointersForContext(heapRoots);
+            childCtx.addRootPointersForContext(heapRoots, contextsToWalk);
         }
     }
 

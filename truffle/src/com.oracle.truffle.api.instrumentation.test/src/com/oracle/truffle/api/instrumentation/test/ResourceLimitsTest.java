@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2019, 2022, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2019, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -219,6 +219,29 @@ public class ResourceLimitsTest extends AbstractPolyglotTest {
             if (!pe.isCancelled()) {
                 throw pe;
             }
+        }
+    }
+
+    @Test
+    public void testStatementLimitAfterOtherContextThreadTransition() throws InterruptedException, ExecutionException {
+        int limit = 3;
+        ResourceLimits limits = ResourceLimits.newBuilder().statementLimit(limit, null).build();
+        ExecutorService worker = threadPool(1, false);
+        try (Engine engine = Engine.create(); Context triggeringContext = Context.newBuilder().engine(engine).build()) {
+            Context limitedContext = Context.newBuilder().engine(engine).resourceLimits(limits).build();
+            try {
+                limitedContext.eval(statements(2));
+                forceMultiThreading(worker, triggeringContext);
+
+                Source statement = statements(1);
+                limitedContext.eval(statement);
+                PolyglotException e = Assert.assertThrows(PolyglotException.class, () -> limitedContext.eval(statement));
+                assertStatementCountLimit(limitedContext, e, limit);
+            } finally {
+                limitedContext.close(true);
+            }
+        } finally {
+            worker.shutdown();
         }
     }
 

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2021, 2024, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2021, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -56,7 +56,10 @@ import org.junit.Test;
 
 import com.oracle.truffle.api.CallTarget;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
+import com.oracle.truffle.api.TruffleContext;
 import com.oracle.truffle.api.TruffleLanguage;
+import com.oracle.truffle.api.frame.FrameDescriptor;
+import com.oracle.truffle.api.frame.FrameSlotKind;
 import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.instrumentation.TruffleInstrument;
 import com.oracle.truffle.api.interop.ArityException;
@@ -172,6 +175,60 @@ public class RetainedSizeContextBoundaryTest extends AbstractPolyglotTest {
 
     public RetainedSizeContextBoundaryTest() {
         needsInstrumentEnv = true;
+    }
+
+    @Test
+    public void testChildStackWithForeignEngineFrames() {
+        TruffleTestAssumptions.assumeOptimizingRuntime();
+        enterContext = false;
+        needsLanguageEnv = true;
+        setupEnv(Context.newBuilder(), new ProxyLanguage() {
+            @Override
+            protected CallTarget parse(ParsingRequest request) {
+                int size = Integer.parseInt(request.getSource().getCharacters().toString());
+                var descriptor = FrameDescriptor.newBuilder();
+                int slot = descriptor.addSlot(FrameSlotKind.Object, null, null);
+                return new RootNode(languageInstance, descriptor.build()) {
+                    @Override
+                    public Object execute(VirtualFrame frame) {
+                        // The peer payload is reachable only from this engine's guest frame.
+                        frame.setObject(slot, new byte[size]);
+                        return calculateParentHeapSize();
+                    }
+                }.getCallTarget();
+            }
+        });
+
+        int payloadSize = 1024 * 1024;
+        try (Context peer = Context.create(); TruffleContext child = languageEnv.newInnerContextBuilder().initializeCreatorContext(true).build()) {
+            // Only the child is entered on this thread when it calls into the independent engine.
+            Object prev = child.enter(null);
+            try {
+                CallTarget callPeer = new RootNode(ProxyLanguage.get(null)) {
+                    @Override
+                    public Object execute(VirtualFrame frame) {
+                        return evalInPeer(peer, (String) frame.getArguments()[1]);
+                    }
+                }.getCallTarget();
+                long baseline = (long) callPeer.call(new byte[0], "0");
+                long withPeerPayload = (long) callPeer.call(new byte[0], Integer.toString(payloadSize));
+                long withChildPayload = (long) callPeer.call(new byte[payloadSize], "0");
+                Assert.assertTrue("Peer frame counted in parent heap", withPeerPayload - baseline < payloadSize);
+                Assert.assertTrue("Child frame missing from parent heap", withChildPayload - baseline >= payloadSize);
+            } finally {
+                child.leave(null, prev);
+            }
+        }
+    }
+
+    @TruffleBoundary
+    private long calculateParentHeapSize() {
+        return instrumentEnv.calculateContextHeapSize(languageEnv.getContext(), Long.MAX_VALUE, new AtomicBoolean());
+    }
+
+    @TruffleBoundary
+    private static long evalInPeer(Context peer, String source) {
+        return peer.eval(ProxyLanguage.ID, source).asLong();
     }
 
     @Test

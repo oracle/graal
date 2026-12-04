@@ -134,6 +134,6 @@ abstract class ForeignPolyglotHostService extends AbstractPolyglotHostService im
     @Override
     public final void notifyPolyglotThreadStart(Object contextReceiver, Thread threadToStart) {
         PolyglotIsolateGuestSupport.Lazy l = PolyglotIsolateGuestSupport.lazy;
-        l.polyglotHostServices.notifyPolyglotThreadStart(contextReceiver, getThreadId(threadToStart));
+        l.polyglotHostServices.notifyPolyglotThreadStart(PolyglotIsolateAccessor.ENGINE.getOuterContext(contextReceiver), getThreadId(threadToStart));
     }
 }

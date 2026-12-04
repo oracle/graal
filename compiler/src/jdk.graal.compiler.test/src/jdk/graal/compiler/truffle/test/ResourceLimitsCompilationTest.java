@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2019, 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2019, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -175,6 +175,18 @@ public class ResourceLimitsCompilationTest extends PartialEvaluationTest {
                 Assert.assertEquals(1, countNodes(graph, WriteNode.TYPE, (n) -> n.getLocationIdentity().toString().equals("com.oracle.truffle.polyglot.PolyglotContextImpl.statementCounter")));
                 Assert.assertEquals(0, countNodes(graph, InvokeWithExceptionNode.TYPE));
             }
+        }
+    }
+
+    @Test
+    public void testStatementLimitAfterInnerContextCreation() {
+        ResourceLimits limits = ResourceLimits.newBuilder().statementLimit(5000, null).build();
+        try (Context context = createContextBuilder().resourceLimits(limits).build()) {
+            context.eval(InstrumentationTestLanguage.ID, "CONTEXT(STATEMENT)");
+
+            OptimizedCallTarget target = evalTestScript(context);
+            StructuredGraph graph = partialEval(target, new Object[0]);
+            Assert.assertEquals(6, countNodes(graph, AtomicReadAndAddNode.TYPE));
         }
     }
 

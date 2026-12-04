@@ -122,10 +122,10 @@ public final class SandboxInstrument extends TruffleInstrument {
     @CompilationFinal volatile Env environment;
 
     final ContextLocal<SandboxContext> sandboxContext = locals.createContextLocal(this::createContext);
+    // Stable for the lifetime of the context's locals, even if its TruffleContext handle is collected.
+    private final ContextLocal<Object> threadContextOwner = locals.createContextLocal(context -> new Object());
     final ContextThreadLocal<SandboxThreadContext> sandboxThreadContext = locals.createContextThreadLocal(this::createThreadContext);
 
-    @CompilationFinal long maxStatements = -1;
-    @CompilationFinal Assumption sameStatementLimit;
     EventBinding<?> statementLimitBinding;
     EventBinding<?> stackFrameLimitBinding;
     EventBinding<?> astDepthLimitBinding;
@@ -291,55 +291,10 @@ public final class SandboxInstrument extends TruffleInstrument {
         limitsBindingsAttached = true;
 
         bindings.add(environment.getInstrumenter().attachThreadsActivationListener(new SandboxActivationListener(SandboxInstrument.this)));
-        bindings.add(environment.getInstrumenter().attachThreadsListener(new ThreadsListener() {
-            @Override
-            public void onThreadInitialized(TruffleContext context, Thread thread) {
-
-            }
-
-            @Override
-            public void onThreadDisposed(TruffleContext context, Thread thread) {
-                SandboxContext sandboxCtx = getSandboxContext(context);
-                SandboxThreadContext threadContext = getThreadContext(context, thread);
-                synchronized (sandboxCtx) {
-                    sandboxCtx.removeThreadContext(threadContext);
-                    sandboxCtx.removeCollectedThreads();
-                }
-            }
-        }, false));
         bindings.add(environment.getInstrumenter().attachContextsListener(new ContextsListener() {
-
-            private void pauseAllocationTracking(TruffleContext context) {
-                boolean memoryTrackingNeeded = !noThreadAllocationTrackingNeeded.isValid();
-                if (memoryTrackingNeeded) {
-                    SandboxThreadContext threadContext = sandboxThreadContext.get(context);
-                    assert Thread.currentThread() == threadContext.thread.get();
-                    threadContext.pauseAllocationTracking();
-                }
-            }
-
-            private void resumeAllocationTracking(TruffleContext context) {
-                boolean memoryTrackingNeeded = !noThreadAllocationTrackingNeeded.isValid();
-                if (memoryTrackingNeeded) {
-                    SandboxThreadContext threadContext = sandboxThreadContext.get(context);
-                    assert Thread.currentThread() == threadContext.thread.get();
-                    threadContext.resumeAllocationTracking();
-                }
-            }
-
-            @Override
-            public void onLanguageContextInitialize(TruffleContext context, LanguageInfo language) {
-                pauseAllocationTracking(context);
-            }
 
             @Override
             public void onLanguageContextInitialized(TruffleContext context, LanguageInfo language) {
-                resumeAllocationTracking(context);
-            }
-
-            @Override
-            public void onLanguageContextInitializeFailed(TruffleContext context, LanguageInfo language) {
-                resumeAllocationTracking(context);
             }
 
             @Override
@@ -351,18 +306,7 @@ public final class SandboxInstrument extends TruffleInstrument {
             }
 
             @Override
-            public void onLanguageContextCreate(TruffleContext context, LanguageInfo language) {
-                pauseAllocationTracking(context);
-            }
-
-            @Override
             public void onLanguageContextCreated(TruffleContext context, LanguageInfo language) {
-                resumeAllocationTracking(context);
-            }
-
-            @Override
-            public void onLanguageContextCreateFailed(TruffleContext context, LanguageInfo language) {
-                resumeAllocationTracking(context);
             }
 
             @Override
@@ -372,8 +316,9 @@ public final class SandboxInstrument extends TruffleInstrument {
             @Override
             @TruffleBoundary
             public void onContextClosed(TruffleContext context) {
-                SandboxContext sandboxCtx = getSandboxContext(context);
-                sandboxCtx.retainedSizeComputationCancelled.set(true);
+                if (context.getParent() == null) {
+                    getSandboxContext(context).retainedSizeComputationCancelled.set(true);
+                }
             }
 
             @Override
@@ -393,14 +338,9 @@ public final class SandboxInstrument extends TruffleInstrument {
         return c;
     }
 
-    private SandboxThreadContext getThreadContext(TruffleContext context, Thread t) {
-        assert environment != null;
-        return this.sandboxThreadContext.get(context, t);
-    }
-
     private SandboxThreadContext createThreadContext(TruffleContext context, Thread t) {
         assert environment != null;
-        return this.sandboxContext.get(context).createThreadContext(t);
+        return this.sandboxContext.get(context).acquireThreadContext(threadContextOwner.get(context), t);
     }
 
     private SandboxContext createContext(TruffleContext context) {
@@ -473,14 +413,6 @@ public final class SandboxInstrument extends TruffleInstrument {
     private synchronized void initialize(SandboxContext context) {
         if (context.hasStatementLimit()) {
             lazyInitialize();
-
-            Assumption sameLimit = this.sameStatementLimit;
-            if (sameLimit != null && sameLimit.isValid() && context.maxStatements != this.maxStatements) {
-                sameLimit.invalidate();
-            } else if (sameLimit == null) {
-                this.sameStatementLimit = Truffle.getRuntime().createAssumption("Same statement limit.");
-                this.maxStatements = context.maxStatements;
-            }
 
             if (statementLimitBinding == null) {
                 Instrumenter instrumenter = environment.getInstrumenter();
@@ -599,10 +531,24 @@ public final class SandboxInstrument extends TruffleInstrument {
         }
         if (!contextCleanupAttached) {
             contextCleanupAttached = true;
+            bindings.add(environment.getInstrumenter().attachThreadsListener(new ThreadsListener() {
+                @Override
+                public void onThreadInitialized(TruffleContext truffleContext, Thread thread) {
+
+                }
+
+                @Override
+                public void onThreadDisposed(TruffleContext truffleContext, Thread thread) {
+                    getSandboxContext(truffleContext).releaseThreadContext(threadContextOwner.get(truffleContext), thread);
+                }
+            }, false));
             bindings.add(environment.getInstrumenter().attachContextsListener(new ContextsListener() {
 
                 @Override
                 public void onContextClosed(TruffleContext truffleContext) {
+                    if (truffleContext.getParent() != null) {
+                        return;
+                    }
                     SandboxContext sandboxCtx = getSandboxContext(truffleContext);
                     if (sandboxCtx.isTracingEnabled()) {
                         sandboxCtx.printLimits();
@@ -817,7 +763,7 @@ public final class SandboxInstrument extends TruffleInstrument {
             if (limits.singleThreadPerContext.isValid()) {
                 count = --currentContext.statementCounter;
             } else {
-                count = currentContext.volatileStatementCounter.decrementAndGet();
+                count = currentContext.getAtomicStatementCounter().decrementAndGet();
             }
             if (count < 0) { // overflowed
                 /*
@@ -846,8 +792,9 @@ public final class SandboxInstrument extends TruffleInstrument {
                         limitReached = true;
                     }
                 } else {
-                    if (context.volatileStatementCounter.get() < 0) {
-                        context.volatileStatementCounter.set(limit);
+                    var counter = context.getAtomicStatementCounter();
+                    if (counter.get() < 0) {
+                        counter.set(limit);
                         limitReached = true;
                     }
                 }

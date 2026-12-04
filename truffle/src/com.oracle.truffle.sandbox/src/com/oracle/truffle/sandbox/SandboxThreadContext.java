@@ -44,6 +44,9 @@ import java.lang.management.ManagementFactory;
 import java.lang.ref.ReferenceQueue;
 import java.lang.ref.WeakReference;
 import java.time.Duration;
+import java.util.Collections;
+import java.util.Set;
+import java.util.WeakHashMap;
 
 import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
@@ -56,25 +59,41 @@ final class SandboxThreadContext {
     private static final ThreadMXBean THREAD_BEAN = (ThreadMXBean) ManagementFactory.getThreadMXBean();
 
     static final class ThreadReference extends WeakReference<Thread> {
-        final SandboxThreadContext threadContext;
+        private final int hash;
 
-        ThreadReference(SandboxThreadContext threadContext, Thread referent, ReferenceQueue<? super Thread> q) {
-            super(referent, q);
-            this.threadContext = threadContext;
+        ThreadReference(Thread thread, ReferenceQueue<Thread> queue) {
+            super(thread, queue);
+            hash = System.identityHashCode(thread);
+        }
+
+        @Override
+        public int hashCode() {
+            return hash;
+        }
+
+        @Override
+        public boolean equals(Object obj) {
+            if (this == obj) {
+                return true;
+            }
+            Thread thread = get();
+            return thread != null && obj instanceof ThreadReference other && other.refersTo(thread);
         }
     }
 
     final ThreadReference thread;
+    // Guarded by the SandboxContext. Register each context/thread slot only once, even on a factory retry.
+    final Set<Object> contextOwners = Collections.newSetFromMap(new WeakHashMap<>());
 
     volatile long lastEntered = -1;
     volatile long timeExecuted;
-    volatile long lastAllocatedBytesSnapshot = -1;
-    volatile long bytesAllocated;
+    private volatile long lastAllocatedBytesSnapshot = -1;
+    private volatile long bytesAllocated;
     boolean deprioritized;
     int enteredCount;
     int frameCounter;
 
-    SandboxThreadContext(SandboxContext context, Thread thread) {
+    SandboxThreadContext(SandboxContext context, Thread thread, ThreadReference key) {
         if ((context.hasCPULimit() || context.isTracingEnabled()) && THREAD_BEAN.getThreadCpuTime(SandboxInstrument.getThreadId(thread)) == -1) {
             if (JDKAccessor.isVirtualThread(thread)) {
                 throw new SandboxException("ThreadMXBean.getThreadCpuTime() is not supported for virtual thread " + thread +
@@ -93,7 +112,7 @@ final class SandboxThreadContext {
             }
         }
 
-        this.thread = new ThreadReference(this, thread, context.collectedThreads);
+        this.thread = key;
         if (context.hasStackFrameLimit()) {
             this.frameCounter = context.stackFrameLimit;
         } else {
@@ -139,7 +158,7 @@ final class SandboxThreadContext {
     }
 
     @TruffleBoundary
-    static long getThreadAllocatedBytes(Thread t, long lastSnapshot) {
+    private static long getThreadAllocatedBytes(Thread t, long lastSnapshot) {
         if (t == null) {
             return lastSnapshot;
         }
@@ -150,25 +169,19 @@ final class SandboxThreadContext {
         return allocatedBytes;
     }
 
-    void pauseAllocationTracking() {
-        assert Thread.currentThread() == thread.get() : "Allocation tracking for a thread must be paused only from that thread.";
-        if (enteredCount > 0) {
-            long lastBytes = lastAllocatedBytesSnapshot;
-            if (lastBytes >= 0) {
-                lastAllocatedBytesSnapshot = -1;
-                long bytes = bytesAllocated + getThreadAllocatedBytes(Thread.currentThread(), lastBytes) - lastBytes;
-                bytesAllocated = bytes;
-            }
+    void startAllocationTracking() {
+        if (lastAllocatedBytesSnapshot < 0) {
+            lastAllocatedBytesSnapshot = getThreadAllocatedBytes(Thread.currentThread(), 0);
         }
     }
 
-    void resumeAllocationTracking() {
-        assert Thread.currentThread() == thread.get() : "Allocation tracking for a thread must be resumed only from that thread.";
-        if (enteredCount > 0) {
-            long lastBytes = lastAllocatedBytesSnapshot;
-            if (lastBytes < 0) {
-                lastAllocatedBytesSnapshot = getThreadAllocatedBytes(Thread.currentThread(), lastBytes);
-            }
+    void stopAllocationTracking() {
+        long last = lastAllocatedBytesSnapshot;
+        if (last >= 0) {
+            lastAllocatedBytesSnapshot = -1;
+            long bytes = bytesAllocated + getThreadAllocatedBytes(Thread.currentThread(), last) - last;
+            bytesAllocated = bytes;
         }
     }
+
 }
