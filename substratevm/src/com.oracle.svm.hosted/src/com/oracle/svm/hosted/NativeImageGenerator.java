@@ -752,6 +752,7 @@ public class NativeImageGenerator {
                  * StaticAnalysisResult objects is available after this point.
                  */
                 bb.cleanupAfterAnalysis();
+                releaseScannedGuestElements();
             } catch (UnsupportedFeatureException ufe) {
                 throw UserError.abort(ufe, "%s", ufe.getMessage());
             }
@@ -914,7 +915,9 @@ public class NativeImageGenerator {
          * from snippet lowering that would otherwise be missed.
          */
         Map<Constant, Object> embeddedConstants = codeCache.initAndGetEmbeddedConstants();
-        bb.getUniverse().getHeapVerifier().checkHeapSnapshot(debug, heap.hMetaAccess, "before heap layout", embeddedConstants);
+        var heapVerifier = bb.getUniverse().getHeapVerifier();
+        heapVerifier.checkHeapSnapshot(debug, heap.hMetaAccess, "before heap layout", embeddedConstants);
+        heapVerifier.releaseScannedObjects();
         bb.getUnsupportedFeatures().report(bb);
         /*
          * Seal shadow heap after final verification. Any modification to the shadow heap after this
@@ -1058,6 +1061,14 @@ public class NativeImageGenerator {
             throw new InterruptImageBuilding("Exiting image generation because of " + SubstrateOptionsParser.commandArgument(NativeImageOptions.ExitAfterAnalysis, "+"));
         }
         return false;
+    }
+
+    /**
+     * Releases the loader's scan tables after analysis. Generators that share a loader with
+     * subsequent builds can retain the tables for those builds.
+     */
+    protected void releaseScannedGuestElements() {
+        loader.guestTypes.releaseScannedElements();
     }
 
     protected boolean verifyAssignableTypes() {
