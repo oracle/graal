@@ -4,6 +4,7 @@ This changelog summarizes major changes between Truffle versions relevant to lan
 
 ## Version 25.7
 
+* (breaking-change) GR-82649: Raised the minimum supported Graal compiler and Native Image feature versions to 25.7.
 * GR-81626: Bytecode DSL: Added `InstructionDescriptor.getOperationClass()` to identify the custom operation class behind an instruction, including quickened instructions and operation proxies.
 * GR-81866: Fixed `TruffleString.ParseDoubleNode` to throw `TruffleString.NumberFormatException` for hexadecimal literals without significand digits, including literals with very large exponents.
 * GR-80168: Bytecode DSL: Added `BytecodeConfig.matches` to compare configurations for a particular interpreter.
