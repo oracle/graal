@@ -89,6 +89,8 @@
 
         ;; Clear random fd number so that this test is deterministic
         (i32.store (i32.const 8) (i32.const 0))
+        ;; Clear filestat so host timestamps do not affect memory comparisons between iterations.
+        (memory.fill (i32.const 12) (i32.const 0) (i32.const 64))
         ;; Success
         (i32.const 0)
     )

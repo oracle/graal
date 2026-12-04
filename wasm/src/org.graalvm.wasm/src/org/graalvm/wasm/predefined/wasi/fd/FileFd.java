@@ -45,11 +45,9 @@ import com.oracle.truffle.api.TruffleFile;
 import com.oracle.truffle.api.nodes.Node;
 import org.graalvm.polyglot.io.FileSystem;
 import org.graalvm.wasm.memory.WasmMemory;
-import org.graalvm.wasm.predefined.wasi.WasiClockTimeGetNode;
 import org.graalvm.wasm.predefined.wasi.types.Errno;
 import org.graalvm.wasm.predefined.wasi.types.Fdflags;
 import org.graalvm.wasm.predefined.wasi.types.Filetype;
-import org.graalvm.wasm.predefined.wasi.types.Fstflags;
 import org.graalvm.wasm.predefined.wasi.types.Oflags;
 import org.graalvm.wasm.predefined.wasi.types.Rights;
 
@@ -59,10 +57,8 @@ import java.nio.file.LinkOption;
 import java.nio.file.OpenOption;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.FileAttribute;
-import java.nio.file.attribute.FileTime;
 import java.util.LinkedHashSet;
 import java.util.Set;
-import java.util.concurrent.TimeUnit;
 
 import static org.graalvm.wasm.predefined.wasi.FlagUtils.isSet;
 
@@ -235,23 +231,11 @@ class FileFd extends SeekableByteChannelFd {
             return Errno.Notcapable;
         }
         try {
-            if (isSet(fstFlags, Fstflags.Atim)) {
-                file.setLastAccessTime(FileTime.from(atim, TimeUnit.NANOSECONDS), linkOptions());
-            }
-            if (isSet(fstFlags, Fstflags.AtimNow)) {
-                file.setLastAccessTime(FileTime.from(WasiClockTimeGetNode.realtimeNow(), TimeUnit.NANOSECONDS), linkOptions());
-            }
-            if (isSet(fstFlags, Fstflags.Mtim)) {
-                file.setLastModifiedTime(FileTime.from(mtim, TimeUnit.NANOSECONDS), linkOptions());
-            }
-            if (isSet(fstFlags, Fstflags.MtimNow)) {
-                file.setLastModifiedTime(FileTime.from(WasiClockTimeGetNode.realtimeNow(), TimeUnit.NANOSECONDS), linkOptions());
-            }
+            return FdUtils.setTimes(file, atim, mtim, fstFlags, linkOptions());
         } catch (IOException e) {
             return Errno.Io;
         } catch (SecurityException e) {
             return Errno.Acces;
         }
-        return Errno.Success;
     }
 }

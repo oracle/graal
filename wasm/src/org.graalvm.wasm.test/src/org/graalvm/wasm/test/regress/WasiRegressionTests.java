@@ -40,6 +40,8 @@
  */
 package org.graalvm.wasm.test.regress;
 
+import static org.graalvm.wasm.predefined.wasi.FlagUtils.flags;
+import static org.graalvm.wasm.predefined.wasi.FlagUtils.flagsShort;
 import static org.graalvm.wasm.utils.WasmBinaryTools.compileWat;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotEquals;
@@ -50,6 +52,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributeView;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.FileTime;
 import java.util.Comparator;
 import java.util.Map;
@@ -65,6 +69,7 @@ import org.graalvm.polyglot.io.IOAccess;
 import org.graalvm.wasm.WasmLanguage;
 import org.graalvm.wasm.predefined.wasi.types.Errno;
 import org.graalvm.wasm.predefined.wasi.types.Filetype;
+import org.graalvm.wasm.predefined.wasi.types.Fstflags;
 import org.graalvm.wasm.predefined.wasi.types.Oflags;
 import org.graalvm.wasm.predefined.wasi.types.Rights;
 import org.junit.Assume;
@@ -631,6 +636,62 @@ public class WasiRegressionTests {
             }
         } finally {
             deleteTree(tempRoot);
+        }
+    }
+
+    /**
+     * Verifies that {@code fd_filestat_set_times} and {@code path_filestat_set_times} return
+     * {@link Errno#Inval} without changing either timestamp when a request specifies both an
+     * explicit time and {@code NOW} for the same timestamp. In contrast, {@code ATIM_NOW} and
+     * {@code MTIM_NOW} together must succeed and update both the access and modification times.
+     */
+    @Test
+    public void testFilestatSetTimesFlags() throws IOException, InterruptedException {
+        ByteSequence binary = ByteSequence.create(compileWat("main", """
+                        (module
+                          (import "wasi_snapshot_preview1" "path_open"
+                            (func $open (param i32 i32 i32 i32 i32 i64 i64 i32 i32) (result i32)))
+                          (import "wasi_snapshot_preview1" "fd_filestat_set_times"
+                            (func $fd (param i32 i64 i64 i32) (result i32)))
+                          (import "wasi_snapshot_preview1" "path_filestat_set_times"
+                            (func $path (param i32 i32 i32 i32 i64 i64 i32) (result i32)))
+                          (memory (export "memory") 1)
+                          (data (i32.const 0) "file.txt")
+                          (func (export "open") (param $rights i64) (result i32)
+                            (call $open (i32.const 3) (i32.const 0) (i32.const 0) (i32.const 8) (i32.const 0)
+                              (local.get $rights) (i64.const 0) (i32.const 0) (i32.const 8)))
+                          (func (export "fd") (param $flags i32) (result i32)
+                            (call $fd (i32.load (i32.const 8)) (i64.const 0) (i64.const 0) (local.get $flags)))
+                          (func (export "path") (param $flags i32) (result i32)
+                            (call $path (i32.const 3) (i32.const 0) (i32.const 0) (i32.const 8)
+                              (i64.const 0) (i64.const 0) (local.get $flags))))
+                        """));
+        Path preopen = Files.createTempDirectory("wasi-set-times-");
+        try (Context context = contextForPreopenedDirectory(preopen)) {
+            Path file = Files.createFile(preopen.resolve("file.txt"));
+            BasicFileAttributeView attributes = Files.getFileAttributeView(file, BasicFileAttributeView.class);
+            Value exports = context.eval(Source.newBuilder(WasmLanguage.ID, binary, "main").build()).newInstance().getMember("exports");
+            assertEquals(Errno.Success.ordinal(), exports.getMember("open").execute(flags(Rights.FdFilestatSetTimes)).asInt());
+            final int conflictingAtim = flagsShort(Fstflags.Atim, Fstflags.AtimNow, Fstflags.Mtim);
+            final int conflictingMtim = flagsShort(Fstflags.Atim, Fstflags.Mtim, Fstflags.MtimNow);
+            final int bothNow = flagsShort(Fstflags.AtimNow, Fstflags.MtimNow);
+            for (String name : new String[]{"fd", "path"}) {
+                Value setTimes = exports.getMember(name);
+                attributes.setTimes(FileTime.from(2, TimeUnit.DAYS), FileTime.from(1, TimeUnit.DAYS), null);
+                BasicFileAttributes before = attributes.readAttributes();
+                for (int conflictingFlags : new int[]{conflictingAtim, conflictingMtim}) {
+                    assertEquals(Errno.Inval.ordinal(), setTimes.execute(conflictingFlags).asInt());
+                    BasicFileAttributes after = attributes.readAttributes();
+                    assertEquals(before.lastModifiedTime(), after.lastModifiedTime());
+                    assertEquals(before.lastAccessTime(), after.lastAccessTime());
+                }
+                assertEquals(Errno.Success.ordinal(), setTimes.execute(bothNow).asInt());
+                BasicFileAttributes after = attributes.readAttributes();
+                assertNotEquals(before.lastModifiedTime(), after.lastModifiedTime());
+                assertNotEquals(before.lastAccessTime(), after.lastAccessTime());
+            }
+        } finally {
+            deleteTree(preopen);
         }
     }
 

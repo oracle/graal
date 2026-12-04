@@ -44,7 +44,9 @@
     (memory 1)
     (data (i32.const 0) "file.txt")
     (export "memory" (memory 0))
-    (func (export "_main") (result i32) (local $ret i32)
+    ;; Positive results identify syscall failures: set errno or 100 + get errno.
+    ;; Negative results identify an unexpected access time (-1) or modification time (-2).
+    (func $check_times (result i32) (local $ret i32)
 
         ;; set times
         (call $path_filestat_set_times
@@ -58,8 +60,6 @@
         )
 
         local.tee $ret
-        i32.const 0
-        i32.ne
         if
             local.get $ret
             return
@@ -75,34 +75,20 @@
         )
 
         local.tee $ret
-        i32.const 0
-        i32.ne
-
-        i32.const 8
-        i64.load offset=40
-        i64.const 1675928482000000000
-        i64.ne
-
-        i32.const 8
-        i64.load offset=48
-        i64.const 1675928482000000000
-        i64.ne
-
-        i32.or
-        i32.or
         if
-            i32.const 1
-            return
+            (return (i32.add (i32.const 100) (local.get $ret)))
         end
 
-
-        ;; Clear filestat entry
-        (memory.fill
-            (i32.const 8) ;; start offset
-            (i32.const 0) ;; value
-            (i32.const 64) ;; length
-        )
-
+        (if (i64.ne (i64.load offset=40 (i32.const 8)) (i64.const 1675928482000000000))
+            (then (return (i32.const -1))))
+        (if (i64.ne (i64.load offset=48 (i32.const 8)) (i64.const 1675928482000000000))
+            (then (return (i32.const -2))))
         i32.const 0
+    )
+
+    (func (export "_main") (result i32)
+        call $check_times
+        ;; Leave the result on the stack, but clear filestat even on failure for snapshot comparisons.
+        (memory.fill (i32.const 8) (i32.const 0) (i32.const 64))
     )
 )

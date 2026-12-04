@@ -52,22 +52,18 @@ import java.nio.file.FileSystemLoopException;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.NotLinkException;
-import java.nio.file.attribute.FileTime;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
-import java.util.concurrent.TimeUnit;
 
 import org.graalvm.wasm.memory.WasmMemory;
 import org.graalvm.wasm.memory.WasmMemoryLibrary;
-import org.graalvm.wasm.predefined.wasi.WasiClockTimeGetNode;
 import org.graalvm.wasm.predefined.wasi.types.Dirent;
 import org.graalvm.wasm.predefined.wasi.types.Errno;
 import org.graalvm.wasm.predefined.wasi.types.Fdflags;
 import org.graalvm.wasm.predefined.wasi.types.Filetype;
-import org.graalvm.wasm.predefined.wasi.types.Fstflags;
 import org.graalvm.wasm.predefined.wasi.types.Lookupflags;
 import org.graalvm.wasm.predefined.wasi.types.Oflags;
 import org.graalvm.wasm.predefined.wasi.types.Rights;
@@ -326,18 +322,7 @@ class DirectoryFd extends Fd {
             if (hostChildFile == null) {
                 return Errno.Noent;
             }
-            if (isSet(fstFlags, Fstflags.Atim)) {
-                hostChildFile.setLastAccessTime(FileTime.from(atim, TimeUnit.NANOSECONDS), linkOptions);
-            }
-            if (isSet(fstFlags, Fstflags.AtimNow)) {
-                hostChildFile.setLastAccessTime(FileTime.from(WasiClockTimeGetNode.realtimeNow(), TimeUnit.NANOSECONDS), linkOptions);
-            }
-            if (isSet(fstFlags, Fstflags.Mtim)) {
-                hostChildFile.setLastModifiedTime(FileTime.from(mtim, TimeUnit.NANOSECONDS), linkOptions);
-            }
-            if (isSet(fstFlags, Fstflags.MtimNow)) {
-                hostChildFile.setLastModifiedTime(FileTime.from(WasiClockTimeGetNode.realtimeNow(), TimeUnit.NANOSECONDS), linkOptions);
-            }
+            return FdUtils.setTimes(hostChildFile, atim, mtim, fstFlags, linkOptions);
         } catch (IndexOutOfBoundsException e) {
             return Errno.Fault;
         } catch (IOException e) {
@@ -345,7 +330,6 @@ class DirectoryFd extends Fd {
         } catch (SecurityException e) {
             return Errno.Acces;
         }
-        return Errno.Success;
     }
 
     @Override

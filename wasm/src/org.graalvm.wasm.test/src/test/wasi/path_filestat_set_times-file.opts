@@ -1,2 +1,3 @@
 enable-io=true
-async-iterations=10000
+async-iterations=1000
+async-shared-iterations=200
