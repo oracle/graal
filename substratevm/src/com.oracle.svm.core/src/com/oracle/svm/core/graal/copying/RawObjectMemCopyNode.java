@@ -25,6 +25,7 @@
 package com.oracle.svm.core.graal.copying;
 
 import static jdk.graal.compiler.nodeinfo.InputType.Memory;
+import static jdk.graal.compiler.nodeinfo.InputType.State;
 import static jdk.graal.compiler.nodeinfo.NodeSize.SIZE_256;
 
 import org.graalvm.word.LocationIdentity;
@@ -37,8 +38,10 @@ import jdk.graal.compiler.nodeinfo.NodeInfo;
 import jdk.graal.compiler.nodes.ConstantNode;
 import jdk.graal.compiler.nodes.FixedNode;
 import jdk.graal.compiler.nodes.FixedWithNextNode;
+import jdk.graal.compiler.nodes.FrameState;
 import jdk.graal.compiler.nodes.NamedLocationIdentity;
 import jdk.graal.compiler.nodes.NodeView;
+import jdk.graal.compiler.nodes.StateSplit;
 import jdk.graal.compiler.nodes.ValueNode;
 import jdk.graal.compiler.nodes.calc.MulNode;
 import jdk.graal.compiler.nodes.extended.ArrayRangeWrite;
@@ -70,7 +73,7 @@ import jdk.vm.ci.meta.JavaKind;
  */
 @NodeIntrinsicFactory
 @NodeInfo(size = SIZE_256, cycles = NodeCycles.CYCLES_UNKNOWN, allowedUsageTypes = {Memory})
-public class RawObjectMemCopyNode extends FixedAccessNode implements ArrayRangeWrite, MemoryAccess, SingleMemoryKill, Lowerable {
+public class RawObjectMemCopyNode extends FixedAccessNode implements ArrayRangeWrite, MemoryAccess, SingleMemoryKill, StateSplit, Lowerable {
 
     public static final NodeClass<RawObjectMemCopyNode> TYPE = NodeClass.create(RawObjectMemCopyNode.class);
 
@@ -80,6 +83,8 @@ public class RawObjectMemCopyNode extends FixedAccessNode implements ArrayRangeW
     @Input private ValueNode source;
     @Input private ValueNode target;
     @Input private ValueNode length;
+
+    @OptionalInput(State) private FrameState stateAfter;
 
     public static boolean intrinsify(GraphBuilderContext b, boolean disjoint, ValueNode src, ValueNode srcOffset, ValueNode dest, ValueNode destOffset, ValueNode length) {
         var source = new OffsetAddressNode(src, srcOffset);
@@ -126,6 +131,23 @@ public class RawObjectMemCopyNode extends FixedAccessNode implements ArrayRangeW
 
     @NodeIntrinsic
     public static native void copyRawObjects(@ConstantNodeParameter boolean disjoint, Object source, long sourceOffset, Object target, long targetOffset, long length);
+
+    @Override
+    public FrameState stateAfter() {
+        return stateAfter;
+    }
+
+    @Override
+    public void setStateAfter(FrameState stateAfter) {
+        assert stateAfter == null || stateAfter.isAlive() : "frame state must be in a graph";
+        updateUsages(this.stateAfter, stateAfter);
+        this.stateAfter = stateAfter;
+    }
+
+    @Override
+    public boolean hasSideEffect() {
+        return true;
+    }
 
     @Override
     public LocationIdentity getKilledLocationIdentity() {
