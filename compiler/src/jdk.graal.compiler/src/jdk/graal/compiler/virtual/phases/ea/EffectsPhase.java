@@ -118,9 +118,9 @@ public abstract class EffectsPhase<CoreProvidersT extends CoreProviders> extends
                     try {
                         ReentrantBlockIterator.apply(closure, cfg.getStartBlock());
                     } catch (PartialEscapeClosure.RetryWithoutVirtualObjectIdReuse retry) {
-                        closure = createEffectsClosureForRetry(context, schedule, cfg, graph.getOptions(), (PartialEscapeClosure<?>) closure);
                         PartialEscapeClosure.COUNTER_ID_REUSE_RESTARTS.increment(debug);
                         reuseVirtualObjectIds = false;
+                        closure = createEffectsClosure(context, schedule, cfg, graph.getOptions(), reuseVirtualObjectIds);
                         ReentrantBlockIterator.apply(closure, cfg.getStartBlock());
                     }
 
@@ -168,12 +168,6 @@ public abstract class EffectsPhase<CoreProvidersT extends CoreProviders> extends
             pea.setReuseVirtualObjectIds(reuseVirtualObjectIds);
         }
         return closure;
-    }
-
-    private Closure<?> createEffectsClosureForRetry(CoreProvidersT context, ScheduleResult schedule, ControlFlowGraph cfg, OptionValues options, PartialEscapeClosure<?> discarded) {
-        // The discarded traversal has unwound, so virtualizers no longer need its object IDs.
-        discarded.resetVirtualObjectIds();
-        return createEffectsClosure(context, schedule, cfg, options, false);
     }
 
     protected abstract Closure<?> createEffectsClosure(CoreProvidersT context, ScheduleResult schedule, ControlFlowGraph cfg, OptionValues options);
