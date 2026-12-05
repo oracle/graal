@@ -50,7 +50,7 @@ suite = {
             },
             {
                 "name": "graalpython",
-                "version": "31768513ed706d5cef45d7fa3a7895fb080a67f3",
+                "version": "e8c1f0ad78187fcc1702d610948dfe52f803e8ec",
                 "dynamic": True,
                 "urls": [
                     {"url": "https://github.com/graalvm/graalpython.git", "kind": "git"},

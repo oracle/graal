@@ -46,8 +46,10 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
+import static org.junit.Assume.assumeTrue;
 
 import java.io.ByteArrayOutputStream;
 import java.io.DataInput;
@@ -63,6 +65,7 @@ import org.junit.Test;
 
 import com.oracle.truffle.api.RootCallTarget;
 import com.oracle.truffle.api.TruffleLanguage;
+import com.oracle.truffle.api.TruffleOptions;
 import com.oracle.truffle.api.bytecode.BytecodeBuilder;
 import com.oracle.truffle.api.bytecode.BytecodeConfig;
 import com.oracle.truffle.api.bytecode.BytecodeDescriptor;
@@ -965,6 +968,91 @@ public class SerializationTutorial {
         Planet planetAfterReparse = (Planet) rootNode.getCallTarget().call(0);
         assertEquals(PLANETS[0], planetAfterReparse);
         assertSame(planetBeforeReparse, planetAfterReparse);
+    }
+
+    /**
+     * <strong>Constant equality</strong>
+     * <p>
+     * For correctness reasons, the parser and deserializer must agree on constant equality. In
+     * this example, the parser creates distinct empty arrays, but the deserializer decodes empty
+     * arrays to the same singleton instance. This is a hard to debug problem that only surfaces
+     * in specific scenarios (like during reparsing).
+     * <p>
+     * Enable {@code -Dtruffle.DetailedAssertions=true} to detect this problem eagerly while
+     * loading serialized bytecode.
+     */
+    @Test
+    public void testConstantEquality() throws IOException {
+        assumeTrue("Run with -Dtruffle.DetailedAssertions=true to demonstrate the diagnostic.", TruffleOptions.DetailedAssertions);
+
+        // This parser creates two distinct empty array constants.
+        BytecodeParser<SerializableBytecodeNodeGen.Builder> faultyParser = b -> {
+            b.beginRoot();
+            b.beginReturn();
+            b.beginAdd();
+            for (int i = 0; i < 2; i++) {
+                b.beginArrayLength();
+                b.emitLoadConstant(new Object[0]);
+                b.endArrayLength();
+            }
+            b.endAdd();
+            b.endReturn();
+            b.endRoot();
+        };
+
+        // The serializer encodes each array normally, but the deserializer canonicalizes empty arrays.
+        Object[] emptyArray = new Object[0];
+        BytecodeSerializer serializer = new ExampleBytecodeSerializer();
+        BytecodeDeserializer deserializer = new ExampleBytecodeDeserializer() {
+            @Override
+            protected Object doDeserialize(DeserializerContext context, DataInput buffer, byte typeCode) throws IOException {
+                if (typeCode == TYPE_OBJECT_ARRAY) {
+                    int length = buffer.readInt();
+                    if (length == 0) {
+                        return emptyArray;
+                    }
+                    Object[] result = new Object[length];
+                    for (int i = 0; i < length; i++) {
+                        result[i] = deserialize(context, buffer);
+                    }
+                    return result;
+                } else {
+                    return super.doDeserialize(context, buffer, typeCode);
+                }
+            }
+        };
+
+        ByteArrayOutputStream faultyOutput = new ByteArrayOutputStream();
+        SerializableBytecodeNodeGen.BYTECODE.serializeBuilderBytecode(new DataOutputStream(faultyOutput), serializer, faultyParser);
+        Supplier<DataInput> faultyInput = () -> SerializationUtils.createByteBufferDataInput(ByteBuffer.wrap(faultyOutput.toByteArray()));
+        // The extra assertion identifies the constants that became equal during deserialization.
+        AssertionError error = assertThrows(AssertionError.class,
+                        () -> SerializableBytecodeNodeGen.BYTECODE.deserializeBuilderBytecode(getLanguage(), BytecodeConfig.DEFAULT, faultyInput, deserializer));
+        assertTrue(error.getMessage(), error.getMessage().contains("Distinct constants at serialized object table indices"));
+
+        // Fix the parser to canonicalize empty arrays too, so both sides agree on equality.
+        BytecodeParser<SerializableBytecodeNodeGen.Builder> fixedParser = b -> {
+            b.beginRoot();
+            b.beginReturn();
+            b.beginAdd();
+            for (int i = 0; i < 2; i++) {
+                b.beginArrayLength();
+                b.emitLoadConstant(emptyArray);
+                b.endArrayLength();
+            }
+            b.endAdd();
+            b.endReturn();
+            b.endRoot();
+        };
+
+        ByteArrayOutputStream fixedOutput = new ByteArrayOutputStream();
+        SerializableBytecodeNodeGen.BYTECODE.serializeBuilderBytecode(new DataOutputStream(fixedOutput), serializer, fixedParser);
+        Supplier<DataInput> fixedInput = () -> SerializationUtils.createByteBufferDataInput(ByteBuffer.wrap(fixedOutput.toByteArray()));
+        SerializableBytecodeNode rootNode = SerializableBytecodeNodeGen.BYTECODE.deserializeBuilderBytecode(
+                        getLanguage(), BytecodeConfig.DEFAULT, fixedInput, deserializer).getNode(0);
+        assertEquals(0, rootNode.getCallTarget().call());
+        assertTrue(rootNode.getRootNodes().ensureComplete());
+        assertEquals(0, rootNode.getCallTarget().call());
     }
 
     /**

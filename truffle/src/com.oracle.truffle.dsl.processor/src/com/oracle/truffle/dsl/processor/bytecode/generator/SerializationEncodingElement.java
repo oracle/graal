@@ -144,6 +144,7 @@ final class SerializationEncodingElement extends AbstractElement {
         }
         this.add(createWriteRootConstants());
         this.add(createReadRootConstants());
+        this.add(createValidateRootConstants());
         this.add(createWriteObjectReference());
         this.add(createReadObjectReference());
         this.add(createWriteSourceTable());
@@ -608,6 +609,11 @@ final class SerializationEncodingElement extends AbstractElement {
         b.declaration(type(int.class), "numNodes", "checkReadInt(buffer, 0)");
         b.declaration(type(long.class), "configEncoding", "executionBytecodeEncoding");
         b.declaration(arrayOf(type(Object.class)), "constants", "readRootConstants(buffer, executionBytecodeEncoding, context)");
+        b.startAssert();
+        if (!parent.model.additionalAssertions) {
+            b.string("!").staticReference(types.TruffleOptions, "DetailedAssertions").string(" || ");
+        }
+        b.string("validateRootConstants(constants)").end();
         if (parent.model.hasYieldOperation()) {
             b.lineComment("Derive the root's has-yields bit from its continuation constants.");
             b.startFor().string("Object constant : constants").end().startBlock();
@@ -819,6 +825,36 @@ final class SerializationEncodingElement extends AbstractElement {
             b.end();
         }
         b.startReturn().string("constants").end();
+        return method;
+    }
+
+    private CodeExecutableElement createValidateRootConstants() {
+        CodeExecutableElement method = new CodeExecutableElement(Set.of(PRIVATE, STATIC), type(boolean.class), "validateRootConstants");
+        method.addParameter(new CodeVariableElement(arrayOf(type(Object.class)), "constants"));
+        CodeTreeBuilder b = method.createBuilder();
+        b.startDeclaration(types.BytecodeSupport_ConstantsBuffer, "seen").startNew(types.BytecodeSupport_ConstantsBuffer).end(2);
+        b.startFor().string("int i = 0; i < constants.length; i++").end().startBlock();
+        b.declaration(type(Object.class), "constant", "constants[i]");
+        b.lineComment("Reserve internal slots without deduplicating them, keeping diagnostic indices aligned with the pool.");
+        b.startIf().string("constant == null");
+        if (parent.model.hasYieldOperation()) {
+            b.string(" || constant instanceof ").type(continuationData.asType());
+        }
+        if (parent.model.enableInstructionTracing) {
+            b.string(" || constant instanceof ").type(parent.instructionTracerAccessImplElement.asType());
+        }
+        b.end().startBlock();
+        b.statement("seen.addNull()");
+        b.statement("continue");
+        b.end();
+        b.declaration(type(int.class), "previousIndex", "seen.add(constant)");
+        b.startAssert().string("previousIndex == i : ");
+        b.doubleQuote("Distinct constants at constant pool slots ").string(" + previousIndex + ");
+        b.doubleQuote(" and ").string(" + i + ").doubleQuote(" deserialized to an equal object ").string(" + constant + ");
+        b.doubleQuote(". The objects were distinct during parsing but equal after deserialization. " +
+                        "The deserializer must preserve distinctions between constants, or the parser must canonicalize them to match deserialization.").end();
+        b.end();
+        b.statement("return true");
         return method;
     }
 
