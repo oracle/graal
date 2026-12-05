@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2019, 2021, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2019, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -26,8 +26,14 @@ package com.oracle.svm.truffle.nfi.windows;
 
 import org.graalvm.nativeimage.ImageSingletons;
 import org.graalvm.nativeimage.Platform;
+import org.graalvm.nativeimage.StackValue;
+import org.graalvm.nativeimage.UnmanagedMemory;
+import org.graalvm.nativeimage.c.CContext;
+import org.graalvm.nativeimage.c.function.CFunction;
 import org.graalvm.nativeimage.c.type.CCharPointer;
+import org.graalvm.nativeimage.c.type.CIntPointer;
 import org.graalvm.nativeimage.c.type.CTypeConversion;
+import org.graalvm.nativeimage.c.type.WordPointer;
 import org.graalvm.word.PointerBase;
 import org.graalvm.word.impl.Word;
 
@@ -35,7 +41,10 @@ import com.oracle.svm.core.feature.InternalFeature;
 import com.oracle.svm.core.jdk.PlatformNativeLibrarySupport;
 import com.oracle.svm.core.windows.WindowsUtils;
 import com.oracle.svm.core.windows.headers.LibLoaderAPI;
+import com.oracle.svm.core.windows.headers.Process;
+import com.oracle.svm.core.windows.headers.WinBase.HANDLE;
 import com.oracle.svm.core.windows.headers.WinBase.HMODULE;
+import com.oracle.svm.core.windows.headers.WindowsDirectives;
 import com.oracle.svm.core.windows.headers.WindowsLibC;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.DisallowLayered;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.NoLayeredCallbacks;
@@ -103,7 +112,15 @@ final class WindowsTruffleNFISupport extends TruffleNFISupport {
 
         PointerBase ret;
         if (library == 0) {
+            /*
+             * The "default" library: mirror dlsym(RTLD_DEFAULT, ...) over the whole process, like
+             * the JNI implementation in lookup_win32.c. findBuiltinSymbol only searches the image
+             * executable's own export table.
+             */
             ret = nativeLibrarySupport.findBuiltinSymbol(name);
+            if (ret.isNull()) {
+                ret = lookupInLoadedModules(name);
+            }
         } else {
             try (CTypeConversion.CCharPointerHolder symbol = CTypeConversion.toCString(name)) {
                 ret = LibLoaderAPI.GetProcAddress(Word.pointer(library), symbol.get());
@@ -116,4 +133,61 @@ final class WindowsTruffleNFISupport extends TruffleNFISupport {
         }
         return ret.rawValue();
     }
+
+    /** Initial capacity of the module handle buffer; grown once if the process has more. */
+    private static final int INITIAL_MODULE_CAPACITY = 128;
+
+    /** Size of an {@code HMODULE}. Native image supports only 64-bit Windows. */
+    private static final int HMODULE_SIZE = Long.BYTES;
+
+    private static PointerBase lookupInLoadedModules(String name) {
+        HANDLE process = Process.NoTransitions.GetCurrentProcess();
+        CIntPointer needed = StackValue.get(CIntPointer.class);
+        int capacity = INITIAL_MODULE_CAPACITY * HMODULE_SIZE;
+        for (int attempt = 0; attempt < 2; attempt++) {
+            WordPointer modules = UnmanagedMemory.malloc(capacity);
+            try {
+                if (Psapi.K32EnumProcessModules(process, modules, capacity, needed) == 0) {
+                    return Word.nullPointer();
+                }
+                int written = needed.read();
+                if (written > capacity && attempt == 0) {
+                    /* More modules than fit the buffer. Retry once with an exactly sized one. */
+                    capacity = written;
+                    continue;
+                }
+                /*
+                 * A concurrent load may have grown the set since the call; only trust what was
+                 * written.
+                 */
+                int count = Math.min(written, capacity) / HMODULE_SIZE;
+                try (CTypeConversion.CCharPointerHolder symbol = CTypeConversion.toCString(name)) {
+                    for (int i = 0; i < count; i++) {
+                        HMODULE module = modules.read(i);
+                        PointerBase ret = LibLoaderAPI.GetProcAddress(module, symbol.get());
+                        if (ret.isNonNull()) {
+                            return ret;
+                        }
+                    }
+                }
+                return Word.nullPointer();
+            } finally {
+                UnmanagedMemory.free(modules);
+            }
+        }
+        return Word.nullPointer();
+    }
+}
+
+/**
+ * {@code EnumProcessModules} is declared in psapi.h, but kernel32.dll exports it as
+ * {@code K32EnumProcessModules} on Windows 7 and later, so binding that name needs no extra import
+ * library.
+ */
+@CContext(WindowsDirectives.class)
+final class Psapi {
+    // Checkstyle: stop
+    @CFunction
+    static native int K32EnumProcessModules(HANDLE hProcess, WordPointer lphModule, int cb, CIntPointer lpcbNeeded);
+    // Checkstyle: resume
 }
