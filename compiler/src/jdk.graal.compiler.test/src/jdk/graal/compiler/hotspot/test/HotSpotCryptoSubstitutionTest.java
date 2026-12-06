@@ -593,7 +593,15 @@ public class HotSpotCryptoSubstitutionTest extends HotSpotGraalCompilerTest {
         byte[] result = sig.sign();
 
         sig.initVerify(kp.getPublic());
+        sig.update(input.clone());
         boolean verifyResult = sig.verify(result);
+        assertTrue("ML-DSA signature verification failed for the signed message", verifyResult);
+
+        byte[] tamperedInput = input.clone();
+        tamperedInput[0] ^= 1;
+        sig.initVerify(kp.getPublic());
+        sig.update(tamperedInput);
+        assertFalse("ML-DSA signature verification accepted a tampered message", sig.verify(result));
 
         byte[] newResult = Arrays.copyOf(result, result.length + 1);
         newResult[result.length] = (byte) (verifyResult ? 1 : 0);
