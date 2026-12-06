@@ -25,9 +25,11 @@
 package jdk.graal.compiler.hotspot.test;
 
 import org.junit.Assert;
+import org.junit.Assume;
 import org.junit.Before;
 import org.junit.Test;
 
+import jdk.graal.compiler.api.directives.GraalDirectives;
 import jdk.graal.compiler.core.common.CompressEncoding;
 import jdk.graal.compiler.core.common.GraalOptions;
 import jdk.graal.compiler.core.common.type.ObjectStamp;
@@ -48,6 +50,7 @@ import jdk.graal.compiler.nodes.java.MethodCallTargetNode;
 import jdk.graal.compiler.nodes.java.TypeSwitchNode;
 import jdk.graal.compiler.nodes.memory.address.OffsetAddressNode;
 import jdk.graal.compiler.options.OptionValues;
+import jdk.graal.compiler.phases.common.UseTrappingNullChecksPhase;
 import jdk.graal.compiler.phases.common.inlining.InliningPhase;
 import jdk.graal.compiler.phases.common.inlining.InliningUtil;
 import jdk.graal.compiler.phases.common.inlining.policy.GreedyInliningPolicy;
@@ -55,6 +58,7 @@ import jdk.graal.compiler.phases.common.priorityinline.PriorityInliningPhase;
 import jdk.graal.compiler.serviceprovider.SpeculationReasonGroup;
 
 import jdk.vm.ci.code.InstalledCode;
+import jdk.vm.ci.code.site.ImplicitExceptionDispatch;
 import jdk.vm.ci.hotspot.HotSpotResolvedJavaMethod;
 import jdk.vm.ci.meta.DeoptimizationAction;
 import jdk.vm.ci.meta.DeoptimizationReason;
@@ -72,6 +76,9 @@ import jdk.vm.ci.meta.TriState;
  */
 public class DeoptCycleTest extends HotSpotGraalCompilerTest {
     private static final SpeculationReasonGroup SPECULATIONS = new SpeculationReasonGroup("DeoptCycleTest", String.class);
+    private static final SpeculationReason NULL_CHECK_SPECULATION = SPECULATIONS.createSpeculationReason("implicit null check");
+
+    private Object nullableField;
 
     public interface Receiver {
         int value();
@@ -235,6 +242,41 @@ public class DeoptCycleTest extends HotSpotGraalCompilerTest {
         Assert.assertTrue("Observed null receivers must stop invalidating code after recompilation", second.isValid());
         Assert.assertEquals(1, second.executeVarargs(receiver));
         Assert.assertTrue(second.isValid());
+    }
+
+    public Object sharedNullCheck() {
+        Object value = nullableField;
+        if (value == null) {
+            GraalDirectives.deoptimize(DeoptimizationAction.InvalidateReprofile, DeoptimizationReason.NullCheckException, false);
+        }
+        return value;
+    }
+
+    public Object speculativeNullCheck() {
+        Object value = nullableField;
+        if (value == null) {
+            GraalDirectives.deoptimize(DeoptimizationAction.InvalidateReprofile, DeoptimizationReason.NullCheckException, NULL_CHECK_SPECULATION);
+        }
+        return value;
+    }
+
+    @Test
+    public void testImplicitNullCheckDispatch() {
+        OptionValues options = getInitialOptions();
+        Assume.assumeTrue(UseTrappingNullChecksPhase.Options.UseTrappingNullChecks.getValue(options));
+        Assume.assumeTrue(createSuites(options).getLowTier().findPhase(UseTrappingNullChecksPhase.class) != null);
+
+        ImplicitExceptionDispatch shared = implicitNullCheckDispatch("sharedNullCheck");
+        Assert.assertEquals(shared.pcOffset, shared.dispatchOffset);
+
+        ImplicitExceptionDispatch speculative = implicitNullCheckDispatch("speculativeNullCheck");
+        Assert.assertNotEquals(speculative.pcOffset, speculative.dispatchOffset);
+    }
+
+    private ImplicitExceptionDispatch implicitNullCheckDispatch(String snippet) {
+        var dispatches = compile(snippet).getInfopoints().stream().filter(ImplicitExceptionDispatch.class::isInstance).map(ImplicitExceptionDispatch.class::cast).toList();
+        Assert.assertEquals(snippet, 1, dispatches.size());
+        return dispatches.getFirst();
     }
 
     @Test
