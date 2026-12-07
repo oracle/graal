@@ -113,19 +113,19 @@ public class BreakChainedPhisPhase extends Phase {
 
     @Override
     public void run(StructuredGraph graph) {
-        if (graph.getLastSchedule() == null || !graph.isLastScheduleValid()) {
-            runSchedulePhase(graph);
-        }
-        StructuredGraph.ScheduleResult result = graph.getLastSchedule();
-        NodeMap<HIRBlock> nodeToBlockMap = result.getNodeToBlockMap();
-        BlockMap<List<Node>> blockToNodesMap = result.getBlockToNodesMap();
+        NodeMap<HIRBlock> nodeToBlockMap = null;
+        BlockMap<List<Node>> blockToNodesMap = null;
 
         for (LoopBeginNode loopBeginNode : graph.getNodes(LoopBeginNode.TYPE)) {
-            for (ValuePhiNode phi : loopBeginNode.valuePhis()) {
+            // Computing the schedule can delete unused phis.
+            for (ValuePhiNode phi : loopBeginNode.valuePhis().snapshot()) {
+                if (!phi.isAlive()) {
+                    continue;
+                }
                 for (int i = 1; i < phi.valueCount(); i++) {
                     AbstractEndNode endNode = loopBeginNode.phiPredecessorAt(i);
                     ValueNode value = phi.valueAt(i);
-                    if (value == phi || !(value instanceof ValuePhiNode) || !(endNode instanceof LoopEndNode) || nodeToBlockMap.isNew(endNode)) {
+                    if (value == phi || !(value instanceof ValuePhiNode) || !(endNode instanceof LoopEndNode)) {
                         continue;
                     }
                     ValuePhiNode inputPhi = (ValuePhiNode) value;
@@ -133,6 +133,20 @@ public class BreakChainedPhisPhase extends Phase {
                         continue;
                     }
                     // Looks like we have a chained phi here.
+                    if (nodeToBlockMap == null) {
+                        if (graph.getLastSchedule() == null || !graph.isLastScheduleValid()) {
+                            runSchedulePhase(graph);
+                        }
+                        StructuredGraph.ScheduleResult result = graph.getLastSchedule();
+                        nodeToBlockMap = result.getNodeToBlockMap();
+                        blockToNodesMap = result.getBlockToNodesMap();
+                        if (!phi.isAlive()) {
+                            break;
+                        }
+                    }
+                    if (nodeToBlockMap.isNew(endNode)) {
+                        continue;
+                    }
                     HIRBlock block = nodeToBlockMap.get(endNode);
                     if (block == null) {
                         // Skip unscheduled loop ends.
