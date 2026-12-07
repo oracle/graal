@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2011, 2022, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2011, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -104,6 +104,11 @@ public class PartialEscapePhase extends EffectsPhase<CoreProviders> {
         super(iterative ? EscapeAnalysisIterations.getValue(options) : 1, canonicalizer);
         this.readElimination = readElimination;
         this.cleanupPhase = cleanupPhase;
+    }
+
+    /** Uses an explicit iteration bound with the configured early read-elimination policy. */
+    protected PartialEscapePhase(int iterations, CanonicalizerPhase canonicalizer, OptionValues options) {
+        this(iterations, Options.OptEarlyReadElimination.getValue(options), canonicalizer, null);
     }
 
     public PartialEscapePhase(int iterations, boolean readElimination, CanonicalizerPhase canonicalizer, BasePhase<CoreProviders> cleanupPhase) {
