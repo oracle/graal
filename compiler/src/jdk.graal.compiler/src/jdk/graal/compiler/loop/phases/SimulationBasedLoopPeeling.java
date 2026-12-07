@@ -222,6 +222,11 @@ import jdk.vm.ci.meta.TriState;
 public class SimulationBasedLoopPeeling {
 
     public static final CounterKey PeelingsIgnored = DebugContext.counter("SimulationBasedPeeling_Ignored");
+    /**
+     * Counts candidates that reach peeling simulation.
+     */
+    public static final CounterKey PeelingSimulations = DebugContext.counter("SimulationBasedPeeling_Simulations");
+
     public static final CounterKey PossiblePeelings = DebugContext.counter("SimulationBasedPeeling_Possible");
     public static final CounterKey VectorizablePeelingsIgnored = DebugContext.counter("SimulationBasedPeeling_NotPeeledVectorizable");
 
@@ -617,6 +622,7 @@ public class SimulationBasedLoopPeeling {
 
         // compute the benefit of peeling based on simulating a peeling and optimizing the
         // simulation result
+        PeelingSimulations.increment(graph.getDebug());
         final PeelingBenefit simulationBenefit = computePeelingBenefit(loop, cfg, providers, factors);
         // compute static benefit factors for peeling
         final double benefit = computeBenefit(loop, simulationBenefit, cfg, providers);

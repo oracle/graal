@@ -26,11 +26,15 @@ package jdk.graal.compiler.loop.test;
 
 import static jdk.graal.compiler.loop.phases.LoopPeelingPhase.Options.IterativePeelingLimit;
 
+import java.util.ListIterator;
+
 import org.junit.Assert;
 import org.junit.Test;
 
 import jdk.graal.compiler.api.directives.GraalDirectives;
+import jdk.graal.compiler.core.common.GraalOptions;
 import jdk.graal.compiler.core.test.GraalCompilerTest;
+import jdk.graal.compiler.core.test.TestPhase;
 import jdk.graal.compiler.debug.DebugOptions;
 import jdk.graal.compiler.duplication.phases.simulation.DuplicationOptions;
 import jdk.graal.compiler.loop.phases.LoopPeelingPhase;
@@ -38,11 +42,25 @@ import jdk.graal.compiler.loop.phases.SimulationBasedLoopPeeling;
 import jdk.graal.compiler.nodes.LoopBeginNode;
 import jdk.graal.compiler.nodes.StructuredGraph;
 import jdk.graal.compiler.options.OptionValues;
+import jdk.graal.compiler.phases.BasePhase;
+import jdk.graal.compiler.phases.contract.NodeCostUtil;
+import jdk.graal.compiler.phases.tiers.HighTierContext;
+import jdk.graal.compiler.phases.tiers.Suites;
 
 /**
  * Tests that simulation-based peeling shares a graph-size check across candidate loops.
  */
 public class LoopPeelingGraphSizeTest extends GraalCompilerTest {
+
+    /**
+     * The graph size immediately before the high-tier peeling phase in the most recent compilation.
+     */
+    private int sizeBeforePeeling;
+
+    /**
+     * The expected number of candidates that reach high-tier peeling simulation in the current run.
+     */
+    private int expectedSimulations;
 
     /**
      * Two counted loops in the same compilation.
@@ -75,6 +93,58 @@ public class LoopPeelingGraphSizeTest extends GraalCompilerTest {
     }
 
     /**
+     * Provides a constant counted loop followed by a loop with a dynamic start and limit.
+     */
+    public static int growingTripCountGraph(int start, int limit) {
+        int sum = 0;
+        for (int i = 0; i < 32; i++) {
+            sum += GraalDirectives.sideEffect(i);
+        }
+        for (int i = start; i < limit; i++) {
+            sum += GraalDirectives.sideEffect(i);
+        }
+        return sum;
+    }
+
+    /**
+     * Checks that trip-count nodes added for the second candidate can exhaust the size budget.
+     */
+    @Test
+    public void graphCrossesSizeLimitWithinRound() {
+        OptionValues options = new OptionValues(getInitialOptions(),
+                        DebugOptions.Counters, LoopPeelingPhase.GraphSizeChecks.getName() + "," + SimulationBasedLoopPeeling.PeelingSimulations.getName(),
+                        GraalOptions.FullUnroll, false,
+                        SimulationBasedLoopPeeling.Options.SimulationBasedLoopPeeling, true,
+                        SimulationBasedLoopPeeling.Options.PeelingConsideredMinRelativeFrequency, 0D,
+                        SimulationBasedLoopPeeling.Options.PeelingConsideredMinLoopIterations, 0D,
+                        IterativePeelingLimit, 1,
+                        DuplicationOptions.MaxGraphSizeNodeCost, Integer.MAX_VALUE);
+        expectedSimulations = 2;
+        test(options, "growingTripCountGraph", 3, 10);
+        Assert.assertTrue("the first graph must provide a positive size budget", sizeBeforePeeling > 0);
+        expectedSimulations = 1;
+        test(new OptionValues(options, DuplicationOptions.MaxGraphSizeNodeCost, sizeBeforePeeling), "growingTripCountGraph", 3, 10);
+    }
+
+    /**
+     * Measures the graph size immediately before the regular peeling phase.
+     */
+    @Override
+    protected Suites createSuites(OptionValues options) {
+        Suites suites = super.createSuites(options);
+        ListIterator<BasePhase<? super HighTierContext>> peeling = suites.getHighTier().findPhase(LoopPeelingPhase.class);
+        Assert.assertNotNull("high tier must include loop peeling", peeling);
+        peeling.previous();
+        peeling.add(new TestPhase() {
+            @Override
+            protected void run(StructuredGraph graph) {
+                sizeBeforePeeling = NodeCostUtil.computeGraphSize(graph);
+            }
+        });
+        return suites;
+    }
+
+    /**
      * Compiles two loops that exceed the graph-size limit in every selection round.
      */
     private void testGraphSizeChecks(int iterations) {
@@ -89,10 +159,18 @@ public class LoopPeelingGraphSizeTest extends GraalCompilerTest {
     }
 
     /**
-     * Checks that the size limit rejects both loops after one whole-graph scan per round.
+     * Checks that candidate selection uses one whole-graph scan per round. Verifies that an
+     * initially over-budget graph is never peeled and that a candidate is skipped if its trip-count
+     * nodes push the graph over budget before simulation.
      */
     @Override
     protected void checkHighTierGraph(StructuredGraph graph) {
+        if (graph.method().getName().equals("growingTripCountGraph")) {
+            Assert.assertEquals("trip-count growth should block the second simulation only with the measured limit",
+                            expectedSimulations, SimulationBasedLoopPeeling.PeelingSimulations.getCurrentValue(graph.getDebug()));
+            Assert.assertEquals("both candidates must share one full size scan", 1, LoopPeelingPhase.GraphSizeChecks.getCurrentValue(graph.getDebug()));
+            return;
+        }
         Assert.assertEquals("both loops must survive to the end of high tier", 2, graph.getNodes(LoopBeginNode.TYPE).count());
         for (LoopBeginNode loop : graph.getNodes(LoopBeginNode.TYPE)) {
             Assert.assertEquals("the graph exceeds the peeling size limit", 0, loop.peelings());

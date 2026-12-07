@@ -46,8 +46,9 @@ public interface LoopPolicies {
     }
 
     /**
-     * Decides whether to peel a loop. The graph size is sampled on first request and shared by all
-     * candidates in the current peeling iteration.
+     * Decides whether to peel a loop. Candidates in the current peeling iteration share a
+     * graph-size estimate. It is sampled on first request, updated when nodes are added, and
+     * resampled on the next request after a node is removed.
      */
     boolean shouldPeel(Loop loop, ControlFlowGraph cfg, CoreProviders providers, int peelingIteration, Supplier<Integer> graphSize);
 
