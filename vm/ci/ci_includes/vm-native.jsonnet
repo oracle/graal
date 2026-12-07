@@ -120,7 +120,7 @@ local graal_common = import '../../../ci/ci_common/common.jsonnet';
     for mode in truffle_isolate_modes
     for platform in truffle_isolate_platforms
   ],
-  local truffle_isolate_oracle_jdk_versions = ['21', '25'],
+  local truffle_isolate_oracle_jdk_versions = ['25'],
   local truffle_isolate_oraclejdk_unittest_jobs = [
     (
       local timelimit = '1:00:00';
