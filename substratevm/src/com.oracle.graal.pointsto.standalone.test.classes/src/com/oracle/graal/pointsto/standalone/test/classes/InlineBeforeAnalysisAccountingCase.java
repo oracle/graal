@@ -25,7 +25,8 @@
 package com.oracle.graal.pointsto.standalone.test.classes;
 
 public class InlineBeforeAnalysisAccountingCase {
-    private static int sink;
+    // These stores give the test's inlining policy a point at which to abort an inline.
+    @SuppressWarnings("unused") private static int sink;
 
     public static int leaf(int input) {
         sink = input;
