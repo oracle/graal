@@ -86,7 +86,7 @@ import jdk.vm.ci.meta.AllocatableValue;
 import jdk.vm.ci.meta.Value;
 
 // @formatter:off
-@SyncPort(from = "https://github.com/openjdk/jdk25u/blob/f45ef0ce82910c980b27e832a9db6fb668717d8a/src/hotspot/cpu/x86/stubGenerator_x86_64_kyber.cpp#L742-L780",
+@SyncPort(from = "https://github.com/openjdk/jdk25u/blob/79319cb9b5b7531663f0e4c576e832524b0402e7/src/hotspot/cpu/x86/stubGenerator_x86_64_kyber.cpp#L763-L801",
           sha1 = "82c7aa8d0b11e50862fd67e5bf7adb4cae219a36")
 // @formatter:on
 public final class AMD64KyberAddPoly2Op extends AMD64LIRInstruction {

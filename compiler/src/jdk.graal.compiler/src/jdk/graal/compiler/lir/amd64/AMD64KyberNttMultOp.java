@@ -103,9 +103,14 @@ import jdk.vm.ci.code.Register;
 import jdk.vm.ci.meta.AllocatableValue;
 import jdk.vm.ci.meta.Value;
 
+/**
+ * Multiplies two polynomials in the NTT domain. The stub uses Montgomery multiplication
+ * where the Java implementation uses Barrett reduction. Both produce the same result
+ * modulo the ML-KEM modulus.
+ */
 // @formatter:off
-@SyncPort(from = "https://github.com/openjdk/jdk25u/blob/f45ef0ce82910c980b27e832a9db6fb668717d8a/src/hotspot/cpu/x86/stubGenerator_x86_64_kyber.cpp#L622-L735",
-          sha1 = "c09485388c16845bf7c338bf206513d58d2cc223")
+@SyncPort(from = "https://github.com/openjdk/jdk25u/blob/79319cb9b5b7531663f0e4c576e832524b0402e7/src/hotspot/cpu/x86/stubGenerator_x86_64_kyber.cpp#L616-L756",
+          sha1 = "4edbcc0cd463780d8a0ee359daa2ffcf29b4b46a")
 // @formatter:on
 public final class AMD64KyberNttMultOp extends AMD64LIRInstruction {
     public static final LIRInstructionClass<AMD64KyberNttMultOp> TYPE = LIRInstructionClass.create(AMD64KyberNttMultOp.class);
