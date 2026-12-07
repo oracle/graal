@@ -73,7 +73,7 @@ final class PolyglotBindingsValue extends PolyglotValueDispatch {
         if (creatorContext == null) {
             throw new IllegalStateException("The Context is already closed.");
         }
-        return entry.asValue(creatorContext);
+        return impl.getAPIAccess().newValue(entry.dispatch(), entry.languageContext(), entry.receiver(), creatorContext);
     }
 
     @Override

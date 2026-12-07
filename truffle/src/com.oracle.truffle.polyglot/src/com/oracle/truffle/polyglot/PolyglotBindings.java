@@ -44,17 +44,20 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
-import org.graalvm.polyglot.Context;
-import org.graalvm.polyglot.Value;
 import org.graalvm.polyglot.impl.AbstractPolyglotImpl.AbstractValueDispatch;
 
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
+import com.oracle.truffle.api.dsl.Bind;
+import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.interop.InteropLibrary;
 import com.oracle.truffle.api.interop.InvalidArrayIndexException;
 import com.oracle.truffle.api.interop.TruffleObject;
 import com.oracle.truffle.api.interop.UnknownIdentifierException;
 import com.oracle.truffle.api.library.ExportLibrary;
 import com.oracle.truffle.api.library.ExportMessage;
+import com.oracle.truffle.api.nodes.Node;
+import com.oracle.truffle.api.profiles.InlinedBranchProfile;
+import com.oracle.truffle.api.profiles.InlinedConditionProfile;
 import com.oracle.truffle.api.utilities.TriState;
 
 @ExportLibrary(InteropLibrary.class)
@@ -63,16 +66,6 @@ final class PolyglotBindings implements TruffleObject {
     record Entry(PolyglotLanguageContext languageContext, Object receiver, AbstractValueDispatch dispatch) {
         Entry(PolyglotLanguageContext languageContext, Object receiver) {
             this(languageContext, receiver, languageContext.getLanguageInstance().lookupValueCache(languageContext.context, receiver));
-        }
-
-        Value asValue(Context creatorContext) {
-            return languageContext.getAPIAccess().newValue(dispatch, languageContext, receiver, creatorContext);
-        }
-
-        Object asGuestValue() {
-            PolyglotContextImpl current = PolyglotFastThreadLocals.getContextWithNode(null);
-            Object migrated = languageContext.context == current ? receiver : current.migrateValue(receiver, languageContext.context);
-            return current.engine.host.toGuestValue(null, migrated, false);
         }
     }
 
@@ -111,18 +104,33 @@ final class PolyglotBindings implements TruffleObject {
         return true;
     }
 
-    @ExportMessage
     @TruffleBoundary
-    Object readMember(String member) throws UnknownIdentifierException {
-        Entry value = getBindings().get(member);
-        if (value == null) {
+    private Entry lookupMember(String member) {
+        return getBindings().get(member);
+    }
+
+    @ExportMessage
+    Object readMember(String member,
+                    @Bind Node node,
+                    @Cached InlinedBranchProfile missingMember,
+                    @Cached InlinedConditionProfile guestBindings,
+                    @Cached InlinedBranchProfile migration) throws UnknownIdentifierException {
+        Entry entry = lookupMember(member);
+        if (entry == null) {
+            missingMember.enter(node);
             throw UnknownIdentifierException.create(member);
         }
-        if (languageContext != null) {
-            return value.asGuestValue();
-        } else {
-            return value.receiver();
+        Object receiver = entry.receiver();
+        if (guestBindings.profile(node, languageContext != null)) {
+            PolyglotContextImpl current = PolyglotFastThreadLocals.getContextWithNode(node);
+            PolyglotContextImpl origin = entry.languageContext().context;
+            if (origin != current) {
+                migration.enter(node);
+                receiver = current.migrateValue(receiver, origin);
+            }
+            return PolyglotFastThreadLocals.getEngine(node).host.toGuestValue(node, receiver, false);
         }
+        return receiver;
     }
 
     @ExportMessage
