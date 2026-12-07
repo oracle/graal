@@ -76,7 +76,6 @@ import org.graalvm.nativeimage.impl.AnnotationExtractor;
 import org.graalvm.nativeimage.impl.CConstantValueSupport;
 import org.graalvm.nativeimage.impl.RuntimeSerializationSupport;
 import org.graalvm.nativeimage.impl.RuntimeStateSupport;
-import org.graalvm.nativeimage.impl.SizeOfSupport;
 import org.graalvm.nativeimage.impl.VMRuntimeSupport;
 import org.graalvm.word.PointerBase;
 import com.oracle.graal.pointsto.AnalysisObjectScanningObserver;
@@ -125,6 +124,7 @@ import com.oracle.svm.core.OS;
 import com.oracle.svm.core.ParsingReason;
 import com.oracle.svm.core.SubstrateOptions;
 import com.oracle.svm.core.SubstrateTarget;
+import com.oracle.svm.core.c.struct.BuilderSizeOfSupport;
 import com.oracle.svm.core.c.struct.OffsetOf;
 import com.oracle.svm.core.cpufeature.RuntimeCPUFeatureCheck;
 import com.oracle.svm.core.graal.EconomyGraalConfiguration;
@@ -1612,7 +1612,9 @@ public class NativeImageGenerator {
             cEnumProcessor.setNativeLibraries(nativeLibs);
             processNativeLibraryImports(nativeLibs, classInitializationSupport);
 
-            ImageSingletons.add(SizeOfSupport.class, new SizeOfSupportImpl(nativeLibs));
+            var sizeOfSupport = new SizeOfSupportImpl(nativeLibs);
+            ImageSingletons.add(BuilderSizeOfSupport.class, sizeOfSupport);
+            GuestImageGeneratorSupport.installSizeOfSupport(sizeOfSupport);
             ImageSingletons.add(OffsetOf.Support.class, new OffsetOfSupportImpl(nativeLibs));
             ImageSingletons.add(CConstantValueSupport.class, new CConstantValueSupportImpl(nativeLibs));
 

@@ -34,6 +34,7 @@ import org.graalvm.nativeimage.Platform;
 import org.graalvm.nativeimage.impl.AnnotationExtractor;
 import org.graalvm.nativeimage.impl.ImageSingletonsSupport;
 import org.graalvm.nativeimage.impl.RuntimeClassInitializationSupport;
+import org.graalvm.nativeimage.impl.SizeOfSupport;
 
 import com.oracle.svm.core.GuestImageSingletonSupport;
 import com.oracle.svm.core.GuestLibCSupport;
@@ -55,6 +56,7 @@ import com.oracle.svm.guest.staging.core.log.StdErrWriter;
 import com.oracle.svm.guest.staging.core.stack.StackOverflowCheck;
 import com.oracle.svm.guest.staging.core.thread.ThreadCpuTimeSupport;
 import com.oracle.svm.guest.staging.core.util.PlatformTimeUtils;
+import com.oracle.svm.hosted.c.SizeOfSupportImpl;
 import com.oracle.svm.hosted.classinitialization.ClassInitializationSupport;
 import com.oracle.svm.hosted.imagelayer.HostedImageLayerBuildingSupport;
 import com.oracle.svm.shared.ImageLayerBuildingSupportProvider;
@@ -402,6 +404,16 @@ final class GuestImageGeneratorSupport {
                         JVMCIReflectionUtil.getUniqueDeclaredMethod(key, "rerunInitialization", access.elements.java_lang_Class, stringType), "initializeAtRunTime");
         JavaConstant hostProxy = access.createHostProxy(builderSupport, key, methodNameMappings);
         GuestImageSingletonSupport.add(key, hostProxy);
+    }
+
+    static void installSizeOfSupport(SizeOfSupportImpl builderSupport) {
+        ImageSingletons.add(SizeOfSupport.class, builderSupport);
+        GuestAccess access = GuestAccess.get();
+        if (access.isFullyIsolated()) {
+            /* The proxy maps the guest Class argument to the builder's ResolvedJavaType overload. */
+            ResolvedJavaType key = access.lookupType(SizeOfSupport.class);
+            GuestImageSingletonSupport.add(key, access.createHostProxy(builderSupport, key));
+        }
     }
 
     /** Registers the guest-context annotation extractor. */
