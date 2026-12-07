@@ -44,12 +44,21 @@ import jdk.vm.ci.meta.ResolvedJavaMethod;
 
 public class RistrettoOptions {
 
+    private static final String JAVA_BASE_PRESERVATION_FILTER = "java.io.*.*,java.lang.*.*,java.math.*.*,java.net.*.*,java.nio.*.*,java.security.*.*,java.text.*.*," +
+                    "java.time.*.*,java.util.*.*,javax.crypto.*.*,javax.net.*.*,javax.security.*.*,jdk.internal.*.*," +
+                    "sun.invoke.*.*,sun.launcher.*.*,sun.net.*.*,sun.nio.*.*,sun.reflect.*.*,sun.security.*.*,sun.text.*.*," +
+                    "sun.util.*.*,com.sun.crypto.provider.*.*,com.sun.security.ntlm.*.*";
+
     @Option(help = "Preserve AOT bytecodes for inlining and deoptimization in Ristretto runtime compilations. " +
                     "Example: com.foo.Bar.baz registers baz as an analysis root, while com.foo.Bar.* and negative patterns only match methods that " +
                     "analysis already reaches. Class initializers and bodies loading unresolved runtime-deferred constant dynamics, including through " +
                     "invokedynamic bootstrap arguments, cannot be preserved. Unsupported exact selections fail; wildcard selections are normally skipped, " +
                     "but unsupported field, invocation, or constant semantics newly discovered for a retained body at final analysis are fatal for all selections.")//
     public static final HostedOptionKey<String> JITPreserveBytecodesForRuntime = new HostedOptionKey<>(null, RistrettoOptions::validatePreservedBytecodes);
+
+    @Option(help = "Preserve eligible AOT bytecodes for Ristretto using the Crema java.base package preset. Selection matches package names. " +
+                    "Combine with JITPreserveBytecodesForRuntime to add methods or exclude matches from the preset.")//
+    public static final HostedOptionKey<Boolean> JITPreserveJavaBaseBytecodesForRuntime = new HostedOptionKey<>(false, RistrettoOptions::validatePreservedJavaBaseBytecodes);
 
     @Option(help = "Fail when preserving AOT bytecodes requires additional method, type, field or image-heap reachability. " +
                     "By default, retain these dependencies and log them only when -H:Log=PreserveBytecodes is enabled. " +
@@ -135,6 +144,24 @@ public class RistrettoOptions {
         if (value != null && !value.isBlank() && !SubstrateOptions.useRistretto()) {
             throw UserError.invalidOptionValue(option, value, "Preserving bytecodes requires Ristretto.");
         }
+    }
+
+    private static void validatePreservedJavaBaseBytecodes(HostedOptionKey<Boolean> option) {
+        if (option.getValue() && !SubstrateOptions.useRistretto()) {
+            throw UserError.invalidOptionValue(option, option.getValue(), "Preserving bytecodes requires Ristretto.");
+        }
+    }
+
+    @Platforms(HOSTED_ONLY.class)
+    static String preservedBytecodeFilter() {
+        String configured = JITPreserveBytecodesForRuntime.getValue();
+        if (!JITPreserveJavaBaseBytecodesForRuntime.getValue()) {
+            return configured;
+        }
+        if (configured == null || configured.isBlank()) {
+            return JAVA_BASE_PRESERVATION_FILTER;
+        }
+        return JAVA_BASE_PRESERVATION_FILTER + "," + configured;
     }
 
     private static void validateCompilerStatisticsPeriod(HostedOptionKey<Integer> option) {

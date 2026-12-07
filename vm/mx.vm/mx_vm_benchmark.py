@@ -297,6 +297,11 @@ def register_crema_java_vm():
     if edition == 'ee':
         crema_configs += [
             ('pgo-' + edition, ['-svm']),
+            ('default-ee-march-native', ['-svm']),
+            ('default-ee-preserve-java-base-march-native', ['-svm']),
+            ('pgo-ee-march-native', ['-svm']),
+            ('pgo-ee-preserve-java-base', ['-svm']),
+            ('pgo-ee-preserve-java-base-march-native', ['-svm']),
             ('xint-pgo-' + edition, ['-svm', '-XX:-JITEnableCompilation']),
         ]
     for config_name, java_args in crema_configs:

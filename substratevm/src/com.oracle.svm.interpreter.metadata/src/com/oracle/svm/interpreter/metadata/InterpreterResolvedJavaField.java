@@ -53,6 +53,8 @@ import com.oracle.svm.espresso.classfile.descriptors.Name;
 import com.oracle.svm.espresso.classfile.descriptors.Symbol;
 import com.oracle.svm.espresso.classfile.descriptors.Type;
 import com.oracle.svm.espresso.classfile.descriptors.TypeSymbols;
+import com.oracle.svm.guest.staging.core.heap.UnknownObjectField;
+import com.oracle.svm.shared.BuildPhaseProvider.AfterCompilation;
 import com.oracle.svm.shared.singletons.MultiLayeredImageSingleton;
 import com.oracle.svm.shared.util.NumUtil;
 import com.oracle.svm.shared.util.SubstrateUtil;
@@ -94,6 +96,9 @@ public class InterpreterResolvedJavaField extends InterpreterAnnotated implement
 
     private final boolean isWordStorage;
 
+    /** Hosted metadata can fill this reference after the field object has entered analysis. */
+    @UnknownObjectField(types = {PrimitiveConstant.class, ReferenceConstant.class}, fullyQualifiedTypes = "jdk.vm.ci.meta.NullConstant", //
+                    canBeNull = true, availability = AfterCompilation.class) //
     private JavaConstant constantValue;
 
     @Platforms(Platform.HOSTED_ONLY.class) private AnalysisField originalField;
