@@ -294,6 +294,32 @@ public class PartialEscapeAnalysisTest extends EATestBase {
         assertTrue(executedDeoptimizeDirective);
     }
 
+    public static int deoptWithInlinedFrameStateSnippet(int value, boolean deopt) {
+        TestObject inner = new TestObject(value, 7);
+        TestObject2 pair = new TestObject2(inner, inner);
+        synchronized (pair) {
+            return deoptWithInlinedFrameStateHelper(pair, deopt) + inner.y;
+        }
+    }
+
+    @BytecodeParserForceInline
+    private static int deoptWithInlinedFrameStateHelper(TestObject2 pair, boolean deopt) {
+        GraalDirectives.ensureVirtualizedHere(pair);
+        if (deopt) {
+            GraalDirectives.deoptimize();
+            if (!Thread.holdsLock(pair) || pair.x != pair.y) {
+                return -1;
+            }
+        }
+        return ((TestObject) pair.x).x;
+    }
+
+    @Test
+    public void testDeoptWithInlinedFrameState() {
+        test("deoptWithInlinedFrameStateSnippet", 17, false);
+        test("deoptWithInlinedFrameStateSnippet", 29, true);
+    }
+
     public static int virtualPhiLoop(int var4) {
         TestObject var2 = new TestObject(0, 0);
 
