@@ -63,7 +63,7 @@ import jdk.vm.ci.meta.AllocatableValue;
 import jdk.vm.ci.meta.Value;
 
 // @formatter:off
-@SyncPort(from = "https://github.com/openjdk/jdk25u/blob/58853f39377ea6168c4570327347294899d51f95/src/hotspot/cpu/aarch64/stubGenerator_aarch64.cpp#L7538-L7748",
+@SyncPort(from = "https://github.com/openjdk/jdk25u/blob/b1ae8f3bc39b4ca870fe95dc385583cf565b1161/src/hotspot/cpu/aarch64/stubGenerator_aarch64.cpp#L7497-L7707",
           sha1 = "7fe584ac6769e88044269561227cc2e9e8da5440")
 @SyncPort(from = "https://github.com/openjdk/jdk25u/blob/58853f39377ea6168c4570327347294899d51f95/src/hotspot/cpu/aarch64/stubRoutines_aarch64.cpp#L325-L327",
           sha1 = "af6f82acc98eef19e8026d41dd9b846ff9555d8d")

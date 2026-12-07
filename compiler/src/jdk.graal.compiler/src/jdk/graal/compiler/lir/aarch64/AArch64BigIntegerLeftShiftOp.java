@@ -63,7 +63,7 @@ import jdk.vm.ci.code.Register;
 import jdk.vm.ci.meta.Value;
 
 // @formatter:off
-@SyncPort(from = "https://github.com/openjdk/jdk25u/blob/2fce64f0ecc22355298b9ab9c1ba9477a2f1ec86/src/hotspot/cpu/aarch64/stubGenerator_aarch64.cpp#L7981-L8081",
+@SyncPort(from = "https://github.com/openjdk/jdk25u/blob/b1ae8f3bc39b4ca870fe95dc385583cf565b1161/src/hotspot/cpu/aarch64/stubGenerator_aarch64.cpp#L7940-L8040",
           sha1 = "82aa950a6b029bf144dfcbb6acc5c868d8263e3f")
 // @formatter:on
 public final class AArch64BigIntegerLeftShiftOp extends AArch64LIRInstruction {

@@ -71,7 +71,7 @@ import jdk.vm.ci.code.Register;
 import jdk.vm.ci.meta.Value;
 
 // @formatter:off
-@SyncPort(from = "https://github.com/openjdk/jdk25u/blob/2fce64f0ecc22355298b9ab9c1ba9477a2f1ec86/src/hotspot/cpu/x86/stubGenerator_x86_64.cpp#L3433-L3554",
+@SyncPort(from = "https://github.com/openjdk/jdk25u/blob/b1ae8f3bc39b4ca870fe95dc385583cf565b1161/src/hotspot/cpu/x86/stubGenerator_x86_64.cpp#L3437-L3558",
           sha1 = "f2aa5a385bdc426808dcddaf582fa174162228d9")
 // @formatter:on
 public final class AMD64BigIntegerRightShiftOp extends AMD64LIRInstruction {
