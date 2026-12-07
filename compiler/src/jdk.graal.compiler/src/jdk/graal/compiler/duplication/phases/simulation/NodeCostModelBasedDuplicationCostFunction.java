@@ -47,6 +47,7 @@ import jdk.graal.compiler.duplication.phases.simulation.opportunity.ReadEliminat
 import jdk.graal.compiler.duplication.util.DuplicationUtil;
 
 import jdk.graal.compiler.core.common.SuppressFBWarnings;
+import jdk.graal.compiler.debug.Assertions;
 import jdk.graal.compiler.debug.DebugContext;
 import jdk.graal.compiler.debug.GraalError;
 import jdk.graal.compiler.debug.TimerKey;
@@ -314,7 +315,7 @@ public class NodeCostModelBasedDuplicationCostFunction implements DuplicationCos
             recomputeVisited = graph.createNodeBitMap();
             recomputeGraphCompressions = graph.getCompressions();
         } else {
-            assert recomputeInRegion.graph() == graph;
+            assert recomputeInRegion.graph() == graph : Assertions.errorMessageContext("bitmapGraph", recomputeInRegion.graph(), "currentGraph", graph);
             recomputeInRegion.clearAllAndGrow();
             recomputeProcessed.clearAllAndGrow();
         }
