@@ -30,6 +30,7 @@ import org.junit.Test;
 
 import jdk.graal.compiler.api.directives.GraalDirectives;
 import jdk.graal.compiler.core.test.GraalCompilerTest;
+import jdk.graal.compiler.debug.DebugOptions;
 import jdk.graal.compiler.graph.Node;
 import jdk.graal.compiler.graph.iterators.NodeIterable;
 import jdk.graal.compiler.graph.iterators.NodePredicate;
@@ -41,6 +42,7 @@ import jdk.graal.compiler.nodes.StructuredGraph.AllowAssumptions;
 import jdk.graal.compiler.nodes.ValuePhiNode;
 import jdk.graal.compiler.nodes.debug.BlackholeNode;
 import jdk.graal.compiler.nodes.spi.CoreProviders;
+import jdk.graal.compiler.options.OptionValues;
 import jdk.graal.compiler.phases.common.CanonicalizerPhase;
 import jdk.graal.compiler.phases.util.GraphOrder;
 
@@ -299,6 +301,43 @@ public class LoopPhiCanonicalizerTest extends GraalCompilerTest {
 
         assertValueAndGuardPhiCounts(loopBegin.usages(), 2, 2);
         assertValueAndGuardPhiCounts(loopBegin.phis(), 2, 1);
+    }
+
+    /**
+     * Keeps a loop phi live through a fixed blackhole.
+     */
+    public static long directlyUsedLoopPhi(long seed) {
+        long value = seed;
+        while (value > 0) {
+            GraalDirectives.blackhole(value);
+            value >>>= 1;
+        }
+        return value;
+    }
+
+    /**
+     * Checks that a directly live loop phi bypasses the dead-cycle search.
+     */
+    @Test
+    public void skipsDeadCycleSearchForDirectlyLivePhi() {
+        OptionValues options = new OptionValues(getInitialOptions(), DebugOptions.Counters, CanonicalizerPhase.DeadPhiSearchesSkipped.getName());
+        test(options, "directlyUsedLoopPhi", 17L);
+    }
+
+    /**
+     * Verifies that the canonicalizer skipped a search and preserved the loop phi use.
+     */
+    @Override
+    protected void checkHighTierGraph(StructuredGraph graph) {
+        if (graph.method().getName().equals("directlyUsedLoopPhi")) {
+            Assert.assertTrue("a directly live loop phi should bypass the dead-cycle search",
+                            CanonicalizerPhase.DeadPhiSearchesSkipped.getCurrentValue(graph.getDebug()) > 0);
+            NodeIterable<PhiNode> loopPhis = graph.getNodes().filter(PhiNode.class).filter(node -> ((PhiNode) node).isLoopPhi());
+            Assert.assertEquals("there should be one loop phi to account for the skipped search", 1, loopPhis.count());
+            PhiNode phi = loopPhis.first();
+            Assert.assertTrue("the blackhole should still directly use the loop phi",
+                            graph.getNodes().filter(BlackholeNode.class).stream().anyMatch(blackhole -> blackhole.getValue() == phi));
+        }
     }
 
     private static void assertValueAndGuardPhiCounts(NodeIterable<? extends Node> nodes, int expectedValuePhis, int expectedGuardPhis) {

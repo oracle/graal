@@ -103,6 +103,11 @@ public class CanonicalizerPhase extends BasePhase<CoreProviders> {
 
     private static final TimerKey deadLoopPhiCycleDetection = DebugContext.timer("DeadLoopPhiCycleDetection");
 
+    /**
+     * Counts loop phis whose direct usages make a dead-cycle search unnecessary.
+     */
+    public static final CounterKey DeadPhiSearchesSkipped = DebugContext.counter("DeadPhiSearchesSkipped");
+
     public static class Options {
         // @formatter:off
         @Option(help = "Verify if the current graph state allows GVN to be performed.", type = OptionType.Debug)
@@ -432,8 +437,12 @@ public class CanonicalizerPhase extends BasePhase<CoreProviders> {
 
         if (phiPostProcessingWorkList != null) {
             for (PhiNode phi : phiPostProcessingWorkList) {
+                if (!phi.isAlive()) {
+                    continue;
+                }
                 // Check if the phi is kept alive by direct usages before allocating a node flood.
-                if (!phi.isAlive() || phiKeptAliveByDirectUsage(phi)) {
+                if (phiKeptAliveByDirectUsage(phi)) {
+                    DeadPhiSearchesSkipped.increment(graph.getDebug());
                     continue;
                 }
                 NodeFlood nf = graph.createNodeFlood();
