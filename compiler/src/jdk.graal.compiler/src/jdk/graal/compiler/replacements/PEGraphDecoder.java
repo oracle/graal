@@ -181,7 +181,7 @@ public abstract class PEGraphDecoder extends SimplifyingGraphDecoder {
     private static final TimerKey TrySimplifyCallTarget = DebugContext.timer("PartialEvaluation-TrySimplifyCallTarget").doc("Time spent in trying to simplify a call target.");
 
     public static class Options {
-        @Option(help = "Reuse parameter stamps for a callee within a single PE decode.", type = OptionType.Debug)
+        @Option(help = "Reuse parameter stamps for a callee within a single PE decode.", type = OptionType.Debug)//
         public static final OptionKey<Boolean> BenchmarkPEReuseParameterStamps = new OptionKey<>(true);
 
         @Option(help = "Maximum inlining depth during partial evaluation before reporting an infinite recursion")//
