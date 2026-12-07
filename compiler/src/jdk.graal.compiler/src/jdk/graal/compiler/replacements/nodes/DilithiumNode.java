@@ -59,7 +59,7 @@ public abstract class DilithiumNode extends MemoryKillStubIntrinsicNode {
     }
 
     public static EnumSet<AMD64.CPUFeature> minFeaturesAMD64() {
-        return EnumSet.of(AMD64.CPUFeature.AVX, AMD64.CPUFeature.AVX2, AMD64.CPUFeature.AVX512F, AMD64.CPUFeature.AVX512BW);
+        return EnumSet.of(AMD64.CPUFeature.AVX, AMD64.CPUFeature.AVX2);
     }
 
     public static boolean isSupported(Architecture arch) {
