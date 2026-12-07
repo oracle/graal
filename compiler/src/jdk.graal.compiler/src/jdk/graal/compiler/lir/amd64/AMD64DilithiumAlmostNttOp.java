@@ -85,10 +85,10 @@ import jdk.vm.ci.meta.AllocatableValue;
 import jdk.vm.ci.meta.Value;
 
 // @formatter:off
-@SyncPort(from = "https://github.com/openjdk/jdk25u/blob/82edd99e89e1c6bf7627ae3433f841b3b2296d22/src/hotspot/cpu/x86/stubGenerator_x86_64_dilithium.cpp#L44-L393",
-          sha1 = "9c726a9bbe2a6336629c8fdf88e1c2397ed516e1")
-@SyncPort(from = "https://github.com/openjdk/jdk25u/blob/82edd99e89e1c6bf7627ae3433f841b3b2296d22/src/hotspot/cpu/x86/stubGenerator_x86_64_dilithium.cpp#L395-L650",
-          sha1 = "e3cc2ada424c04ea18b70661f4966bbf4a73fae3")
+@SyncPort(from = "https://github.com/openjdk/jdk25u/blob/55f0d6f178721c93091e40244c2514c029f535f6/src/hotspot/cpu/x86/stubGenerator_x86_64_dilithium.cpp#L44-L393",
+          sha1 = "7d87e0d35c382d99fc7550f820b3704217c1a173")
+@SyncPort(from = "https://github.com/openjdk/jdk25u/blob/55f0d6f178721c93091e40244c2514c029f535f6/src/hotspot/cpu/x86/stubGenerator_x86_64_dilithium.cpp#L395-L650",
+          sha1 = "496aa387bc0fca0885b4d871591f97a8167533ec")
 // @formatter:on
 public final class AMD64DilithiumAlmostNttOp extends AMD64LIRInstruction {
 
@@ -415,6 +415,7 @@ public final class AMD64DilithiumAlmostNttOp extends AMD64LIRInstruction {
             }
         }
 
+        // The intrinsic returns zero. The Java implementation returns one.
         masm.movq(asRegister(resultValue), 0);
     }
 }

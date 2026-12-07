@@ -109,8 +109,8 @@ import jdk.vm.ci.meta.Value;
  * modulo the ML-KEM modulus.
  */
 // @formatter:off
-@SyncPort(from = "https://github.com/openjdk/jdk25u/blob/79319cb9b5b7531663f0e4c576e832524b0402e7/src/hotspot/cpu/x86/stubGenerator_x86_64_kyber.cpp#L616-L756",
-          sha1 = "4edbcc0cd463780d8a0ee359daa2ffcf29b4b46a")
+@SyncPort(from = "https://github.com/openjdk/jdk25u/blob/55f0d6f178721c93091e40244c2514c029f535f6/src/hotspot/cpu/x86/stubGenerator_x86_64_kyber.cpp#L618-L758",
+          sha1 = "789aa4cc7eedeca74c9c3e2357d0dd40a5342e57")
 // @formatter:on
 public final class AMD64KyberNttMultOp extends AMD64LIRInstruction {
     public static final LIRInstructionClass<AMD64KyberNttMultOp> TYPE = LIRInstructionClass.create(AMD64KyberNttMultOp.class);
@@ -267,6 +267,7 @@ public final class AMD64KyberNttMultOp extends AMD64LIRInstruction {
         masm.addq(zetas, 128);
         masm.sublAndJcc(loopCnt, 1, ConditionFlag.Greater, loop, false);
         masm.pop(r12);
+        // The intrinsic returns zero. The Java implementation returns one.
         masm.xorl(result, result);
     }
 

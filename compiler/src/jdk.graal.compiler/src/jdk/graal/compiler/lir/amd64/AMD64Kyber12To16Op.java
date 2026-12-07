@@ -108,8 +108,8 @@ import jdk.vm.ci.meta.AllocatableValue;
 import jdk.vm.ci.meta.Value;
 
 // @formatter:off
-@SyncPort(from = "https://github.com/openjdk/jdk25u/blob/79319cb9b5b7531663f0e4c576e832524b0402e7/src/hotspot/cpu/x86/stubGenerator_x86_64_kyber.cpp#L863-L1009",
-          sha1 = "812faba4050395dd2ff951142af2d5f35e1e120a")
+@SyncPort(from = "https://github.com/openjdk/jdk25u/blob/55f0d6f178721c93091e40244c2514c029f535f6/src/hotspot/cpu/x86/stubGenerator_x86_64_kyber.cpp#L865-L1011",
+          sha1 = "596c76c7081805b55cefa35dfbdf2d62ba9a8352")
 @SyncPort(from = "https://github.com/openjdk/jdk25u/blob/f45ef0ce82910c980b27e832a9db6fb668717d8a/src/hotspot/cpu/x86/stubGenerator_x86_64_kyber.cpp#L67-L98",
           sha1 = "97d678393c9785eb00ac346f191d476d5837e210")
 // @formatter:on
@@ -281,7 +281,7 @@ public final class AMD64Kyber12To16Op extends AMD64LIRInstruction {
         masm.addq(parsed, 256);
         masm.subl(parsedLength, 128);
         masm.jcc(ConditionFlag.Greater, loop);
-
+        // The intrinsic returns zero. The Java implementation returns one.
         masm.movq(result, 0);
     }
 
@@ -328,7 +328,7 @@ public final class AMD64Kyber12To16Op extends AMD64LIRInstruction {
         masm.addq(parsed, 256);
         masm.subl(parsedLength, 128);
         masm.jcc(ConditionFlag.Greater, loop);
-
+        // The intrinsic returns zero. The Java implementation returns one.
         masm.movq(result, 0);
     }
 }

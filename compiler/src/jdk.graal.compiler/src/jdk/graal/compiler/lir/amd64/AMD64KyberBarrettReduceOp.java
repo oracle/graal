@@ -83,8 +83,8 @@ import jdk.vm.ci.meta.AllocatableValue;
 import jdk.vm.ci.meta.Value;
 
 // @formatter:off
-@SyncPort(from = "https://github.com/openjdk/jdk25u/blob/79319cb9b5b7531663f0e4c576e832524b0402e7/src/hotspot/cpu/x86/stubGenerator_x86_64_kyber.cpp#L1015-L1046",
-          sha1 = "9d92b0c0a1da8b357c054c88b1e795975bfcd598")
+@SyncPort(from = "https://github.com/openjdk/jdk25u/blob/55f0d6f178721c93091e40244c2514c029f535f6/src/hotspot/cpu/x86/stubGenerator_x86_64_kyber.cpp#L1017-L1048",
+          sha1 = "512bebe0dd3bbd97a12877d4173509c437c8d46d")
 // @formatter:on
 public final class AMD64KyberBarrettReduceOp extends AMD64LIRInstruction {
     public static final LIRInstructionClass<AMD64KyberBarrettReduceOp> TYPE = LIRInstructionClass.create(AMD64KyberBarrettReduceOp.class);
@@ -149,6 +149,7 @@ public final class AMD64KyberBarrettReduceOp extends AMD64LIRInstruction {
         barrettReduce(masm);
         store4regs(masm, coeffs, 0, XMM0_3);
         store4regs(masm, coeffs, 256, XMM4_7);
+        // The intrinsic returns zero. The Java implementation returns one.
         masm.xorl(result, result);
     }
 }

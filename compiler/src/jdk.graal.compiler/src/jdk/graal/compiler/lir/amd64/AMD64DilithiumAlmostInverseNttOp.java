@@ -85,8 +85,8 @@ import jdk.vm.ci.meta.AllocatableValue;
 import jdk.vm.ci.meta.Value;
 
 // @formatter:off
-@SyncPort(from = "https://github.com/openjdk/jdk25u/blob/82edd99e89e1c6bf7627ae3433f841b3b2296d22/src/hotspot/cpu/x86/stubGenerator_x86_64_dilithium.cpp#L652-L890",
-          sha1 = "f0e01f9272d221fd025198c9c49478c34fdb9019")
+@SyncPort(from = "https://github.com/openjdk/jdk25u/blob/55f0d6f178721c93091e40244c2514c029f535f6/src/hotspot/cpu/x86/stubGenerator_x86_64_dilithium.cpp#L652-L890",
+          sha1 = "a4e36d4ba87fd62e59b0d88a074dd596d6149bba")
 // @formatter:on
 public final class AMD64DilithiumAlmostInverseNttOp extends AMD64LIRInstruction {
 
@@ -414,6 +414,7 @@ public final class AMD64DilithiumAlmostInverseNttOp extends AMD64LIRInstruction 
             }
         }
 
+        // The intrinsic returns zero. The Java implementation returns one.
         masm.movq(asRegister(resultValue), 0);
     }
 }
