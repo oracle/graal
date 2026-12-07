@@ -26,10 +26,16 @@ package jdk.graal.compiler.phases.common;
 
 import static jdk.graal.compiler.phases.common.LockEliminationPhase.removeMonitorAccess;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.Optional;
 
+import org.graalvm.collections.EconomicSet;
+import org.graalvm.collections.Equivalence;
+
 import jdk.graal.compiler.core.common.memory.MemoryOrderMode;
+import jdk.graal.compiler.debug.Assertions;
 import jdk.graal.compiler.debug.DebugContext;
 import jdk.graal.compiler.debug.GraalError;
 import jdk.graal.compiler.graph.Node;
@@ -43,6 +49,8 @@ import jdk.graal.compiler.nodes.FixedWithNextNode;
 import jdk.graal.compiler.nodes.FrameState;
 import jdk.graal.compiler.nodes.GraphState;
 import jdk.graal.compiler.nodes.GraphState.StageFlag;
+import jdk.graal.compiler.nodes.PhiNode;
+import jdk.graal.compiler.nodes.ProxyNode;
 import jdk.graal.compiler.nodes.StructuredGraph;
 import jdk.graal.compiler.nodes.ValueNode;
 import jdk.graal.compiler.nodes.cfg.ControlFlowGraph;
@@ -70,6 +78,8 @@ import jdk.graal.compiler.options.OptionKey;
 import jdk.graal.compiler.phases.Phase;
 
 public class LateLockEliminationPhase extends Phase {
+
+    private static final int MAX_ENTER_USAGE_SEARCH_EDGES = 32;
 
     static class Options {
         @Option(help = "")//
@@ -313,8 +323,7 @@ public class LateLockEliminationPhase extends Phase {
                             // Lock on a different object
                             exit = null;
                         }
-                        // The block to which the monitorenter will be duplicated must dominate the
-                        // monitorenter's inputs.
+                        // A coarsened predecessor must satisfy the guards on the lock inputs.
                         HIRBlock lowestBlockForEnter = LockEliminationPhase.lowestGuardedInputBlock(enter, cfg);
                         if (lowestBlockForEnter != null) {
                             if (!lowestBlockForEnter.dominates(cfg.blockFor(predecessor))) {
@@ -341,7 +350,9 @@ public class LateLockEliminationPhase extends Phase {
                     }
                 }
 
-                if (optimizedCount > 0) {
+                // If every predecessor can keep the lock held, there is no need to copy the monitor enter.
+                final boolean allPredecessorsCanKeepLock = optimizedCount == exits.size();
+                if (optimizedCount > 0 && (allPredecessorsCanKeepLock || canCopyMonitorEnter(enter, merge))) {
                     for (int i = 0; i < merge.phiPredecessorCount(); i++) {
                         AbstractEndNode predecessor = merge.phiPredecessorAt(i);
                         MonitorExitNode exit = exits.get(i);
@@ -362,6 +373,100 @@ public class LateLockEliminationPhase extends Phase {
                 }
             }
         }
+    }
+
+    /**
+     * Checks whether the monitor enter can be copied to the merge's predecessor ends with all
+     * inputs available at the new positions, including values referenced through its
+     * {@link FrameState}.
+     * <p>
+     * The merge has no usages, so it defines no phis or other anchored values that the enter
+     * could require. The caller has established a straight sequence of reorderable fixed nodes
+     * between the merge and the enter. Copying the enter moves it ahead of that sequence.
+     * The check follows usage edges from those fixed nodes to look for dependencies. A single
+     * limit bounds the total number of usage edges examined. If the search reaches the enter
+     * or exhausts the limit before finishing, copying is rejected.
+     * <p>
+     * In the example below, coarsening would remove the exit on the left path and keep the lock
+     * held through the merge. The second enter, {@code E2}, would be replaced by a copy,
+     * {@code E2'}, on the right path. The frame state of {@code E2} contains {@code v}, which is
+     * produced by the fixed read after the merge.
+     *
+     * <pre>
+     * Before coarsening                   After an incorrect copy
+     *
+     *        if (n == 0)                         if (n == 0)
+     *         /       \                           /       \
+     *       yes        no                       yes        no
+     *        |          |                        |          |
+     *     enter(o)      |                     enter(o)   E2': enter(o)
+     *     first body    |                     first body    |
+     *     exit(o)       |                     keep lock     |
+     *         \        /                          \        /
+     *            merge                               merge
+     *              |                                   |
+     *       v = read(field2)                    v = read(field2)
+     *              |                                   |
+     *         E2: enter(o)                        second body
+     *              |                                   |
+     *         second body                           exit(o)
+     *              |
+     *           exit(o)
+     *
+     * E2 --state--> S --local v--> v      E2' --state--> S --local v--> v
+     * </pre>
+     *
+     * Here, {@code S} is the frame state of {@code E2} and records {@code v} as a local variable.
+     * The copy retains {@code S}, so it still requires {@code v}. In the original graph, the read
+     * executes before {@code E2}. On the transformed right path, {@code E2'} would execute before
+     * the read, so {@code v} would be unavailable when its frame state is needed.
+     */
+    private static boolean canCopyMonitorEnter(MonitorEnterNode enter, AbstractMergeNode merge) {
+        assert merge.hasNoUsages() : Assertions.errorMessage(merge, merge.usages());
+        Node crossedFixedNode = enter.predecessor();
+        while (crossedFixedNode != merge && crossedFixedNode.hasNoUsages()) {
+            crossedFixedNode = crossedFixedNode.predecessor();
+        }
+        if (crossedFixedNode == merge) {
+            return true;
+        }
+
+        ArrayDeque<Node> pending = new ArrayDeque<>();
+        EconomicSet<Node> visited = EconomicSet.create(Equivalence.IDENTITY);
+        int remainingEdges = MAX_ENTER_USAGE_SEARCH_EDGES;
+        // Drain one fixed root at a time so the queue size is also bounded by the edge budget.
+        for (; crossedFixedNode != merge; crossedFixedNode = crossedFixedNode.predecessor()) {
+            if (crossedFixedNode.hasNoUsages()) {
+                continue;
+            }
+            pending.addLast(crossedFixedNode);
+            while (!pending.isEmpty()) {
+                Node current = pending.removeFirst();
+                for (Iterator<Node> usages = current.usages().iterator(); usages.hasNext();) {
+                    if (remainingEdges == 0) {
+                        return false;
+                    }
+                    remainingEdges--;
+                    Node usage = usages.next();
+                    if (usage == enter) {
+                        return false;
+                    }
+                    // Fixed nodes have their own control-flow positions. Crossed fixed nodes
+                    // are checked separately as roots, and phis are defined at their merges.
+                    if (usage instanceof FixedNode || usage instanceof PhiNode) {
+                        continue;
+                    }
+                    // A proxy is defined at its loop exit. Follow it from that exit.
+                    if (usage instanceof ProxyNode proxy && proxy.proxyPoint() != current) {
+                        continue;
+                    }
+                    if (visited.add(usage)) {
+                        pending.addLast(usage);
+                    }
+                }
+            }
+        }
+        return true;
     }
 
     private static FixedNode getNextNonReorderable(FixedNode node) {

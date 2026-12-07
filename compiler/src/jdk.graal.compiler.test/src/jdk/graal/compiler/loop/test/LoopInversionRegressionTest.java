@@ -41,6 +41,8 @@ import jdk.graal.compiler.nodes.PiNode;
 import jdk.graal.compiler.nodes.ReturnNode;
 import jdk.graal.compiler.nodes.StructuredGraph;
 import jdk.graal.compiler.nodes.StructuredGraph.AllowAssumptions;
+import jdk.graal.compiler.nodes.calc.IntegerBelowNode;
+import jdk.graal.compiler.nodes.calc.IntegerLessThanNode;
 import jdk.graal.compiler.nodes.loop.CountedLoopInfo;
 import jdk.graal.compiler.nodes.loop.Loop;
 import jdk.graal.compiler.nodes.loop.LoopsData;
@@ -652,6 +654,53 @@ public class LoopInversionRegressionTest extends GraalCompilerTest {
         OptionValues options = unsignedBoundaryOptions();
         testUnsignedSignedBoundary(options, "unsignedUpSignedBoundarySnippet");
         testUnsignedSignedBoundary(new OptionValues(options, AggressivePartialUnrollPhase.Options.InsertPreMainPostOnly, true), "unsignedUpSignedBoundarySnippet");
+    }
+
+    public static long unsignedUpTailWithNegativeLimit(long n) {
+        long i = n & ~1L;
+        long limit = Long.MIN_VALUE | (n & 65535);
+        do {
+            GraalDirectives.sideEffect(i);
+            i++;
+        } while (i < limit);
+        return i;
+    }
+
+    @Test
+    public void testUnsignedUpTailWithNegativeLimit() {
+        assertUnsignedUpTailRange("unsignedUpTailWithNegativeLimit", false);
+    }
+
+    public static int unsignedUpTailFirstUpdateWraps(int n) {
+        int i = -4 - (n & 4);
+        do {
+            GraalDirectives.sideEffect(i);
+            i += 0x55555556;
+        } while (i < -2);
+        return i;
+    }
+
+    @Test
+    public void testUnsignedUpTailFirstUpdateWraps() {
+        assertUnsignedUpTailRange("unsignedUpTailFirstUpdateWraps", true);
+    }
+
+    private void assertUnsignedUpTailRange(String snippet, boolean complexSignednessRange) {
+        StructuredGraph graph = parseEager(snippet, AllowAssumptions.YES);
+        Assert.assertEquals("Expected a single tail test", 1, graph.getNodes(IfNode.TYPE).count());
+        IfNode tail = graph.getNodes(IfNode.TYPE).first();
+        Assert.assertTrue("Expected a comparison on the checked counter: " + tail.condition(), tail.condition() instanceof IntegerLessThanNode);
+        IntegerLessThanNode comparison = (IntegerLessThanNode) tail.condition();
+        // Model the unsigned comparison directly so canonicalization cannot fold it first.
+        tail.setCondition(graph.addWithoutUnique(new IntegerBelowNode(comparison.getX(), comparison.getY())));
+        LoopsData loops = getDefaultHighTierContext().getLoopsDataProvider().getLoopsData(graph);
+        Assert.assertEquals("Expected one loop", 1, loops.loops().size());
+        Loop loop = loops.loops().get(0);
+        CountedLoopInfo counted = loop.detectCountedLoopIf(tail, Loop.IfPosition.LoopEnd, false);
+        Assert.assertNotNull("Expected a tail-counted loop", counted);
+        Assert.assertTrue("The tail comparison must be unsigned", counted.isUnsignedCheck());
+        Assert.assertNotSame("The body must use the previous counter value", counted.getBodyIV(), counted.getLimitCheckedIV());
+        Assert.assertEquals("Unsigned wraparound in the first update must prevent counted loop detection", complexSignednessRange, counted.isInvertedLoopComplexSignednessRange());
     }
 
     @Test

@@ -1610,15 +1610,26 @@ public class Loop {
             if (bodyUsesPrevIterationIV) {
                 ValueNode initNode = InductionVariableHelper.previousIteration(limitCheckedIV).initNode();
                 IntegerStamp bodyStart = (IntegerStamp) initNode.stamp(NodeView.DEFAULT);
+                IntegerStamp limitStamp = (IntegerStamp) limit.stamp(NodeView.DEFAULT);
                 if (limitCheckedIV.direction() == Direction.Down) {
-                    IntegerStamp limitStamp = (IntegerStamp) limit.stamp(NodeView.DEFAULT);
                     boolean crossesZero = bodyStart.upperBound() >= 0 && ((IntegerStamp) limitCheckedIV.initNode().stamp(NodeView.DEFAULT)).canBeNegative() && limitStamp.canBeNegative();
                     // An unsplit loop with a nonnegative or unknown limit still needs the
                     // explicit unsigned protection established by loop-bound optimization.
                     boolean keepNegativeStartCheck = !(loopBegin.isMainLoop() || loopBegin.isPostLoop()) && !limitStamp.isStrictlyNegative();
                     return crossesZero || keepNegativeStartCheck && bodyStart.canBeNegative();
                 }
-                return bodyStart.canBeNegative();
+                if (!bodyStart.canBeNegative()) {
+                    return false;
+                }
+                if (!limitStamp.isStrictlyNegative()) {
+                    return true;
+                }
+                // Crossing the signed boundary is safe if the first update cannot wrap
+                // through unsigned zero. Later updates use the usual overflow checks.
+                IntegerStamp strideStamp = (IntegerStamp) limitCheckedIV.strideNode().stamp(NodeView.DEFAULT);
+                long maxStart = NumUtil.minUnsigned(bodyStart.unsignedUpperBound(), bodyStart.mayBeSet());
+                long maxStartWithoutWrap = NumUtil.maxValueUnsigned(bodyStart.getBits()) - strideStamp.unsignedUpperBound();
+                return Long.compareUnsigned(maxStart, maxStartWithoutWrap) > 0;
             }
         }
         return false;
