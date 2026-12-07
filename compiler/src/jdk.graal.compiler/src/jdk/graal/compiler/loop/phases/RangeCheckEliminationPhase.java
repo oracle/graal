@@ -118,8 +118,8 @@ import jdk.vm.ci.meta.SpeculationLog.SpeculationReason;
  * {@link #findRC(CompareNode, Loop)}.
  */
 // @formatter:off
-@SyncPort(from = "https://github.com/openjdk/jdk25u/blob/b8aa130bab715f187476181acc5021b27958833f/src/hotspot/share/opto/loopnode.cpp#L1179-L1469",
-          sha1 = "ad2fd9d73491344f67c4f2af40099882ff4dad5c")
+@SyncPort(from = "https://github.com/openjdk/jdk25u/blob/963f2e767c0836512074ccc4d799301fbbb6a553/src/hotspot/share/opto/loopnode.cpp#L1185-L2438",
+          sha1 = "5b2675730465cba1ef1802174050d51e04edf3ec")
 // @formatter:on
 public class RangeCheckEliminationPhase extends BasePhase<MidTierContext> implements FloatingGuardPhase {
 
@@ -556,6 +556,9 @@ public class RangeCheckEliminationPhase extends BasePhase<MidTierContext> implem
      * and rewrite them to known range checks of the same truthfulness.
      * <p>
      * For the theory behind this logic see PhaseIdealLoop::transform_long_range_checks.
+     * Graal {@linkplain #normalizeIVScaleAndOffset normalizes the induction variable's scale and
+     * offset} and {@linkplain #tryHandleOverflowInIntCase rewrites eligible int-width scaling to
+     * long arithmetic} before applying that transformation.
      * <p>
      * It basically iterates all guard nodes inside the loop, determines if one input is an
      * induction variable that is a derived offset/scaled IV based on the limit checked IV and the
