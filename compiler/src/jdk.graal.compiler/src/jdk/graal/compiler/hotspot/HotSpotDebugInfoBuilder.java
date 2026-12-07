@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2013, 2020, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2013, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -35,6 +35,7 @@ import jdk.graal.compiler.core.gen.DebugInfoBuilder;
 import jdk.graal.compiler.debug.Assertions;
 import jdk.graal.compiler.debug.GraalError;
 import jdk.graal.compiler.graph.GraalGraphError;
+import jdk.graal.compiler.graph.NodeBitMap;
 import jdk.graal.compiler.graph.NodeSourcePosition;
 import jdk.graal.compiler.hotspot.meta.DefaultHotSpotLoweringProvider;
 import jdk.graal.compiler.lir.VirtualStackSlot;
@@ -62,6 +63,7 @@ public class HotSpotDebugInfoBuilder extends DebugInfoBuilder {
     private final HotSpotLockStack lockStack;
 
     private int maxInterpreterFrameSize;
+    private NodeBitMap sizedFrameStates;
 
     private HotSpotCodeCacheProvider codeCacheProvider;
 
@@ -202,7 +204,17 @@ public class HotSpotDebugInfoBuilder extends DebugInfoBuilder {
             raiseInvalidFrameStateError(state);
         }
         BytecodeFrame result = super.computeFrameForState(node, state);
-        maxInterpreterFrameSize = Math.max(maxInterpreterFrameSize, codeCacheProvider.interpreterFrameSize(result));
+        if (sizedFrameStates == null) {
+            sizedFrameStates = state.graph().createNodeBitMap();
+        }
+        // The VM sizes the entire caller chain using frame metadata. Repeated states
+        // still need fresh debug values, but their size is already covered by the maximum.
+        if (!sizedFrameStates.isMarkedAndGrow(state)) {
+            maxInterpreterFrameSize = Math.max(maxInterpreterFrameSize, codeCacheProvider.interpreterFrameSize(result));
+            sizedFrameStates.mark(state);
+        } else {
+            assert codeCacheProvider.interpreterFrameSize(result) <= maxInterpreterFrameSize : state;
+        }
         return result;
     }
 
