@@ -30,7 +30,16 @@ import org.junit.Test;
 
 import jdk.graal.compiler.api.directives.GraalDirectives;
 import jdk.graal.compiler.core.common.GraalOptions;
+import jdk.graal.compiler.loop.phases.ConvertDeoptimizeToGuardPhase;
+import jdk.graal.compiler.nodes.DeoptimizeNode;
+import jdk.graal.compiler.nodes.FixedGuardNode;
+import jdk.graal.compiler.nodes.StructuredGraph;
+import jdk.graal.compiler.nodes.StructuredGraph.AllowAssumptions;
+import jdk.graal.compiler.nodes.spi.CoreProviders;
+import jdk.graal.compiler.nodes.spi.CoreProvidersDelegate;
+import jdk.graal.compiler.nodes.spi.LoopsDataProvider;
 import jdk.graal.compiler.options.OptionValues;
+import jdk.graal.compiler.phases.common.CanonicalizerPhase;
 import jdk.vm.ci.code.InstalledCode;
 import jdk.vm.ci.code.InvalidInstalledCodeException;
 import jdk.vm.ci.meta.DeoptimizationReason;
@@ -82,6 +91,31 @@ public class ConvertDeoptimizeToGuardPrioritiesTest extends GraalCompilerTest {
         InstalledCode compiledMethod = getCode(method, getOptions());
         compiledMethod.executeVarargs(false);
         Assert.assertTrue("must take the deopt without invalidation", compiledMethod.isValid());
+    }
+
+    public static int loopFreeDeoptSnippet(int value) {
+        if (value < 0) {
+            GraalDirectives.deoptimize();
+        }
+        return value;
+    }
+
+    @Test
+    public void testLoopFreeGuardConversion() {
+        StructuredGraph graph = parseEager("loopFreeDeoptSnippet", AllowAssumptions.YES);
+        Assert.assertFalse(graph.hasLoops());
+        Assert.assertEquals(1, graph.getNodes(DeoptimizeNode.TYPE).count());
+
+        CoreProviders providers = new CoreProvidersDelegate(getProviders()) {
+            @Override
+            public LoopsDataProvider getLoopsDataProvider() {
+                throw new AssertionError("Loop-free guard conversion should skip loop analysis");
+            }
+        };
+        new ConvertDeoptimizeToGuardPhase(CanonicalizerPhase.create()).apply(graph, providers);
+
+        Assert.assertEquals(0, graph.getNodes(DeoptimizeNode.TYPE).count());
+        Assert.assertEquals(1, graph.getNodes(FixedGuardNode.TYPE).count());
     }
 
     public static boolean zeroTripLoopSnippet(boolean enterDeopt, boolean selectNone, int limit) {
