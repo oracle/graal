@@ -1728,7 +1728,8 @@ public abstract class AMD64LIRGenerator extends LIRGenerator {
         emitMove(rParsed, parsed);
         emitMove(rParsedLength, parsedLength);
 
-        append(new AMD64Kyber12To16Op(rResult, rCondensed, rIndex, rParsed, rParsedLength));
+        boolean useVBMI = ((AMD64) target().arch).getFeatures().contains(CPUFeature.AVX512_VBMI);
+        append(new AMD64Kyber12To16Op(rResult, rCondensed, rIndex, rParsed, rParsedLength, useVBMI));
         Variable result = newVariable(LIRKind.value(AMD64Kind.DWORD));
         emitMove(result, rResult);
         return result;
