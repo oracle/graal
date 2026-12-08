@@ -2397,6 +2397,8 @@ public class ContextPreInitializationTest {
         assertEquals(1, contexts.size());
         CountingContext constrainedLangCtx = findContext(CONSTRAINED, contexts);
         assertNotNull(constrainedLangCtx);
+        AbstractPolyglotTest.assertFails(Context::getCurrent, IllegalStateException.class);
+        assertEquals(SandboxPolicy.TRUSTED, constrainedLangCtx.language.getSandboxPolicy());
         assertEquals(1, constrainedLangCtx.createContextCount);
         assertEquals(1, constrainedLangCtx.initializeContextCount);
         assertEquals(0, constrainedLangCtx.patchContextCount);
@@ -2407,6 +2409,8 @@ public class ContextPreInitializationTest {
                         ContextPreInitializationConstrainedInstrument.ID, "true").option(CONSTRAINED + ".Constrained", "true").build()) {
             Value res = ctx.eval(Source.create(CONSTRAINED, "test"));
             assertEquals("test", res.asString());
+            AbstractPolyglotTest.assertFails(Context::getCurrent, IllegalStateException.class);
+            assertEquals(SandboxPolicy.CONSTRAINED, constrainedLangCtx.language.getSandboxPolicy());
             contexts = new ArrayList<>(emittedContexts);
             assertEquals(1, contexts.size());
             assertEquals(1, constrainedLangCtx.createContextCount);
@@ -3354,6 +3358,7 @@ public class ContextPreInitializationTest {
 
         @Override
         protected boolean patchContext(CountingContext context, Env newEnv) {
+            assertEquals(SandboxPolicy.CONSTRAINED, getSandboxPolicy());
             return super.patchContext(context, newEnv);
         }
 

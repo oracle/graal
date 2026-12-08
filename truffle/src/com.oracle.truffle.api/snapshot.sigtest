@@ -580,6 +580,7 @@ meth protected void initializeContext({com.oracle.truffle.api.TruffleLanguage%0}
 meth protected void initializeMultiThreading({com.oracle.truffle.api.TruffleLanguage%0})
 meth protected void initializeMultipleContexts()
 meth protected void initializeThread({com.oracle.truffle.api.TruffleLanguage%0},java.lang.Thread)
+meth public final org.graalvm.polyglot.SandboxPolicy getSandboxPolicy()
 supr java.lang.Object
 hfds languageInfo,polyglotLanguageInstance
 
@@ -704,6 +705,7 @@ meth public java.util.Map<java.lang.String,java.lang.String> getEnvironment()
 meth public java.util.concurrent.Future<java.lang.Void> submitThreadLocal(java.lang.Thread[],com.oracle.truffle.api.ThreadLocalAction)
 meth public org.graalvm.options.OptionValues getOptions()
 meth public org.graalvm.polyglot.SandboxPolicy getSandboxPolicy()
+ anno 0 java.lang.Deprecated(boolean forRemoval=false, java.lang.String since="25.7")
 meth public void addToHostClassPath(com.oracle.truffle.api.TruffleFile)
 meth public void exportSymbol(java.lang.String,java.lang.Object)
 meth public void registerOnDispose(java.io.Closeable)
