@@ -53,13 +53,14 @@ public class CompletionExecutor {
     private enum State {
         BEFORE_START,
         STARTED,
-        UNUSED
+        UNUSED,
+        CLOSED
     }
 
     private final AtomicReference<State> state;
     private final LongAdder postedOperations;
     private final LongAdder completedOperations;
-    private List<DebugContextRunnable> postedBeforeStart;
+    private volatile List<DebugContextRunnable> postedBeforeStart;
     private final CopyOnWriteArrayList<Throwable> exceptions = new CopyOnWriteArrayList<>();
 
     private final DebugContext debug;
@@ -90,12 +91,13 @@ public class CompletionExecutor {
         init(null);
     }
 
-    public void init(Timing newTiming) {
+    public synchronized void init(Timing newTiming) {
+        JVMCIError.guarantee(state.get() != State.CLOSED, "Cannot initialize a closed executor.");
         timing = newTiming;
-        setState(State.BEFORE_START);
         postedOperations.reset();
         completedOperations.reset();
         postedBeforeStart = Collections.synchronizedList(new ArrayList<>());
+        setState(State.BEFORE_START);
     }
 
     /**
@@ -130,21 +132,30 @@ public class CompletionExecutor {
             return;
         }
 
-        switch (state.get()) {
-            case UNUSED:
-                throw JVMCIError.shouldNotReachHere();
-            case BEFORE_START:
-                postedBeforeStart.add(command);
-                break;
-            case STARTED:
-                postedOperations.increment();
-                if (timing != null) {
-                    timing.addScheduled(command);
-                }
-                executeService(command);
-                break;
-            default:
-                throw JVMCIError.shouldNotReachHere();
+        while (true) {
+            switch (state.get()) {
+                case CLOSED:
+                    // Post-analysis rescans can still report flow updates. No analysis will consume them.
+                    return;
+                case BEFORE_START:
+                    synchronized (this) {
+                        if (state.get() == State.BEFORE_START) {
+                            postedBeforeStart.add(command);
+                            return;
+                        }
+                    }
+                    // The executor started or closed while we waited for the lock.
+                    break;
+                case STARTED:
+                    postedOperations.increment();
+                    if (timing != null) {
+                        timing.addScheduled(command);
+                    }
+                    executeService(command);
+                    return;
+                default:
+                    throw JVMCIError.shouldNotReachHere();
+            }
         }
     }
 
@@ -180,8 +191,8 @@ public class CompletionExecutor {
         }
     }
 
-    public void start() {
-        assert state.get() == State.BEFORE_START : state.get();
+    public synchronized void start() {
+        JVMCIError.guarantee(state.get() == State.BEFORE_START, "Cannot start an executor in state %s.", state.get());
 
         setState(State.STARTED);
         postedBeforeStart.forEach(this::execute);
@@ -237,13 +248,25 @@ public class CompletionExecutor {
     }
 
     public long getPostedOperations() {
-        return postedOperations.sum() + (postedBeforeStart == null ? 0 : postedBeforeStart.size());
+        List<DebugContextRunnable> pending = postedBeforeStart;
+        return postedOperations.sum() + (pending == null ? 0 : pending.size());
     }
 
-    public void shutdown() {
+    public synchronized void shutdown() {
+        JVMCIError.guarantee(state.get() != State.CLOSED, "Cannot shut down a closed executor.");
         assert !ForkJoinPool.commonPool().hasQueuedSubmissions() : "There should be no queued submissions on shutdown.";
         assert completedOperations.sum() == postedOperations.sum() : "Posted operations (" + postedOperations.sum() + ") must match completed (" + completedOperations.sum() + ") operations";
         setState(State.UNUSED);
+    }
+
+    /**
+     * Permanently closes the analysis executor after the fixed point. Pending flow updates from
+     * post-analysis rescans will never run, and keeping them would retain the type flow graph.
+     */
+    public synchronized void closeAfterAnalysis() {
+        JVMCIError.guarantee(state.get() == State.BEFORE_START || state.get() == State.UNUSED, "Cannot close an executor in state %s.", state.get());
+        setState(State.CLOSED);
+        postedBeforeStart = null;
     }
 
     public boolean isBeforeStart() {
