@@ -172,10 +172,6 @@ public class ParameterStampCacheClassLoadingTest extends GraalCompilerTest {
 
     private EncodedGraph encode(ResolvedJavaMethod method) {
         StructuredGraph graph = parseEager(method, AllowAssumptions.NO);
-        GraphEncoder encoder = new GraphEncoder(getTarget().arch);
-        encoder.prepare(graph);
-        encoder.finishPrepare();
-        int offset = encoder.encode(graph);
-        return new EncodedGraph(encoder.getEncoding(), offset, encoder.getObjects(), encoder.getNodeClasses(), graph);
+        return GraphEncoder.encodeSingleGraph(graph, getTarget().arch);
     }
 }
