@@ -342,7 +342,7 @@ public final class BytecodeHandlerInvokePlugin implements NodePlugin {
         ResolvedJavaType expandedType = BytecodeHandlerConfig.getExpandedType(argumentConfig, argumentType, universe::lookup);
         return switch (expansionKind(argumentConfig)) {
             case "NONE" -> currentAbiSlotIndex + 1;
-            case "MATERIALIZED" -> currentAbiSlotIndex + 1 + countMaterializedFields(argumentConfig, argumentType);
+            case "MATERIALIZED" -> currentAbiSlotIndex + 1 + countMaterializedFields(argumentConfig, expandedType);
             case "VIRTUAL" -> {
                 GraalError.guarantee(!receiver, "Receiver cannot be VIRTUAL");
                 yield currentAbiSlotIndex + countVirtualAbiFields(argumentConfig, expandedType);

@@ -121,7 +121,7 @@ class InterpreterOperandStack {
 
     @AlwaysInline("Keep InterpreterOperandStack virtual-expanded")
     void pushInt(InterpreterFrame frame, int value) {
-        frame.setPrimitive(top, 0, value);
+        frame.setStackPrimitive(top, 0, value);
         top++;
     }
 
@@ -143,26 +143,26 @@ class InterpreterOperandStack {
 
     @AlwaysInline("Keep InterpreterOperandStack virtual-expanded")
     void pushObject(InterpreterFrame frame, Object value) {
-        frame.setReference(top, 0, value);
+        frame.setStackReference(top, 0, value);
         top++;
     }
 
     /** Replaces the top operand with a reference without changing the stack height. */
     @AlwaysInline("Keep InterpreterOperandStack virtual-expanded")
     final void replaceTopObject(InterpreterFrame frame, Object value) {
-        frame.setReference(top, -1, value);
+        frame.setStackReference(top, -1, value);
     }
 
     @AlwaysInline("Keep InterpreterOperandStack virtual-expanded")
     void pushReturnAddress(InterpreterFrame frame, int targetBCI) {
         Object value = ReturnAddress.create(targetBCI);
-        frame.setReference(top, 0, value);
+        frame.setStackReference(top, 0, value);
         top++;
     }
 
     @AlwaysInline("Keep InterpreterOperandStack virtual-expanded")
     int popInt(InterpreterFrame frame) {
-        int value = (int) frame.getPrimitive(top, -1);
+        int value = (int) frame.getStackPrimitive(top, -1);
         top--;
         return value;
     }
@@ -184,7 +184,7 @@ class InterpreterOperandStack {
 
     @AlwaysInline("Keep InterpreterOperandStack virtual-expanded")
     long popLong(InterpreterFrame frame) {
-        long value = frame.getPrimitive(top, -1);
+        long value = frame.getStackLong(top - 2);
         top -= 2;
         return value;
     }
@@ -196,8 +196,8 @@ class InterpreterOperandStack {
 
     @AlwaysInline("Keep InterpreterOperandStack virtual-expanded")
     Object popObject(InterpreterFrame frame) {
-        Object value = frame.getReference(top, -1);
-        frame.setReference(top, -1, null);
+        Object value = frame.getStackReference(top, -1);
+        frame.clearStackReference(top, -1);
         top--;
         return value;
     }
@@ -304,7 +304,7 @@ class InterpreterOperandStack {
     @AlwaysInline("Keep InterpreterOperandStack virtual-expanded")
     void pop1(InterpreterFrame frame, boolean clear) {
         if (clear) {
-            frame.setReference(top, -1, null);
+            frame.clearStackReference(top, -1);
         }
         top--;
     }
@@ -317,15 +317,15 @@ class InterpreterOperandStack {
     @AlwaysInline("Keep InterpreterOperandStack virtual-expanded")
     void pop2(InterpreterFrame frame, boolean clear) {
         if (clear) {
-            frame.setReference(top, -1, null);
-            frame.setReference(top, -2, null);
+            frame.clearStackReference(top, -1);
+            frame.clearStackReference(top, -2);
         }
         top -= 2;
     }
 
     @AlwaysInline("Keep InterpreterOperandStack virtual-expanded")
     int peekInt(InterpreterFrame frame, long offset) {
-        return (int) frame.getPrimitive(top, offset);
+        return (int) frame.getStackPrimitive(top, offset);
     }
 
     @AlwaysInline("Keep InterpreterOperandStack virtual-expanded")
@@ -335,7 +335,7 @@ class InterpreterOperandStack {
 
     @AlwaysInline("Keep InterpreterOperandStack virtual-expanded")
     long peekLong(InterpreterFrame frame, long offset) {
-        return frame.getPrimitive(top, offset);
+        return frame.getStackLong(top + offset - 1);
     }
 
     @AlwaysInline("Keep InterpreterOperandStack virtual-expanded")
@@ -345,7 +345,7 @@ class InterpreterOperandStack {
 
     @AlwaysInline("Keep InterpreterOperandStack virtual-expanded")
     Object peekObject(InterpreterFrame frame, long offset) {
-        return frame.getReference(top, offset);
+        return frame.getStackReference(top, offset);
     }
 
     @AlwaysInline("Keep return value reads in the interpreter root")
@@ -420,28 +420,17 @@ class InterpreterOperandStack {
 
     @AlwaysInline("Keep InterpreterOperandStack virtual-expanded")
     void swap(InterpreterFrame frame) {
-        long primitive = frame.getPrimitive(top, -1);
-        long value = frame.getPrimitive(top, -2);
-        frame.setPrimitive(top, -1, value);
-        frame.setPrimitive(top, -2, primitive);
-
-        Object reference = frame.getReference(top, -1);
-        Object value1 = frame.getReference(top, -2);
-        frame.setReference(top, -1, value1);
-        frame.setReference(top, -2, reference);
+        frame.swapSlots(top);
     }
 
     @AlwaysInline("Keep InterpreterOperandStack virtual-expanded")
     private void copySlot(InterpreterFrame frame, long constantSrcOffset, long constantDstOffset) {
-        long value = frame.getPrimitive(top, constantSrcOffset);
-        frame.setPrimitive(top, constantDstOffset, value);
-        Object value1 = frame.getReference(top, constantSrcOffset);
-        frame.setReference(top, constantDstOffset, value1);
+        frame.copySlot(top, constantSrcOffset, constantDstOffset);
     }
 
     @AlwaysInline("Keep InterpreterOperandStack virtual-expanded")
     void clearOperandStack(InterpreterFrame frame) {
         frame.clearOperandStack(top);
-        top = frame.method.getMaxLocals();
+        top = frame.getOperandStackStart();
     }
 }

@@ -24,6 +24,8 @@
  */
 package jdk.graal.compiler.core.test.ea;
 
+import java.util.function.Function;
+
 import org.junit.Assert;
 import org.junit.Test;
 
@@ -42,6 +44,7 @@ import jdk.graal.compiler.nodes.StructuredGraph;
 import jdk.graal.compiler.nodes.ValueNode;
 import jdk.graal.compiler.nodes.java.LoadFieldNode;
 import jdk.graal.compiler.nodes.virtual.FieldAliasNode;
+import jdk.graal.compiler.phases.util.BytecodeHandlerCallSite;
 import jdk.graal.compiler.phases.util.BytecodeHandlerConfig;
 import jdk.graal.compiler.phases.util.BytecodeHandlerConfig.ArgumentInfo;
 import jdk.graal.compiler.phases.util.BytecodeHandlerStubHelper;
@@ -66,6 +69,98 @@ public class BytecodeHandlerReloadTest extends GraalCompilerTest {
         VirtualState(int value) {
             this.value = value;
         }
+    }
+
+    static class FrameBase {
+        int shared;
+
+        @BytecodeInterpreterHandlerConfig(maximumOperationCode = 1, arguments = {
+                        @Argument(expand = ExpansionKind.MATERIALIZED, expandedType = ConcreteFrame.class, fields = {@Field(name = "shared"), @Field(name = "storage")})
+        })
+        long concreteReceiverInterpreter() {
+            return shared + ((ConcreteFrame) this).storage;
+        }
+    }
+
+    static final class ConcreteFrame extends FrameBase {
+        long storage;
+    }
+
+    @BytecodeInterpreterHandlerConfig(maximumOperationCode = 1, arguments = {
+                    @Argument(expand = ExpansionKind.MATERIALIZED, expandedType = ConcreteFrame.class, fields = {@Field(name = "shared"), @Field(name = "storage")})
+    })
+    public static long concreteLayoutInterpreter(FrameBase frame) {
+        return frame.shared + ((ConcreteFrame) frame).storage;
+    }
+
+    @BytecodeInterpreterHandler(0)
+    public static long concreteLayoutHandler(FrameBase frame) {
+        return concreteLayoutInterpreter(frame);
+    }
+
+    @Test
+    public void testMaterializedConcreteLayout() {
+        BytecodeInterpreterAnnotations.registerCompilerDirectives(getMetaAccess());
+        ResolvedJavaMethod method = getResolvedJavaMethod("concreteLayoutInterpreter");
+        ResolvedJavaMethod handler = getResolvedJavaMethod("concreteLayoutHandler");
+        BytecodeHandlerConfig config = BytecodeHandlerConfig.getHandlerConfig(method, handler, false);
+        Assert.assertEquals(3, config.getCalleeParameterInfos().size());
+        Assert.assertEquals(getMetaAccess().lookupJavaType(ConcreteFrame.class), config.getCalleeParameterInfos().getFirst().type());
+        Assert.assertTrue(config.getCalleeParameterInfos().stream().anyMatch(info -> info.field() != null && info.field().getName().equals("storage")));
+        Assert.assertTrue(config.getCalleeParameterInfos().stream().anyMatch(info -> info.field() != null && info.field().getName().equals("shared")));
+        GraphKit kit = new GraphKit(getDebugContext(), handler, getProviders(), getDefaultGraphBuilderPlugins(), CompilationIdentifier.INVALID_COMPILATION_ID,
+                        "concreteLayoutHandler", false, false) {
+        };
+        StructuredGraph graph = BytecodeHandlerStubHelper.createStub(kit, handler, 0, false, null, null, config, handler, 0, null);
+        BytecodeHandlerCallSite callsite = new BytecodeHandlerCallSite(method, 0, handler, false);
+        ValueNode[] arguments = callsite.createCallerArguments(new ValueNode[]{graph.getParameter(0)}, graph.getNodes(ReturnNode.TYPE).first(),
+                        Function.identity(), Function.identity());
+        Assert.assertSame(graph.getParameter(0), arguments[0]);
+        Assert.assertEquals(3, arguments.length);
+        Assert.assertTrue(arguments[1] instanceof LoadFieldNode);
+        Assert.assertTrue(arguments[2] instanceof LoadFieldNode);
+        ResolvedJavaMethod receiverMethod = getResolvedJavaMethod(FrameBase.class, "concreteReceiverInterpreter");
+        BytecodeHandlerConfig receiverConfig = BytecodeHandlerConfig.getHandlerConfig(receiverMethod, receiverMethod, false);
+        Assert.assertEquals(config.getCalleeParameterTypes(), receiverConfig.getCalleeParameterTypes());
+    }
+
+    @BytecodeInterpreterHandlerConfig(maximumOperationCode = 1, arguments = {
+                    @Argument(expand = ExpansionKind.MATERIALIZED, expandedType = ConcreteFrame.class, fields = {@Field(name = "shared"), @Field(name = "storage")}),
+                    @Argument
+    })
+    public static long concreteLayoutWithCodeInterpreter(FrameBase frame, byte[] code) {
+        return concreteLayoutInterpreter(frame) + code[0];
+    }
+
+    @BytecodeInterpreterHandler(0)
+    public static long concreteLayoutWithCodeHandler(FrameBase frame, byte[] code) {
+        return concreteLayoutWithCodeInterpreter(frame, code);
+    }
+
+    @Test
+    public void testMaterializedLayoutWithCodeArgument() {
+        BytecodeInterpreterAnnotations.registerCompilerDirectives(getMetaAccess());
+        ResolvedJavaMethod method = getResolvedJavaMethod("concreteLayoutWithCodeInterpreter");
+        ResolvedJavaMethod handler = getResolvedJavaMethod("concreteLayoutWithCodeHandler");
+        BytecodeHandlerConfig config = BytecodeHandlerConfig.getHandlerConfig(method, handler, false);
+        Assert.assertEquals(4, config.getCalleeParameterInfos().size());
+        GraphKit kit = new GraphKit(getDebugContext(), handler, getProviders(), getDefaultGraphBuilderPlugins(), CompilationIdentifier.INVALID_COMPILATION_ID,
+                        "concreteLayoutWithCodeHandler", false, false) {
+        };
+        ValueNode[][] exceptionArguments = new ValueNode[1][];
+        StructuredGraph graph = BytecodeHandlerStubHelper.createStub(kit, handler, 0, false, null, null, config, handler, 0,
+                        (ignoredConfig, ignoredKit, arguments, templateValues) -> exceptionArguments[0] = arguments);
+        ValueNode code = graph.getParameter(3);
+        Assert.assertEquals(getMetaAccess().lookupJavaType(byte[].class), ((AbstractObjectStamp) code.stamp(NodeView.DEFAULT)).type());
+        Assert.assertTrue(((AbstractObjectStamp) code.stamp(NodeView.DEFAULT)).nonNull());
+        MultiReturnNode result = (MultiReturnNode) graph.getNodes(ReturnNode.TYPE).first().result();
+        Assert.assertSame(code, result.getAdditionalReturnResults().get(3));
+        Assert.assertSame(code, exceptionArguments[0][3]);
+        BytecodeHandlerCallSite callsite = new BytecodeHandlerCallSite(method, 0, handler, false);
+        ValueNode[] arguments = callsite.createCallerArguments(new ValueNode[]{graph.getParameter(0), code}, graph.getNodes(ReturnNode.TYPE).first(),
+                        Function.identity(), Function.identity());
+        Assert.assertEquals(4, arguments.length);
+        Assert.assertSame(code, arguments[3]);
     }
 
     @BytecodeInterpreterHandlerConfig(maximumOperationCode = 1, arguments = {

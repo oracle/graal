@@ -123,13 +123,13 @@ final class CachedInterpreterOperandStack extends InterpreterOperandStack {
     void materialize(InterpreterFrame frame) {
         switch (state) {
             case STATE_TOS_NARROW -> {
-                frame.setPrimitive(top, 0, tosPrimitive0);
+                frame.setStackPrimitive(top, 0, tosPrimitive0);
                 top++;
                 state = STATE_NORMAL;
             }
             case STATE_TOS_NARROW_PAIR -> {
-                frame.setPrimitive(top, 0, tosPrimitive0);
-                frame.setPrimitive(top, 1, tosPrimitive1);
+                frame.setStackPrimitive(top, 0, tosPrimitive0);
+                frame.setStackPrimitive(top, 1, tosPrimitive1);
                 top += 2;
                 state = STATE_NORMAL;
             }
@@ -175,7 +175,7 @@ final class CachedInterpreterOperandStack extends InterpreterOperandStack {
                 state = STATE_TOS_NARROW_PAIR;
             }
             case STATE_TOS_NARROW_PAIR -> {
-                frame.setPrimitive(top, 0, tosPrimitive0);
+                frame.setStackPrimitive(top, 0, tosPrimitive0);
                 tosPrimitive0 = tosPrimitive1;
                 tosPrimitive1 = value;
                 top++;
@@ -306,7 +306,7 @@ final class CachedInterpreterOperandStack extends InterpreterOperandStack {
                 return (int) tosPrimitive1;
             }
             default -> {
-                int value = (int) frame.getPrimitive(top, -1);
+                int value = (int) frame.getStackPrimitive(top, -1);
                 top--;
                 return value;
             }
@@ -394,7 +394,7 @@ final class CachedInterpreterOperandStack extends InterpreterOperandStack {
             case STATE_TOS_WIDE, STATE_TOS_WIDE_PAIR -> GraalDirectives.unreachable();
             default -> {
                 if (clear) {
-                    frame.setReference(top, -1, null);
+                    frame.clearStackReference(top, -1);
                 }
                 top--;
             }
@@ -407,7 +407,7 @@ final class CachedInterpreterOperandStack extends InterpreterOperandStack {
         switch (state) {
             case STATE_TOS_NARROW -> {
                 if (clear) {
-                    frame.setReference(top, -1, null);
+                    frame.clearStackReference(top, -1);
                 }
                 top--;
                 state = STATE_NORMAL;
@@ -418,8 +418,8 @@ final class CachedInterpreterOperandStack extends InterpreterOperandStack {
             }
             default -> {
                 if (clear) {
-                    frame.setReference(top, -1, null);
-                    frame.setReference(top, -2, null);
+                    frame.clearStackReference(top, -1);
+                    frame.clearStackReference(top, -2);
                 }
                 top -= 2;
             }
@@ -444,7 +444,7 @@ final class CachedInterpreterOperandStack extends InterpreterOperandStack {
         if (offset >= 0) {
             GraalDirectives.unreachable();
         }
-        return (int) frame.getPrimitive(top, offset);
+        return (int) frame.getStackPrimitive(top, offset);
     }
 
     @Override
@@ -475,7 +475,7 @@ final class CachedInterpreterOperandStack extends InterpreterOperandStack {
         if (offset >= 0) {
             GraalDirectives.unreachable();
         }
-        return frame.getReference(top, offset);
+        return frame.getStackReference(top, offset);
     }
 
     @AlwaysInline("Keep InterpreterOperandStack virtual-expanded")
@@ -497,7 +497,7 @@ final class CachedInterpreterOperandStack extends InterpreterOperandStack {
                 state = STATE_TOS_NARROW_PAIR;
             }
             case STATE_TOS_NARROW_PAIR -> {
-                frame.setPrimitive(top, 0, tosPrimitive0);
+                frame.setStackPrimitive(top, 0, tosPrimitive0);
                 tosPrimitive0 = tosPrimitive1;
                 top++;
             }
@@ -519,7 +519,7 @@ final class CachedInterpreterOperandStack extends InterpreterOperandStack {
                 top++;
             }
             case STATE_TOS_NARROW_PAIR -> {
-                frame.setPrimitive(top, 0, tosPrimitive1);
+                frame.setStackPrimitive(top, 0, tosPrimitive1);
                 top++;
             }
             case STATE_TOS_WIDE, STATE_TOS_WIDE_PAIR -> GraalDirectives.unreachable();
@@ -556,13 +556,13 @@ final class CachedInterpreterOperandStack extends InterpreterOperandStack {
     void dup2(InterpreterFrame frame) {
         switch (state) {
             case STATE_TOS_NARROW -> {
-                frame.setPrimitive(top, 0, tosPrimitive0);
+                frame.setStackPrimitive(top, 0, tosPrimitive0);
                 copySlot(frame, -1, 1);
                 top += 2;
             }
             case STATE_TOS_NARROW_PAIR -> {
-                frame.setPrimitive(top, 0, tosPrimitive0);
-                frame.setPrimitive(top, 1, tosPrimitive1);
+                frame.setStackPrimitive(top, 0, tosPrimitive0);
+                frame.setStackPrimitive(top, 1, tosPrimitive1);
                 top += 2;
             }
             case STATE_TOS_WIDE -> pushLong(frame, tosPrimitive0);
@@ -596,7 +596,7 @@ final class CachedInterpreterOperandStack extends InterpreterOperandStack {
             case STATE_TOS_WIDE_PAIR -> GraalDirectives.unreachable();
             case STATE_TOS_WIDE -> {
                 copySlot(frame, -1, 1);
-                frame.setReference(top, -1, null);
+                frame.clearStackReference(top, -1);
                 frame.setStackLong(top - 1, tosPrimitive0);
                 top += 2;
             }
@@ -628,8 +628,8 @@ final class CachedInterpreterOperandStack extends InterpreterOperandStack {
             case STATE_TOS_WIDE -> {
                 copySlot(frame, -2, 0);
                 copySlot(frame, -1, 1);
-                frame.setReference(top, -2, null);
-                frame.setReference(top, -1, null);
+                frame.clearStackReference(top, -2);
+                frame.clearStackReference(top, -1);
                 frame.setStackLong(top - 2, tosPrimitive0);
                 top += 2;
             }
@@ -682,8 +682,7 @@ final class CachedInterpreterOperandStack extends InterpreterOperandStack {
      */
     @AlwaysInline("Keep InterpreterOperandStack virtual-expanded")
     private void copySlot(InterpreterFrame frame, long srcOffset, long dstOffset) {
-        frame.setPrimitive(top, dstOffset, frame.getPrimitive(top, srcOffset));
-        frame.setReference(top, dstOffset, frame.getReference(top, srcOffset));
+        frame.copySlot(top, srcOffset, dstOffset);
     }
 
     /**
@@ -692,7 +691,6 @@ final class CachedInterpreterOperandStack extends InterpreterOperandStack {
      */
     @AlwaysInline("Keep InterpreterOperandStack virtual-expanded")
     private void overwriteSlot(InterpreterFrame frame, long offset, long value) {
-        frame.setReference(top, offset, null);
-        frame.setPrimitive(top, offset, value);
+        frame.overwriteStackPrimitive(top, offset, value);
     }
 }

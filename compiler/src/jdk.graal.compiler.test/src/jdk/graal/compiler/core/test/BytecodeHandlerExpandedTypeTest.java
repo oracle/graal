@@ -120,6 +120,11 @@ public class BytecodeHandlerExpandedTypeTest extends GraalCompilerTest {
     public static void materialized(Base state) {
     }
 
+    @BytecodeInterpreterHandlerConfig(maximumOperationCode = 0, arguments = @Argument(expand = MATERIALIZED, expandedType = Cached.class, fields = @Argument.Field(name = "cached"), returnValue = true))
+    public static Base materializedReturn(Base state) {
+        return state;
+    }
+
     @BytecodeInterpreterHandlerConfig(maximumOperationCode = 0, arguments = @Argument(expandedType = Cached.class))
     public static void unexpanded(Base state) {
     }
@@ -216,8 +221,21 @@ public class BytecodeHandlerExpandedTypeTest extends GraalCompilerTest {
     }
 
     @Test
+    public void testMaterializedExpandedType() {
+        BytecodeHandlerConfig config = config("materialized");
+        Assert.assertEquals(1, config.getCalleeParameterInfos().size());
+        Assert.assertEquals(getMetaAccess().lookupJavaType(Cached.class), config.getCalleeParameterInfos().getFirst().type());
+    }
+
+    @Test
+    public void testRejectMaterializedReturnWithExpandedType() {
+        GraalError error = Assert.assertThrows(GraalError.class, () -> config("materializedReturn"));
+        Assert.assertTrue(error.getMessage().contains("returnValue"));
+    }
+
+    @Test
     public void testInvalidConfigurations() {
-        for (String name : new String[]{"materialized", "unexpanded", "unrelated", "abstractType", "arrayType", "primitiveType"}) {
+        for (String name : new String[]{"unexpanded", "unrelated", "abstractType", "arrayType", "primitiveType"}) {
             Assert.assertThrows(name, GraalError.class, () -> config(name));
         }
     }

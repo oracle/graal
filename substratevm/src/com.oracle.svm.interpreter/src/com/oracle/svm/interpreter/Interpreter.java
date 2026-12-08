@@ -352,16 +352,21 @@ public final class Interpreter {
     }
 
     public static Object execute(InterpreterFrame frame) {
-        checkExecutable(frame.method);
-        return execute0(frame, false);
+        InterpreterResolvedJavaMethod method = frame.getMethod();
+        checkExecutable(method);
+        return execute0(frame, method, false);
     }
 
     @AlwaysInline("Keep ordinary interpreter entry around the physical interpreter root")
     public static Object execute(InterpreterResolvedJavaMethod method, Object[] args, boolean forceStayInInterpreter) {
-        InterpreterFrame frame = InterpreterFrame.create(method, args);
         checkExecutable(method);
-        frame.initializeLocals();
-        return execute0(frame, forceStayInInterpreter);
+        InterpreterFrame frame = InterpreterFrame.createForExecution(method, args);
+        try {
+            frame.initializeLocals();
+            return execute0(frame, method, forceStayInInterpreter);
+        } finally {
+            frame.release();
+        }
     }
 
     @AlwaysInline("Keep the executable-method predicate on the interpreter entry fast path")
@@ -406,12 +411,17 @@ public final class Interpreter {
     }
 
     public static Object execute(InterpreterFrame frame, int startBCI, int startTOP) {
-        checkExecutable(frame.method);
-        return execute0(frame, startBCI, startTOP);
+        return frame.resume(startBCI, startTOP);
+    }
+
+    static Object executeResumed(InterpreterFrame frame, int startBCI, int startTop) {
+        checkExecutable(frame.getMethod());
+        return execute0(frame, startBCI, startTop);
     }
 
     private static Object execute0(InterpreterFrame frame, int startBCI, int startTop) {
-        InterpreterResolvedJavaMethod method = frame.method;
+        InterpreterResolvedJavaMethod method = frame.getMethod();
+        byte[] code = method.getInterpretedCode();
         boolean releaseSynchronizedMethodLock = false;
         boolean releaseInterpreterFrameLocks = true;
         try {
@@ -427,8 +437,12 @@ public final class Interpreter {
             } else if (method.isSynchronized()) {
                 releaseSynchronizedMethodLock = true;
             }
-            assert frame.code != null : "no bytecode stream for " + method;
-            return Root.executeBodyFromBCI(frame, method, executeBCI, startTop, false);
+            assert code != null : "no bytecode stream for " + method;
+            try {
+                return Root.executeBodyFromBCI(frame, method, executeBCI, startTop, false, code);
+            } finally {
+                frame.leave();
+            }
         } catch (OSRReturn e) {
             releaseInterpreterFrameLocks = false;
             return e.result();
@@ -443,8 +457,8 @@ public final class Interpreter {
     }
 
     @AlwaysInline("Keep method entry and exit around the physical interpreter root")
-    private static Object execute0(InterpreterFrame frame, boolean stayInInterpreter) {
-        InterpreterResolvedJavaMethod method = frame.method;
+    private static Object execute0(InterpreterFrame frame, InterpreterResolvedJavaMethod method, boolean stayInInterpreter) {
+        byte[] code = method.getInterpretedCode();
         boolean releaseSynchronizedMethodLock = false;
         boolean releaseInterpreterFrameLocks = true;
         try {
@@ -459,9 +473,13 @@ public final class Interpreter {
             if (intrinsic != null) {
                 return IntrinsicRoot.execute(frame, method, intrinsic, stayInInterpreter);
             } else {
-                assert frame.code != null : "no bytecode stream for " + method;
+                assert code != null : "no bytecode stream for " + method;
                 int startTop = method.getMaxLocals();
-                return Root.executeBodyFromBCI(frame, method, 0, startTop, stayInInterpreter);
+                try {
+                    return Root.executeBodyFromBCI(frame, method, 0, startTop, stayInInterpreter, code);
+                } finally {
+                    frame.leave();
+                }
             }
         } catch (OSRReturn e) {
             releaseInterpreterFrameLocks = false;
@@ -558,8 +576,11 @@ public final class Interpreter {
         traceInterpreter(" ".repeat(indent)) //
                         .string("bci=").unsigned(curBCI).string(" ") //
                         .string(Bytecodes.nameOf(curOpcode));
+        long stackStart = frame.getOperandStackStart();
         for (long slot = top - 1; slot >= 0; slot--) {
-            traceInterpreter(", s").unsigned(slot).string("=").hex(frame.getPrimitive(slot, 0)).string("/").object(frame.getReference(slot, 0));
+            long primitive = slot >= stackStart ? frame.getStackPrimitive(slot, 0) : frame.getLocalPrimitive(slot);
+            Object reference = slot >= stackStart ? frame.getStackReference(slot, 0) : frame.getLocalReference(slot);
+            traceInterpreter(", s").unsigned(slot).string("=").hex(primitive).string("/").object(reference);
         }
         traceInterpreter("").newline();
     }
@@ -636,6 +657,17 @@ public final class Interpreter {
         }
     }
 
+    private static Object linkToNative(Object[] arguments) {
+        if (!ForeignSupport.isAvailable()) {
+            throw VMError.unsupportedFeature("The foreign downcalls feature is not available. Please use -H:+ForeignAPISupport or leave this option default");
+        }
+        try {
+            return ForeignSupport.singleton().linkToNative(arguments);
+        } catch (Throwable e) {
+            throw uncheckedThrow(e);
+        }
+    }
+
     public static final class IntrinsicRoot {
         @NeverInline("needed far stack walking")
         public static Object execute(InterpreterFrame frame, InterpreterResolvedJavaMethod method, SignaturePolymorphicIntrinsic intrinsic, boolean forceStayInInterpreter) {
@@ -682,14 +714,7 @@ public final class Interpreter {
                     }
                 }
                 case LinkToNative -> {
-                    if (!ForeignSupport.isAvailable()) {
-                        throw VMError.unsupportedFeature("The foreign downcalls feature is not available. Please use -H:+ForeignAPISupport or leave this option default");
-                    }
-                    try {
-                        yield ForeignSupport.singleton().linkToNative(frame.getArguments());
-                    } catch (Throwable e) {
-                        throw uncheckedThrow(e);
-                    }
+                    yield linkToNative(frame.getArguments());
                 }
                 default -> throw VMError.shouldNotReachHere(Objects.toString(intrinsic));
             };
@@ -782,8 +807,8 @@ public final class Interpreter {
         @NeverInline("needed for stack walking")
         @BytecodeInterpreterHandlerConfig(maximumOperationCode = QUICK_ZASTORE, enableTailDuplication = true, arguments = {
                         @BytecodeInterpreterHandlerConfig.Argument(returnValue = true),
-                        @BytecodeInterpreterHandlerConfig.Argument(expand = BytecodeInterpreterHandlerConfig.Argument.ExpansionKind.MATERIALIZED, fields = {
-                                        @BytecodeInterpreterHandlerConfig.Argument.Field(name = "code"),
+                        @BytecodeInterpreterHandlerConfig.Argument,
+                        @BytecodeInterpreterHandlerConfig.Argument(expand = BytecodeInterpreterHandlerConfig.Argument.ExpansionKind.MATERIALIZED, expandedType = HeapInterpreterFrame.class, fields = {
                                         @BytecodeInterpreterHandlerConfig.Argument.Field(name = "primitives"),
                                         @BytecodeInterpreterHandlerConfig.Argument.Field(name = "references")
                         }),
@@ -797,14 +822,16 @@ public final class Interpreter {
                                         })
                         })
         })
-        private static Object executeBodyFromBCI(InterpreterFrame frame, InterpreterResolvedJavaMethod method, int startBCI, int startTop,
-                        boolean forceStayInInterpreter) {
+        private static Object executeBodyFromBCI(InterpreterFrame incomingFrame, InterpreterResolvedJavaMethod method, int startBCI, int startTop,
+                        boolean forceStayInInterpreter, byte[] code) {
+            InterpreterFrame frame = InterpreterFrame.castForExecution(incomingFrame);
             /*
              * Debugging and profiling use separate handler variants. Debugger support takes
              * precedence so events enabled during this invocation are still observed. Both
              * capability checks fold at image build time.
              */
             InterpreterOperandStack virtualStack = new CachedInterpreterOperandStack(startTop);
+            frame.enter();
             final MethodProfile methodProfile;
             if (debuggerEventsSupported()) {
                 methodProfile = null;
@@ -831,286 +858,286 @@ public final class Interpreter {
                             RistrettoInterpreterSupport.singleton().useOSR();
             frame.installState(methodProfile, forceStayInInterpreter, useOSR, debuggerEventFlags, indent);
 
-            InterpreterUtil.guarantee(frame.code != null, "no bytecode stream for %s", method);
+            InterpreterUtil.guarantee(code != null, "no bytecode stream for %s", method);
 
             traceInterpreterEnter(method, indent, curBCI, virtualStack.topForFrameStackOperation());
-            prepareOpcodeForDispatch(curBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(curBCI, code, frame, virtualStack);
 
             while (true) {
-                int curOpcode = fetchOpcode(curBCI, frame, virtualStack);
+                int curOpcode = fetchOpcode(curBCI, code, frame, virtualStack);
 
                 try {
                     // @formatter:off
                     switch (GraalDirectives.markThreadedSwitch(curOpcode)) {
-                        case NOP: curBCI = nopHandler(curBCI, frame, virtualStack); break;
-                        case ACONST_NULL: curBCI = aconstNullHandler(curBCI, frame, virtualStack); break;
+                        case NOP: curBCI = nopHandler(curBCI, code, frame, virtualStack); break;
+                        case ACONST_NULL: curBCI = aconstNullHandler(curBCI, code, frame, virtualStack); break;
 
-                        case ICONST_M1: curBCI = iconstM1Handler(curBCI, frame, virtualStack); break;
-                        case ICONST_0: curBCI = iconst0Handler(curBCI, frame, virtualStack); break;
-                        case ICONST_1: curBCI = iconst1Handler(curBCI, frame, virtualStack); break;
-                        case ICONST_2: curBCI = iconst2Handler(curBCI, frame, virtualStack); break;
-                        case ICONST_3: curBCI = iconst3Handler(curBCI, frame, virtualStack); break;
-                        case ICONST_4: curBCI = iconst4Handler(curBCI, frame, virtualStack); break;
-                        case ICONST_5: curBCI = iconst5Handler(curBCI, frame, virtualStack); break;
+                        case ICONST_M1: curBCI = iconstM1Handler(curBCI, code, frame, virtualStack); break;
+                        case ICONST_0: curBCI = iconst0Handler(curBCI, code, frame, virtualStack); break;
+                        case ICONST_1: curBCI = iconst1Handler(curBCI, code, frame, virtualStack); break;
+                        case ICONST_2: curBCI = iconst2Handler(curBCI, code, frame, virtualStack); break;
+                        case ICONST_3: curBCI = iconst3Handler(curBCI, code, frame, virtualStack); break;
+                        case ICONST_4: curBCI = iconst4Handler(curBCI, code, frame, virtualStack); break;
+                        case ICONST_5: curBCI = iconst5Handler(curBCI, code, frame, virtualStack); break;
 
-                        case LCONST_0: curBCI = lconst0Handler(curBCI, frame, virtualStack); break;
-                        case LCONST_1: curBCI = lconst1Handler(curBCI, frame, virtualStack); break;
+                        case LCONST_0: curBCI = lconst0Handler(curBCI, code, frame, virtualStack); break;
+                        case LCONST_1: curBCI = lconst1Handler(curBCI, code, frame, virtualStack); break;
 
-                        case FCONST_0: curBCI = fconst0Handler(curBCI, frame, virtualStack); break;
-                        case FCONST_1: curBCI = fconst1Handler(curBCI, frame, virtualStack); break;
-                        case FCONST_2: curBCI = fconst2Handler(curBCI, frame, virtualStack); break;
+                        case FCONST_0: curBCI = fconst0Handler(curBCI, code, frame, virtualStack); break;
+                        case FCONST_1: curBCI = fconst1Handler(curBCI, code, frame, virtualStack); break;
+                        case FCONST_2: curBCI = fconst2Handler(curBCI, code, frame, virtualStack); break;
 
-                        case DCONST_0: curBCI = dconst0Handler(curBCI, frame, virtualStack); break;
-                        case DCONST_1: curBCI = dconst1Handler(curBCI, frame, virtualStack); break;
+                        case DCONST_0: curBCI = dconst0Handler(curBCI, code, frame, virtualStack); break;
+                        case DCONST_1: curBCI = dconst1Handler(curBCI, code, frame, virtualStack); break;
 
-                        case BIPUSH: curBCI = bipushHandler(curBCI, frame, virtualStack); break;
-                        case SIPUSH: curBCI = sipushHandler(curBCI, frame, virtualStack); break;
+                        case BIPUSH: curBCI = bipushHandler(curBCI, code, frame, virtualStack); break;
+                        case SIPUSH: curBCI = sipushHandler(curBCI, code, frame, virtualStack); break;
 
-                        case LDC: curBCI = ldcHandler(curBCI, frame, virtualStack); break;
-                        case LDC_W: curBCI = ldcWHandler(curBCI, frame, virtualStack); break;
-                        case LDC2_W: curBCI = ldc2WHandler(curBCI, frame, virtualStack); break;
+                        case LDC: curBCI = ldcHandler(curBCI, code, frame, virtualStack); break;
+                        case LDC_W: curBCI = ldcWHandler(curBCI, code, frame, virtualStack); break;
+                        case LDC2_W: curBCI = ldc2WHandler(curBCI, code, frame, virtualStack); break;
 
-                        case ILOAD: curBCI = iloadHandler(curBCI, frame, virtualStack); break;
-                        case LLOAD: curBCI = lloadHandler(curBCI, frame, virtualStack); break;
-                        case FLOAD: curBCI = floadHandler(curBCI, frame, virtualStack); break;
-                        case DLOAD: curBCI = dloadHandler(curBCI, frame, virtualStack); break;
-                        case ALOAD: curBCI = aloadHandler(curBCI, frame, virtualStack); break;
+                        case ILOAD: curBCI = iloadHandler(curBCI, code, frame, virtualStack); break;
+                        case LLOAD: curBCI = lloadHandler(curBCI, code, frame, virtualStack); break;
+                        case FLOAD: curBCI = floadHandler(curBCI, code, frame, virtualStack); break;
+                        case DLOAD: curBCI = dloadHandler(curBCI, code, frame, virtualStack); break;
+                        case ALOAD: curBCI = aloadHandler(curBCI, code, frame, virtualStack); break;
 
-                        case ILOAD_0: curBCI = iload0Handler(curBCI, frame, virtualStack); break;
-                        case ILOAD_1: curBCI = iload1Handler(curBCI, frame, virtualStack); break;
-                        case ILOAD_2: curBCI = iload2Handler(curBCI, frame, virtualStack); break;
-                        case ILOAD_3: curBCI = iload3Handler(curBCI, frame, virtualStack); break;
+                        case ILOAD_0: curBCI = iload0Handler(curBCI, code, frame, virtualStack); break;
+                        case ILOAD_1: curBCI = iload1Handler(curBCI, code, frame, virtualStack); break;
+                        case ILOAD_2: curBCI = iload2Handler(curBCI, code, frame, virtualStack); break;
+                        case ILOAD_3: curBCI = iload3Handler(curBCI, code, frame, virtualStack); break;
 
-                        case LLOAD_0: curBCI = lload0Handler(curBCI, frame, virtualStack); break;
-                        case LLOAD_1: curBCI = lload1Handler(curBCI, frame, virtualStack); break;
-                        case LLOAD_2: curBCI = lload2Handler(curBCI, frame, virtualStack); break;
-                        case LLOAD_3: curBCI = lload3Handler(curBCI, frame, virtualStack); break;
+                        case LLOAD_0: curBCI = lload0Handler(curBCI, code, frame, virtualStack); break;
+                        case LLOAD_1: curBCI = lload1Handler(curBCI, code, frame, virtualStack); break;
+                        case LLOAD_2: curBCI = lload2Handler(curBCI, code, frame, virtualStack); break;
+                        case LLOAD_3: curBCI = lload3Handler(curBCI, code, frame, virtualStack); break;
 
-                        case FLOAD_0: curBCI = fload0Handler(curBCI, frame, virtualStack); break;
-                        case FLOAD_1: curBCI = fload1Handler(curBCI, frame, virtualStack); break;
-                        case FLOAD_2: curBCI = fload2Handler(curBCI, frame, virtualStack); break;
-                        case FLOAD_3: curBCI = fload3Handler(curBCI, frame, virtualStack); break;
+                        case FLOAD_0: curBCI = fload0Handler(curBCI, code, frame, virtualStack); break;
+                        case FLOAD_1: curBCI = fload1Handler(curBCI, code, frame, virtualStack); break;
+                        case FLOAD_2: curBCI = fload2Handler(curBCI, code, frame, virtualStack); break;
+                        case FLOAD_3: curBCI = fload3Handler(curBCI, code, frame, virtualStack); break;
 
-                        case DLOAD_0: curBCI = dload0Handler(curBCI, frame, virtualStack); break;
-                        case DLOAD_1: curBCI = dload1Handler(curBCI, frame, virtualStack); break;
-                        case DLOAD_2: curBCI = dload2Handler(curBCI, frame, virtualStack); break;
-                        case DLOAD_3: curBCI = dload3Handler(curBCI, frame, virtualStack); break;
+                        case DLOAD_0: curBCI = dload0Handler(curBCI, code, frame, virtualStack); break;
+                        case DLOAD_1: curBCI = dload1Handler(curBCI, code, frame, virtualStack); break;
+                        case DLOAD_2: curBCI = dload2Handler(curBCI, code, frame, virtualStack); break;
+                        case DLOAD_3: curBCI = dload3Handler(curBCI, code, frame, virtualStack); break;
 
-                        case ALOAD_0: curBCI = aload0Handler(curBCI, frame, virtualStack); break;
-                        case ALOAD_1: curBCI = aload1Handler(curBCI, frame, virtualStack); break;
-                        case ALOAD_2: curBCI = aload2Handler(curBCI, frame, virtualStack); break;
-                        case ALOAD_3: curBCI = aload3Handler(curBCI, frame, virtualStack); break;
+                        case ALOAD_0: curBCI = aload0Handler(curBCI, code, frame, virtualStack); break;
+                        case ALOAD_1: curBCI = aload1Handler(curBCI, code, frame, virtualStack); break;
+                        case ALOAD_2: curBCI = aload2Handler(curBCI, code, frame, virtualStack); break;
+                        case ALOAD_3: curBCI = aload3Handler(curBCI, code, frame, virtualStack); break;
 
-                        case IALOAD: curBCI = ialoadHandler(curBCI, frame, virtualStack); break;
-                        case LALOAD: curBCI = laloadHandler(curBCI, frame, virtualStack); break;
-                        case FALOAD: curBCI = faloadHandler(curBCI, frame, virtualStack); break;
-                        case DALOAD: curBCI = daloadHandler(curBCI, frame, virtualStack); break;
-                        case BALOAD: curBCI = baloadHandler(curBCI, frame, virtualStack); break;
-                        case CALOAD: curBCI = caloadHandler(curBCI, frame, virtualStack); break;
-                        case SALOAD: curBCI = saloadHandler(curBCI, frame, virtualStack); break;
-                        case AALOAD: curBCI = aaloadHandler(curBCI, frame, virtualStack); break;
+                        case IALOAD: curBCI = ialoadHandler(curBCI, code, frame, virtualStack); break;
+                        case LALOAD: curBCI = laloadHandler(curBCI, code, frame, virtualStack); break;
+                        case FALOAD: curBCI = faloadHandler(curBCI, code, frame, virtualStack); break;
+                        case DALOAD: curBCI = daloadHandler(curBCI, code, frame, virtualStack); break;
+                        case BALOAD: curBCI = baloadHandler(curBCI, code, frame, virtualStack); break;
+                        case CALOAD: curBCI = caloadHandler(curBCI, code, frame, virtualStack); break;
+                        case SALOAD: curBCI = saloadHandler(curBCI, code, frame, virtualStack); break;
+                        case AALOAD: curBCI = aaloadHandler(curBCI, code, frame, virtualStack); break;
 
-                        case ISTORE: curBCI = istoreHandler(curBCI, frame, virtualStack); break;
-                        case LSTORE: curBCI = lstoreHandler(curBCI, frame, virtualStack); break;
-                        case FSTORE: curBCI = fstoreHandler(curBCI, frame, virtualStack); break;
-                        case DSTORE: curBCI = dstoreHandler(curBCI, frame, virtualStack); break;
-                        case ASTORE: curBCI = astoreHandler(curBCI, frame, virtualStack); break;
+                        case ISTORE: curBCI = istoreHandler(curBCI, code, frame, virtualStack); break;
+                        case LSTORE: curBCI = lstoreHandler(curBCI, code, frame, virtualStack); break;
+                        case FSTORE: curBCI = fstoreHandler(curBCI, code, frame, virtualStack); break;
+                        case DSTORE: curBCI = dstoreHandler(curBCI, code, frame, virtualStack); break;
+                        case ASTORE: curBCI = astoreHandler(curBCI, code, frame, virtualStack); break;
 
-                        case ISTORE_0: curBCI = istore0Handler(curBCI, frame, virtualStack); break;
-                        case ISTORE_1: curBCI = istore1Handler(curBCI, frame, virtualStack); break;
-                        case ISTORE_2: curBCI = istore2Handler(curBCI, frame, virtualStack); break;
-                        case ISTORE_3: curBCI = istore3Handler(curBCI, frame, virtualStack); break;
+                        case ISTORE_0: curBCI = istore0Handler(curBCI, code, frame, virtualStack); break;
+                        case ISTORE_1: curBCI = istore1Handler(curBCI, code, frame, virtualStack); break;
+                        case ISTORE_2: curBCI = istore2Handler(curBCI, code, frame, virtualStack); break;
+                        case ISTORE_3: curBCI = istore3Handler(curBCI, code, frame, virtualStack); break;
 
-                        case LSTORE_0: curBCI = lstore0Handler(curBCI, frame, virtualStack); break;
-                        case LSTORE_1: curBCI = lstore1Handler(curBCI, frame, virtualStack); break;
-                        case LSTORE_2: curBCI = lstore2Handler(curBCI, frame, virtualStack); break;
-                        case LSTORE_3: curBCI = lstore3Handler(curBCI, frame, virtualStack); break;
+                        case LSTORE_0: curBCI = lstore0Handler(curBCI, code, frame, virtualStack); break;
+                        case LSTORE_1: curBCI = lstore1Handler(curBCI, code, frame, virtualStack); break;
+                        case LSTORE_2: curBCI = lstore2Handler(curBCI, code, frame, virtualStack); break;
+                        case LSTORE_3: curBCI = lstore3Handler(curBCI, code, frame, virtualStack); break;
 
-                        case FSTORE_0: curBCI = fstore0Handler(curBCI, frame, virtualStack); break;
-                        case FSTORE_1: curBCI = fstore1Handler(curBCI, frame, virtualStack); break;
-                        case FSTORE_2: curBCI = fstore2Handler(curBCI, frame, virtualStack); break;
-                        case FSTORE_3: curBCI = fstore3Handler(curBCI, frame, virtualStack); break;
+                        case FSTORE_0: curBCI = fstore0Handler(curBCI, code, frame, virtualStack); break;
+                        case FSTORE_1: curBCI = fstore1Handler(curBCI, code, frame, virtualStack); break;
+                        case FSTORE_2: curBCI = fstore2Handler(curBCI, code, frame, virtualStack); break;
+                        case FSTORE_3: curBCI = fstore3Handler(curBCI, code, frame, virtualStack); break;
 
-                        case DSTORE_0: curBCI = dstore0Handler(curBCI, frame, virtualStack); break;
-                        case DSTORE_1: curBCI = dstore1Handler(curBCI, frame, virtualStack); break;
-                        case DSTORE_2: curBCI = dstore2Handler(curBCI, frame, virtualStack); break;
-                        case DSTORE_3: curBCI = dstore3Handler(curBCI, frame, virtualStack); break;
+                        case DSTORE_0: curBCI = dstore0Handler(curBCI, code, frame, virtualStack); break;
+                        case DSTORE_1: curBCI = dstore1Handler(curBCI, code, frame, virtualStack); break;
+                        case DSTORE_2: curBCI = dstore2Handler(curBCI, code, frame, virtualStack); break;
+                        case DSTORE_3: curBCI = dstore3Handler(curBCI, code, frame, virtualStack); break;
 
-                        case ASTORE_0: curBCI = astore0Handler(curBCI, frame, virtualStack); break;
-                        case ASTORE_1: curBCI = astore1Handler(curBCI, frame, virtualStack); break;
-                        case ASTORE_2: curBCI = astore2Handler(curBCI, frame, virtualStack); break;
-                        case ASTORE_3: curBCI = astore3Handler(curBCI, frame, virtualStack); break;
+                        case ASTORE_0: curBCI = astore0Handler(curBCI, code, frame, virtualStack); break;
+                        case ASTORE_1: curBCI = astore1Handler(curBCI, code, frame, virtualStack); break;
+                        case ASTORE_2: curBCI = astore2Handler(curBCI, code, frame, virtualStack); break;
+                        case ASTORE_3: curBCI = astore3Handler(curBCI, code, frame, virtualStack); break;
 
-                        case IASTORE: curBCI = iastoreHandler(curBCI, frame, virtualStack); break;
-                        case LASTORE: curBCI = lastoreHandler(curBCI, frame, virtualStack); break;
-                        case FASTORE: curBCI = fastoreHandler(curBCI, frame, virtualStack); break;
-                        case DASTORE: curBCI = dastoreHandler(curBCI, frame, virtualStack); break;
-                        case AASTORE: curBCI = aastoreHandler(curBCI, frame, virtualStack); break;
-                        case BASTORE: curBCI = bastoreHandler(curBCI, frame, virtualStack); break;
-                        case CASTORE: curBCI = castoreHandler(curBCI, frame, virtualStack); break;
-                        case SASTORE: curBCI = sastoreHandler(curBCI, frame, virtualStack); break;
+                        case IASTORE: curBCI = iastoreHandler(curBCI, code, frame, virtualStack); break;
+                        case LASTORE: curBCI = lastoreHandler(curBCI, code, frame, virtualStack); break;
+                        case FASTORE: curBCI = fastoreHandler(curBCI, code, frame, virtualStack); break;
+                        case DASTORE: curBCI = dastoreHandler(curBCI, code, frame, virtualStack); break;
+                        case AASTORE: curBCI = aastoreHandler(curBCI, code, frame, virtualStack); break;
+                        case BASTORE: curBCI = bastoreHandler(curBCI, code, frame, virtualStack); break;
+                        case CASTORE: curBCI = castoreHandler(curBCI, code, frame, virtualStack); break;
+                        case SASTORE: curBCI = sastoreHandler(curBCI, code, frame, virtualStack); break;
 
-                        case POP: curBCI = popHandler(curBCI, frame, virtualStack); break;
-                        case POP2: curBCI = pop2Handler(curBCI, frame, virtualStack); break;
+                        case POP: curBCI = popHandler(curBCI, code, frame, virtualStack); break;
+                        case POP2: curBCI = pop2Handler(curBCI, code, frame, virtualStack); break;
 
-                        case DUP: curBCI = dupHandler(curBCI, frame, virtualStack); break;
-                        case DUP_X1: curBCI = dupX1Handler(curBCI, frame, virtualStack); break;
-                        case DUP_X2: curBCI = dupX2Handler(curBCI, frame, virtualStack); break;
-                        case DUP2: curBCI = dup2Handler(curBCI, frame, virtualStack); break;
-                        case DUP2_X1: curBCI = dup2X1Handler(curBCI, frame, virtualStack); break;
-                        case DUP2_X2: curBCI = dup2X2Handler(curBCI, frame, virtualStack); break;
-                        case SWAP: curBCI = swapHandler(curBCI, frame, virtualStack); break;
+                        case DUP: curBCI = dupHandler(curBCI, code, frame, virtualStack); break;
+                        case DUP_X1: curBCI = dupX1Handler(curBCI, code, frame, virtualStack); break;
+                        case DUP_X2: curBCI = dupX2Handler(curBCI, code, frame, virtualStack); break;
+                        case DUP2: curBCI = dup2Handler(curBCI, code, frame, virtualStack); break;
+                        case DUP2_X1: curBCI = dup2X1Handler(curBCI, code, frame, virtualStack); break;
+                        case DUP2_X2: curBCI = dup2X2Handler(curBCI, code, frame, virtualStack); break;
+                        case SWAP: curBCI = swapHandler(curBCI, code, frame, virtualStack); break;
 
-                        case IADD: curBCI = iaddHandler(curBCI, frame, virtualStack); break;
-                        case LADD: curBCI = laddHandler(curBCI, frame, virtualStack); break;
-                        case FADD: curBCI = faddHandler(curBCI, frame, virtualStack); break;
-                        case DADD: curBCI = daddHandler(curBCI, frame, virtualStack); break;
+                        case IADD: curBCI = iaddHandler(curBCI, code, frame, virtualStack); break;
+                        case LADD: curBCI = laddHandler(curBCI, code, frame, virtualStack); break;
+                        case FADD: curBCI = faddHandler(curBCI, code, frame, virtualStack); break;
+                        case DADD: curBCI = daddHandler(curBCI, code, frame, virtualStack); break;
 
-                        case ISUB: curBCI = isubHandler(curBCI, frame, virtualStack); break;
-                        case LSUB: curBCI = lsubHandler(curBCI, frame, virtualStack); break;
-                        case FSUB: curBCI = fsubHandler(curBCI, frame, virtualStack); break;
-                        case DSUB: curBCI = dsubHandler(curBCI, frame, virtualStack); break;
+                        case ISUB: curBCI = isubHandler(curBCI, code, frame, virtualStack); break;
+                        case LSUB: curBCI = lsubHandler(curBCI, code, frame, virtualStack); break;
+                        case FSUB: curBCI = fsubHandler(curBCI, code, frame, virtualStack); break;
+                        case DSUB: curBCI = dsubHandler(curBCI, code, frame, virtualStack); break;
 
-                        case IMUL: curBCI = imulHandler(curBCI, frame, virtualStack); break;
-                        case LMUL: curBCI = lmulHandler(curBCI, frame, virtualStack); break;
-                        case FMUL: curBCI = fmulHandler(curBCI, frame, virtualStack); break;
-                        case DMUL: curBCI = dmulHandler(curBCI, frame, virtualStack); break;
+                        case IMUL: curBCI = imulHandler(curBCI, code, frame, virtualStack); break;
+                        case LMUL: curBCI = lmulHandler(curBCI, code, frame, virtualStack); break;
+                        case FMUL: curBCI = fmulHandler(curBCI, code, frame, virtualStack); break;
+                        case DMUL: curBCI = dmulHandler(curBCI, code, frame, virtualStack); break;
 
-                        case IDIV: curBCI = idivHandler(curBCI, frame, virtualStack); break;
-                        case LDIV: curBCI = ldivHandler(curBCI, frame, virtualStack); break;
-                        case FDIV: curBCI = fdivHandler(curBCI, frame, virtualStack); break;
-                        case DDIV: curBCI = ddivHandler(curBCI, frame, virtualStack); break;
+                        case IDIV: curBCI = idivHandler(curBCI, code, frame, virtualStack); break;
+                        case LDIV: curBCI = ldivHandler(curBCI, code, frame, virtualStack); break;
+                        case FDIV: curBCI = fdivHandler(curBCI, code, frame, virtualStack); break;
+                        case DDIV: curBCI = ddivHandler(curBCI, code, frame, virtualStack); break;
 
-                        case IREM: curBCI = iremHandler(curBCI, frame, virtualStack); break;
-                        case LREM: curBCI = lremHandler(curBCI, frame, virtualStack); break;
-                        case FREM: curBCI = fremHandler(curBCI, frame, virtualStack); break;
-                        case DREM: curBCI = dremHandler(curBCI, frame, virtualStack); break;
+                        case IREM: curBCI = iremHandler(curBCI, code, frame, virtualStack); break;
+                        case LREM: curBCI = lremHandler(curBCI, code, frame, virtualStack); break;
+                        case FREM: curBCI = fremHandler(curBCI, code, frame, virtualStack); break;
+                        case DREM: curBCI = dremHandler(curBCI, code, frame, virtualStack); break;
 
-                        case INEG: curBCI = inegHandler(curBCI, frame, virtualStack); break;
-                        case LNEG: curBCI = lnegHandler(curBCI, frame, virtualStack); break;
-                        case FNEG: curBCI = fnegHandler(curBCI, frame, virtualStack); break;
-                        case DNEG: curBCI = dnegHandler(curBCI, frame, virtualStack); break;
+                        case INEG: curBCI = inegHandler(curBCI, code, frame, virtualStack); break;
+                        case LNEG: curBCI = lnegHandler(curBCI, code, frame, virtualStack); break;
+                        case FNEG: curBCI = fnegHandler(curBCI, code, frame, virtualStack); break;
+                        case DNEG: curBCI = dnegHandler(curBCI, code, frame, virtualStack); break;
 
-                        case ISHL: curBCI = ishlHandler(curBCI, frame, virtualStack); break;
-                        case LSHL: curBCI = lshlHandler(curBCI, frame, virtualStack); break;
-                        case ISHR: curBCI = ishrHandler(curBCI, frame, virtualStack); break;
-                        case LSHR: curBCI = lshrHandler(curBCI, frame, virtualStack); break;
-                        case IUSHR: curBCI = iushrHandler(curBCI, frame, virtualStack); break;
-                        case LUSHR: curBCI = lushrHandler(curBCI, frame, virtualStack); break;
+                        case ISHL: curBCI = ishlHandler(curBCI, code, frame, virtualStack); break;
+                        case LSHL: curBCI = lshlHandler(curBCI, code, frame, virtualStack); break;
+                        case ISHR: curBCI = ishrHandler(curBCI, code, frame, virtualStack); break;
+                        case LSHR: curBCI = lshrHandler(curBCI, code, frame, virtualStack); break;
+                        case IUSHR: curBCI = iushrHandler(curBCI, code, frame, virtualStack); break;
+                        case LUSHR: curBCI = lushrHandler(curBCI, code, frame, virtualStack); break;
 
-                        case IAND: curBCI = iandHandler(curBCI, frame, virtualStack); break;
-                        case LAND: curBCI = landHandler(curBCI, frame, virtualStack); break;
+                        case IAND: curBCI = iandHandler(curBCI, code, frame, virtualStack); break;
+                        case LAND: curBCI = landHandler(curBCI, code, frame, virtualStack); break;
 
-                        case IOR: curBCI = iorHandler(curBCI, frame, virtualStack); break;
-                        case LOR: curBCI = lorHandler(curBCI, frame, virtualStack); break;
+                        case IOR: curBCI = iorHandler(curBCI, code, frame, virtualStack); break;
+                        case LOR: curBCI = lorHandler(curBCI, code, frame, virtualStack); break;
 
-                        case IXOR: curBCI = ixorHandler(curBCI, frame, virtualStack); break;
-                        case LXOR: curBCI = lxorHandler(curBCI, frame, virtualStack); break;
+                        case IXOR: curBCI = ixorHandler(curBCI, code, frame, virtualStack); break;
+                        case LXOR: curBCI = lxorHandler(curBCI, code, frame, virtualStack); break;
 
-                        case IINC: curBCI = iincHandler(curBCI, frame, virtualStack); break;
+                        case IINC: curBCI = iincHandler(curBCI, code, frame, virtualStack); break;
 
-                        case I2L: curBCI = i2lHandler(curBCI, frame, virtualStack); break;
-                        case I2F: curBCI = i2fHandler(curBCI, frame, virtualStack); break;
-                        case I2D: curBCI = i2dHandler(curBCI, frame, virtualStack); break;
+                        case I2L: curBCI = i2lHandler(curBCI, code, frame, virtualStack); break;
+                        case I2F: curBCI = i2fHandler(curBCI, code, frame, virtualStack); break;
+                        case I2D: curBCI = i2dHandler(curBCI, code, frame, virtualStack); break;
 
-                        case L2I: curBCI = l2iHandler(curBCI, frame, virtualStack); break;
-                        case L2F: curBCI = l2fHandler(curBCI, frame, virtualStack); break;
-                        case L2D: curBCI = l2dHandler(curBCI, frame, virtualStack); break;
+                        case L2I: curBCI = l2iHandler(curBCI, code, frame, virtualStack); break;
+                        case L2F: curBCI = l2fHandler(curBCI, code, frame, virtualStack); break;
+                        case L2D: curBCI = l2dHandler(curBCI, code, frame, virtualStack); break;
 
-                        case F2I: curBCI = f2iHandler(curBCI, frame, virtualStack); break;
-                        case F2L: curBCI = f2lHandler(curBCI, frame, virtualStack); break;
-                        case F2D: curBCI = f2dHandler(curBCI, frame, virtualStack); break;
+                        case F2I: curBCI = f2iHandler(curBCI, code, frame, virtualStack); break;
+                        case F2L: curBCI = f2lHandler(curBCI, code, frame, virtualStack); break;
+                        case F2D: curBCI = f2dHandler(curBCI, code, frame, virtualStack); break;
 
-                        case D2I: curBCI = d2iHandler(curBCI, frame, virtualStack); break;
-                        case D2L: curBCI = d2lHandler(curBCI, frame, virtualStack); break;
-                        case D2F: curBCI = d2fHandler(curBCI, frame, virtualStack); break;
+                        case D2I: curBCI = d2iHandler(curBCI, code, frame, virtualStack); break;
+                        case D2L: curBCI = d2lHandler(curBCI, code, frame, virtualStack); break;
+                        case D2F: curBCI = d2fHandler(curBCI, code, frame, virtualStack); break;
 
-                        case I2B: curBCI = i2bHandler(curBCI, frame, virtualStack); break;
-                        case I2C: curBCI = i2cHandler(curBCI, frame, virtualStack); break;
-                        case I2S: curBCI = i2sHandler(curBCI, frame, virtualStack); break;
+                        case I2B: curBCI = i2bHandler(curBCI, code, frame, virtualStack); break;
+                        case I2C: curBCI = i2cHandler(curBCI, code, frame, virtualStack); break;
+                        case I2S: curBCI = i2sHandler(curBCI, code, frame, virtualStack); break;
 
-                        case LCMP: curBCI = lcmpHandler(curBCI, frame, virtualStack); break;
-                        case FCMPL: curBCI = fcmplHandler(curBCI, frame, virtualStack); break;
-                        case FCMPG: curBCI = fcmpgHandler(curBCI, frame, virtualStack); break;
-                        case DCMPL: curBCI = dcmplHandler(curBCI, frame, virtualStack); break;
-                        case DCMPG: curBCI = dcmpgHandler(curBCI, frame, virtualStack); break;
+                        case LCMP: curBCI = lcmpHandler(curBCI, code, frame, virtualStack); break;
+                        case FCMPL: curBCI = fcmplHandler(curBCI, code, frame, virtualStack); break;
+                        case FCMPG: curBCI = fcmpgHandler(curBCI, code, frame, virtualStack); break;
+                        case DCMPL: curBCI = dcmplHandler(curBCI, code, frame, virtualStack); break;
+                        case DCMPG: curBCI = dcmpgHandler(curBCI, code, frame, virtualStack); break;
 
                         // @formatter:on
                         case IFEQ:
-                            curBCI = ifeqHandler(curBCI, frame, virtualStack);
+                            curBCI = ifeqHandler(curBCI, code, frame, virtualStack);
                             break;
                         case IFNE:
-                            curBCI = ifneHandler(curBCI, frame, virtualStack);
+                            curBCI = ifneHandler(curBCI, code, frame, virtualStack);
                             break;
                         case IFLT:
-                            curBCI = ifltHandler(curBCI, frame, virtualStack);
+                            curBCI = ifltHandler(curBCI, code, frame, virtualStack);
                             break;
                         case IFGE:
-                            curBCI = ifgeHandler(curBCI, frame, virtualStack);
+                            curBCI = ifgeHandler(curBCI, code, frame, virtualStack);
                             break;
                         case IFGT:
-                            curBCI = ifgtHandler(curBCI, frame, virtualStack);
+                            curBCI = ifgtHandler(curBCI, code, frame, virtualStack);
                             break;
                         case IFLE:
-                            curBCI = ifleHandler(curBCI, frame, virtualStack);
+                            curBCI = ifleHandler(curBCI, code, frame, virtualStack);
                             break;
 
                         case IF_ICMPEQ:
-                            curBCI = ifIcmpeqHandler(curBCI, frame, virtualStack);
+                            curBCI = ifIcmpeqHandler(curBCI, code, frame, virtualStack);
                             break;
                         case IF_ICMPNE:
-                            curBCI = ifIcmpneHandler(curBCI, frame, virtualStack);
+                            curBCI = ifIcmpneHandler(curBCI, code, frame, virtualStack);
                             break;
                         case IF_ICMPLT:
-                            curBCI = ifIcmpltHandler(curBCI, frame, virtualStack);
+                            curBCI = ifIcmpltHandler(curBCI, code, frame, virtualStack);
                             break;
                         case IF_ICMPGE:
-                            curBCI = ifIcmpgeHandler(curBCI, frame, virtualStack);
+                            curBCI = ifIcmpgeHandler(curBCI, code, frame, virtualStack);
                             break;
                         case IF_ICMPGT:
-                            curBCI = ifIcmpgtHandler(curBCI, frame, virtualStack);
+                            curBCI = ifIcmpgtHandler(curBCI, code, frame, virtualStack);
                             break;
                         case IF_ICMPLE:
-                            curBCI = ifIcmpleHandler(curBCI, frame, virtualStack);
+                            curBCI = ifIcmpleHandler(curBCI, code, frame, virtualStack);
                             break;
 
                         case IF_ACMPEQ:
-                            curBCI = ifAcmpeqHandler(curBCI, frame, virtualStack);
+                            curBCI = ifAcmpeqHandler(curBCI, code, frame, virtualStack);
                             break;
                         case IF_ACMPNE:
-                            curBCI = ifAcmpneHandler(curBCI, frame, virtualStack);
+                            curBCI = ifAcmpneHandler(curBCI, code, frame, virtualStack);
                             break;
 
                         case IFNULL:
-                            curBCI = ifnullHandler(curBCI, frame, virtualStack);
+                            curBCI = ifnullHandler(curBCI, code, frame, virtualStack);
                             break;
                         case IFNONNULL:
-                            curBCI = ifnonnullHandler(curBCI, frame, virtualStack);
+                            curBCI = ifnonnullHandler(curBCI, code, frame, virtualStack);
                             break;
 
                         case GOTO:
-                            curBCI = gotoHandler(curBCI, frame, virtualStack);
+                            curBCI = gotoHandler(curBCI, code, frame, virtualStack);
                             break;
                         case GOTO_W:
-                            curBCI = gotoWHandler(curBCI, frame, virtualStack);
+                            curBCI = gotoWHandler(curBCI, code, frame, virtualStack);
                             break;
 
                         case JSR:
-                            curBCI = jsrHandler(curBCI, frame, virtualStack);
+                            curBCI = jsrHandler(curBCI, code, frame, virtualStack);
                             break;
                         case JSR_W:
-                            curBCI = jsrWHandler(curBCI, frame, virtualStack);
+                            curBCI = jsrWHandler(curBCI, code, frame, virtualStack);
                             break;
 
                         case RET:
-                            curBCI = retHandler(curBCI, frame, virtualStack);
+                            curBCI = retHandler(curBCI, code, frame, virtualStack);
                             break;
 
                         case TABLESWITCH:
-                            curBCI = tableswitchHandler(curBCI, frame, virtualStack);
+                            curBCI = tableswitchHandler(curBCI, code, frame, virtualStack);
                             break;
                         case LOOKUPSWITCH:
-                            curBCI = lookupswitchHandler(curBCI, frame, virtualStack);
+                            curBCI = lookupswitchHandler(curBCI, code, frame, virtualStack);
                             break;
 
                         case IRETURN: // fall through
@@ -1125,57 +1152,57 @@ public final class Interpreter {
                         }
                         // @formatter:off
                         // Bytecodes order is shuffled.
-                        case GETSTATIC      : curBCI = getstaticHandler(curBCI, frame, virtualStack); break;
-                        case GETFIELD       : curBCI = getfieldHandler(curBCI, frame, virtualStack); break;
-                        case PUTSTATIC      : curBCI = putstaticHandler(curBCI, frame, virtualStack); break;
-                        case PUTFIELD       : curBCI = putfieldHandler(curBCI, frame, virtualStack); break;
-                        case QUICK_GETSTATIC : curBCI = quickGetstaticHandler(curBCI, frame, virtualStack); break;
-                        case QUICK_GETFIELD  : curBCI = quickGetfieldHandler(curBCI, frame, virtualStack); break;
-                        case QUICK_PUTSTATIC : curBCI = quickPutstaticHandler(curBCI, frame, virtualStack); break;
-                        case QUICK_PUTFIELD  : curBCI = quickPutfieldHandler(curBCI, frame, virtualStack); break;
-                        case QUICK_BALOAD    : curBCI = quickBaloadHandler(curBCI, frame, virtualStack); break;
-                        case QUICK_ZALOAD    : curBCI = quickZaloadHandler(curBCI, frame, virtualStack); break;
-                        case QUICK_BASTORE   : curBCI = quickBastoreHandler(curBCI, frame, virtualStack); break;
-                        case QUICK_ZASTORE   : curBCI = quickZastoreHandler(curBCI, frame, virtualStack); break;
+                        case GETSTATIC      : curBCI = getstaticHandler(curBCI, code, frame, virtualStack); break;
+                        case GETFIELD       : curBCI = getfieldHandler(curBCI, code, frame, virtualStack); break;
+                        case PUTSTATIC      : curBCI = putstaticHandler(curBCI, code, frame, virtualStack); break;
+                        case PUTFIELD       : curBCI = putfieldHandler(curBCI, code, frame, virtualStack); break;
+                        case QUICK_GETSTATIC : curBCI = quickGetstaticHandler(curBCI, code, frame, virtualStack); break;
+                        case QUICK_GETFIELD  : curBCI = quickGetfieldHandler(curBCI, code, frame, virtualStack); break;
+                        case QUICK_PUTSTATIC : curBCI = quickPutstaticHandler(curBCI, code, frame, virtualStack); break;
+                        case QUICK_PUTFIELD  : curBCI = quickPutfieldHandler(curBCI, code, frame, virtualStack); break;
+                        case QUICK_BALOAD    : curBCI = quickBaloadHandler(curBCI, code, frame, virtualStack); break;
+                        case QUICK_ZALOAD    : curBCI = quickZaloadHandler(curBCI, code, frame, virtualStack); break;
+                        case QUICK_BASTORE   : curBCI = quickBastoreHandler(curBCI, code, frame, virtualStack); break;
+                        case QUICK_ZASTORE   : curBCI = quickZastoreHandler(curBCI, code, frame, virtualStack); break;
 
-                        case INVOKEVIRTUAL  : curBCI = invokevirtualHandler(curBCI, frame, virtualStack); break;
-                        case INVOKESPECIAL  : curBCI = invokespecialHandler(curBCI, frame, virtualStack); break;
-                        case INVOKESTATIC   : curBCI = invokestaticHandler(curBCI, frame, virtualStack); break;
-                        case INVOKEINTERFACE: curBCI = invokeinterfaceHandler(curBCI, frame, virtualStack); break;
-                        case INVOKEDYNAMIC  : curBCI = invokedynamicHandler(curBCI, frame, virtualStack); break;
+                        case INVOKEVIRTUAL  : curBCI = invokevirtualHandler(curBCI, code, frame, virtualStack); break;
+                        case INVOKESPECIAL  : curBCI = invokespecialHandler(curBCI, code, frame, virtualStack); break;
+                        case INVOKESTATIC   : curBCI = invokestaticHandler(curBCI, code, frame, virtualStack); break;
+                        case INVOKEINTERFACE: curBCI = invokeinterfaceHandler(curBCI, code, frame, virtualStack); break;
+                        case INVOKEDYNAMIC  : curBCI = invokedynamicHandler(curBCI, code, frame, virtualStack); break;
 
                         case NEW:
-                            curBCI = newHandler(curBCI, frame, virtualStack);
+                            curBCI = newHandler(curBCI, code, frame, virtualStack);
                             break;
                         case NEWARRAY:
-                            curBCI = newarrayHandler(curBCI, frame, virtualStack);
+                            curBCI = newarrayHandler(curBCI, code, frame, virtualStack);
                             break;
                         case ANEWARRAY:
-                            curBCI = anewarrayHandler(curBCI, frame, virtualStack);
+                            curBCI = anewarrayHandler(curBCI, code, frame, virtualStack);
                             break;
                         case ARRAYLENGTH:
-                            curBCI = arraylengthHandler(curBCI, frame, virtualStack);
+                            curBCI = arraylengthHandler(curBCI, code, frame, virtualStack);
                             break;
                         case ATHROW:
-                            curBCI = athrowHandler(curBCI, frame, virtualStack);
+                            curBCI = athrowHandler(curBCI, code, frame, virtualStack);
                             break;
 
                         case CHECKCAST:
-                            curBCI = checkcastHandler(curBCI, frame, virtualStack);
+                            curBCI = checkcastHandler(curBCI, code, frame, virtualStack);
                             break;
                         case INSTANCEOF:
-                            curBCI = instanceofHandler(curBCI, frame, virtualStack);
+                            curBCI = instanceofHandler(curBCI, code, frame, virtualStack);
                             break;
-                        case MONITORENTER: curBCI = monitorenterHandler(curBCI, frame, virtualStack); break;
-                        case MONITOREXIT: curBCI = monitorexitHandler(curBCI, frame, virtualStack); break;
+                        case MONITORENTER: curBCI = monitorenterHandler(curBCI, code, frame, virtualStack); break;
+                        case MONITOREXIT: curBCI = monitorexitHandler(curBCI, code, frame, virtualStack); break;
 
                         case WIDE:
-                            curBCI = wideHandler(curBCI, frame, virtualStack);
+                            curBCI = wideHandler(curBCI, code, frame, virtualStack);
                             break;
                         // @formatter:on
 
                         case MULTIANEWARRAY:
-                            curBCI = multianewarrayHandler(curBCI, frame, virtualStack);
+                            curBCI = multianewarrayHandler(curBCI, code, frame, virtualStack);
                             break;
 
                         default:
@@ -1194,9 +1221,12 @@ public final class Interpreter {
                     if (handler != null) {
                         virtualStack.clearOperandStack(frame);
                         virtualStack.pushObject(frame, exception);
-                        // The completed stack update marks the transition to the exception-handler entry BCI.
-                        curBCI = beforeJumpChecks(frame, curBCI, handler.getHandlerBCI(), virtualStack, false);
-                        prepareOpcodeForDispatch(curBCI, frame, virtualStack);
+                        // Complete ownership before safepoints can observe the successor stack.
+                        long throwBCI = curBCI;
+                        curBCI = handler.getHandlerBCI();
+                        frame.finishInvocation(curBCI);
+                        beforeJumpChecks(frame, throwBCI, curBCI, virtualStack, false);
+                        prepareOpcodeForDispatch(curBCI, code, frame, virtualStack);
                         continue;
                     } else {
                         if (InterpreterTraceSupport.getValue()) {
@@ -1240,7 +1270,7 @@ public final class Interpreter {
          * selected target in the same way. Consequently, every dispatched bytecode that requires
          * preparation is prepared exactly once and before its handler executes. In configurations
          * without debugging or tracing, this method folds to a no-op and
-         * {@link #fetchOpcode(long, InterpreterFrame, InterpreterOperandStack)} reads the
+         * {@link #fetchOpcode(long, byte[], InterpreterFrame, InterpreterOperandStack)} reads the
          * opcode directly.
          *
          * <p>
@@ -1251,18 +1281,18 @@ public final class Interpreter {
          * Tracing-only configurations do not store the opcode.
          */
         @AlwaysInline("Keep the interpreter fast path call-free")
-        private static void prepareOpcodeForDispatch(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static void prepareOpcodeForDispatch(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             virtualStack.beforeDispatch();
             boolean debuggerEventsSupported = virtualStack.getState() == STATE_DEBUGGING;
             if (!debuggerEventsSupported && !InterpreterOptions.InterpreterTraceSupport.getValue()) {
                 return;
             }
 
-            int opcode = BytecodeStream.opaqueOpcode(frame.code, curBCI);
+            int opcode = BytecodeStream.opaqueOpcode(code, curBCI);
             if (debuggerEventsSupported) {
                 int dispatchBCI = (int) curBCI;
-                InterpreterResolvedJavaMethod method = frame.method;
-                int debuggerEventFlags = frame.debugState.debuggerEventFlags;
+                InterpreterResolvedJavaMethod method = frame.getMethod();
+                int debuggerEventFlags = frame.getDebugState().debuggerEventFlags;
 
                 if (GraalDirectives.injectBranchProbability(GraalDirectives.SLOWPATH_PROBABILITY,
                                 DebuggerEvents.singleton().isEventEnabled(Thread.currentThread(), EventKind.SINGLE_STEP))) {
@@ -1275,15 +1305,15 @@ public final class Interpreter {
                 }
                 if (GraalDirectives.injectBranchProbability(GraalDirectives.SLOWPATH_PROBABILITY, debuggerEventFlags != 0)) {
                     processDebuggerEventsForDispatch(dispatchBCI, method, debuggerEventFlags, frame);
-                    frame.debugState.debuggerEventFlags = 0;
+                    frame.getDebugState().debuggerEventFlags = 0;
                 }
             }
             if (InterpreterOptions.InterpreterTraceSupport.getValue() && InterpreterOptions.InterpreterTrace.getValue()) {
                 virtualStack.flushCache(frame);
-                traceInterpreterInstruction(frame, frame.debugState.indent, curBCI, virtualStack.topForFrameStackOperation(), opcode);
+                traceInterpreterInstruction(frame, frame.getDebugState().indent, curBCI, virtualStack.topForFrameStackOperation(), opcode);
             }
             if (debuggerEventsSupported) {
-                frame.debugState.opcode = opcode;
+                frame.getDebugState().opcode = opcode;
             }
         }
 
@@ -1328,13 +1358,13 @@ public final class Interpreter {
         @NeverInline("dispatch preparation slow path")
         private static void processDebuggerEventsForDispatch(int curBCI, InterpreterResolvedJavaMethod method, int debuggerEventFlags, InterpreterFrame frame) {
             // We have possibly: method enter, step before statement/expression, breakpoint
-            frame.debugState.publishDebuggerEventBCI(curBCI);
+            frame.getDebugState().publishDebuggerEventBCI(curBCI);
             try {
                 DebuggerEvents.singleton().getEventHandler().onEventAt(Thread.currentThread(), method, curBCI, null, debuggerEventFlags);
             } catch (Throwable t) {
                 throw VMError.shouldNotReachHere("Debugger event handler failed", t);
             } finally {
-                frame.debugState.clearDebuggerEventBCI();
+                frame.getDebugState().clearDebuggerEventBCI();
             }
         }
 
@@ -1347,204 +1377,204 @@ public final class Interpreter {
         @SuppressWarnings("unused")
         @AlwaysInline("Keep semantic opcode replay on the fast path")
         @BytecodeInterpreterFetchOpcode
-        private static int fetchOpcode(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static int fetchOpcode(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             if (virtualStack.getState() == STATE_DEBUGGING) {
                 /*
                  * Debugger preparation resolves BREAKPOINT to its original semantic opcode. Use
                  * that prepared value instead of reading the breakpoint opcode from the bytecode.
                  */
-                return frame.debugState.opcode;
+                return frame.getDebugState().opcode;
             }
             // Outside debugging mode, the bytecode contains the semantic opcode directly.
-            return BytecodeStream.uncheckedOpcode(frame.code, curBCI);
+            return BytecodeStream.uncheckedOpcode(code, curBCI);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = NOP, safepoint = false)
-        private static long nopHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long nopHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             long nextBCI = curBCI + ConstantBytecodes.lengthOf(NOP);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = ACONST_NULL, safepoint = false)
-        private static long aconstNullHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long aconstNullHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             virtualStack.pushObject(frame, null);
             long nextBCI = curBCI + ConstantBytecodes.lengthOf(ACONST_NULL);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = ICONST_M1, safepoint = false)
-        private static long iconstM1Handler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long iconstM1Handler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             virtualStack.pushInt(frame, -1);
             long nextBCI = curBCI + ConstantBytecodes.lengthOf(ICONST_M1);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = ICONST_0, safepoint = false)
-        private static long iconst0Handler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long iconst0Handler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             virtualStack.pushInt(frame, 0);
             long nextBCI = curBCI + ConstantBytecodes.lengthOf(ICONST_0);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = ICONST_1, safepoint = false)
-        private static long iconst1Handler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long iconst1Handler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             virtualStack.pushInt(frame, 1);
             long nextBCI = curBCI + ConstantBytecodes.lengthOf(ICONST_1);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = ICONST_2, safepoint = false)
-        private static long iconst2Handler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long iconst2Handler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             virtualStack.pushInt(frame, 2);
             long nextBCI = curBCI + ConstantBytecodes.lengthOf(ICONST_2);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = ICONST_3, safepoint = false)
-        private static long iconst3Handler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long iconst3Handler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             virtualStack.pushInt(frame, 3);
             long nextBCI = curBCI + ConstantBytecodes.lengthOf(ICONST_3);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = ICONST_4, safepoint = false)
-        private static long iconst4Handler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long iconst4Handler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             virtualStack.pushInt(frame, 4);
             long nextBCI = curBCI + ConstantBytecodes.lengthOf(ICONST_4);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = ICONST_5, safepoint = false)
-        private static long iconst5Handler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long iconst5Handler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             virtualStack.pushInt(frame, 5);
             long nextBCI = curBCI + ConstantBytecodes.lengthOf(ICONST_5);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = LCONST_0, safepoint = false)
-        private static long lconst0Handler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long lconst0Handler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             virtualStack.pushLong(frame, 0L);
             long nextBCI = curBCI + ConstantBytecodes.lengthOf(LCONST_0);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = LCONST_1, safepoint = false)
-        private static long lconst1Handler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long lconst1Handler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             virtualStack.pushLong(frame, 1L);
             long nextBCI = curBCI + ConstantBytecodes.lengthOf(LCONST_1);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = FCONST_0, safepoint = false)
-        private static long fconst0Handler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long fconst0Handler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             virtualStack.pushFloat(frame, 0.0f);
             long nextBCI = curBCI + ConstantBytecodes.lengthOf(FCONST_0);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = FCONST_1, safepoint = false)
-        private static long fconst1Handler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long fconst1Handler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             virtualStack.pushFloat(frame, 1.0f);
             long nextBCI = curBCI + ConstantBytecodes.lengthOf(FCONST_1);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = FCONST_2, safepoint = false)
-        private static long fconst2Handler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long fconst2Handler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             virtualStack.pushFloat(frame, 2.0f);
             long nextBCI = curBCI + ConstantBytecodes.lengthOf(FCONST_2);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = DCONST_0, safepoint = false)
-        private static long dconst0Handler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long dconst0Handler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             virtualStack.pushDouble(frame, 0.0d);
             long nextBCI = curBCI + ConstantBytecodes.lengthOf(DCONST_0);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = DCONST_1, safepoint = false)
-        private static long dconst1Handler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long dconst1Handler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             virtualStack.pushDouble(frame, 1.0d);
             long nextBCI = curBCI + ConstantBytecodes.lengthOf(DCONST_1);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = BIPUSH, safepoint = false)
-        private static long bipushHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
-            byte value = BytecodeStream.uncheckedReadByte(frame.code, curBCI);
+        private static long bipushHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+            byte value = BytecodeStream.uncheckedReadByte(code, curBCI);
             virtualStack.pushInt(frame, value);
             long nextBCI = curBCI + ConstantBytecodes.lengthOf(BIPUSH);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = SIPUSH, safepoint = false)
-        private static long sipushHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
-            short value = BytecodeStream.uncheckedReadShort(frame.code, curBCI);
+        private static long sipushHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+            short value = BytecodeStream.uncheckedReadShort(code, curBCI);
             virtualStack.pushInt(frame, value);
             long nextBCI = curBCI + ConstantBytecodes.lengthOf(SIPUSH);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = LDC, safepoint = false)
-        private static long ldcHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
-            long cpi = BytecodeStream.uncheckedReadCPI1(frame.code, curBCI);
+        private static long ldcHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+            long cpi = BytecodeStream.uncheckedReadCPI1(code, curBCI);
             if (GraalDirectives.injectBranchProbability(GraalDirectives.SLOWPATH_PROBABILITY, cpi == 0)) {
                 throw noClassDefFoundError(LDC, null);
             }
             loadConstant(frame, cpi, LDC, virtualStack);
             long nextBCI = curBCI + ConstantBytecodes.lengthOf(LDC);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = LDC_W, safepoint = false)
-        private static long ldcWHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
-            long cpi = BytecodeStream.uncheckedReadCPI2(frame.code, curBCI);
+        private static long ldcWHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+            long cpi = BytecodeStream.uncheckedReadCPI2(code, curBCI);
             if (GraalDirectives.injectBranchProbability(GraalDirectives.SLOWPATH_PROBABILITY, cpi == 0)) {
                 throw noClassDefFoundError(LDC_W, null);
             }
             loadConstant(frame, cpi, LDC_W, virtualStack);
             long nextBCI = curBCI + ConstantBytecodes.lengthOf(LDC_W);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
 
@@ -1595,528 +1625,528 @@ public final class Interpreter {
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = LDC2_W, safepoint = false)
-        private static long ldc2WHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
-            long cpi = BytecodeStream.uncheckedReadCPI2(frame.code, curBCI);
+        private static long ldc2WHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+            long cpi = BytecodeStream.uncheckedReadCPI2(code, curBCI);
             InterpreterUtil.guarantee(cpi != 0);
             loadConstant(frame, cpi, LDC2_W, virtualStack);
             long nextBCI = curBCI + ConstantBytecodes.lengthOf(LDC2_W);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = ILOAD, safepoint = false)
-        private static long iloadHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
-            int index = BytecodeStream.uncheckedReadLocalIndex1(frame.code, curBCI);
+        private static long iloadHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+            int index = BytecodeStream.uncheckedReadLocalIndex1(code, curBCI);
             int value = frame.getLocalInt(index);
             virtualStack.pushInt(frame, value);
             long nextBCI = curBCI + ConstantBytecodes.lengthOf(ILOAD);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = LLOAD, safepoint = false)
-        private static long lloadHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
-            int index = BytecodeStream.uncheckedReadLocalIndex1(frame.code, curBCI);
+        private static long lloadHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+            int index = BytecodeStream.uncheckedReadLocalIndex1(code, curBCI);
             long value = frame.getLocalLong(index);
             virtualStack.pushLong(frame, value);
             long nextBCI = curBCI + ConstantBytecodes.lengthOf(LLOAD);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = FLOAD, safepoint = false)
-        private static long floadHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
-            int index = BytecodeStream.uncheckedReadLocalIndex1(frame.code, curBCI);
+        private static long floadHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+            int index = BytecodeStream.uncheckedReadLocalIndex1(code, curBCI);
             float value = frame.getLocalFloat(index);
             virtualStack.pushFloat(frame, value);
             long nextBCI = curBCI + ConstantBytecodes.lengthOf(FLOAD);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = DLOAD, safepoint = false)
-        private static long dloadHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
-            int index = BytecodeStream.uncheckedReadLocalIndex1(frame.code, curBCI);
+        private static long dloadHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+            int index = BytecodeStream.uncheckedReadLocalIndex1(code, curBCI);
             double value = frame.getLocalDouble(index);
             virtualStack.pushDouble(frame, value);
             long nextBCI = curBCI + ConstantBytecodes.lengthOf(DLOAD);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = ALOAD, safepoint = false)
-        private static long aloadHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
-            int index = BytecodeStream.uncheckedReadLocalIndex1(frame.code, curBCI);
+        private static long aloadHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+            int index = BytecodeStream.uncheckedReadLocalIndex1(code, curBCI);
             Object value = frame.getLocalObject(index);
             virtualStack.pushObject(frame, value);
             long nextBCI = curBCI + ConstantBytecodes.lengthOf(ALOAD);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = ILOAD_0, safepoint = false)
-        private static long iload0Handler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long iload0Handler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             int value = frame.getLocalInt(0);
             virtualStack.pushInt(frame, value);
             long nextBCI = curBCI + ConstantBytecodes.lengthOf(ILOAD_0);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = ILOAD_1, safepoint = false)
-        private static long iload1Handler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long iload1Handler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             int value = frame.getLocalInt(1);
             virtualStack.pushInt(frame, value);
             long nextBCI = curBCI + ConstantBytecodes.lengthOf(ILOAD_1);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = ILOAD_2, safepoint = false)
-        private static long iload2Handler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long iload2Handler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             int value = frame.getLocalInt(2);
             virtualStack.pushInt(frame, value);
             long nextBCI = curBCI + ConstantBytecodes.lengthOf(ILOAD_2);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = ILOAD_3, safepoint = false)
-        private static long iload3Handler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long iload3Handler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             int value = frame.getLocalInt(3);
             virtualStack.pushInt(frame, value);
             long nextBCI = curBCI + ConstantBytecodes.lengthOf(ILOAD_3);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = LLOAD_0, safepoint = false)
-        private static long lload0Handler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long lload0Handler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             long value = frame.getLocalLong(0);
             virtualStack.pushLong(frame, value);
             long nextBCI = curBCI + ConstantBytecodes.lengthOf(LLOAD_0);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = LLOAD_1, safepoint = false)
-        private static long lload1Handler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long lload1Handler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             long value = frame.getLocalLong(1);
             virtualStack.pushLong(frame, value);
             long nextBCI = curBCI + ConstantBytecodes.lengthOf(LLOAD_1);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = LLOAD_2, safepoint = false)
-        private static long lload2Handler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long lload2Handler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             long value = frame.getLocalLong(2);
             virtualStack.pushLong(frame, value);
             long nextBCI = curBCI + ConstantBytecodes.lengthOf(LLOAD_2);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = LLOAD_3, safepoint = false)
-        private static long lload3Handler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long lload3Handler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             long value = frame.getLocalLong(3);
             virtualStack.pushLong(frame, value);
             long nextBCI = curBCI + ConstantBytecodes.lengthOf(LLOAD_3);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = FLOAD_0, safepoint = false)
-        private static long fload0Handler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long fload0Handler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             float value = frame.getLocalFloat(0);
             virtualStack.pushFloat(frame, value);
             long nextBCI = curBCI + ConstantBytecodes.lengthOf(FLOAD_0);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = FLOAD_1, safepoint = false)
-        private static long fload1Handler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long fload1Handler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             float value = frame.getLocalFloat(1);
             virtualStack.pushFloat(frame, value);
             long nextBCI = curBCI + ConstantBytecodes.lengthOf(FLOAD_1);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = FLOAD_2, safepoint = false)
-        private static long fload2Handler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long fload2Handler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             float value = frame.getLocalFloat(2);
             virtualStack.pushFloat(frame, value);
             long nextBCI = curBCI + ConstantBytecodes.lengthOf(FLOAD_2);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = FLOAD_3, safepoint = false)
-        private static long fload3Handler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long fload3Handler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             float value = frame.getLocalFloat(3);
             virtualStack.pushFloat(frame, value);
             long nextBCI = curBCI + ConstantBytecodes.lengthOf(FLOAD_3);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = DLOAD_0, safepoint = false)
-        private static long dload0Handler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long dload0Handler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             double value = frame.getLocalDouble(0);
             virtualStack.pushDouble(frame, value);
             long nextBCI = curBCI + ConstantBytecodes.lengthOf(DLOAD_0);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = DLOAD_1, safepoint = false)
-        private static long dload1Handler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long dload1Handler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             double value = frame.getLocalDouble(1);
             virtualStack.pushDouble(frame, value);
             long nextBCI = curBCI + ConstantBytecodes.lengthOf(DLOAD_1);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = DLOAD_2, safepoint = false)
-        private static long dload2Handler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long dload2Handler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             double value = frame.getLocalDouble(2);
             virtualStack.pushDouble(frame, value);
             long nextBCI = curBCI + ConstantBytecodes.lengthOf(DLOAD_2);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = DLOAD_3, safepoint = false)
-        private static long dload3Handler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long dload3Handler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             double value = frame.getLocalDouble(3);
             virtualStack.pushDouble(frame, value);
             long nextBCI = curBCI + ConstantBytecodes.lengthOf(DLOAD_3);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = ALOAD_0, safepoint = false)
-        private static long aload0Handler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long aload0Handler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             Object value = frame.getLocalObject(0);
             virtualStack.pushObject(frame, value);
             long nextBCI = curBCI + ConstantBytecodes.lengthOf(ALOAD_0);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = ALOAD_1, safepoint = false)
-        private static long aload1Handler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long aload1Handler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             Object value = frame.getLocalObject(1);
             virtualStack.pushObject(frame, value);
             long nextBCI = curBCI + ConstantBytecodes.lengthOf(ALOAD_1);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = ALOAD_2, safepoint = false)
-        private static long aload2Handler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long aload2Handler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             Object value = frame.getLocalObject(2);
             virtualStack.pushObject(frame, value);
             long nextBCI = curBCI + ConstantBytecodes.lengthOf(ALOAD_2);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = ALOAD_3, safepoint = false)
-        private static long aload3Handler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long aload3Handler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             Object value = frame.getLocalObject(3);
             virtualStack.pushObject(frame, value);
             long nextBCI = curBCI + ConstantBytecodes.lengthOf(ALOAD_3);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = ISTORE, safepoint = false)
-        private static long istoreHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
-            int index = BytecodeStream.uncheckedReadLocalIndex1(frame.code, curBCI);
+        private static long istoreHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+            int index = BytecodeStream.uncheckedReadLocalIndex1(code, curBCI);
             int value = virtualStack.popInt(frame);
             frame.setLocalInt(index, value);
             long nextBCI = curBCI + ConstantBytecodes.lengthOf(ISTORE);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = LSTORE, safepoint = false)
-        private static long lstoreHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
-            int index = BytecodeStream.uncheckedReadLocalIndex1(frame.code, curBCI);
+        private static long lstoreHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+            int index = BytecodeStream.uncheckedReadLocalIndex1(code, curBCI);
             long value = virtualStack.popLong(frame);
             frame.setLocalLong(index, value);
             long nextBCI = curBCI + ConstantBytecodes.lengthOf(LSTORE);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = FSTORE, safepoint = false)
-        private static long fstoreHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
-            int index = BytecodeStream.uncheckedReadLocalIndex1(frame.code, curBCI);
+        private static long fstoreHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+            int index = BytecodeStream.uncheckedReadLocalIndex1(code, curBCI);
             float value = virtualStack.popFloat(frame);
             frame.setLocalFloat(index, value);
             long nextBCI = curBCI + ConstantBytecodes.lengthOf(FSTORE);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = DSTORE, safepoint = false)
-        private static long dstoreHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
-            int index = BytecodeStream.uncheckedReadLocalIndex1(frame.code, curBCI);
+        private static long dstoreHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+            int index = BytecodeStream.uncheckedReadLocalIndex1(code, curBCI);
             double value = virtualStack.popDouble(frame);
             frame.setLocalDouble(index, value);
             long nextBCI = curBCI + ConstantBytecodes.lengthOf(DSTORE);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = ASTORE, safepoint = false)
-        private static long astoreHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
-            int index = BytecodeStream.uncheckedReadLocalIndex1(frame.code, curBCI);
+        private static long astoreHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+            int index = BytecodeStream.uncheckedReadLocalIndex1(code, curBCI);
             Object value = virtualStack.popObject(frame);
             frame.setLocalObject(index, value);
             long nextBCI = curBCI + ConstantBytecodes.lengthOf(ASTORE);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = ISTORE_0, safepoint = false)
-        private static long istore0Handler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long istore0Handler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             int value = virtualStack.popInt(frame);
             frame.setLocalInt(0, value);
             long nextBCI = curBCI + ConstantBytecodes.lengthOf(ISTORE_0);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = ISTORE_1, safepoint = false)
-        private static long istore1Handler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long istore1Handler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             int value = virtualStack.popInt(frame);
             frame.setLocalInt(1, value);
             long nextBCI = curBCI + ConstantBytecodes.lengthOf(ISTORE_1);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = ISTORE_2, safepoint = false)
-        private static long istore2Handler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long istore2Handler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             int value = virtualStack.popInt(frame);
             frame.setLocalInt(2, value);
             long nextBCI = curBCI + ConstantBytecodes.lengthOf(ISTORE_2);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = ISTORE_3, safepoint = false)
-        private static long istore3Handler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long istore3Handler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             int value = virtualStack.popInt(frame);
             frame.setLocalInt(3, value);
             long nextBCI = curBCI + ConstantBytecodes.lengthOf(ISTORE_3);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = LSTORE_0, safepoint = false)
-        private static long lstore0Handler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long lstore0Handler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             long value = virtualStack.popLong(frame);
             frame.setLocalLong(0, value);
             long nextBCI = curBCI + ConstantBytecodes.lengthOf(LSTORE_0);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = LSTORE_1, safepoint = false)
-        private static long lstore1Handler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long lstore1Handler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             long value = virtualStack.popLong(frame);
             frame.setLocalLong(1, value);
             long nextBCI = curBCI + ConstantBytecodes.lengthOf(LSTORE_1);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = LSTORE_2, safepoint = false)
-        private static long lstore2Handler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long lstore2Handler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             long value = virtualStack.popLong(frame);
             frame.setLocalLong(2, value);
             long nextBCI = curBCI + ConstantBytecodes.lengthOf(LSTORE_2);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = LSTORE_3, safepoint = false)
-        private static long lstore3Handler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long lstore3Handler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             long value = virtualStack.popLong(frame);
             frame.setLocalLong(3, value);
             long nextBCI = curBCI + ConstantBytecodes.lengthOf(LSTORE_3);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = FSTORE_0, safepoint = false)
-        private static long fstore0Handler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long fstore0Handler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             float value = virtualStack.popFloat(frame);
             frame.setLocalFloat(0, value);
             long nextBCI = curBCI + ConstantBytecodes.lengthOf(FSTORE_0);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = FSTORE_1, safepoint = false)
-        private static long fstore1Handler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long fstore1Handler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             float value = virtualStack.popFloat(frame);
             frame.setLocalFloat(1, value);
             long nextBCI = curBCI + ConstantBytecodes.lengthOf(FSTORE_1);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = FSTORE_2, safepoint = false)
-        private static long fstore2Handler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long fstore2Handler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             float value = virtualStack.popFloat(frame);
             frame.setLocalFloat(2, value);
             long nextBCI = curBCI + ConstantBytecodes.lengthOf(FSTORE_2);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = FSTORE_3, safepoint = false)
-        private static long fstore3Handler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long fstore3Handler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             float value = virtualStack.popFloat(frame);
             frame.setLocalFloat(3, value);
             long nextBCI = curBCI + ConstantBytecodes.lengthOf(FSTORE_3);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = DSTORE_0, safepoint = false)
-        private static long dstore0Handler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long dstore0Handler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             double value = virtualStack.popDouble(frame);
             frame.setLocalDouble(0, value);
             long nextBCI = curBCI + ConstantBytecodes.lengthOf(DSTORE_0);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = DSTORE_1, safepoint = false)
-        private static long dstore1Handler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long dstore1Handler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             double value = virtualStack.popDouble(frame);
             frame.setLocalDouble(1, value);
             long nextBCI = curBCI + ConstantBytecodes.lengthOf(DSTORE_1);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = DSTORE_2, safepoint = false)
-        private static long dstore2Handler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long dstore2Handler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             double value = virtualStack.popDouble(frame);
             frame.setLocalDouble(2, value);
             long nextBCI = curBCI + ConstantBytecodes.lengthOf(DSTORE_2);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = DSTORE_3, safepoint = false)
-        private static long dstore3Handler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long dstore3Handler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             double value = virtualStack.popDouble(frame);
             frame.setLocalDouble(3, value);
             long nextBCI = curBCI + ConstantBytecodes.lengthOf(DSTORE_3);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = ASTORE_0, safepoint = false)
-        private static long astore0Handler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long astore0Handler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             Object value = virtualStack.popObject(frame);
             frame.setLocalObject(0, value);
             long nextBCI = curBCI + ConstantBytecodes.lengthOf(ASTORE_0);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = ASTORE_1, safepoint = false)
-        private static long astore1Handler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long astore1Handler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             Object value = virtualStack.popObject(frame);
             frame.setLocalObject(1, value);
             long nextBCI = curBCI + ConstantBytecodes.lengthOf(ASTORE_1);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = ASTORE_2, safepoint = false)
-        private static long astore2Handler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long astore2Handler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             Object value = virtualStack.popObject(frame);
             frame.setLocalObject(2, value);
             long nextBCI = curBCI + ConstantBytecodes.lengthOf(ASTORE_2);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = ASTORE_3, safepoint = false)
-        private static long astore3Handler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long astore3Handler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             Object value = virtualStack.popObject(frame);
             frame.setLocalObject(3, value);
             long nextBCI = curBCI + ConstantBytecodes.lengthOf(ASTORE_3);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = IALOAD, safepoint = false)
-        private static long ialoadHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long ialoadHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             Object receiver = virtualStack.peekObject(frame, -2);
             Object nonNullReceiver = nullCheck(receiver);
             int[] array = uncheckedCast(nonNullReceiver, int[].class);
@@ -2125,12 +2155,12 @@ public final class Interpreter {
             virtualStack.pop1(frame, false);
             virtualStack.pop1(frame);
             virtualStack.pushInt(frame, value);
-            return advanceToNextBytecode(curBCI, IALOAD, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, IALOAD, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = LALOAD, safepoint = false)
-        private static long laloadHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long laloadHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             Object receiver = virtualStack.peekObject(frame, -2);
             Object nonNullReceiver = nullCheck(receiver);
             long[] array = uncheckedCast(nonNullReceiver, long[].class);
@@ -2139,12 +2169,12 @@ public final class Interpreter {
             virtualStack.pop1(frame, false);
             virtualStack.pop1(frame);
             virtualStack.pushLong(frame, value);
-            return advanceToNextBytecode(curBCI, LALOAD, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, LALOAD, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = FALOAD, safepoint = false)
-        private static long faloadHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long faloadHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             Object receiver = virtualStack.peekObject(frame, -2);
             Object nonNullReceiver = nullCheck(receiver);
             float[] array = uncheckedCast(nonNullReceiver, float[].class);
@@ -2153,12 +2183,12 @@ public final class Interpreter {
             virtualStack.pop1(frame, false);
             virtualStack.pop1(frame);
             virtualStack.pushFloat(frame, value);
-            return advanceToNextBytecode(curBCI, FALOAD, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, FALOAD, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = DALOAD, safepoint = false)
-        private static long daloadHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long daloadHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             Object receiver = virtualStack.peekObject(frame, -2);
             Object nonNullReceiver = nullCheck(receiver);
             double[] array = uncheckedCast(nonNullReceiver, double[].class);
@@ -2167,50 +2197,50 @@ public final class Interpreter {
             virtualStack.pop1(frame, false);
             virtualStack.pop1(frame);
             virtualStack.pushDouble(frame, value);
-            return advanceToNextBytecode(curBCI, DALOAD, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, DALOAD, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = AALOAD, safepoint = false)
-        private static long aaloadHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long aaloadHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             Object receiver = virtualStack.peekObject(frame, -2);
             Object nonNullReceiver = nullCheck(receiver);
             Object[] array = uncheckedCast(nonNullReceiver, Object[].class);
             int index = virtualStack.peekInt(frame, -1);
             Object value = InterpreterToVM.getArrayObject(index, array);
             if (virtualStack.getState() == STATE_PROFILING) {
-                profileType(frame.methodProfile, curBCI, value);
+                profileType(frame.getMethodProfile(), curBCI, value);
             }
             virtualStack.pop1(frame, false);
             virtualStack.pop1(frame);
             virtualStack.pushObject(frame, value);
-            return advanceToNextBytecode(curBCI, AALOAD, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, AALOAD, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = BALOAD, safepoint = false)
-        private static long baloadHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long baloadHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             Object receiver = virtualStack.peekObject(frame, -2);
             Object nonNullReceiver = nullCheck(receiver);
             int index = virtualStack.peekInt(frame, -1);
             int value;
             if (nonNullReceiver instanceof byte[] byteArray) {
-                quickenArrayAccess(frame.code, curBCI, QUICK_BALOAD);
+                quickenArrayAccess(code, curBCI, QUICK_BALOAD);
                 value = InterpreterToVM.getArrayByteInternal(index, byteArray);
             } else {
                 boolean[] booleanArray = uncheckedCast(nonNullReceiver, boolean[].class);
-                quickenArrayAccess(frame.code, curBCI, QUICK_ZALOAD);
+                quickenArrayAccess(code, curBCI, QUICK_ZALOAD);
                 value = InterpreterToVM.getArrayBooleanInternal(index, booleanArray);
             }
             virtualStack.pop1(frame, false);
             virtualStack.pop1(frame);
             virtualStack.pushInt(frame, value);
-            return advanceToNextBytecode(curBCI, BALOAD, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, BALOAD, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = QUICK_BALOAD, safepoint = false)
-        private static long quickBaloadHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long quickBaloadHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             Object receiver = virtualStack.peekObject(frame, -2);
             Object nonNullReceiver = nullCheck(receiver);
             byte[] byteArray = uncheckedCast(nonNullReceiver, byte[].class);
@@ -2219,12 +2249,12 @@ public final class Interpreter {
             virtualStack.pop1(frame, false);
             virtualStack.pop1(frame);
             virtualStack.pushInt(frame, value);
-            return advanceToNextBytecode(curBCI, QUICK_BALOAD, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, QUICK_BALOAD, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = QUICK_ZALOAD, safepoint = false)
-        private static long quickZaloadHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long quickZaloadHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             Object receiver = virtualStack.peekObject(frame, -2);
             Object nonNullReceiver = nullCheck(receiver);
             boolean[] booleanArray = uncheckedCast(nonNullReceiver, boolean[].class);
@@ -2233,12 +2263,12 @@ public final class Interpreter {
             virtualStack.pop1(frame, false);
             virtualStack.pop1(frame);
             virtualStack.pushInt(frame, value);
-            return advanceToNextBytecode(curBCI, QUICK_ZALOAD, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, QUICK_ZALOAD, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = CALOAD, safepoint = false)
-        private static long caloadHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long caloadHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             Object receiver = virtualStack.peekObject(frame, -2);
             Object nonNullReceiver = nullCheck(receiver);
             char[] array = uncheckedCast(nonNullReceiver, char[].class);
@@ -2247,12 +2277,12 @@ public final class Interpreter {
             virtualStack.pop1(frame, false);
             virtualStack.pop1(frame);
             virtualStack.pushInt(frame, value);
-            return advanceToNextBytecode(curBCI, CALOAD, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, CALOAD, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = SALOAD, safepoint = false)
-        private static long saloadHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long saloadHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             Object receiver = virtualStack.peekObject(frame, -2);
             Object nonNullReceiver = nullCheck(receiver);
             short[] array = uncheckedCast(nonNullReceiver, short[].class);
@@ -2261,12 +2291,12 @@ public final class Interpreter {
             virtualStack.pop1(frame, false);
             virtualStack.pop1(frame);
             virtualStack.pushInt(frame, value);
-            return advanceToNextBytecode(curBCI, SALOAD, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, SALOAD, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = IASTORE, safepoint = false)
-        private static long iastoreHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long iastoreHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             virtualStack.checkTopOperandKind(JavaKind.Int);
             Object receiver = virtualStack.peekObject(frame, -3);
             Object nonNullReceiver = nullCheck(receiver);
@@ -2280,12 +2310,12 @@ public final class Interpreter {
             InterpreterToVM.setArrayInt(value, index, array);
             virtualStack.pop2(frame, false);
             virtualStack.pop1(frame);
-            return advanceToNextBytecode(curBCI, IASTORE, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, IASTORE, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = LASTORE, safepoint = false)
-        private static long lastoreHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long lastoreHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             virtualStack.checkTopOperandKind(JavaKind.Long);
             Object receiver = virtualStack.peekObject(frame, -4);
             Object nonNullReceiver = nullCheck(receiver);
@@ -2300,12 +2330,12 @@ public final class Interpreter {
             virtualStack.pop2(frame, false);
             virtualStack.pop1(frame, false);
             virtualStack.pop1(frame);
-            return advanceToNextBytecode(curBCI, LASTORE, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, LASTORE, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = FASTORE, safepoint = false)
-        private static long fastoreHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long fastoreHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             virtualStack.checkTopOperandKind(JavaKind.Float);
             Object receiver = virtualStack.peekObject(frame, -3);
             Object nonNullReceiver = nullCheck(receiver);
@@ -2319,12 +2349,12 @@ public final class Interpreter {
             InterpreterToVM.setArrayFloat(value, index, array);
             virtualStack.pop2(frame, false);
             virtualStack.pop1(frame);
-            return advanceToNextBytecode(curBCI, FASTORE, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, FASTORE, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = DASTORE, safepoint = false)
-        private static long dastoreHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long dastoreHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             virtualStack.checkTopOperandKind(JavaKind.Double);
             Object receiver = virtualStack.peekObject(frame, -4);
             Object nonNullReceiver = nullCheck(receiver);
@@ -2339,12 +2369,12 @@ public final class Interpreter {
             virtualStack.pop2(frame, false);
             virtualStack.pop1(frame, false);
             virtualStack.pop1(frame);
-            return advanceToNextBytecode(curBCI, DASTORE, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, DASTORE, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = AASTORE, safepoint = false)
-        private static long aastoreHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long aastoreHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             virtualStack.checkTopOperandKind(JavaKind.Object);
             Object receiver = virtualStack.peekObject(frame, -3);
             Object nonNullReceiver = nullCheck(receiver);
@@ -2356,40 +2386,40 @@ public final class Interpreter {
             }
             Object value = virtualStack.peekObject(frame, -1);
             if (virtualStack.getState() == STATE_PROFILING) {
-                profileType(frame.methodProfile, curBCI, value);
+                profileType(frame.getMethodProfile(), curBCI, value);
             }
             InterpreterToVM.setArrayObject(value, index, array);
             virtualStack.pop1(frame);
             virtualStack.pop1(frame, false);
             virtualStack.pop1(frame);
-            return advanceToNextBytecode(curBCI, AASTORE, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, AASTORE, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = BASTORE, safepoint = false)
-        private static long bastoreHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long bastoreHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             virtualStack.checkTopOperandKind(JavaKind.Int);
             Object receiver = virtualStack.peekObject(frame, -3);
             Object nonNullReceiver = nullCheck(receiver);
             int index = virtualStack.peekInt(frame, -2);
             byte value = (byte) virtualStack.peekInt(frame, -1);
             if (nonNullReceiver instanceof byte[] byteArray) {
-                quickenArrayAccess(frame.code, curBCI, QUICK_BASTORE);
+                quickenArrayAccess(code, curBCI, QUICK_BASTORE);
                 InterpreterToVM.setArrayByteInternal(value, index, byteArray);
             } else {
                 boolean[] booleanArray = uncheckedCast(nonNullReceiver, boolean[].class);
-                quickenArrayAccess(frame.code, curBCI, QUICK_ZASTORE);
+                quickenArrayAccess(code, curBCI, QUICK_ZASTORE);
                 InterpreterToVM.setArrayBooleanInternal(value, index, booleanArray);
             }
             virtualStack.pop1(frame, false);
             virtualStack.pop1(frame, false);
             virtualStack.pop1(frame);
-            return advanceToNextBytecode(curBCI, BASTORE, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, BASTORE, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = QUICK_BASTORE, safepoint = false)
-        private static long quickBastoreHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long quickBastoreHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             virtualStack.checkTopOperandKind(JavaKind.Int);
             Object receiver = virtualStack.peekObject(frame, -3);
             Object nonNullReceiver = nullCheck(receiver);
@@ -2404,12 +2434,12 @@ public final class Interpreter {
             virtualStack.pop1(frame, false);
             virtualStack.pop1(frame, false);
             virtualStack.pop1(frame);
-            return advanceToNextBytecode(curBCI, QUICK_BASTORE, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, QUICK_BASTORE, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = QUICK_ZASTORE, safepoint = false)
-        private static long quickZastoreHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long quickZastoreHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             virtualStack.checkTopOperandKind(JavaKind.Int);
             Object receiver = virtualStack.peekObject(frame, -3);
             Object nonNullReceiver = nullCheck(receiver);
@@ -2424,12 +2454,12 @@ public final class Interpreter {
             virtualStack.pop1(frame, false);
             virtualStack.pop1(frame, false);
             virtualStack.pop1(frame);
-            return advanceToNextBytecode(curBCI, QUICK_ZASTORE, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, QUICK_ZASTORE, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = CASTORE, safepoint = false)
-        private static long castoreHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long castoreHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             virtualStack.checkTopOperandKind(JavaKind.Int);
             Object receiver = virtualStack.peekObject(frame, -3);
             Object nonNullReceiver = nullCheck(receiver);
@@ -2443,12 +2473,12 @@ public final class Interpreter {
             InterpreterToVM.setArrayChar(value, index, array);
             virtualStack.pop2(frame, false);
             virtualStack.pop1(frame);
-            return advanceToNextBytecode(curBCI, CASTORE, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, CASTORE, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = SASTORE, safepoint = false)
-        private static long sastoreHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long sastoreHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             virtualStack.checkTopOperandKind(JavaKind.Int);
             Object receiver = virtualStack.peekObject(frame, -3);
             Object nonNullReceiver = nullCheck(receiver);
@@ -2462,894 +2492,894 @@ public final class Interpreter {
             InterpreterToVM.setArrayShort(value, index, array);
             virtualStack.pop2(frame, false);
             virtualStack.pop1(frame);
-            return advanceToNextBytecode(curBCI, SASTORE, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, SASTORE, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = POP, safepoint = false)
-        private static long popHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long popHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             virtualStack.pop1(frame);
-            return advanceToNextBytecode(curBCI, POP, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, POP, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = POP2, safepoint = false)
-        private static long pop2Handler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long pop2Handler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             virtualStack.pop2(frame);
-            return advanceToNextBytecode(curBCI, POP2, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, POP2, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = DUP, safepoint = false)
-        private static long dupHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long dupHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             virtualStack.dup1(frame);
-            return advanceToNextBytecode(curBCI, DUP, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, DUP, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = DUP_X1, safepoint = false)
-        private static long dupX1Handler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long dupX1Handler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             virtualStack.dupx1(frame);
-            return advanceToNextBytecode(curBCI, DUP_X1, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, DUP_X1, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = DUP_X2, safepoint = false)
-        private static long dupX2Handler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long dupX2Handler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             virtualStack.dupx2(frame);
-            return advanceToNextBytecode(curBCI, DUP_X2, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, DUP_X2, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = DUP2, safepoint = false)
-        private static long dup2Handler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long dup2Handler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             virtualStack.dup2(frame);
-            return advanceToNextBytecode(curBCI, DUP2, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, DUP2, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = DUP2_X1, safepoint = false)
-        private static long dup2X1Handler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long dup2X1Handler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             virtualStack.dup2x1(frame);
-            return advanceToNextBytecode(curBCI, DUP2_X1, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, DUP2_X1, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = DUP2_X2, safepoint = false)
-        private static long dup2X2Handler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long dup2X2Handler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             virtualStack.dup2x2(frame);
-            return advanceToNextBytecode(curBCI, DUP2_X2, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, DUP2_X2, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = SWAP, safepoint = false)
-        private static long swapHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long swapHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             virtualStack.swap(frame);
-            return advanceToNextBytecode(curBCI, SWAP, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, SWAP, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = IADD, safepoint = false)
-        private static long iaddHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long iaddHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             int b = virtualStack.popInt(frame);
             int a = virtualStack.popInt(frame);
             virtualStack.pushInt(frame, a + b);
-            return advanceToNextBytecode(curBCI, IADD, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, IADD, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = LADD, safepoint = false)
-        private static long laddHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long laddHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             long b = virtualStack.popLong(frame);
             long a = virtualStack.popLong(frame);
             virtualStack.pushLong(frame, a + b);
-            return advanceToNextBytecode(curBCI, LADD, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, LADD, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = FADD, safepoint = false)
-        private static long faddHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long faddHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             float b = virtualStack.popFloat(frame);
             float a = virtualStack.popFloat(frame);
             virtualStack.pushFloat(frame, a + b);
-            return advanceToNextBytecode(curBCI, FADD, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, FADD, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = DADD, safepoint = false)
-        private static long daddHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long daddHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             double b = virtualStack.popDouble(frame);
             double a = virtualStack.popDouble(frame);
             virtualStack.pushDouble(frame, a + b);
-            return advanceToNextBytecode(curBCI, DADD, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, DADD, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = ISUB, safepoint = false)
-        private static long isubHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long isubHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             int b = virtualStack.popInt(frame);
             int a = virtualStack.popInt(frame);
             virtualStack.pushInt(frame, a - b);
-            return advanceToNextBytecode(curBCI, ISUB, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, ISUB, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = LSUB, safepoint = false)
-        private static long lsubHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long lsubHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             long b = virtualStack.popLong(frame);
             long a = virtualStack.popLong(frame);
             virtualStack.pushLong(frame, a - b);
-            return advanceToNextBytecode(curBCI, LSUB, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, LSUB, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = FSUB, safepoint = false)
-        private static long fsubHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long fsubHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             float b = virtualStack.popFloat(frame);
             float a = virtualStack.popFloat(frame);
             virtualStack.pushFloat(frame, a - b);
-            return advanceToNextBytecode(curBCI, FSUB, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, FSUB, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = DSUB, safepoint = false)
-        private static long dsubHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long dsubHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             double b = virtualStack.popDouble(frame);
             double a = virtualStack.popDouble(frame);
             virtualStack.pushDouble(frame, a - b);
-            return advanceToNextBytecode(curBCI, DSUB, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, DSUB, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = IMUL, safepoint = false)
-        private static long imulHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long imulHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             int b = virtualStack.popInt(frame);
             int a = virtualStack.popInt(frame);
             virtualStack.pushInt(frame, a * b);
-            return advanceToNextBytecode(curBCI, IMUL, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, IMUL, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = LMUL, safepoint = false)
-        private static long lmulHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long lmulHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             long b = virtualStack.popLong(frame);
             long a = virtualStack.popLong(frame);
             virtualStack.pushLong(frame, a * b);
-            return advanceToNextBytecode(curBCI, LMUL, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, LMUL, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = FMUL, safepoint = false)
-        private static long fmulHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long fmulHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             float b = virtualStack.popFloat(frame);
             float a = virtualStack.popFloat(frame);
             virtualStack.pushFloat(frame, a * b);
-            return advanceToNextBytecode(curBCI, FMUL, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, FMUL, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = DMUL, safepoint = false)
-        private static long dmulHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long dmulHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             double b = virtualStack.popDouble(frame);
             double a = virtualStack.popDouble(frame);
             virtualStack.pushDouble(frame, a * b);
-            return advanceToNextBytecode(curBCI, DMUL, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, DMUL, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = IDIV, safepoint = false)
-        private static long idivHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long idivHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             int divisor = virtualStack.peekInt(frame, -1);
             int dividend = virtualStack.peekInt(frame, -2);
             int result = divInt(divisor, dividend);
             virtualStack.pop2(frame, false);
             virtualStack.pushInt(frame, result);
-            return advanceToNextBytecode(curBCI, IDIV, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, IDIV, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = LDIV, safepoint = false)
-        private static long ldivHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long ldivHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             long divisor = virtualStack.peekLong(frame, -1);
             long dividend = virtualStack.peekLong(frame, -3);
             long result = divLong(divisor, dividend);
             virtualStack.pop2(frame, false);
             virtualStack.pop2(frame, false);
             virtualStack.pushLong(frame, result);
-            return advanceToNextBytecode(curBCI, LDIV, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, LDIV, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = FDIV, safepoint = false)
-        private static long fdivHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long fdivHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             float divisor = virtualStack.popFloat(frame);
             float dividend = virtualStack.popFloat(frame);
             virtualStack.pushFloat(frame, dividend / divisor);
-            return advanceToNextBytecode(curBCI, FDIV, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, FDIV, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = DDIV, safepoint = false)
-        private static long ddivHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long ddivHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             double divisor = virtualStack.popDouble(frame);
             double dividend = virtualStack.popDouble(frame);
             virtualStack.pushDouble(frame, dividend / divisor);
-            return advanceToNextBytecode(curBCI, DDIV, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, DDIV, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = IREM, safepoint = false)
-        private static long iremHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long iremHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             int divisor = virtualStack.peekInt(frame, -1);
             int dividend = virtualStack.peekInt(frame, -2);
             int result = remInt(divisor, dividend);
             virtualStack.pop2(frame, false);
             virtualStack.pushInt(frame, result);
-            return advanceToNextBytecode(curBCI, IREM, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, IREM, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = LREM, safepoint = false)
-        private static long lremHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long lremHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             long divisor = virtualStack.peekLong(frame, -1);
             long dividend = virtualStack.peekLong(frame, -3);
             long result = remLong(divisor, dividend);
             virtualStack.pop2(frame, false);
             virtualStack.pop2(frame, false);
             virtualStack.pushLong(frame, result);
-            return advanceToNextBytecode(curBCI, LREM, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, LREM, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = FREM, safepoint = false)
-        private static long fremHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long fremHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             float divisor = virtualStack.popFloat(frame);
             float dividend = virtualStack.popFloat(frame);
             virtualStack.pushFloat(frame, dividend % divisor);
-            return advanceToNextBytecode(curBCI, FREM, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, FREM, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = DREM, safepoint = false)
-        private static long dremHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long dremHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             double divisor = virtualStack.popDouble(frame);
             double dividend = virtualStack.popDouble(frame);
             virtualStack.pushDouble(frame, dividend % divisor);
-            return advanceToNextBytecode(curBCI, DREM, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, DREM, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = INEG, safepoint = false)
-        private static long inegHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long inegHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             int value = virtualStack.popInt(frame);
             virtualStack.pushInt(frame, -value);
-            return advanceToNextBytecode(curBCI, INEG, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, INEG, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = LNEG, safepoint = false)
-        private static long lnegHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long lnegHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             long value = virtualStack.popLong(frame);
             virtualStack.pushLong(frame, -value);
-            return advanceToNextBytecode(curBCI, LNEG, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, LNEG, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = FNEG, safepoint = false)
-        private static long fnegHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long fnegHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             float value = virtualStack.popFloat(frame);
             virtualStack.pushFloat(frame, -value);
-            return advanceToNextBytecode(curBCI, FNEG, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, FNEG, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = DNEG, safepoint = false)
-        private static long dnegHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long dnegHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             double value = virtualStack.popDouble(frame);
             virtualStack.pushDouble(frame, -value);
-            return advanceToNextBytecode(curBCI, DNEG, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, DNEG, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = ISHL, safepoint = false)
-        private static long ishlHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long ishlHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             int bits = virtualStack.popInt(frame);
             int value = virtualStack.popInt(frame);
             virtualStack.pushInt(frame, value << bits);
-            return advanceToNextBytecode(curBCI, ISHL, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, ISHL, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = LSHL, safepoint = false)
-        private static long lshlHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long lshlHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             int bits = virtualStack.popInt(frame);
             long value = virtualStack.popLong(frame);
             virtualStack.pushLong(frame, value << bits);
-            return advanceToNextBytecode(curBCI, LSHL, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, LSHL, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = ISHR, safepoint = false)
-        private static long ishrHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long ishrHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             int bits = virtualStack.popInt(frame);
             int value = virtualStack.popInt(frame);
             virtualStack.pushInt(frame, value >> bits);
-            return advanceToNextBytecode(curBCI, ISHR, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, ISHR, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = LSHR, safepoint = false)
-        private static long lshrHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long lshrHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             int bits = virtualStack.popInt(frame);
             long value = virtualStack.popLong(frame);
             virtualStack.pushLong(frame, value >> bits);
-            return advanceToNextBytecode(curBCI, LSHR, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, LSHR, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = IUSHR, safepoint = false)
-        private static long iushrHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long iushrHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             int bits = virtualStack.popInt(frame);
             int value = virtualStack.popInt(frame);
             virtualStack.pushInt(frame, value >>> bits);
-            return advanceToNextBytecode(curBCI, IUSHR, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, IUSHR, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = LUSHR, safepoint = false)
-        private static long lushrHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long lushrHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             int bits = virtualStack.popInt(frame);
             long value = virtualStack.popLong(frame);
             virtualStack.pushLong(frame, value >>> bits);
-            return advanceToNextBytecode(curBCI, LUSHR, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, LUSHR, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = IAND, safepoint = false)
-        private static long iandHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long iandHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             int b = virtualStack.popInt(frame);
             int a = virtualStack.popInt(frame);
             virtualStack.pushInt(frame, a & b);
-            return advanceToNextBytecode(curBCI, IAND, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, IAND, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = LAND, safepoint = false)
-        private static long landHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long landHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             long b = virtualStack.popLong(frame);
             long a = virtualStack.popLong(frame);
             virtualStack.pushLong(frame, a & b);
-            return advanceToNextBytecode(curBCI, LAND, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, LAND, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = IOR, safepoint = false)
-        private static long iorHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long iorHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             int b = virtualStack.popInt(frame);
             int a = virtualStack.popInt(frame);
             virtualStack.pushInt(frame, a | b);
-            return advanceToNextBytecode(curBCI, IOR, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, IOR, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = LOR, safepoint = false)
-        private static long lorHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long lorHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             long b = virtualStack.popLong(frame);
             long a = virtualStack.popLong(frame);
             virtualStack.pushLong(frame, a | b);
-            return advanceToNextBytecode(curBCI, LOR, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, LOR, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = IXOR, safepoint = false)
-        private static long ixorHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long ixorHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             int b = virtualStack.popInt(frame);
             int a = virtualStack.popInt(frame);
             virtualStack.pushInt(frame, a ^ b);
-            return advanceToNextBytecode(curBCI, IXOR, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, IXOR, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = LXOR, safepoint = false)
-        private static long lxorHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long lxorHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             long b = virtualStack.popLong(frame);
             long a = virtualStack.popLong(frame);
             virtualStack.pushLong(frame, a ^ b);
-            return advanceToNextBytecode(curBCI, LXOR, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, LXOR, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = IINC, safepoint = false)
-        private static long iincHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
-            int localIndex = BytecodeStream.uncheckedReadLocalIndex1(frame.code, curBCI);
-            int increment = BytecodeStream.uncheckedReadIncrement1(frame.code, curBCI);
+        private static long iincHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+            int localIndex = BytecodeStream.uncheckedReadLocalIndex1(code, curBCI);
+            int increment = BytecodeStream.uncheckedReadIncrement1(code, curBCI);
             frame.incrementLocalInt(localIndex, increment);
-            return advanceToNextBytecode(curBCI, IINC, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, IINC, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = I2L, safepoint = false)
-        private static long i2lHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long i2lHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             int value = virtualStack.popInt(frame);
             virtualStack.pushLong(frame, value);
-            return advanceToNextBytecode(curBCI, I2L, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, I2L, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = I2F, safepoint = false)
-        private static long i2fHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long i2fHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             int value = virtualStack.popInt(frame);
             virtualStack.pushFloat(frame, value);
-            return advanceToNextBytecode(curBCI, I2F, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, I2F, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = I2D, safepoint = false)
-        private static long i2dHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long i2dHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             int value = virtualStack.popInt(frame);
             virtualStack.pushDouble(frame, value);
-            return advanceToNextBytecode(curBCI, I2D, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, I2D, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = L2I, safepoint = false)
-        private static long l2iHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long l2iHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             long value = virtualStack.popLong(frame);
             virtualStack.pushInt(frame, (int) value);
-            return advanceToNextBytecode(curBCI, L2I, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, L2I, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = L2F, safepoint = false)
-        private static long l2fHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long l2fHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             long value = virtualStack.popLong(frame);
             virtualStack.pushFloat(frame, value);
-            return advanceToNextBytecode(curBCI, L2F, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, L2F, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = L2D, safepoint = false)
-        private static long l2dHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long l2dHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             long value = virtualStack.popLong(frame);
             virtualStack.pushDouble(frame, value);
-            return advanceToNextBytecode(curBCI, L2D, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, L2D, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = F2I, safepoint = false)
-        private static long f2iHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long f2iHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             float value = virtualStack.popFloat(frame);
             virtualStack.pushInt(frame, (int) value);
-            return advanceToNextBytecode(curBCI, F2I, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, F2I, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = F2L, safepoint = false)
-        private static long f2lHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long f2lHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             float value = virtualStack.popFloat(frame);
             virtualStack.pushLong(frame, (long) value);
-            return advanceToNextBytecode(curBCI, F2L, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, F2L, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = F2D, safepoint = false)
-        private static long f2dHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long f2dHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             float value = virtualStack.popFloat(frame);
             virtualStack.pushDouble(frame, value);
-            return advanceToNextBytecode(curBCI, F2D, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, F2D, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = D2I, safepoint = false)
-        private static long d2iHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long d2iHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             double value = virtualStack.popDouble(frame);
             virtualStack.pushInt(frame, (int) value);
-            return advanceToNextBytecode(curBCI, D2I, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, D2I, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = D2L, safepoint = false)
-        private static long d2lHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long d2lHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             double value = virtualStack.popDouble(frame);
             virtualStack.pushLong(frame, (long) value);
-            return advanceToNextBytecode(curBCI, D2L, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, D2L, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = D2F, safepoint = false)
-        private static long d2fHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long d2fHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             double value = virtualStack.popDouble(frame);
             virtualStack.pushFloat(frame, (float) value);
-            return advanceToNextBytecode(curBCI, D2F, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, D2F, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = I2B, safepoint = false)
-        private static long i2bHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long i2bHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             int value = virtualStack.popInt(frame);
             virtualStack.pushInt(frame, (byte) value);
-            return advanceToNextBytecode(curBCI, I2B, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, I2B, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = I2C, safepoint = false)
-        private static long i2cHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long i2cHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             int value = virtualStack.popInt(frame);
             virtualStack.pushInt(frame, (char) value);
-            return advanceToNextBytecode(curBCI, I2C, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, I2C, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = I2S, safepoint = false)
-        private static long i2sHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long i2sHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             int value = virtualStack.popInt(frame);
             virtualStack.pushInt(frame, (short) value);
-            return advanceToNextBytecode(curBCI, I2S, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, I2S, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = LCMP, safepoint = false)
-        private static long lcmpHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long lcmpHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             long y = virtualStack.popLong(frame);
             long x = virtualStack.popLong(frame);
             virtualStack.pushInt(frame, Long.compare(x, y));
-            return advanceToNextBytecode(curBCI, LCMP, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, LCMP, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = FCMPL, safepoint = false)
-        private static long fcmplHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long fcmplHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             float y = virtualStack.popFloat(frame);
             float x = virtualStack.popFloat(frame);
             virtualStack.pushInt(frame, compareFloatLess(y, x));
-            return advanceToNextBytecode(curBCI, FCMPL, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, FCMPL, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = FCMPG, safepoint = false)
-        private static long fcmpgHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long fcmpgHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             float y = virtualStack.popFloat(frame);
             float x = virtualStack.popFloat(frame);
             virtualStack.pushInt(frame, compareFloatGreater(y, x));
-            return advanceToNextBytecode(curBCI, FCMPG, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, FCMPG, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = DCMPL, safepoint = false)
-        private static long dcmplHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long dcmplHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             double y = virtualStack.popDouble(frame);
             double x = virtualStack.popDouble(frame);
             virtualStack.pushInt(frame, compareDoubleLess(y, x));
-            return advanceToNextBytecode(curBCI, DCMPL, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, DCMPL, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = DCMPG, safepoint = false)
-        private static long dcmpgHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long dcmpgHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             double y = virtualStack.popDouble(frame);
             double x = virtualStack.popDouble(frame);
             virtualStack.pushInt(frame, compareDoubleGreater(y, x));
-            return advanceToNextBytecode(curBCI, DCMPG, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, DCMPG, frame, virtualStack, code);
         }
 
         @AlwaysInline("Fold branch opcode in individual handlers")
-        private static long branch(long curBCI, InterpreterFrame frame, int curOpcode, boolean branchTaken, InterpreterOperandStack virtualStack) {
+        private static long branch(long curBCI, InterpreterFrame frame, int curOpcode, boolean branchTaken, InterpreterOperandStack virtualStack, byte[] code) {
             if (virtualStack.getState() == STATE_PROFILING) {
-                profileBranch(frame.methodProfile, curBCI, branchTaken);
+                profileBranch(frame.getMethodProfile(), curBCI, branchTaken);
             }
             if (branchTaken) {
-                long targetBCI = BytecodeStream.uncheckedReadBranchDest2(frame.code, curBCI);
-                return finishJumpToKnownTarget(curBCI, targetBCI, frame, virtualStack);
+                long targetBCI = BytecodeStream.uncheckedReadBranchDest2(code, curBCI);
+                return finishJumpToKnownTarget(curBCI, targetBCI, frame, virtualStack, code);
             }
-            return advanceToNextBytecode(curBCI, curOpcode, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, curOpcode, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = IFEQ, safepoint = false)
-        private static long ifeqHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long ifeqHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             int operand = virtualStack.popInt(frame);
             boolean branchTaken = operand == 0;
-            return branch(curBCI, frame, IFEQ, branchTaken, virtualStack);
+            return branch(curBCI, frame, IFEQ, branchTaken, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = IFNE, safepoint = false)
-        private static long ifneHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long ifneHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             int operand = virtualStack.popInt(frame);
             boolean branchTaken = operand != 0;
-            return branch(curBCI, frame, IFNE, branchTaken, virtualStack);
+            return branch(curBCI, frame, IFNE, branchTaken, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = IFLT, safepoint = false)
-        private static long ifltHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long ifltHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             int operand = virtualStack.popInt(frame);
             boolean branchTaken = operand < 0;
-            return branch(curBCI, frame, IFLT, branchTaken, virtualStack);
+            return branch(curBCI, frame, IFLT, branchTaken, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = IFGE, safepoint = false)
-        private static long ifgeHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long ifgeHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             int operand = virtualStack.popInt(frame);
             boolean branchTaken = operand >= 0;
-            return branch(curBCI, frame, IFGE, branchTaken, virtualStack);
+            return branch(curBCI, frame, IFGE, branchTaken, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = IFGT, safepoint = false)
-        private static long ifgtHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long ifgtHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             int operand = virtualStack.popInt(frame);
             boolean branchTaken = operand > 0;
-            return branch(curBCI, frame, IFGT, branchTaken, virtualStack);
+            return branch(curBCI, frame, IFGT, branchTaken, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = IFLE, safepoint = false)
-        private static long ifleHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long ifleHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             int operand = virtualStack.popInt(frame);
             boolean branchTaken = operand <= 0;
-            return branch(curBCI, frame, IFLE, branchTaken, virtualStack);
+            return branch(curBCI, frame, IFLE, branchTaken, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = IF_ICMPEQ, safepoint = false)
-        private static long ifIcmpeqHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long ifIcmpeqHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             int rhs = virtualStack.popInt(frame);
             int lhs = virtualStack.popInt(frame);
             boolean branchTaken = lhs == rhs;
-            return branch(curBCI, frame, IF_ICMPEQ, branchTaken, virtualStack);
+            return branch(curBCI, frame, IF_ICMPEQ, branchTaken, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = IF_ICMPNE, safepoint = false)
-        private static long ifIcmpneHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long ifIcmpneHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             int rhs = virtualStack.popInt(frame);
             int lhs = virtualStack.popInt(frame);
             boolean branchTaken = lhs != rhs;
-            return branch(curBCI, frame, IF_ICMPNE, branchTaken, virtualStack);
+            return branch(curBCI, frame, IF_ICMPNE, branchTaken, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = IF_ICMPLT, safepoint = false)
-        private static long ifIcmpltHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long ifIcmpltHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             int rhs = virtualStack.popInt(frame);
             int lhs = virtualStack.popInt(frame);
             boolean branchTaken = lhs < rhs;
-            return branch(curBCI, frame, IF_ICMPLT, branchTaken, virtualStack);
+            return branch(curBCI, frame, IF_ICMPLT, branchTaken, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = IF_ICMPGE, safepoint = false)
-        private static long ifIcmpgeHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long ifIcmpgeHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             int rhs = virtualStack.popInt(frame);
             int lhs = virtualStack.popInt(frame);
             boolean branchTaken = lhs >= rhs;
-            return branch(curBCI, frame, IF_ICMPGE, branchTaken, virtualStack);
+            return branch(curBCI, frame, IF_ICMPGE, branchTaken, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = IF_ICMPGT, safepoint = false)
-        private static long ifIcmpgtHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long ifIcmpgtHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             int rhs = virtualStack.popInt(frame);
             int lhs = virtualStack.popInt(frame);
             boolean branchTaken = lhs > rhs;
-            return branch(curBCI, frame, IF_ICMPGT, branchTaken, virtualStack);
+            return branch(curBCI, frame, IF_ICMPGT, branchTaken, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = IF_ICMPLE, safepoint = false)
-        private static long ifIcmpleHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long ifIcmpleHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             int rhs = virtualStack.popInt(frame);
             int lhs = virtualStack.popInt(frame);
             boolean branchTaken = lhs <= rhs;
-            return branch(curBCI, frame, IF_ICMPLE, branchTaken, virtualStack);
+            return branch(curBCI, frame, IF_ICMPLE, branchTaken, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = IF_ACMPEQ, safepoint = false)
-        private static long ifAcmpeqHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long ifAcmpeqHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             Object rhs = virtualStack.popObject(frame);
             Object lhs = virtualStack.popObject(frame);
             boolean branchTaken = lhs == rhs;
-            return branch(curBCI, frame, IF_ACMPEQ, branchTaken, virtualStack);
+            return branch(curBCI, frame, IF_ACMPEQ, branchTaken, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = IF_ACMPNE, safepoint = false)
-        private static long ifAcmpneHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long ifAcmpneHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             Object rhs = virtualStack.popObject(frame);
             Object lhs = virtualStack.popObject(frame);
             boolean branchTaken = lhs != rhs;
-            return branch(curBCI, frame, IF_ACMPNE, branchTaken, virtualStack);
+            return branch(curBCI, frame, IF_ACMPNE, branchTaken, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = IFNULL, safepoint = false)
-        private static long ifnullHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long ifnullHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             Object operand = virtualStack.popObject(frame);
             boolean branchTaken = operand == null;
-            return branch(curBCI, frame, IFNULL, branchTaken, virtualStack);
+            return branch(curBCI, frame, IFNULL, branchTaken, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = IFNONNULL, safepoint = false)
-        private static long ifnonnullHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long ifnonnullHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             Object operand = virtualStack.popObject(frame);
             boolean branchTaken = operand != null;
-            return branch(curBCI, frame, IFNONNULL, branchTaken, virtualStack);
+            return branch(curBCI, frame, IFNONNULL, branchTaken, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = GOTO, safepoint = false)
-        private static long gotoHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
-            long targetBCI = BytecodeStream.uncheckedReadBranchDest2(frame.code, curBCI);
-            return finishJumpToKnownTarget(curBCI, targetBCI, frame, virtualStack);
+        private static long gotoHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+            long targetBCI = BytecodeStream.uncheckedReadBranchDest2(code, curBCI);
+            return finishJumpToKnownTarget(curBCI, targetBCI, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = GOTO_W, safepoint = false)
-        private static long gotoWHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
-            long targetBCI = BytecodeStream.uncheckedReadBranchDest4(frame.code, curBCI);
-            return finishJumpToKnownTarget(curBCI, targetBCI, frame, virtualStack);
+        private static long gotoWHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+            long targetBCI = BytecodeStream.uncheckedReadBranchDest4(code, curBCI);
+            return finishJumpToKnownTarget(curBCI, targetBCI, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = JSR, safepoint = false)
-        private static long jsrHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long jsrHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             int returnBCI = (int) (curBCI + ConstantBytecodes.lengthOf(JSR));
             virtualStack.pushReturnAddress(frame, returnBCI);
-            long targetBCI = BytecodeStream.uncheckedReadBranchDest2(frame.code, curBCI);
-            return finishJump(curBCI, targetBCI, frame, virtualStack);
+            long targetBCI = BytecodeStream.uncheckedReadBranchDest2(code, curBCI);
+            return finishJump(curBCI, targetBCI, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = JSR_W, safepoint = false)
-        private static long jsrWHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long jsrWHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             int returnBCI = (int) (curBCI + ConstantBytecodes.lengthOf(JSR_W));
             virtualStack.pushReturnAddress(frame, returnBCI);
-            long targetBCI = BytecodeStream.uncheckedReadBranchDest4(frame.code, curBCI);
-            return finishJump(curBCI, targetBCI, frame, virtualStack);
+            long targetBCI = BytecodeStream.uncheckedReadBranchDest4(code, curBCI);
+            return finishJump(curBCI, targetBCI, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = RET, safepoint = false)
-        private static long retHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
-            int localIndex = BytecodeStream.uncheckedReadLocalIndex1(frame.code, curBCI);
+        private static long retHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+            int localIndex = BytecodeStream.uncheckedReadLocalIndex1(code, curBCI);
             int targetBCI = frame.getLocalReturnAddress(localIndex);
-            return finishJump(curBCI, targetBCI, frame, virtualStack);
+            return finishJump(curBCI, targetBCI, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = TABLESWITCH, safepoint = false)
-        private static long tableswitchHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long tableswitchHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             int index = virtualStack.peekInt(frame, -1);
-            int low = TableSwitch.uncheckedLowKey(frame.code, curBCI);
-            int high = TableSwitch.uncheckedHighKey(frame.code, curBCI);
+            int low = TableSwitch.uncheckedLowKey(code, curBCI);
+            int high = TableSwitch.uncheckedHighKey(code, curBCI);
             assert low <= high;
 
             long targetBCI;
             if (low <= index && index <= high) {
-                targetBCI = TableSwitch.uncheckedTargetAt(frame.code, curBCI, index - low);
+                targetBCI = TableSwitch.uncheckedTargetAt(code, curBCI, index - low);
             } else {
-                targetBCI = TableSwitch.uncheckedDefaultTarget(frame.code, curBCI);
+                targetBCI = TableSwitch.uncheckedDefaultTarget(code, curBCI);
             }
             if (virtualStack.getState() == STATE_PROFILING) {
                 int caseIndex = low <= index && index <= high ? index - low : high - low + 1;
-                profileSwitch(frame.methodProfile, curBCI, caseIndex);
+                profileSwitch(frame.getMethodProfile(), curBCI, caseIndex);
             }
             virtualStack.pop1(frame, false);
-            return finishJumpToKnownTarget(curBCI, targetBCI, frame, virtualStack);
+            return finishJumpToKnownTarget(curBCI, targetBCI, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = LOOKUPSWITCH, safepoint = false)
-        private static long lookupswitchHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long lookupswitchHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             int key = virtualStack.peekInt(frame, -1);
             int low = 0;
-            int high = LookupSwitch.uncheckedNumberOfCases(frame.code, curBCI) - 1;
+            int high = LookupSwitch.uncheckedNumberOfCases(code, curBCI) - 1;
             while (low <= high) {
                 int mid = (low + high) >>> 1;
-                int midVal = LookupSwitch.uncheckedKeyAt(frame.code, curBCI, mid);
+                int midVal = LookupSwitch.uncheckedKeyAt(code, curBCI, mid);
                 if (midVal < key) {
                     low = mid + 1;
                 } else if (midVal > key) {
                     high = mid - 1;
                 } else {
                     if (virtualStack.getState() == STATE_PROFILING) {
-                        profileSwitch(frame.methodProfile, curBCI, mid);
+                        profileSwitch(frame.getMethodProfile(), curBCI, mid);
                     }
                     virtualStack.pop1(frame, false);
-                    return finishJumpToKnownTarget(curBCI, curBCI + LookupSwitch.uncheckedOffsetAt(frame.code, curBCI, mid), frame, virtualStack);
+                    return finishJumpToKnownTarget(curBCI, curBCI + LookupSwitch.uncheckedOffsetAt(code, curBCI, mid), frame, virtualStack, code);
                 }
             }
 
             virtualStack.pop1(frame, false);
             if (virtualStack.getState() == STATE_PROFILING) {
-                profileSwitch(frame.methodProfile, curBCI, LookupSwitch.uncheckedNumberOfCases(frame.code, curBCI));
+                profileSwitch(frame.getMethodProfile(), curBCI, LookupSwitch.uncheckedNumberOfCases(code, curBCI));
             }
-            return finishJumpToKnownTarget(curBCI, LookupSwitch.uncheckedDefaultTarget(frame.code, curBCI), frame, virtualStack);
+            return finishJumpToKnownTarget(curBCI, LookupSwitch.uncheckedDefaultTarget(code, curBCI), frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = GETSTATIC)
-        private static long getstaticHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
-            StaticStorage staticStorage = getStaticStorage(curBCI, frame, GETSTATIC);
+        private static long getstaticHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+            StaticStorage staticStorage = getStaticStorage(curBCI, frame, GETSTATIC, code);
             getField(frame, staticStorage.field, virtualStack, staticStorage.type, true, staticStorage.storage);
-            return advanceToNextBytecode(curBCI, GETSTATIC, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, GETSTATIC, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = GETFIELD)
-        private static long getfieldHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long getfieldHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             virtualStack.checkInstanceFieldReceiver(false);
-            InterpreterResolvedJavaField resolvedJavaField = resolveField(frame, GETFIELD, frame.code, curBCI);
+            InterpreterResolvedJavaField resolvedJavaField = resolveField(frame, GETFIELD, code, curBCI);
             assert !resolvedJavaField.isStatic();
             getField(frame, resolvedJavaField, virtualStack, resolvedJavaField.getJavaKind().getBasicType(), false, null);
-            return advanceToNextBytecode(curBCI, GETFIELD, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, GETFIELD, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = QUICK_GETSTATIC)
-        private static long quickGetstaticHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
-            StaticStorage staticStorage = quickGetStaticStorage(curBCI, frame);
+        private static long quickGetstaticHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+            StaticStorage staticStorage = quickGetStaticStorage(curBCI, frame, code);
             InterpreterUtil.guarantee(staticStorage.storage != null);
             getField(frame, staticStorage.field, virtualStack, staticStorage.type, true, staticStorage.storage);
-            return advanceToNextBytecode(curBCI, QUICK_GETSTATIC, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, QUICK_GETSTATIC, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = QUICK_GETFIELD)
-        private static long quickGetfieldHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long quickGetfieldHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             virtualStack.checkInstanceFieldReceiver(false);
-            InterpreterResolvedJavaField resolvedJavaField = getQuickenedJavaField(curBCI, frame);
+            InterpreterResolvedJavaField resolvedJavaField = getQuickenedJavaField(curBCI, frame, code);
             assert !resolvedJavaField.isStatic();
             getField(frame, resolvedJavaField, virtualStack, resolvedJavaField.getJavaKind().getBasicType(), false, null);
-            return advanceToNextBytecode(curBCI, QUICK_GETFIELD, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, QUICK_GETFIELD, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = PUTSTATIC)
-        private static long putstaticHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
-            StaticStorage staticStorage = getStaticStorage(curBCI, frame, PUTSTATIC);
+        private static long putstaticHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+            StaticStorage staticStorage = getStaticStorage(curBCI, frame, PUTSTATIC, code);
             putField(frame, staticStorage.field, virtualStack, staticStorage.type, true, staticStorage.storage);
-            return advanceToNextBytecode(curBCI, PUTSTATIC, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, PUTSTATIC, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = PUTFIELD)
-        private static long putfieldHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long putfieldHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             virtualStack.checkInstanceFieldReceiver(true);
-            InterpreterResolvedJavaField field = resolveField(frame, PUTFIELD, frame.code, curBCI);
+            InterpreterResolvedJavaField field = resolveField(frame, PUTFIELD, code, curBCI);
             assert !field.isStatic();
             assert !field.isUnmaterializedConstant();
             putField(frame, field, virtualStack, field.getJavaKind().getBasicType(), false, null);
-            return advanceToNextBytecode(curBCI, PUTFIELD, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, PUTFIELD, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = QUICK_PUTSTATIC)
-        private static long quickPutstaticHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
-            StaticStorage staticStorage = quickGetStaticStorage(curBCI, frame);
+        private static long quickPutstaticHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+            StaticStorage staticStorage = quickGetStaticStorage(curBCI, frame, code);
             putField(frame, staticStorage.field, virtualStack, staticStorage.type, true, staticStorage.storage);
-            return advanceToNextBytecode(curBCI, QUICK_PUTSTATIC, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, QUICK_PUTSTATIC, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = QUICK_PUTFIELD)
-        private static long quickPutfieldHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long quickPutfieldHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             virtualStack.checkInstanceFieldReceiver(true);
-            InterpreterResolvedJavaField field = getQuickenedJavaField(curBCI, frame);
+            InterpreterResolvedJavaField field = getQuickenedJavaField(curBCI, frame, code);
             assert !field.isStatic();
             assert !field.isUnmaterializedConstant();
             putField(frame, field, virtualStack, field.getJavaKind().getBasicType(), false, null);
-            return advanceToNextBytecode(curBCI, QUICK_PUTFIELD, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, QUICK_PUTFIELD, frame, virtualStack, code);
         }
 
         @AlwaysInline("Keep invocation stack transitions in bytecode-handler stubs")
         private static void invoke(long curBCI, InterpreterFrame callerFrame, InterpreterOperandStack virtualStack,
-                        int opcode, boolean preferStayInInterpreter) {
-            LinkedInvoke linkedInvoke = getOrLinkInvoke(callerFrame, callerFrame.code, curBCI, opcode);
+                        int opcode, boolean preferStayInInterpreter, byte[] code) {
+            LinkedInvoke linkedInvoke = getOrLinkInvoke(callerFrame, code, curBCI, opcode);
             Object[] calleeArgs;
             if (opcode == INVOKESTATIC && linkedInvoke.argumentCount == 0) {
                 virtualStack.flushCache(callerFrame);
@@ -3374,7 +3404,7 @@ public final class Interpreter {
                         // JVMS 4.9.2, Structural Constraints (the non-constructor invokespecial
                         // target-reference paragraph), requires compatibility with the calling type.
                         // https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-4.html#jvms-4.9.2
-                        DynamicHub typeHub = opcode == INVOKESPECIAL ? callerFrame.method.getDeclaringClass().getHub() : linkedInvoke.symbolicHolder.getHub();
+                        DynamicHub typeHub = opcode == INVOKESPECIAL ? callerFrame.getMethod().getDeclaringClass().getHub() : linkedInvoke.symbolicHolder.getHub();
                         boolean assignable = InterpreterToVM.isAssignableFrom(typeHub, instanceHub, opcode != INVOKEINTERFACE);
                         if (GraalDirectives.injectBranchProbability(GraalDirectives.SLOWPATH_PROBABILITY, !assignable)) {
                             throw incompatibleInvokeReceiver(
@@ -3394,6 +3424,7 @@ public final class Interpreter {
                 retObj = InterpreterToVM.dispatchInvocation(linkedInvoke.seedMethod, calleeArgs, linkedInvoke.callKind, stayInInterpreter, false);
             }
             virtualStack.pushBasicType(callerFrame, retObj, linkedInvoke.returnKind);
+            callerFrame.finishInvocation(curBCI + Bytecodes.lengthOf(opcode));
         }
 
         @AlwaysInline("Keep invocation receiver profiling and null checks in bytecode-handler stubs")
@@ -3401,73 +3432,73 @@ public final class Interpreter {
             assert calleeArgs.length > 0;
             Object receiver = Unsafe.getUnsafe().getReference(calleeArgs, Unsafe.ARRAY_OBJECT_BASE_OFFSET);
             if (state == STATE_PROFILING) {
-                profileType(frame.methodProfile, curBCI, receiver);
+                profileType(frame.getMethodProfile(), curBCI, receiver);
             }
             return nullCheck(receiver);
         }
 
         @AlwaysInline("Fold invoke opcode in individual handlers")
-        private static void invokeBytecode(long curBCI, InterpreterFrame frame, int curOpcode, InterpreterOperandStack virtualStack) {
+        private static void invokeBytecode(long curBCI, InterpreterFrame frame, int curOpcode, InterpreterOperandStack virtualStack, byte[] code) {
             if (virtualStack.getState() == STATE_DEBUGGING) {
-                boolean preferStayInInterpreter = frame.debugState.beforeInvoke();
+                boolean preferStayInInterpreter = frame.getDebugState().beforeInvoke();
                 try {
-                    invoke(curBCI, frame, virtualStack, curOpcode, preferStayInInterpreter);
+                    invoke(curBCI, frame, virtualStack, curOpcode, preferStayInInterpreter, code);
                 } finally {
-                    frame.debugState.afterInvoke();
+                    frame.getDebugState().afterInvoke();
                 }
             } else {
-                invoke(curBCI, frame, virtualStack, curOpcode, false);
+                invoke(curBCI, frame, virtualStack, curOpcode, false, code);
             }
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = INVOKEVIRTUAL)
-        private static long invokevirtualHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
-            invokeBytecode(curBCI, frame, INVOKEVIRTUAL, virtualStack);
-            return advanceToNextBytecode(curBCI, INVOKEVIRTUAL, frame, virtualStack);
+        private static long invokevirtualHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+            invokeBytecode(curBCI, frame, INVOKEVIRTUAL, virtualStack, code);
+            return advanceToNextBytecode(curBCI, INVOKEVIRTUAL, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = INVOKESPECIAL)
-        private static long invokespecialHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
-            invokeBytecode(curBCI, frame, INVOKESPECIAL, virtualStack);
-            return advanceToNextBytecode(curBCI, INVOKESPECIAL, frame, virtualStack);
+        private static long invokespecialHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+            invokeBytecode(curBCI, frame, INVOKESPECIAL, virtualStack, code);
+            return advanceToNextBytecode(curBCI, INVOKESPECIAL, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = INVOKESTATIC)
-        private static long invokestaticHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
-            invokeBytecode(curBCI, frame, INVOKESTATIC, virtualStack);
-            return advanceToNextBytecode(curBCI, INVOKESTATIC, frame, virtualStack);
+        private static long invokestaticHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+            invokeBytecode(curBCI, frame, INVOKESTATIC, virtualStack, code);
+            return advanceToNextBytecode(curBCI, INVOKESTATIC, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = INVOKEINTERFACE)
-        private static long invokeinterfaceHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
-            invokeBytecode(curBCI, frame, INVOKEINTERFACE, virtualStack);
-            return advanceToNextBytecode(curBCI, INVOKEINTERFACE, frame, virtualStack);
+        private static long invokeinterfaceHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+            invokeBytecode(curBCI, frame, INVOKEINTERFACE, virtualStack, code);
+            return advanceToNextBytecode(curBCI, INVOKEINTERFACE, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = INVOKEDYNAMIC)
-        private static long invokedynamicHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long invokedynamicHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             virtualStack.flushCache(frame);
             if (virtualStack.getState() == STATE_DEBUGGING) {
-                boolean preferStayInInterpreter = frame.debugState.beforeInvoke();
+                boolean preferStayInInterpreter = frame.getDebugState().beforeInvoke();
                 try {
-                    invokeDynamic(curBCI, frame, virtualStack, preferStayInInterpreter);
+                    invokeDynamic(curBCI, frame, virtualStack, preferStayInInterpreter, code);
                 } finally {
-                    frame.debugState.afterInvoke();
+                    frame.getDebugState().afterInvoke();
                 }
             } else {
-                invokeDynamic(curBCI, frame, virtualStack, false);
+                invokeDynamic(curBCI, frame, virtualStack, false, code);
             }
-            return advanceToNextBytecode(curBCI, INVOKEDYNAMIC, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, INVOKEDYNAMIC, frame, virtualStack, code);
         }
 
         @AlwaysInline("Keep invocation stack transitions in bytecode-handler stubs")
-        private static void invokeDynamic(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack, boolean preferStayInInterpreter) {
-            int fullCPI = BytecodeStream.uncheckedReadCPI4(frame.code, curBCI);
+        private static void invokeDynamic(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack, boolean preferStayInInterpreter, byte[] code) {
+            int fullCPI = BytecodeStream.uncheckedReadCPI4(code, curBCI);
             if (GraalDirectives.injectBranchProbability(GraalDirectives.SLOWPATH_PROBABILITY, fullCPI == 0)) {
                 // This can happen for the debugger
                 throw noSuchMethodError(INVOKEDYNAMIC, null);
@@ -3481,7 +3512,7 @@ public final class Interpreter {
             Object indyEntry = frame.constantPoolResolvedAt(indyCPI);
             if (indyEntry instanceof ResolvedInvokeDynamicConstant invokeDynamicConstant) {
                 // runtime-loaded case
-                SuccessfulCallSiteLink link = getOrLinkInvokeDynamic(invokeDynamicConstant, frame, (int) curBCI, fullCPI);
+                SuccessfulCallSiteLink link = getOrLinkInvokeDynamic(invokeDynamicConstant, frame, (int) curBCI, fullCPI, code);
                 appendix = link.getUnboxedAppendix();
                 seedMethod = link.getInvoker();
             } else if (indyEntry instanceof InterpreterResolvedJavaMethod entryMethod) {
@@ -3515,57 +3546,58 @@ public final class Interpreter {
             boolean stayInInterpreter = frame.forceStayInInterpreter() | preferStayInInterpreter;
             Object retObj = InterpreterToVM.dispatchInvocation(seedMethod, calleeArgs, CallKind.DIRECT, stayInInterpreter, false);
             virtualStack.pushKind(frame, retObj, seedSignature.getReturnKind());
+            frame.finishInvocation(curBCI + Bytecodes.lengthOf(INVOKEDYNAMIC));
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = NEW)
-        private static long newHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
-            long cpi = BytecodeStream.uncheckedReadCPI2(frame.code, curBCI);
+        private static long newHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+            long cpi = BytecodeStream.uncheckedReadCPI2(code, curBCI);
             InterpreterResolvedJavaType klass = resolveType(frame, NEW, cpi);
             Object value = InterpreterToVM.createNewReference(klass);
             virtualStack.pushObject(frame, value);
-            return advanceToNextBytecode(curBCI, NEW, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, NEW, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = NEWARRAY)
-        private static long newarrayHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long newarrayHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             int length = virtualStack.peekInt(frame, -1);
-            byte primitiveType = BytecodeStream.uncheckedReadByte(frame.code, curBCI);
+            byte primitiveType = BytecodeStream.uncheckedReadByte(code, curBCI);
             Object array = InterpreterToVM.createNewPrimitiveArray(primitiveType, length);
             virtualStack.pop1(frame, false);
             virtualStack.pushObject(frame, array);
-            return advanceToNextBytecode(curBCI, NEWARRAY, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, NEWARRAY, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = ANEWARRAY)
-        private static long anewarrayHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long anewarrayHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             int length = virtualStack.peekInt(frame, -1);
-            long cpi = BytecodeStream.uncheckedReadCPI2(frame.code, curBCI);
+            long cpi = BytecodeStream.uncheckedReadCPI2(code, curBCI);
             InterpreterResolvedJavaType componentType = resolveType(frame, ANEWARRAY, cpi);
             virtualStack.flushCache(frame);
             Object array = InterpreterToVM.createNewReferenceArray(componentType, length);
             virtualStack.pop1(frame, false);
             virtualStack.pushObject(frame, array);
-            return advanceToNextBytecode(curBCI, ANEWARRAY, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, ANEWARRAY, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = ARRAYLENGTH, safepoint = false)
-        private static long arraylengthHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long arraylengthHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             Object array = virtualStack.peekObject(frame, -1);
             Object nonNullArray = nullCheck(array);
             int length = InterpreterToVM.arrayLength(nonNullArray);
             virtualStack.pop1(frame);
             virtualStack.pushInt(frame, length);
-            return advanceToNextBytecode(curBCI, ARRAYLENGTH, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, ARRAYLENGTH, frame, virtualStack, code);
         }
 
         @SuppressWarnings("unused")
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = ATHROW)
-        private static long athrowHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long athrowHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             Object exception = virtualStack.peekObject(frame, -1);
             Object nonNullException = nullCheck(exception);
             throw SemanticJavaException.raise((Throwable) nonNullException);
@@ -3575,7 +3607,7 @@ public final class Interpreter {
         private static DynamicHub loadReceiverHub(long bci, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             Object receiver = virtualStack.peekObject(frame, -1);
             if (virtualStack.getState() == STATE_PROFILING) {
-                profileType(frame.methodProfile, bci, receiver);
+                profileType(frame.getMethodProfile(), bci, receiver);
             }
             if (GraalDirectives.injectBranchProbability(GraalDirectives.FASTPATH_PROBABILITY, receiver != null)) {
                 return InterpreterToVM.getObjectHub(receiver);
@@ -3584,145 +3616,145 @@ public final class Interpreter {
         }
 
         @AlwaysInline("Keep type-check target loading in bytecode-handler stubs")
-        private static DynamicHub loadTestHub(long bci, InterpreterFrame frame, int opcode) {
-            long cpi = BytecodeStream.uncheckedReadCPI2(frame.code, bci);
+        private static DynamicHub loadTestHub(long bci, InterpreterFrame frame, int opcode, byte[] code) {
+            long cpi = BytecodeStream.uncheckedReadCPI2(code, bci);
             InterpreterResolvedJavaType resolvedType = resolveType(frame, opcode, cpi);
             return DynamicHub.fromClass(resolvedType.getJavaClass());
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = CHECKCAST)
-        private static long checkcastHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long checkcastHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             // Avoid Class#cast since it pollutes stack traces.
             DynamicHub receiverHub = loadReceiverHub(curBCI, frame, virtualStack);
             if (GraalDirectives.injectBranchProbability(GraalDirectives.FASTPATH_PROBABILITY, receiverHub != null)) {
-                DynamicHub testHub = loadTestHub(curBCI, frame, CHECKCAST);
+                DynamicHub testHub = loadTestHub(curBCI, frame, CHECKCAST, code);
                 if (GraalDirectives.injectBranchProbability(GraalDirectives.SLOWPATH_PROBABILITY, !InterpreterToVM.isAssignableFrom(testHub, receiverHub))) {
                     throw SemanticJavaException.raiseClassCastException(virtualStack.peekObject(frame, -1), DynamicHub.toClass(testHub));
                 }
             }
-            return advanceToNextBytecode(curBCI, CHECKCAST, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, CHECKCAST, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = INSTANCEOF)
-        private static long instanceofHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long instanceofHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             DynamicHub receiverHub = loadReceiverHub(curBCI, frame, virtualStack);
             int result;
             if (GraalDirectives.injectBranchProbability(GraalDirectives.FASTPATH_PROBABILITY, receiverHub != null)) {
-                DynamicHub testHub = loadTestHub(curBCI, frame, INSTANCEOF);
+                DynamicHub testHub = loadTestHub(curBCI, frame, INSTANCEOF, code);
                 result = InterpreterToVM.isAssignableFrom(testHub, receiverHub) ? 1 : 0;
             } else {
                 result = 0;
             }
             virtualStack.pop1(frame);
             virtualStack.pushInt(frame, result);
-            return advanceToNextBytecode(curBCI, INSTANCEOF, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, INSTANCEOF, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = MONITORENTER)
-        private static long monitorenterHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long monitorenterHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             Object receiver = nullCheck(virtualStack.peekObject(frame, -1));
             InterpreterToVM.monitorEnter(frame, receiver);
             virtualStack.pop1(frame);
-            return advanceToNextBytecode(curBCI, MONITORENTER, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, MONITORENTER, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = MONITOREXIT)
-        private static long monitorexitHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long monitorexitHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             Object receiver = nullCheck(virtualStack.peekObject(frame, -1));
             InterpreterToVM.monitorExit(frame, receiver);
             virtualStack.pop1(frame);
-            return advanceToNextBytecode(curBCI, MONITOREXIT, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, MONITOREXIT, frame, virtualStack, code);
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = WIDE, safepoint = false)
-        private static long wideHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
-            int wideOpcode = BytecodeStream.uncheckedOpcode(frame.code, curBCI + 1);
+        private static long wideHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+            int wideOpcode = BytecodeStream.uncheckedOpcode(code, curBCI + 1);
             switch (wideOpcode) {
                 case ILOAD -> {
-                    int index = BytecodeStream.uncheckedReadLocalIndex2(frame.code, curBCI);
+                    int index = BytecodeStream.uncheckedReadLocalIndex2(code, curBCI);
                     int value = frame.getLocalInt(index);
                     virtualStack.pushInt(frame, value);
                 }
                 case LLOAD -> {
-                    int index = BytecodeStream.uncheckedReadLocalIndex2(frame.code, curBCI);
+                    int index = BytecodeStream.uncheckedReadLocalIndex2(code, curBCI);
                     long value = frame.getLocalLong(index);
                     virtualStack.pushLong(frame, value);
                 }
                 case FLOAD -> {
-                    int index = BytecodeStream.uncheckedReadLocalIndex2(frame.code, curBCI);
+                    int index = BytecodeStream.uncheckedReadLocalIndex2(code, curBCI);
                     float value = frame.getLocalFloat(index);
                     virtualStack.pushFloat(frame, value);
                 }
                 case DLOAD -> {
-                    int index = BytecodeStream.uncheckedReadLocalIndex2(frame.code, curBCI);
+                    int index = BytecodeStream.uncheckedReadLocalIndex2(code, curBCI);
                     double value = frame.getLocalDouble(index);
                     virtualStack.pushDouble(frame, value);
                 }
                 case ALOAD -> {
-                    int index = BytecodeStream.uncheckedReadLocalIndex2(frame.code, curBCI);
+                    int index = BytecodeStream.uncheckedReadLocalIndex2(code, curBCI);
                     Object value = frame.getLocalObject(index);
                     virtualStack.pushObject(frame, value);
                 }
 
                 case ISTORE -> {
-                    int index = BytecodeStream.uncheckedReadLocalIndex2(frame.code, curBCI);
+                    int index = BytecodeStream.uncheckedReadLocalIndex2(code, curBCI);
                     int value = virtualStack.popInt(frame);
                     frame.setLocalInt(index, value);
                 }
                 case LSTORE -> {
-                    int index = BytecodeStream.uncheckedReadLocalIndex2(frame.code, curBCI);
+                    int index = BytecodeStream.uncheckedReadLocalIndex2(code, curBCI);
                     long value = virtualStack.popLong(frame);
                     frame.setLocalLong(index, value);
                 }
                 case FSTORE -> {
-                    int index = BytecodeStream.uncheckedReadLocalIndex2(frame.code, curBCI);
+                    int index = BytecodeStream.uncheckedReadLocalIndex2(code, curBCI);
                     float value = virtualStack.popFloat(frame);
                     frame.setLocalFloat(index, value);
                 }
                 case DSTORE -> {
-                    int index = BytecodeStream.uncheckedReadLocalIndex2(frame.code, curBCI);
+                    int index = BytecodeStream.uncheckedReadLocalIndex2(code, curBCI);
                     double value = virtualStack.popDouble(frame);
                     frame.setLocalDouble(index, value);
                 }
                 case ASTORE -> {
-                    int index = BytecodeStream.uncheckedReadLocalIndex2(frame.code, curBCI);
+                    int index = BytecodeStream.uncheckedReadLocalIndex2(code, curBCI);
                     Object value = virtualStack.popObject(frame);
                     frame.setLocalObject(index, value);
                 }
                 case IINC -> {
-                    int index = BytecodeStream.uncheckedReadLocalIndex2(frame.code, curBCI);
-                    int increment = BytecodeStream.uncheckedReadIncrement2(frame.code, curBCI);
+                    int index = BytecodeStream.uncheckedReadLocalIndex2(code, curBCI);
+                    int increment = BytecodeStream.uncheckedReadIncrement2(code, curBCI);
                     frame.incrementLocalInt(index, increment);
                 }
                 case RET -> {
-                    int index = BytecodeStream.uncheckedReadLocalIndex2(frame.code, curBCI);
+                    int index = BytecodeStream.uncheckedReadLocalIndex2(code, curBCI);
                     int targetBCI = frame.getLocalReturnAddress(index);
-                    return finishJump(curBCI, targetBCI, frame, virtualStack);
+                    return finishJump(curBCI, targetBCI, frame, virtualStack, code);
                 }
                 default -> throw invalidOpcode(wideOpcode);
             }
             long nextBCI = curBCI + ((wideOpcode == IINC) ? 6 : 4);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
 
         @NeverInlineTrivial(reason = "BytecodeInterpreterHandler")
         @BytecodeInterpreterHandler(value = MULTIANEWARRAY)
-        private static long multianewarrayHandler(long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long multianewarrayHandler(long curBCI, byte[] code, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
             virtualStack.checkTopOperandKind(JavaKind.Int);
-            long cpi = BytecodeStream.uncheckedReadCPI2(frame.code, curBCI);
+            long cpi = BytecodeStream.uncheckedReadCPI2(code, curBCI);
             InterpreterResolvedJavaType multiArrayType = resolveType(frame, MULTIANEWARRAY, cpi);
-            int allocatedDimensions = BytecodeStream.uncheckedReadUByte(frame.code, curBCI + 3);
+            int allocatedDimensions = BytecodeStream.uncheckedReadUByte(code, curBCI + 3);
             int[] dimensions = new int[allocatedDimensions];
             virtualStack.popInts(frame, dimensions);
             Object value = allocateMultiArray(multiArrayType, dimensions);
             virtualStack.pushObject(frame, value);
-            return advanceToNextBytecode(curBCI, MULTIANEWARRAY, frame, virtualStack);
+            return advanceToNextBytecode(curBCI, MULTIANEWARRAY, frame, virtualStack, code);
         }
 
         /**
@@ -3734,8 +3766,8 @@ public final class Interpreter {
          * @return the checked target BCI
          */
         @AlwaysInline("Keep branch completion on the fast path")
-        private static long finishJump(long curBCI, long targetBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
-            return finishJump(curBCI, targetBCI, frame, virtualStack, false);
+        private static long finishJump(long curBCI, long targetBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack, byte[] code) {
+            return finishJump(curBCI, targetBCI, frame, virtualStack, code, false);
         }
 
         /**
@@ -3743,19 +3775,19 @@ public final class Interpreter {
          * case or default target. Profile construction records every backward target of these
          * branches, so backedge profiling can look up the target's counters without checking whether
          * a profile exists. JSR, RET and exception transfers use
-         * {@link #finishJump(long, long, InterpreterFrame, InterpreterOperandStack)} instead because
+         * {@link #finishJump(long, long, InterpreterFrame, InterpreterOperandStack, byte[])} instead because
          * their targets are not covered by this guarantee.
          */
         @AlwaysInline("Select unchecked OSR lookup only for statically known targets")
-        private static long finishJumpToKnownTarget(long curBCI, long targetBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
-            return finishJump(curBCI, targetBCI, frame, virtualStack, true);
+        private static long finishJumpToKnownTarget(long curBCI, long targetBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack, byte[] code) {
+            return finishJump(curBCI, targetBCI, frame, virtualStack, code, true);
         }
 
         /** Ordinary static branches guarantee OSR target metadata; JSR and RET do not. */
         @AlwaysInline("Fold the static-target guarantee into backedge profiling")
-        private static long finishJump(long curBCI, long targetBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack, boolean knownTarget) {
+        private static long finishJump(long curBCI, long targetBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack, byte[] code, boolean knownTarget) {
             long nextBCI = beforeJumpChecks(frame, curBCI, targetBCI, virtualStack, knownTarget);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
 
@@ -3773,9 +3805,9 @@ public final class Interpreter {
          * @return the BCI of the prepared successor bytecode
          */
         @AlwaysInline("Keep common opcode completion on the fast path")
-        private static long advanceToNextBytecode(long curBCI, int curOpcode, InterpreterFrame frame, InterpreterOperandStack virtualStack) {
+        private static long advanceToNextBytecode(long curBCI, int curOpcode, InterpreterFrame frame, InterpreterOperandStack virtualStack, byte[] code) {
             long nextBCI = curBCI + Bytecodes.lengthOf(curOpcode);
-            prepareOpcodeForDispatch(nextBCI, frame, virtualStack);
+            prepareOpcodeForDispatch(nextBCI, code, frame, virtualStack);
             return nextBCI;
         }
     }
@@ -3827,7 +3859,7 @@ public final class Interpreter {
             GraalDirectives.safepoint();
             if (virtualStack.getState() == STATE_PROFILING && SubstrateOptions.useRistretto() && frame.useOSR()) {
                 long stackTop = virtualStack.topForFrameStackOperation();
-                RistrettoInterpreterSupport.singleton().tryOSR(frame.methodProfile, frame, (int) targetBCI, (int) stackTop, knownTarget);
+                RistrettoInterpreterSupport.singleton().tryOSR(frame.getMethodProfile(), frame, (int) targetBCI, (int) stackTop, knownTarget);
             }
         }
         return targetBCI;
@@ -4090,24 +4122,23 @@ public final class Interpreter {
     }
 
     @AlwaysInline("Keep cached INVOKEDYNAMIC linkage lookup in bytecode-handler stubs")
-    private static SuccessfulCallSiteLink getOrLinkInvokeDynamic(ResolvedInvokeDynamicConstant constant, InterpreterFrame frame, int curBCI, int fullCPI) {
+    private static SuccessfulCallSiteLink getOrLinkInvokeDynamic(ResolvedInvokeDynamicConstant constant, InterpreterFrame frame, int curBCI, int fullCPI, byte[] code) {
         int extraCPI = fullCPI & 0xFFFF;
         if (GraalDirectives.injectBranchProbability(FASTPATH_PROBABILITY, extraCPI != 0)) {
             CallSiteLink link = constant.getCallSiteLink(extraCPI);
             if (GraalDirectives.injectBranchProbability(FASTPATH_PROBABILITY, link instanceof SuccessfulCallSiteLink)) {
                 SuccessfulCallSiteLink successfulLink = (SuccessfulCallSiteLink) link;
-                if (GraalDirectives.injectBranchProbability(FASTPATH_PROBABILITY, successfulLink.matchesCallSite(frame.method, curBCI))) {
+                if (GraalDirectives.injectBranchProbability(FASTPATH_PROBABILITY, successfulLink.matchesCallSite(frame.getMethod(), curBCI))) {
                     return successfulLink;
                 }
             }
         }
-        return linkInvokeDynamic(constant, frame, curBCI, fullCPI);
+        return linkInvokeDynamic(constant, frame, curBCI, fullCPI, code);
     }
 
     @NeverInline("Keep INVOKEDYNAMIC linkage, patching retries, and failures out of bytecode-handler stubs")
-    private static SuccessfulCallSiteLink linkInvokeDynamic(ResolvedInvokeDynamicConstant constant, InterpreterFrame frame, int curBCI, int fullCPI) {
-        InterpreterResolvedJavaMethod method = frame.method;
-        byte[] code = frame.code;
+    private static SuccessfulCallSiteLink linkInvokeDynamic(ResolvedInvokeDynamicConstant constant, InterpreterFrame frame, int curBCI, int fullCPI, byte[] code) {
+        InterpreterResolvedJavaMethod method = frame.getMethod();
         int indyCPI = fullCPI >>> 16;
         int linkedExtraCPI = fullCPI & 0xFFFF;
         if (linkedExtraCPI == 0) {
@@ -4158,7 +4189,7 @@ public final class Interpreter {
 
     @NeverInline("Keep invoke resolution out of bytecode-handler stubs")
     private static LinkedInvoke linkInvoke(InterpreterFrame frame, int opcode, long cpi) {
-        InterpreterResolvedJavaMethod method = frame.method;
+        InterpreterResolvedJavaMethod method = frame.getMethod();
         InterpreterResolvedJavaMethod symbolicResolution = resolveMethod(frame, method, opcode, cpi);
         InterpreterResolvedJavaType symbolicHolder = resolveSymbolicHolder(frame, method, opcode, cpi);
         if (symbolicHolder == null) {
@@ -4353,7 +4384,7 @@ public final class Interpreter {
 
     @NeverInline("Not yet quickened slow path")
     private static InterpreterResolvedJavaField resolveField(InterpreterFrame frame, int opcode, byte[] code, long bci) {
-        InterpreterResolvedJavaMethod method = frame.method;
+        InterpreterResolvedJavaMethod method = frame.getMethod();
         assert opcode == GETFIELD || opcode == GETSTATIC || opcode == PUTFIELD || opcode == PUTSTATIC : Bytecodes.nameOf(opcode);
         long cpi = BytecodeStream.uncheckedReadCPI2(code, bci);
         if (GraalDirectives.injectBranchProbability(GraalDirectives.SLOWPATH_PROBABILITY, cpi == 0)) {
@@ -4481,8 +4512,8 @@ public final class Interpreter {
     // region Field read/write
 
     @AlwaysInline("Keep static field storage lookup in the bytecode-handler stub")
-    private static InterpreterResolvedJavaField getQuickenedJavaField(long curBCI, InterpreterFrame frame) {
-        long cpi = BytecodeStream.uncheckedReadCPI2(frame.code, curBCI);
+    private static InterpreterResolvedJavaField getQuickenedJavaField(long curBCI, InterpreterFrame frame, byte[] code) {
+        long cpi = BytecodeStream.uncheckedReadCPI2(code, curBCI);
         assert cpi != 0 : "Quickened field access requires a resolved constant pool index";
 
         Object entry = frame.uncheckedPeekCachedEntry(cpi);
@@ -4509,8 +4540,8 @@ public final class Interpreter {
     }
 
     @AlwaysInline("Keep static field storage lookup in the bytecode-handler stub")
-    private static StaticStorage getStaticStorage(long curBCI, InterpreterFrame frame, int opcode) {
-        InterpreterResolvedJavaField resolvedJavaField = resolveField(frame, opcode, frame.code, curBCI);
+    private static StaticStorage getStaticStorage(long curBCI, InterpreterFrame frame, int opcode, byte[] code) {
+        InterpreterResolvedJavaField resolvedJavaField = resolveField(frame, opcode, code, curBCI);
         assert resolvedJavaField.isStatic();
         InterpreterToVM.ensureClassInitialized(resolvedJavaField.getDeclaringClass());
 
@@ -4531,8 +4562,8 @@ public final class Interpreter {
     }
 
     @AlwaysInline("Keep static field storage lookup in the bytecode-handler stub")
-    private static StaticStorage quickGetStaticStorage(long curBCI, InterpreterFrame frame) {
-        long cpi = BytecodeStream.uncheckedReadCPI2(frame.code, curBCI);
+    private static StaticStorage quickGetStaticStorage(long curBCI, InterpreterFrame frame, byte[] code) {
+        long cpi = BytecodeStream.uncheckedReadCPI2(code, curBCI);
         assert cpi != 0 : "Quickened field access requires a resolved constant pool index";
 
         Object entry = frame.uncheckedPeekCachedEntry(cpi);

@@ -122,6 +122,7 @@ public final class InterpreterSupportImpl extends InterpreterSupport {
     private static final int MAX_SYMBOL_LOG_LENGTH = 255;
     private static final String BYTECODE_ROOT_METHOD_NAME = "executeBodyFromBCI";
 
+    private final InterpreterFrameAccess frameAccess;
     private final int bciSlot;
     private final int startBCISlot;
     private final int interpretedMethodSlot;
@@ -132,7 +133,9 @@ public final class InterpreterSupportImpl extends InterpreterSupport {
     private final ConcurrentHashMap<PreparedSignature, PreparedSignature> preparedSignatures;
     private final ConcurrentHashMap<PreparedSignature, PreparedSignature> preparedJNISignatures;
 
-    InterpreterSupportImpl(int bciSlot, int startBCISlot, int interpretedMethodSlot, int interpretedFrameSlot, int intrinsicMethodSlot, int intrinsicFrameSlot, int interpreterJNIDowncallMethodSlot) {
+    InterpreterSupportImpl(int bciSlot, int startBCISlot, int interpretedMethodSlot, int interpretedFrameSlot, int intrinsicMethodSlot, int intrinsicFrameSlot, int interpreterJNIDowncallMethodSlot,
+                    InterpreterFrameAccess frameAccess) {
+        this.frameAccess = frameAccess;
         this.bciSlot = bciSlot;
         this.startBCISlot = startBCISlot;
         this.interpretedMethodSlot = interpretedMethodSlot;
@@ -654,22 +657,21 @@ public final class InterpreterSupportImpl extends InterpreterSupport {
 
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
     private InterpreterFrame readInterpreterFrame(FrameInfoQueryResult frameInfo, Pointer sp) {
-        FrameInfoQueryResult.ValueInfo[] valueInfos = frameInfo.getValueInfos();
-        if (interpretedFrameSlot >= valueInfos.length) {
-            return null;
-        }
-        FrameInfoQueryResult.ValueInfo valueInfo = valueInfos[interpretedFrameSlot];
-        return readObject(sp, Word.signed(valueInfo.getData()), valueInfo.isCompressedReference());
+        return readFrame(frameInfo, sp, interpretedFrameSlot);
     }
 
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
     private InterpreterFrame readIntrinsicFrame(FrameInfoQueryResult frameInfo, Pointer sp) {
+        return readFrame(frameInfo, sp, intrinsicFrameSlot);
+    }
+
+    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
+    InterpreterFrame readFrame(FrameInfoQueryResult frameInfo, Pointer sp, int slot) {
         FrameInfoQueryResult.ValueInfo[] valueInfos = frameInfo.getValueInfos();
-        if (intrinsicFrameSlot >= valueInfos.length) {
+        if (slot >= valueInfos.length) {
             return null;
         }
-        FrameInfoQueryResult.ValueInfo valueInfo = valueInfos[intrinsicFrameSlot];
-        return readObject(sp, Word.signed(valueInfo.getData()), valueInfo.isCompressedReference());
+        return frameAccess.readFrame(sp, valueInfos[slot]);
     }
 
     @Override

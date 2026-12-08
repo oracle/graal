@@ -42,6 +42,7 @@ import com.oracle.svm.core.monitor.MonitorSupport;
 import com.oracle.svm.espresso.classfile.ConstantPool;
 import com.oracle.svm.espresso.classfile.descriptors.Symbol;
 import com.oracle.svm.espresso.classfile.descriptors.Type;
+import com.oracle.svm.guest.staging.jdk.InternalVMMethod;
 import com.oracle.svm.interpreter.debug.DebuggerEvents;
 import com.oracle.svm.interpreter.debug.EventKind;
 import com.oracle.svm.interpreter.debug.SteppingControl;
@@ -53,6 +54,7 @@ import com.oracle.svm.interpreter.metadata.InterpreterResolvedJavaMethod;
 import com.oracle.svm.interpreter.metadata.InterpreterResolvedObjectType;
 import com.oracle.svm.interpreter.metadata.InterpreterUnresolvedSignature;
 import com.oracle.svm.interpreter.metadata.profile.MethodProfile;
+import com.oracle.svm.shared.AlwaysInline;
 import com.oracle.svm.shared.NeverInline;
 import com.oracle.svm.shared.Uninterruptible;
 import com.oracle.svm.shared.util.VMError;
@@ -62,22 +64,13 @@ import jdk.internal.misc.Unsafe;
 import jdk.vm.ci.code.BytecodeFrame;
 import jdk.vm.ci.meta.JavaKind;
 
-/// Stores JVM locals, operand stack slots, and execution state for one interpreted frame.
+/// Representation-independent operations and shared JVM semantics for one interpreted activation.
 ///
-/// Each logical JVM slot has parallel primitive and reference storage:
-///
-/// * [#primitives] stores primitive values as raw `long` bits.
-/// * [#references] stores object references.
-///
-/// The typed accessors directly access the underlying primitive or reference array. The slot must
-/// be within the frame bounds established from the verified method metadata because these raw
-/// accesses do not perform array bounds checks. Accessors that omit the offset operate on the
-/// specified slot; accessors with an offset operate on `slot + constantOffset`.
-/// Classes in this package use these accessors directly. Code outside this package uses the public
-/// semantic accessors for locals, operand-stack slots, locks, and stack-walking state.
-/// The profiling and debugger state is installed when interpretation starts because frames
-/// reconstructed for deoptimization exist before their interpreter execution begins.
-public final class InterpreterFrame {
+/// Concrete subclasses own execution state and slot storage together. Shared helpers access that
+/// state through representation operations. Typed accessors require slots within the bounds
+/// established by verified method metadata because raw accesses do not perform bounds checks.
+@InternalVMMethod
+public abstract class InterpreterFrame {
     private static final Unsafe UNSAFE = Unsafe.getUnsafe();
 
     // region Execution flag constants
@@ -88,76 +81,130 @@ public final class InterpreterFrame {
 
     // endregion Execution flag constants
 
-    final byte[] code;
-    private final long[] primitives;
-    private final Object[] references;
-
-    private final Object[] cachedEntries;
-    final InterpreterResolvedJavaMethod method;
-
-    /**
-     * Profile used by this activation, or {@code null} when profiling is disabled or unavailable.
-     * Compilation state stays directly on the frame to avoid a separate holder allocation and
-     * indirection in invocation and backedge handlers.
-     */
-    MethodProfile methodProfile;
-    private final Object[] arguments;
-
-    DebugState debugState;
-    private InterpreterFrameSourceInfo syntheticStackTraceCallerInfo;
-    private Object[] locks;
-    private short lockCount;
-
-    /**
-     * Compilation and stack-walking flags. Compilation flags are installed when interpretation
-     * starts; stack-walking visibility is independent and must be preserved when installing them.
-     */
-    private byte flags;
-
     static final Object[] EMPTY = new Object[0];
+
+    // region Representation state
+
+    /** Returns the method whose activation this frame represents. */
+    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
+    public abstract InterpreterResolvedJavaMethod getMethod();
+
+    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
+    abstract Object[] getCachedEntries();
+
+    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
+    abstract MethodProfile getMethodProfile();
+
+    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
+    abstract void setMethodProfile(MethodProfile value);
+
+    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
+    abstract Object[] getArguments();
+
+    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
+    abstract DebugState getDebugState();
+
+    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
+    abstract void setDebugState(DebugState value);
+
+    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
+    abstract Object[] getLocks();
+
+    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
+    abstract void setLockArray(Object[] value);
+
+    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
+    abstract short getLockCount();
+
+    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
+    abstract void setLockCount(short value);
+
+    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
+    abstract byte getFlags();
+
+    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
+    abstract void setFlags(byte value);
+
+    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
+    abstract InterpreterFrameSourceInfo getStackTraceCallerInfo();
+
+    /**
+     * Sets the synthetic outer caller chain used when stack walking a deopt-resumed interpreter
+     * frame.
+     *
+     * @param callerInfo virtual caller frames peeled out of the compiled inlining stack, or
+     *            {@code null} to clear the synthetic caller chain
+     */
+    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
+    public abstract void setStackTraceCallerInfo(InterpreterFrameSourceInfo callerInfo);
+
+    // endregion Representation state
 
     // region Frame lifecycle and arguments
 
-    private InterpreterFrame(InterpreterResolvedJavaMethod method, Object[] arguments) {
-        // Rethrow deoptimization needs an exception slot even when the bytecode stack is empty.
-        int slotCount = method.getMaxLocals() + Math.max(method.getMaxStackSize(), 1);
-        this.method = method;
-        this.code = method.getInterpretedCode();
-        InterpreterConstantPool constantPool = method.getConstantPool();
-        this.cachedEntries = constantPool == null ? null : constantPool.rawCachedEntries();
-        this.primitives = new long[slotCount];
-        this.references = new Object[slotCount];
-        this.arguments = arguments;
-        this.lockCount = 0;
-        this.locks = EMPTY;
-    }
-
     /**
-     * Creates an interpreter frame for a method.
+     * Creates a managed frame for reconstruction before execution resumes.
      *
      * @param method the interpreted method
      * @param arguments the method arguments
      * @return the new interpreter frame
      */
     public static InterpreterFrame create(InterpreterResolvedJavaMethod method, Object... arguments) {
-        return new InterpreterFrame(method, arguments);
+        return InterpreterFrameAccess.singleton().create(method, arguments);
     }
 
-    public InterpreterResolvedJavaMethod getMethod() {
-        return method;
+    /** Creates storage for ordinary execution, independently of reconstruction storage. */
+    @AlwaysInline("Select the concrete frame representation at interpreter entry")
+    static InterpreterFrame createForExecution(InterpreterResolvedJavaMethod method, Object[] arguments) {
+        return InterpreterFrameAccess.singleton().createForExecution(method, arguments);
+    }
+
+    /** Establishes the concrete layout required by the selected handler expansion configuration. */
+    @AlwaysInline("Prove the selected frame layout before handler expansion")
+    static InterpreterFrame castForExecution(InterpreterFrame frame) {
+        return InterpreterFrameAccess.singleton().castForExecution(frame);
+    }
+
+    /** Resumes completed reconstruction state; representations may convert storage here. */
+    Object resume(int startBCI, int startTop) {
+        return Interpreter.executeResumed(this, startBCI, startTop);
+    }
+
+    /** Transfers activation state established while reconstructing a frame. */
+    void copyResumeStateTo(InterpreterFrame target) {
+        target.setLockArray(getLocks());
+        target.setLockCount(getLockCount());
+        target.setStackTraceCallerInfo(getStackTraceCallerInfo());
+        target.setFlags(getFlags());
+    }
+
+    /** Releases execution storage after method exit, including exceptional exit. */
+    @AlwaysInline("Release representation storage at its owning entry boundary")
+    void release() {
+    }
+
+    /** Marks the activation as executing inside its physical interpreter root. */
+    @AlwaysInline("Keep frame activation in the physical interpreter root")
+    void enter() {
+    }
+
+    /** Marks the activation as outside its physical interpreter root. */
+    @AlwaysInline("Keep frame retirement next to the physical interpreter root")
+    void leave() {
     }
 
     /**
      * Initializes the local slots from this frame's invocation arguments.
      */
     public void initializeLocals() {
+        InterpreterResolvedJavaMethod method = getMethod();
         boolean hasReceiver = !method.isStatic();
         int receiverSlot = hasReceiver ? 1 : 0;
         int curSlot = 0;
         if (hasReceiver) {
             Object receiver = uncheckedArgumentAt(0);
             InterpreterUtil.assertion(receiver != null, "null receiver in init arguments !");
-            setLocalObject(curSlot, receiver);
+            initializeLocalObject(curSlot, receiver);
             curSlot += JavaKind.Object.getSlotCount();
         }
 
@@ -175,21 +222,37 @@ public final class InterpreterFrame {
                 case Float:   setLocalFloat(curSlot, (float) argument);              break;
                 case Long:    setLocalLong(curSlot, (long) argument);     ++curSlot; break;
                 case Double:  setLocalDouble(curSlot, (double) argument); ++curSlot; break;
-                case Object:  setLocalObject(curSlot, argument);                     break;
+                case Object:  initializeLocalObject(curSlot, argument);              break;
                 default:
                     throw VMError.shouldNotReachHereAtRuntime();
             }
             // @formatter:on
             ++curSlot;
         }
+        finishInitialization();
     }
 
-    Object[] getArguments() {
-        return arguments;
+    /** Initializes a reference argument together with representation-specific publication. */
+    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
+    @AlwaysInline("Initialize incoming references and their ownership together")
+    void initializeLocalObject(int slot, Object value) {
+        setLocalObject(slot, value);
+    }
+
+    /** Completes initialization after all invocation arguments are available. */
+    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
+    @AlwaysInline("Complete frame initialization without a call boundary")
+    void finishInitialization() {
+    }
+
+    /** Completes a call or exception transition after the successor operand stack is installed. */
+    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
+    @AlwaysInline("Complete frame ownership transitions inside bytecode handlers")
+    void finishInvocation(@SuppressWarnings("unused") long nextBCI) {
     }
 
     Object uncheckedArgumentAt(long index) {
-        return UNSAFE.getReference(arguments, Unsafe.ARRAY_OBJECT_BASE_OFFSET + (index * Unsafe.ARRAY_OBJECT_INDEX_SCALE));
+        return UNSAFE.getReference(getArguments(), Unsafe.ARRAY_OBJECT_BASE_OFFSET + (index * Unsafe.ARRAY_OBJECT_INDEX_SCALE));
     }
 
     /**
@@ -197,11 +260,11 @@ public final class InterpreterFrame {
      * stack-walking flags.
      */
     void installState(MethodProfile newMethodProfile, boolean newForceStayInInterpreter, boolean newUseOSR, int debuggerEventFlags, int indent) {
-        this.methodProfile = newMethodProfile;
-        this.flags = (byte) ((flags & ~(FORCE_STAY_IN_INTERPRETER | USE_OSR)) |
-                        (newForceStayInInterpreter ? FORCE_STAY_IN_INTERPRETER : 0) | (newUseOSR ? USE_OSR : 0));
+        setMethodProfile(newMethodProfile);
+        setFlags((byte) ((getFlags() & ~(FORCE_STAY_IN_INTERPRETER | USE_OSR)) |
+                        (newForceStayInInterpreter ? FORCE_STAY_IN_INTERPRETER : 0) | (newUseOSR ? USE_OSR : 0)));
         if (Interpreter.Root.debuggerEventsSupported() || InterpreterOptions.InterpreterTraceSupport.getValue()) {
-            this.debugState = new DebugState(debuggerEventFlags, indent);
+            setDebugState(new DebugState(debuggerEventFlags, indent));
         }
     }
 
@@ -211,7 +274,7 @@ public final class InterpreterFrame {
 
     /** Returns whether calls from this activation must request interpreter execution. */
     boolean forceStayInInterpreter() {
-        return (flags & FORCE_STAY_IN_INTERPRETER) != 0;
+        return (getFlags() & FORCE_STAY_IN_INTERPRETER) != 0;
     }
 
     /**
@@ -219,7 +282,7 @@ public final class InterpreterFrame {
      * immutable startup configuration with activation-specific profiling and execution state.
      */
     boolean useOSR() {
-        return (flags & USE_OSR) != 0;
+        return (getFlags() & USE_OSR) != 0;
     }
 
     // endregion Compilation state accessors
@@ -302,7 +365,7 @@ public final class InterpreterFrame {
 
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
     int getDebuggerEventBCI() {
-        DebugState state = debugState;
+        DebugState state = getDebugState();
         return state != null ? state.debuggerEventBCI : BytecodeFrame.UNKNOWN_BCI;
     }
 
@@ -310,24 +373,51 @@ public final class InterpreterFrame {
 
     // region Raw slot accessors
 
+    /** Raw local accesses use JVM local indices, independently of operand-stack storage. */
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
-    long getPrimitive(long slot, long constantOffset) {
-        return UNSAFE.getLong(primitives, Unsafe.ARRAY_LONG_BASE_OFFSET + (constantOffset * Unsafe.ARRAY_LONG_INDEX_SCALE) + (slot * Unsafe.ARRAY_LONG_INDEX_SCALE));
-    }
+    abstract long getLocalPrimitive(long localSlot);
 
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
-    void setPrimitive(long slot, long constantOffset, long value) {
-        UNSAFE.putLong(primitives, Unsafe.ARRAY_LONG_BASE_OFFSET + (constantOffset * Unsafe.ARRAY_LONG_INDEX_SCALE) + (slot * Unsafe.ARRAY_LONG_INDEX_SCALE), value);
-    }
+    abstract void setLocalPrimitive(long localSlot, long value);
 
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
-    Object getReference(long slot, long constantOffset) {
-        return UNSAFE.getReference(references, Unsafe.ARRAY_OBJECT_BASE_OFFSET + (constantOffset * Unsafe.ARRAY_OBJECT_INDEX_SCALE) + (slot * Unsafe.ARRAY_OBJECT_INDEX_SCALE));
-    }
+    abstract Object getLocalReference(long localSlot);
 
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
-    void setReference(long slot, long constantOffset, Object value) {
-        UNSAFE.putReference(references, Unsafe.ARRAY_OBJECT_BASE_OFFSET + (constantOffset * Unsafe.ARRAY_OBJECT_INDEX_SCALE) + (slot * Unsafe.ARRAY_OBJECT_INDEX_SCALE), value);
+    abstract void setLocalReference(long localSlot, Object value);
+
+    /** Raw stack accesses use logical stack indices, independently of local storage. */
+    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
+    abstract long getStackPrimitive(long slot, long constantOffset);
+
+    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
+    abstract void setStackPrimitive(long slot, long constantOffset, long value);
+
+    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
+    abstract Object getStackReference(long slot, long constantOffset);
+
+    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
+    abstract void setStackReference(long slot, long constantOffset, Object value);
+
+    /** Copies one JVM slot without changing the operand-stack top. */
+    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
+    abstract void copySlot(long top, long sourceOffset, long destinationOffset);
+
+    /** Exchanges the two JVM slots immediately below {@code top}. */
+    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
+    abstract void swapSlots(long top);
+
+    /** Clears a dead reference without changing the primitive part of the slot. */
+    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
+    void clearStackReference(long slot, long offset) {
+        setStackReference(slot, offset, null);
+    }
+
+    /** Replaces one JVM slot with primitive bits, discarding any reference in that slot. */
+    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
+    void overwriteStackPrimitive(long slot, long offset, long value) {
+        clearStackReference(slot, offset);
+        setStackPrimitive(slot, offset, value);
     }
 
     // endregion Raw slot accessors
@@ -341,7 +431,7 @@ public final class InterpreterFrame {
      */
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
     public Object getThis() {
-        return getReference(0, 0);
+        return getLocalReference(0);
     }
 
     /**
@@ -352,7 +442,7 @@ public final class InterpreterFrame {
      */
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
     public int getLocalInt(long localSlot) {
-        return (int) getPrimitive(localSlot, 0);
+        return (int) getLocalPrimitive(localSlot);
     }
 
     /**
@@ -363,7 +453,7 @@ public final class InterpreterFrame {
      */
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
     public void setLocalInt(long localSlot, int value) {
-        setPrimitive(localSlot, 0, value);
+        setLocalPrimitive(localSlot, value);
     }
 
     /**
@@ -373,20 +463,7 @@ public final class InterpreterFrame {
      * @param increment the value to add
      */
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
-    public void incrementLocalInt(long localSlot, int increment) {
-        /*
-         * IINC operates on a 32-bit int. Access the low 32 bits of the long-backed primitive slot
-         * directly, accounting for their target-dependent position within the slot. The folded
-         * offset avoids loading and storing the unused upper half.
-         */
-        long offset = Unsafe.ARRAY_LONG_BASE_OFFSET + (localSlot * Unsafe.ARRAY_LONG_INDEX_SCALE) + intOffsetWithinLong();
-        UNSAFE.putInt(primitives, offset, UNSAFE.getInt(primitives, offset) + increment);
-    }
-
-    @Fold
-    static int intOffsetWithinLong() {
-        return isBigEndian() ? Long.BYTES - Integer.BYTES : 0;
-    }
+    public abstract void incrementLocalInt(long localSlot, int increment);
 
     /**
      * Returns the float in a local slot.
@@ -396,7 +473,7 @@ public final class InterpreterFrame {
      */
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
     public float getLocalFloat(long localSlot) {
-        return Float.intBitsToFloat((int) getPrimitive(localSlot, 0));
+        return Float.intBitsToFloat((int) getLocalPrimitive(localSlot));
     }
 
     /**
@@ -407,7 +484,7 @@ public final class InterpreterFrame {
      */
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
     public void setLocalFloat(long localSlot, float value) {
-        setPrimitive(localSlot, 0, Float.floatToRawIntBits(value));
+        setLocalPrimitive(localSlot, Float.floatToRawIntBits(value));
     }
 
     /**
@@ -417,9 +494,7 @@ public final class InterpreterFrame {
      * @return the long in the slot
      */
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
-    public long getLocalLong(long localSlot) {
-        return getPrimitive(localSlot, 0);
-    }
+    public abstract long getLocalLong(long localSlot);
 
     /**
      * Stores a long in a local slot.
@@ -428,9 +503,7 @@ public final class InterpreterFrame {
      * @param value the long to store
      */
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
-    public void setLocalLong(long localSlot, long value) {
-        setPrimitive(localSlot, 0, value);
-    }
+    public abstract void setLocalLong(long localSlot, long value);
 
     /**
      * Returns the double in a local slot.
@@ -440,7 +513,7 @@ public final class InterpreterFrame {
      */
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
     public double getLocalDouble(long localSlot) {
-        return Double.longBitsToDouble(getPrimitive(localSlot, 0));
+        return Double.longBitsToDouble(getLocalLong(localSlot));
     }
 
     /**
@@ -451,7 +524,7 @@ public final class InterpreterFrame {
      */
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
     public void setLocalDouble(long localSlot, double value) {
-        setPrimitive(localSlot, 0, Double.doubleToRawLongBits(value));
+        setLocalLong(localSlot, Double.doubleToRawLongBits(value));
     }
 
     /**
@@ -462,11 +535,11 @@ public final class InterpreterFrame {
      */
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
     public Object getLocalObject(long localSlot) {
-        return getReference(localSlot, 0);
+        return getLocalReference(localSlot);
     }
 
     int getLocalReturnAddress(long localSlot) {
-        Object result = getReference(localSlot, 0);
+        Object result = getLocalReference(localSlot);
         assert result != null;
         return ((ReturnAddress) result).bci();
     }
@@ -479,7 +552,7 @@ public final class InterpreterFrame {
      */
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
     public void setLocalObject(long localSlot, Object value) {
-        setReference(localSlot, 0, value);
+        setLocalReference(localSlot, value);
     }
 
     // endregion Local accessors
@@ -487,12 +560,13 @@ public final class InterpreterFrame {
     // region Operand stack accessors
 
     /**
-     * Returns the first operand stack slot.
+     * Returns the first logical operand-stack slot. This numbering does not require locals and
+     * operands to occupy adjacent storage locations.
      *
      * @return the number of local slots in this frame
      */
     public int getOperandStackStart() {
-        return method.getMaxLocals();
+        return getMethod().getMaxLocals();
     }
 
     /**
@@ -503,7 +577,7 @@ public final class InterpreterFrame {
      */
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
     public void setStackInt(long slot, int value) {
-        setPrimitive(slot, 0, value);
+        setStackPrimitive(slot, 0, value);
     }
 
     /**
@@ -514,35 +588,37 @@ public final class InterpreterFrame {
      */
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
     public void setStackFloat(long slot, float value) {
-        setPrimitive(slot, 0, Float.floatToRawIntBits(value));
+        setStackPrimitive(slot, 0, Float.floatToRawIntBits(value));
     }
+
+    /** Reads a long starting at the same first JVM slot used by {@link #setStackLong(long, long)}. */
+    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
+    abstract long getStackLong(long slot);
 
     /**
      * Stores a long in two consecutive operand stack slots.
      * <p>
-     * The value is written to {@code slot + 1}; {@code slot} is the first slot occupied by the
-     * category-2 value.
+     * {@code slot} is the first JVM slot occupied by the category-2 value. The concrete
+     * representation determines how the bits are stored across the two slots.
      *
      * @param slot the first operand stack slot
      * @param value the long to store
      */
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
-    public void setStackLong(long slot, long value) {
-        setPrimitive(slot, 1, value);
-    }
+    public abstract void setStackLong(long slot, long value);
 
     /**
      * Stores a double in two consecutive operand stack slots.
      * <p>
-     * The value is written to {@code slot + 1}; {@code slot} is the first slot occupied by the
-     * category-2 value.
+     * {@code slot} is the first JVM slot occupied by the category-2 value. The concrete
+     * representation determines how the bits are stored across the two slots.
      *
      * @param slot the first operand stack slot
      * @param value the double to store
      */
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
     public void setStackDouble(long slot, double value) {
-        setPrimitive(slot, 1, Double.doubleToRawLongBits(value));
+        setStackLong(slot, Double.doubleToRawLongBits(value));
     }
 
     /**
@@ -553,7 +629,7 @@ public final class InterpreterFrame {
      */
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
     public Object getStackObject(long slot) {
-        return getReference(slot, 0);
+        return getStackReference(slot, 0);
     }
 
     /**
@@ -564,7 +640,7 @@ public final class InterpreterFrame {
      */
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
     public void setStackObject(long slot, Object value) {
-        setReference(slot, 0, value);
+        setStackReference(slot, 0, value);
     }
 
     /**
@@ -574,8 +650,8 @@ public final class InterpreterFrame {
      */
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
     public void clearStackSlot(long slot) {
-        setReference(slot, 0, null);
-        setPrimitive(slot, 0, 0);
+        setStackReference(slot, 0, null);
+        setStackPrimitive(slot, 0, 0);
     }
 
     /**
@@ -588,7 +664,7 @@ public final class InterpreterFrame {
      * @param top the exclusive upper bound of the active operand stack
      */
     public void clearOperandStack(long top) {
-        long stackStart = method.getMaxLocals();
+        long stackStart = getOperandStackStart();
         for (long slot = top - 1; slot >= stackStart; --slot) {
             clearStackSlot(slot);
         }
@@ -605,10 +681,10 @@ public final class InterpreterFrame {
      * acquired and released.
      */
     public void setLocks(Object[] initialLocks, int initialLockCount) {
-        assert locks == EMPTY && lockCount == 0;
+        assert getLocks() == EMPTY && getLockCount() == 0;
         assert initialLockCount >= 0 && initialLockCount <= initialLocks.length;
-        locks = initialLocks;
-        lockCount = initialLockCount > Short.MAX_VALUE ? -1 : (short) initialLockCount;
+        setLockArray(initialLocks);
+        setLockCount(initialLockCount > Short.MAX_VALUE ? -1 : (short) initialLockCount);
     }
 
     /**
@@ -618,26 +694,28 @@ public final class InterpreterFrame {
      * @return the lock object, or {@code null} if the slot is empty
      */
     public Object getLock(int index) {
-        return locks[index];
+        return getLocks()[index];
     }
 
     @NeverInline("Keep lock-array growth out of bytecode-handler stubs")
-    private void ensureLocksCapacity(int capacity) {
-        int oldLength = locks.length;
-        this.locks = Arrays.copyOf(locks, Math.max(capacity, (oldLength * 2) + 1));
+    private static Object[] growLocks(Object[] locks, int capacity) {
+        return Arrays.copyOf(locks, Math.max(capacity, (locks.length * 2) + 1));
     }
 
     void addLock(Object ref) {
         assert ref != null;
         assert MonitorSupport.singleton().isLockedByCurrentThread(ref);
+        Object[] locks = getLocks();
+        short lockCount = getLockCount();
         if (lockCount >= 0) {
             // Fast path, balanced locks.
             if (lockCount >= locks.length) {
-                ensureLocksCapacity(lockCount + 1);
+                locks = growLocks(locks, lockCount + 1);
+                setLockArray(locks);
             }
             locks[lockCount] = ref;
             // Preserve all acquisitions, using the scan fallback when the counter is exhausted.
-            lockCount = lockCount == Short.MAX_VALUE ? -1 : (short) (lockCount + 1);
+            setLockCount(lockCount == Short.MAX_VALUE ? -1 : (short) (lockCount + 1));
         } else {
             // Unbalanced locks, linear scan.
             for (int i = 0; i < locks.length; ++i) {
@@ -648,7 +726,8 @@ public final class InterpreterFrame {
             }
             // No free slot found.
             int oldLockCount = locks.length;
-            ensureLocksCapacity(oldLockCount + 1);
+            locks = growLocks(locks, oldLockCount + 1);
+            setLockArray(locks);
             assert locks[oldLockCount] == null;
             locks[oldLockCount] = ref;
         }
@@ -657,12 +736,15 @@ public final class InterpreterFrame {
     /// Removes one frame-local monitor acquisition for `ref`, if this frame recorded one.
     boolean removeLock(Object ref) {
         assert ref != null;
+        Object[] locks = getLocks();
+        short lockCount = getLockCount();
         if (lockCount > 0 && locks[lockCount - 1] == ref) {
             // Fast path, balanced locks.
             locks[--lockCount] = null;
+            setLockCount(lockCount);
             return true;
         } else {
-            lockCount = -1;
+            setLockCount((short) -1);
             // Unbalanced locks, linear scan.
             for (int i = locks.length - 1; i >= 0; --i) {
                 if (locks[i] == ref) {
@@ -674,13 +756,9 @@ public final class InterpreterFrame {
         }
     }
 
-    Object[] getLocks() {
-        return locks;
-    }
-
     Object getSynchronizedMethodLock() {
-        assert method.isSynchronized();
-        return method.isStatic() ? method.getDeclaringClass().getJavaClass() : getThis();
+        assert getMethod().isSynchronized();
+        return getMethod().isStatic() ? getMethod().getDeclaringClass().getJavaClass() : getThis();
     }
 
     // endregion Lock accessors
@@ -691,28 +769,11 @@ public final class InterpreterFrame {
      * Marks this frame so that stack walking omits it.
      */
     public void hideFromStackWalking() {
-        flags |= HIDDEN_FROM_STACK_WALKING;
+        setFlags((byte) (getFlags() | HIDDEN_FROM_STACK_WALKING));
     }
 
     boolean isHiddenFromStackWalking() {
-        return (flags & HIDDEN_FROM_STACK_WALKING) != 0;
-    }
-
-    /**
-     * Sets the synthetic outer caller chain used when stack walking a deopt-resumed interpreter
-     * frame.
-     *
-     * @param callerInfo virtual caller frames peeled out of the compiled inlining stack, or
-     *            {@code null} to clear the synthetic caller chain
-     */
-    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
-    public void setStackTraceCallerInfo(InterpreterFrameSourceInfo callerInfo) {
-        this.syntheticStackTraceCallerInfo = callerInfo;
-    }
-
-    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
-    InterpreterFrameSourceInfo getStackTraceCallerInfo() {
-        return syntheticStackTraceCallerInfo;
+        return (getFlags() & HIDDEN_FROM_STACK_WALKING) != 0;
     }
 
     // endregion Stack walking
@@ -724,7 +785,7 @@ public final class InterpreterFrame {
      * valid constant-pool indices; if verification is disabled, the supplied bytecode is trusted.
      */
     Object uncheckedPeekCachedEntry(long cpi) {
-        return UNSAFE.getReference(cachedEntries, Unsafe.ARRAY_OBJECT_BASE_OFFSET + cpi * Unsafe.ARRAY_OBJECT_INDEX_SCALE);
+        return UNSAFE.getReference(getCachedEntries(), Unsafe.ARRAY_OBJECT_BASE_OFFSET + cpi * Unsafe.ARRAY_OBJECT_INDEX_SCALE);
     }
 
     /**
@@ -734,11 +795,11 @@ public final class InterpreterFrame {
      * Concurrent first loads may create equivalent entries, so only an empty slot is replaced.
      */
     void cachePrimitiveConstant(long cpi, InterpreterConstantPoolPrimitiveEntry constant) {
-        UNSAFE.compareAndSetReference(cachedEntries, Unsafe.ARRAY_OBJECT_BASE_OFFSET + cpi * Unsafe.ARRAY_OBJECT_INDEX_SCALE, null, constant);
+        UNSAFE.compareAndSetReference(getCachedEntries(), Unsafe.ARRAY_OBJECT_BASE_OFFSET + cpi * Unsafe.ARRAY_OBJECT_INDEX_SCALE, null, constant);
     }
 
     ConstantPool.Tag constantPoolTagAt(long cpi) {
-        return method.getConstantPool().tagAt((int) cpi);
+        return getMethod().getConstantPool().tagAt((int) cpi);
     }
 
     int constantPoolIntAt(long cpi) {
@@ -749,7 +810,7 @@ public final class InterpreterFrame {
             assert primitiveConstant.tag() == CONSTANT_Integer;
             return primitiveConstant.asInt();
         }
-        return UNSAFE.getInt(method.getConstantPool().rawEntries(), Unsafe.ARRAY_INT_BASE_OFFSET + cpi * Unsafe.ARRAY_INT_INDEX_SCALE);
+        return UNSAFE.getInt(getMethod().getConstantPool().rawEntries(), Unsafe.ARRAY_INT_BASE_OFFSET + cpi * Unsafe.ARRAY_INT_INDEX_SCALE);
     }
 
     float constantPoolFloatAt(long cpi) {
@@ -760,7 +821,7 @@ public final class InterpreterFrame {
             assert primitiveConstant.tag() == CONSTANT_Float;
             return primitiveConstant.asFloat();
         }
-        return Float.intBitsToFloat(UNSAFE.getInt(method.getConstantPool().rawEntries(), Unsafe.ARRAY_INT_BASE_OFFSET + cpi * Unsafe.ARRAY_INT_INDEX_SCALE));
+        return Float.intBitsToFloat(UNSAFE.getInt(getMethod().getConstantPool().rawEntries(), Unsafe.ARRAY_INT_BASE_OFFSET + cpi * Unsafe.ARRAY_INT_INDEX_SCALE));
     }
 
     long constantPoolLongAt(long cpi) {
@@ -790,7 +851,7 @@ public final class InterpreterFrame {
      * byte order, with the high word first, so little-endian targets need a word swap.
      */
     private long constantPoolRawLongAt(long cpi) {
-        long value = UNSAFE.getLongUnaligned(method.getConstantPool().rawEntries(), Unsafe.ARRAY_INT_BASE_OFFSET + cpi * Unsafe.ARRAY_INT_INDEX_SCALE);
+        long value = UNSAFE.getLongUnaligned(getMethod().getConstantPool().rawEntries(), Unsafe.ARRAY_INT_BASE_OFFSET + cpi * Unsafe.ARRAY_INT_INDEX_SCALE);
         return isBigEndian() ? value : Long.rotateLeft(value, Integer.SIZE);
     }
 
@@ -800,7 +861,7 @@ public final class InterpreterFrame {
     }
 
     Object constantPoolResolvedAt(long cpi) {
-        return constantPoolResolvedAt(cpi, method.getDeclaringClass());
+        return constantPoolResolvedAt(cpi, getMethod().getDeclaringClass());
     }
 
     Object constantPoolResolvedAt(long cpi, InterpreterResolvedObjectType accessingClass) {
@@ -813,7 +874,7 @@ public final class InterpreterFrame {
 
     @NeverInline("Keep constant-pool resolution and cache publication out of bytecode-handler stubs")
     private Object resolveConstantPoolEntry(long cpi, InterpreterResolvedObjectType accessingClass) {
-        return method.getConstantPool().resolvedAt((int) cpi, accessingClass);
+        return getMethod().getConstantPool().resolvedAt((int) cpi, accessingClass);
     }
 
     InterpreterResolvedObjectType constantPoolResolvedTypeAt(long cpi) {
@@ -821,7 +882,7 @@ public final class InterpreterFrame {
         if (entry instanceof InterpreterResolvedObjectType resolved) {
             return resolved;
         }
-        return method.getConstantPool().resolvedTypeAt(method.getDeclaringClass(), (int) cpi);
+        return getMethod().getConstantPool().resolvedTypeAt(getMethod().getDeclaringClass(), (int) cpi);
     }
 
     InterpreterResolvedJavaMethod constantPoolResolvedMethodAt(long cpi) {
@@ -829,7 +890,7 @@ public final class InterpreterFrame {
         if (entry instanceof InterpreterResolvedJavaMethod resolved) {
             return resolved;
         }
-        return method.getConstantPool().resolvedMethodAt(method.getDeclaringClass(), (int) cpi);
+        return getMethod().getConstantPool().resolvedMethodAt(getMethod().getDeclaringClass(), (int) cpi);
     }
 
     InterpreterResolvedJavaField constantPoolResolvedFieldAt(long cpi) {
@@ -837,31 +898,31 @@ public final class InterpreterFrame {
         if (entry instanceof InterpreterResolvedJavaField resolved) {
             return resolved;
         }
-        return method.getConstantPool().resolvedFieldAt(method.getDeclaringClass(), (int) cpi);
+        return getMethod().getConstantPool().resolvedFieldAt(getMethod().getDeclaringClass(), (int) cpi);
     }
 
     String constantPoolStringAt(long cpi) {
-        return method.getConstantPool().resolveStringAt((int) cpi);
+        return getMethod().getConstantPool().resolveStringAt((int) cpi);
     }
 
     MethodType constantPoolMethodTypeAt(long cpi) {
-        return method.getConstantPool().resolvedMethodTypeAt((char) cpi, method.getDeclaringClass());
+        return getMethod().getConstantPool().resolvedMethodTypeAt((char) cpi, getMethod().getDeclaringClass());
     }
 
     MethodHandle constantPoolMethodHandleAt(long cpi) {
-        return method.getConstantPool().resolvedMethodHandleAt((int) cpi, method.getDeclaringClass());
+        return getMethod().getConstantPool().resolvedMethodHandleAt((int) cpi, getMethod().getDeclaringClass());
     }
 
     Object constantPoolDynamicConstantAt(long cpi) {
-        return method.getConstantPool().resolvedDynamicConstantAt((int) cpi, method.getDeclaringClass());
+        return getMethod().getConstantPool().resolvedDynamicConstantAt((int) cpi, getMethod().getDeclaringClass());
     }
 
     Symbol<Type> constantPoolDynamicType(long cpi) {
-        return method.getConstantPool().dynamicType((int) cpi);
+        return getMethod().getConstantPool().dynamicType((int) cpi);
     }
 
     long constantPoolMemberClassIndex(long cpi) {
-        return method.getConstantPool().memberClassIndex((int) cpi);
+        return getMethod().getConstantPool().memberClassIndex((int) cpi);
     }
 
     LinkedInvoke constantPoolPeekLinkedInvoke(long cpi, int opcode) {
@@ -869,7 +930,7 @@ public final class InterpreterFrame {
     }
 
     LinkedInvoke constantPoolCacheLinkedInvoke(long cpi, int opcode, LinkedInvoke linkedInvoke) {
-        return method.getConstantPool().cacheLinkedInvoke((int) cpi, opcode, linkedInvoke);
+        return getMethod().getConstantPool().cacheLinkedInvoke((int) cpi, opcode, linkedInvoke);
     }
 
     // endregion Constant pool accessors
