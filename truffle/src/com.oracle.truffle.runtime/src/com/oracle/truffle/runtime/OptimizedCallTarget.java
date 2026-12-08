@@ -1606,7 +1606,11 @@ public abstract class OptimizedCallTarget extends RuntimeCallTarget implements T
 
     @ExplodeLoop
     private static boolean areArgumentTypesValid(Object[] args, Class<?>[] types) {
-        for (int i = 0; i < types.length; i++) {
+        // The lengths are equal. A fixed-arity caller can expose a constant args.length to the
+        // host compiler so it can unroll the validation loop. Guest partial evaluation uses the
+        // constant types.length from the argument profile.
+        int length = CompilerDirectives.inCompiledCode() ? types.length : args.length;
+        for (int i = 0; i < length; i++) {
             Class<?> type = types[i];
             Object value = args[i];
             if (type != null && (value == null || value.getClass() != type)) {
