@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2015, 2023, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2015, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -576,7 +576,7 @@ class GraphComparison {
 
         assert actualGraph.isRecordingInlinedMethods() == expectedGraph.isRecordingInlinedMethods() : Assertions.errorMessage(actualGraph, expectedGraph);
         if (actualGraph.isRecordingInlinedMethods()) {
-            assert expectedGraph.getMethods().equals(actualGraph.getMethods());
+            assert expectedGraph.getInlinedMethods().equals(actualGraph.getInlinedMethods());
         }
 
         assert actualGraph.allowAssumptions() == expectedGraph.allowAssumptions() : Assertions.errorMessage(actualGraph, expectedGraph);

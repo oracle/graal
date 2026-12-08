@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2015, 2022, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2015, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -114,7 +114,7 @@ public class EncodedGraph {
                         objects,
                         nodeClasses,
                         sourceGraph.getAssumptions(),
-                        sourceGraph.isRecordingInlinedMethods() ? sourceGraph.getMethods() : null,
+                        sourceGraph.isRecordingInlinedMethods() ? sourceGraph.getInlinedMethods() : null,
                         sourceGraph.hasUnsafeAccess(),
                         sourceGraph.trackNodeSourcePosition());
     }
@@ -171,6 +171,12 @@ public class EncodedGraph {
         return inlinedMethods != null;
     }
 
+    /**
+     * Gets the inline occurrences recorded in the source graph, excluding its root occurrence.
+     * Returns {@code null} if recording was disabled.
+     *
+     * @see StructuredGraph#getInlinedMethods()
+     */
     public List<ResolvedJavaMethod> getInlinedMethods() {
         return inlinedMethods;
     }

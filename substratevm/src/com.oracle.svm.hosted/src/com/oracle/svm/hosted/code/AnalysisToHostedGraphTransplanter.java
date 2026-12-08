@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2022, 2022, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2022, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -109,7 +109,7 @@ public class AnalysisToHostedGraphTransplanter {
 
         List<ResolvedJavaMethod> inlinedHMethods = null;
         if (aGraph.isRecordingInlinedMethods()) {
-            inlinedHMethods = aGraph.getMethods().stream().map(m -> getHostedMethod(universe, m)).collect(Collectors.toList());
+            inlinedHMethods = aGraph.getInlinedMethods().stream().map(m -> getHostedMethod(universe, m)).collect(Collectors.toList());
         }
         StructuredGraph graph = aGraph.copy(hMethod, inlinedHMethods, compileOptions, debug, trackNodeSourcePosition);
 

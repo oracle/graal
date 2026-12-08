@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2016, 2022, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2016, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -467,7 +467,7 @@ public abstract class GraalCompilerState {
         int bytecodeSize = request.graph().method() == null ? 0 : request.graph().getBytecodeSize();
         SpeculationLog speculationLog = null;
         request.compilationResult().setHasUnsafeAccess(request.graph().hasUnsafeAccess());
-        LIRCompilerBackend.emitCode(request.backend(), request.graph().getAssumptions(), request.graph().method(), request.graph().getMethods(), speculationLog,
+        LIRCompilerBackend.emitCode(request.backend(), request.graph().getAssumptions(), request.graph().method(), request.graph().getInlinedMethods(), speculationLog,
                         bytecodeSize, lirGenRes, request.compilationResult(),
                         request.installedCodeOwner(), request.factory(), request.entryPointDecorator());
     }

@@ -530,16 +530,16 @@ public class DebuggerFeature implements InternalFeature {
             HostedMethod hostedMethod = accessImpl.getUniverse().optionalLookup(interpreterMethod.getOriginalMethod());
 
             CompileQueue.CompileTask compileTask = accessImpl.getCompilations().get(hostedMethod);
-            ResolvedJavaMethod[] inlinedMethods = compileTask == null ? null : compileTask.result.getMethods();
+            ResolvedJavaMethod[] methodDependencies = compileTask == null ? null : compileTask.result.getMethodDependencies();
 
-            if (inlinedMethods == null) {
+            if (methodDependencies == null) {
                 InterpreterUtil.log("[inlinedeps] Method %s doesn't have any inlinees", hostedMethod);
             } else if (interpreterMethod.isInterpreterExecutable()) {
-                InterpreterUtil.log("[inlinedeps] Inlined methods for %s: %s", hostedMethod, inlinedMethods.length);
+                InterpreterUtil.log("[inlinedeps] Method dependencies for %s: %s", hostedMethod, methodDependencies.length);
 
                 // GR-55054: check if all inlined methods are reachable and included.
                 // There are a few exceptions, e.g. Substitutions
-                for (ResolvedJavaMethod inlinee : inlinedMethods) {
+                for (ResolvedJavaMethod inlinee : methodDependencies) {
                     AnalysisMethod analysisMethod = ((HostedMethod) inlinee).getWrapped();
                     JavaMethod inlineeJavaMethod = BuildTimeInterpreterUniverse.singleton().methodOrUnresolved(analysisMethod);
                     if (inlineeJavaMethod instanceof InterpreterResolvedJavaMethod inlineeInterpreterMethod) {

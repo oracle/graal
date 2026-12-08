@@ -402,11 +402,11 @@ public final class StructuredGraph extends Graph implements JavaMethodContext {
     private final NodeSourcePosition callerContext;
 
     /**
-     * Records the methods that were used while constructing this graph, one entry for each time a
-     * specific method is used. This will be {@code null} if recording of inlined methods is
-     * disabled for the graph.
+     * Records one entry per inline occurrence, including repeated and recursive inlining. The root
+     * is represented separately by {@link #rootMethod}; it only appears here if it is also inlined
+     * recursively. This is {@code null} when recording of inlined methods is disabled.
      */
-    private final List<ResolvedJavaMethod> methods;
+    private final List<ResolvedJavaMethod> inlinedMethods;
 
     /**
      * See {@link #markUnsafeAccess(Class)} for explanation.
@@ -445,7 +445,7 @@ public final class StructuredGraph extends Graph implements JavaMethodContext {
                     ProfileProvider profileProvider,
                     GraphState graphState,
                     boolean isSubstitution,
-                    List<ResolvedJavaMethod> methods,
+                    List<ResolvedJavaMethod> inlinedMethods,
                     boolean trackNodeSourcePosition,
                     CompilationIdentifier compilationId,
                     OptionValues options,
@@ -460,7 +460,7 @@ public final class StructuredGraph extends Graph implements JavaMethodContext {
         this.compilationId = compilationId;
         this.entryBCI = entryBCI;
         this.assumptions = assumptions;
-        this.methods = methods;
+        this.inlinedMethods = inlinedMethods;
         assert !isSubstitution || profileProvider == null;
         this.profileProvider = profileProvider;
         this.isSubstitution = isSubstitution;
@@ -764,7 +764,7 @@ public final class StructuredGraph extends Graph implements JavaMethodContext {
 
     private StructuredGraph copy(String newName, ResolvedJavaMethod rootMethodForCopy, OptionValues optionsForCopy, Consumer<UnmodifiableEconomicMap<Node, Node>> duplicationMapCallback,
                     CompilationIdentifier newCompilationId, DebugContext debugForCopy, boolean trackNodeSourcePositionForCopy) {
-        List<ResolvedJavaMethod> inlinedMethodsForCopy = methods != null ? new ArrayList<>(methods) : null;
+        List<ResolvedJavaMethod> inlinedMethodsForCopy = inlinedMethods != null ? new ArrayList<>(inlinedMethods) : null;
         return copy(newName, rootMethodForCopy, inlinedMethodsForCopy, optionsForCopy, duplicationMapCallback, newCompilationId, debugForCopy, trackNodeSourcePositionForCopy);
     }
 
@@ -839,7 +839,7 @@ public final class StructuredGraph extends Graph implements JavaMethodContext {
      *            accessed by multiple threads).
      */
     public StructuredGraph copyWithAssumptions(Assumptions newAssumptions, DebugContext debugForCopy) {
-        List<ResolvedJavaMethod> inlinedMethodsForCopy = methods != null ? new ArrayList<>(methods) : null;
+        List<ResolvedJavaMethod> inlinedMethodsForCopy = inlinedMethods != null ? new ArrayList<>(inlinedMethods) : null;
         Assumptions assumptionsForCopy = new Assumptions();
         if (assumptions != null) {
             assumptionsForCopy.record(assumptions);
@@ -1219,12 +1219,12 @@ public final class StructuredGraph extends Graph implements JavaMethodContext {
         for (FrameState fs : getNodes(FrameState.TYPE)) {
             if (!BytecodeFrame.isPlaceholderBci(fs.bci)) {
                 ResolvedJavaMethod m = fs.getCode().getMethod();
-                if (!m.equals(rootMethod) && !methods.contains(m)) {
+                if (!m.equals(rootMethod) && !inlinedMethods.contains(m)) {
                     SortedSet<String> haystack = new TreeSet<>();
-                    if (!methods.contains(rootMethod)) {
+                    if (rootMethod != null) {
                         haystack.add(rootMethod.format("%H.%n(%p)"));
                     }
-                    for (ResolvedJavaMethod e : methods) {
+                    for (ResolvedJavaMethod e : inlinedMethods) {
                         haystack.add(e.format("%H.%n(%p)"));
                     }
                     throw new AssertionError(String.format("Could not find %s from %s in set(%s)", m.format("%H.%n(%p)"), fs, haystack.stream().collect(Collectors.joining(System.lineSeparator()))));
@@ -1235,40 +1235,46 @@ public final class StructuredGraph extends Graph implements JavaMethodContext {
     }
 
     public boolean isRecordingInlinedMethods() {
-        return methods != null;
+        return inlinedMethods != null;
     }
 
     /**
-     * Gets an unmodifiable view of the methods that were inlined while constructing this graph.
+     * Gets an unmodifiable view of the methods inlined into this graph, one entry per inline
+     * occurrence. The root method is represented separately by {@link #method()}, even when
+     * recording is disabled. Recursive inlining can add occurrences of the root to this list.
+     * Returns an empty list if no inlines were recorded or recording is disabled.
      */
-    public List<ResolvedJavaMethod> getMethods() {
-        if (methods != null) {
+    public List<ResolvedJavaMethod> getInlinedMethods() {
+        if (inlinedMethods != null) {
             assert isSubstitution || checkFrameStatesAgainstInlinedMethods();
-            return Collections.unmodifiableList(methods);
+            return Collections.unmodifiableList(inlinedMethods);
         }
         return Collections.emptyList();
     }
 
     /**
-     * Records that {@code method} was used to build this graph.
+     * Records one inline occurrence when building directly into this graph, for example during
+     * bytecode parsing. Do not record the root method when constructing its graph. For inlining a
+     * separately constructed graph, use {@link #recordInlinedGraph(StructuredGraph)} instead.
      */
-    public void recordMethod(ResolvedJavaMethod method) {
-        if (methods != null) {
-            methods.add(method);
+    public void recordInlinedMethod(ResolvedJavaMethod method) {
+        if (inlinedMethods != null) {
+            inlinedMethods.add(method);
         }
     }
 
     /**
-     * Updates the {@linkplain #getMethods() methods} used to build this graph with the methods used
-     * to build another graph.
+     * Records one inline occurrence of {@code other}, including its root and all its recorded
+     * inline occurrences. If recording is disabled in {@code other}, only its root is known.
      */
-    public void updateMethods(StructuredGraph other) {
-        if (methods != null) {
+    public void recordInlinedGraph(StructuredGraph other) {
+        assert this != other : Assertions.errorMessageContext("caller", this, "callee", other);
+        if (inlinedMethods != null) {
             if (other.rootMethod != null) {
-                methods.add(other.rootMethod);
+                inlinedMethods.add(other.rootMethod);
             }
-            for (ResolvedJavaMethod m : other.methods) {
-                methods.add(m);
+            if (other.inlinedMethods != null) {
+                inlinedMethods.addAll(other.inlinedMethods);
             }
         }
     }
@@ -1280,12 +1286,9 @@ public final class StructuredGraph extends Graph implements JavaMethodContext {
      * full amount for any given method due to profile guided branch pruning).
      */
     public int getBytecodeSize() {
-        int res = 0;
-        if (rootMethod != null) {
-            res += rootMethod.getCodeSize();
-        }
-        if (methods != null) {
-            for (ResolvedJavaMethod e : methods) {
+        int res = rootMethod == null ? 0 : rootMethod.getCodeSize();
+        if (inlinedMethods != null) {
+            for (ResolvedJavaMethod e : inlinedMethods) {
                 res += e.getCodeSize();
             }
         }

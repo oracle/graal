@@ -967,7 +967,7 @@ public abstract class PEGraphDecoder extends SimplifyingGraphDecoder {
     public void decode(ResolvedJavaMethod method) {
         try (DebugContext.Scope scope = debug.scope("PEGraphDecode", graph)) {
             EncodedGraph encodedGraph = lookupEncodedGraph(method);
-            recordGraphElements(encodedGraph);
+            recordGraphElements(encodedGraph, null);
             PEMethodScope methodScope = createMethodScope(graph, null, encodedGraph, method, null, 0, null);
             LoopScope initialLoopScope = createInitialLoopScope(methodScope, null);
             methodScope.currentLoopScope = initialLoopScope;
@@ -1388,8 +1388,7 @@ public abstract class PEGraphDecoder extends SimplifyingGraphDecoder {
         int firstArgumentNodeId = inlineScope.maxFixedNodeOrderId + 1;
         inlineLoopScope.setNodes(firstArgumentNodeId, arguments);
 
-        // Copy inlined methods from inlinee to caller
-        recordGraphElements(graphToInline);
+        recordGraphElements(graphToInline, inlineMethod);
 
         /*
          * Do the actual inlining by returning the initial loop scope for the inlined method scope.

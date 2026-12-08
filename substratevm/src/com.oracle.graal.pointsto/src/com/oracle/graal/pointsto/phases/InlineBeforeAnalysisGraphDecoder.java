@@ -27,10 +27,10 @@ package com.oracle.graal.pointsto.phases;
 import static com.oracle.graal.pointsto.phases.InlineBeforeAnalysisGraphDecoder.InlineBeforeAnalysisMethodScope.recordInlined;
 
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Deque;
+import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
-
-import org.graalvm.collections.EconomicSet;
 
 import com.oracle.graal.pointsto.BigBang;
 import com.oracle.graal.pointsto.flow.AnalysisParsedGraph;
@@ -63,6 +63,9 @@ import jdk.vm.ci.meta.ResolvedJavaMethod;
 
 public class InlineBeforeAnalysisGraphDecoder extends PEGraphDecoder {
 
+    private record InlinedGraph(EncodedGraph encodedGraph, ResolvedJavaMethod method) {
+    }
+
     public class InlineBeforeAnalysisMethodScope extends PEMethodScope {
 
         public final AbstractPolicyScope policyScope;
@@ -71,10 +74,10 @@ public class InlineBeforeAnalysisGraphDecoder extends PEGraphDecoder {
         private boolean inliningAborted;
 
         /*
-         * We temporarily track all graphs actually encoded (i.e., not aborted) so that all
-         * recording can be performed afterwards.
+         * Keep every committed inline occurrence, including repeats. These are discarded together
+         * if this scope is later aborted.
          */
-        private final EconomicSet<EncodedGraph> encodedGraphs;
+        private final List<InlinedGraph> inlinedGraphs;
 
         InlineBeforeAnalysisMethodScope(StructuredGraph targetGraph, PEMethodScope caller, EncodedGraph encodedGraph, AnalysisMethod method,
                         InvokeData invokeData, int inliningDepth, ValueNode[] arguments) {
@@ -99,16 +102,12 @@ public class InlineBeforeAnalysisGraphDecoder extends PEGraphDecoder {
                     graph.getDebug().logv("  ".repeat(inliningDepth) + "openCalleeScope for " + method.format("%H.%n(%p)") + ": " + policyScope);
                 }
             }
-            encodedGraphs = EconomicSet.create();
+            inlinedGraphs = new ArrayList<>();
         }
 
         static void recordInlined(InlineBeforeAnalysisMethodScope callerScope, InlineBeforeAnalysisMethodScope calleeScope) {
-            /*
-             * Update caller's encoded graphs
-             */
-            var callerEncodedGraphs = callerScope.encodedGraphs;
-            callerEncodedGraphs.addAll(calleeScope.encodedGraphs);
-            callerEncodedGraphs.add(calleeScope.encodedGraph);
+            callerScope.inlinedGraphs.add(new InlinedGraph(calleeScope.encodedGraph, calleeScope.method));
+            callerScope.inlinedGraphs.addAll(calleeScope.inlinedGraphs);
         }
     }
 
@@ -170,9 +169,9 @@ public class InlineBeforeAnalysisGraphDecoder extends PEGraphDecoder {
 
         // at the very end we record all inlining
         InlineBeforeAnalysisMethodScope methodScope = cast(ms);
-        methodScope.encodedGraphs.add(methodScope.encodedGraph);
-        for (var encodedGraph : methodScope.encodedGraphs) {
-            super.recordGraphElements(encodedGraph);
+        super.recordGraphElements(methodScope.encodedGraph, null);
+        for (var inlinedGraph : methodScope.inlinedGraphs) {
+            super.recordGraphElements(inlinedGraph.encodedGraph(), inlinedGraph.method());
         }
     }
 
@@ -300,7 +299,7 @@ public class InlineBeforeAnalysisGraphDecoder extends PEGraphDecoder {
     }
 
     @Override
-    protected void recordGraphElements(EncodedGraph encodedGraph) {
+    protected void recordGraphElements(EncodedGraph encodedGraph, ResolvedJavaMethod inlinedMethod) {
         /*
          * We temporarily delay recording graph elements, as at this point it is possible inlining
          * will be aborted.

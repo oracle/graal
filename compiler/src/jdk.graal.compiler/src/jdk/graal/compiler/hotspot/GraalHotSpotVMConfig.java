@@ -318,15 +318,22 @@ public class GraalHotSpotVMConfig extends GraalHotSpotVMConfigAccess {
     public final int doingUnsafeAccessOffset = getFieldOffset("JavaThread::_doing_unsafe_access", Integer.class, "bool");
     public final int javaThreadReservedStackActivationOffset = getFieldOffset("JavaThread::_stack_overflow_state._reserved_stack_activation", Integer.class, "address"); // JDK-8253717
 
-    public boolean requiresReservedStackCheck(List<ResolvedJavaMethod> methods) {
-        if (enableStackReservedZoneAddress != 0 && methods != null) {
-            for (ResolvedJavaMethod method : methods) {
-                if (method instanceof HotSpotResolvedJavaMethod && ((HotSpotResolvedJavaMethod) method).hasReservedStackAccess()) {
+    public boolean requiresReservedStackCheck(ResolvedJavaMethod rootMethod, List<ResolvedJavaMethod> inlinedMethods) {
+        if (enableStackReservedZoneAddress != 0) {
+            if (hasReservedStackAccess(rootMethod)) {
+                return true;
+            }
+            for (ResolvedJavaMethod method : inlinedMethods) {
+                if (hasReservedStackAccess(method)) {
                     return true;
                 }
             }
         }
         return false;
+    }
+
+    private static boolean hasReservedStackAccess(ResolvedJavaMethod method) {
+        return method instanceof HotSpotResolvedJavaMethod && ((HotSpotResolvedJavaMethod) method).hasReservedStackAccess();
     }
 
     /**

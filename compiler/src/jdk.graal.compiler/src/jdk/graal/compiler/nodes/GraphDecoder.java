@@ -1619,7 +1619,7 @@ public class GraphDecoder {
     @SuppressWarnings("try")
     public final void decode(EncodedGraph encodedGraph, Iterable<EncodedGraph.EncodedNodeReference> nodeReferences, DecodeContext decodeContext) {
         try (DebugContext.Scope scope = debug.scope("GraphDecoder", graph)) {
-            recordGraphElements(encodedGraph);
+            recordGraphElements(encodedGraph, null);
             MethodScope rootMethodScope = createRootMethodScope(encodedGraph, decodeContext);
             LoopScope initialLoopScope = createInitialLoopScope(rootMethodScope, null);
             rootMethodScope.currentLoopScope = initialLoopScope;
@@ -1644,11 +1644,18 @@ public class GraphDecoder {
         }
     }
 
-    protected void recordGraphElements(EncodedGraph encodedGraph) {
+    /**
+     * Records metadata from a decoded graph. {@code inlinedMethod} is null when decoding the root,
+     * and otherwise identifies the inline occurrence represented by {@code encodedGraph}.
+     */
+    protected void recordGraphElements(EncodedGraph encodedGraph, ResolvedJavaMethod inlinedMethod) {
+        if (inlinedMethod != null) {
+            graph.recordInlinedMethod(inlinedMethod);
+        }
         List<ResolvedJavaMethod> inlinedMethods = encodedGraph.getInlinedMethods();
         if (inlinedMethods != null) {
             for (ResolvedJavaMethod other : inlinedMethods) {
-                graph.recordMethod(other);
+                graph.recordInlinedMethod(other);
             }
         }
         Assumptions assumptions = graph.getAssumptions();

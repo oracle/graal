@@ -262,7 +262,7 @@ public class CompilationResult {
      * {@code null}, then the compilation did not record method dependencies. Otherwise, the first
      * element of this array is the root method of the compilation.
      */
-    private ResolvedJavaMethod[] methods;
+    private ResolvedJavaMethod[] methodDependencies;
 
     /**
      * The {@link SpeculationLog} log used during compilation.
@@ -294,8 +294,9 @@ public class CompilationResult {
 
     @Override
     public String toString() {
-        if (methods != null) {
-            return getClass().getName() + "[" + methods[0].format("%H.%n(%p)%r") + "]";
+        ResolvedJavaMethod rootMethod = getRootMethod();
+        if (rootMethod != null) {
+            return getClass().getName() + "[" + rootMethod.format("%H.%n(%p)%r") + "]";
         }
         return identityHashCodeString(this);
     }
@@ -367,7 +368,7 @@ public class CompilationResult {
      * @param rootMethod the root method of the compilation
      * @param inlinedMethods the methods inlined during compilation (may contain duplicates)
      */
-    public void setMethods(ResolvedJavaMethod rootMethod, Collection<ResolvedJavaMethod> inlinedMethods) {
+    public void setMethodDependencies(ResolvedJavaMethod rootMethod, Collection<ResolvedJavaMethod> inlinedMethods) {
         checkOpen();
         assert rootMethod != null;
         assert inlinedMethods != null;
@@ -375,26 +376,37 @@ public class CompilationResult {
         EconomicSet<ResolvedJavaMethod> methodSet = EconomicSet.create(inlinedMethods.size());
         methodSet.addAll(inlinedMethods);
         methodSet.remove(rootMethod);
-        methods = new ResolvedJavaMethod[1 + methodSet.size()];
-        methods[0] = rootMethod;
+        methodDependencies = new ResolvedJavaMethod[1 + methodSet.size()];
+        methodDependencies[0] = rootMethod;
         int i = 1;
         for (ResolvedJavaMethod m : methodSet) {
-            methods[i++] = m;
+            methodDependencies[i++] = m;
         }
     }
 
     /**
-     * Gets the set of methods whose bytecodes were used as input to the compilation.
+     * Gets the root method whose bytecodes were used as input to the compilation. This can differ
+     * from the installed code owner when compiling a substitution.
+     *
+     * @return the root method, or {@code null} if method dependencies were not recorded
+     */
+    public ResolvedJavaMethod getRootMethod() {
+        return methodDependencies == null ? null : methodDependencies[0];
+    }
+
+    /**
+     * Gets the unique methods whose bytecodes were used as input to the compilation, including
+     * the root method. Each method appears once regardless of how many times it was inlined.
+     * Use {@link #getRootMethod()} to retrieve the root without depending on the ordering of this
+     * array.
      *
      * The caller must not modify the contents of the returned array.
      *
      * @return {@code null} if the compilation did not record method dependencies otherwise the
-     *         methods whose bytecodes were used as input to the compilation with the first element
-     *         being the root method of the compilation. The entries in a non-null returned array
-     *         are guaranteed to be unique.
+     *         methods whose bytecodes were used as input to the compilation
      */
-    public ResolvedJavaMethod[] getMethods() {
-        return methods;
+    public ResolvedJavaMethod[] getMethodDependencies() {
+        return methodDependencies;
     }
 
     /**
@@ -884,7 +896,7 @@ public class CompilationResult {
         targetCodeSize = 0;
         assumptions = null;
         speculationLog = null;
-        methods = null;
+        methodDependencies = null;
         bytecodeSize = 0;
         infopointDebugInfoCleared = false;
     }
