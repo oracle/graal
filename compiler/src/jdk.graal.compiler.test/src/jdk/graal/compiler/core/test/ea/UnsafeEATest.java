@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2011, 2020, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2011, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -49,6 +49,7 @@ import jdk.vm.ci.meta.ResolvedJavaMethod;
 public class UnsafeEATest extends EATestBase {
 
     public static int zero = 0;
+    private static volatile Object escapedArray;
 
     @Override
     protected void testEscapeAnalysis(String snippet, JavaConstant expectedConstantResult, boolean iterativeEscapeAnalysis) {
@@ -434,6 +435,37 @@ public class UnsafeEATest extends EATestBase {
     @Test
     public void testVirtualByteArrayBoolean() {
         testVirtualByteArrayRead("virtualByteArrayBooleanSnippet", 0);
+    }
+
+    public static int virtualByteArrayUnsafeByteBranchSnippet() {
+        byte[] tags = new byte[1];
+        int[] values = {42};
+        GraalDirectives.ensureVirtualized(values);
+        if (UNSAFE.getByte(tags, BYTE_ARRAY_BASE_OFFSET) != 0) {
+            escapedArray = values;
+        }
+        return values[0];
+    }
+
+    public static int virtualByteArrayIndexedByteBranchSnippet() {
+        byte[] tags = new byte[1];
+        UNSAFE.putBoolean(tags, BYTE_ARRAY_BASE_OFFSET, true);
+        int[] values = {42};
+        GraalDirectives.ensureVirtualized(values);
+        if (tags[0] != 1) {
+            escapedArray = values;
+        }
+        return values[0];
+    }
+
+    @Test
+    public void testVirtualByteArrayUnsafeByteBranch() {
+        testVirtualByteArrayRead("virtualByteArrayUnsafeByteBranchSnippet", 42);
+    }
+
+    @Test
+    public void testVirtualByteArrayIndexedByteBranch() {
+        testVirtualByteArrayRead("virtualByteArrayIndexedByteBranchSnippet", 42);
     }
 
     private void testVirtualByteArrayRead(String snippet, int expected) {

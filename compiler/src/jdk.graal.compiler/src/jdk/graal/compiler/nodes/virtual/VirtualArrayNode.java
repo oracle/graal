@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2011, 2020, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2011, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -35,11 +35,13 @@ import jdk.graal.compiler.nodeinfo.NodeInfo;
 import jdk.graal.compiler.nodeinfo.Verbosity;
 import jdk.graal.compiler.nodes.ConstantNode;
 import jdk.graal.compiler.nodes.FixedNode;
+import jdk.graal.compiler.nodes.NodeView;
 import jdk.graal.compiler.nodes.ValueNode;
 import jdk.graal.compiler.nodes.spi.ArrayLengthProvider;
 import jdk.graal.compiler.nodes.spi.NodeLIRBuilderTool;
 import jdk.graal.compiler.nodes.spi.VirtualizerTool;
 import jdk.graal.compiler.replacements.DefaultJavaLoweringProvider;
+import jdk.vm.ci.meta.Constant;
 import jdk.vm.ci.meta.ConstantReflectionProvider;
 import jdk.vm.ci.meta.JavaKind;
 import jdk.vm.ci.meta.MetaAccessProvider;
@@ -169,6 +171,14 @@ public class VirtualArrayNode extends VirtualObjectNode implements ArrayLengthPr
         // A subword entry can retain bits outside the bytes it represents in memory.
         ValueNode narrowed = DefaultJavaLoweringProvider.implicitPrimitiveStoreConvert(accessKind, entry);
         ValueNode replacement = DefaultJavaLoweringProvider.implicitUnsafePrimitiveLoadConvert(accessKind, narrowed);
+        if (replacement != entry) {
+            Stamp stamp = replacement.stamp(NodeView.DEFAULT);
+            Constant constant = stamp.asConstant();
+            if (constant != null) {
+                // Expose the converted constant to other nodes during this escape-analysis pass.
+                replacement = ConstantNode.forPrimitive(stamp, constant);
+            }
+        }
         tool.ensureAdded(replacement);
         tool.replaceWith(replacement);
     }
