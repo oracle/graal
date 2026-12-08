@@ -258,7 +258,7 @@ public final class BytecodeHandlerConfig {
     private static int appendReceiver(List<ArgumentInfo> arguments, AnnotationValue receiverConfig, ResolvedJavaType declaringClass, int originalIndex, int currentIndex,
                     boolean templateModeEnabled, Function<ResolvedJavaType, ResolvedJavaType> typeMap, boolean expandedTypeEnabled) {
         ExpansionKind expansionKind = getExpansionKind(receiverConfig);
-        getExpandedType(receiverConfig, declaringClass, typeMap, expandedTypeEnabled);
+        ResolvedJavaType expandedType = getExpandedType(receiverConfig, declaringClass, typeMap, expandedTypeEnabled);
         boolean nonNull = receiverConfig.getBoolean("nonNull");
         int nextIndex = currentIndex;
 
@@ -268,8 +268,8 @@ public final class BytecodeHandlerConfig {
             }
             case VIRTUAL -> throw GraalError.shouldNotReachHere("Receiver cannot be VIRTUAL");
             case MATERIALIZED -> {
-                arguments.add(new ArgumentInfo(declaringClass, nextIndex++, originalIndex, false, true, false, null, null, false, true, nonNull, 0));
-                nextIndex = appendMaterializedFields(arguments, receiverConfig, declaringClass, declaringClass, originalIndex, nextIndex, templateModeEnabled);
+                arguments.add(new ArgumentInfo(expandedType, nextIndex++, originalIndex, false, true, false, null, null, false, true, nonNull, 0));
+                nextIndex = appendMaterializedFields(arguments, receiverConfig, expandedType, declaringClass, originalIndex, nextIndex, templateModeEnabled);
             }
             default -> throw GraalError.shouldNotReachHere("Unknown expansion kind " + expansionKind);
         }
@@ -307,8 +307,8 @@ public final class BytecodeHandlerConfig {
                 }
             }
             case MATERIALIZED -> {
-                arguments.add(new ArgumentInfo(parameterType, nextIndex++, originalIndex, copyFromReturn, true, false, null, null, false, true, nonNull, 0));
-                nextIndex = appendMaterializedFields(arguments, parameterConfig, parameterType, declaringClass, originalIndex, nextIndex, templateModeEnabled);
+                arguments.add(new ArgumentInfo(expandedType, nextIndex++, originalIndex, copyFromReturn, true, false, null, null, false, true, nonNull, 0));
+                nextIndex = appendMaterializedFields(arguments, parameterConfig, expandedType, declaringClass, originalIndex, nextIndex, templateModeEnabled);
             }
             default -> throw GraalError.shouldNotReachHere("Unknown expansion kind " + expansionKind);
         }
@@ -354,7 +354,7 @@ public final class BytecodeHandlerConfig {
     }
 
     /**
-     * Resolves the virtual layout type, shared by stub construction and early ABI accounting.
+     * Resolves the expanded layout type, shared by stub construction and early ABI accounting.
      */
     public static ResolvedJavaType getExpandedType(AnnotationValue argumentConfig, ResolvedJavaType declaredType, Function<ResolvedJavaType, ResolvedJavaType> typeMap) {
         return getExpandedType(argumentConfig, declaredType, typeMap, true);
@@ -363,11 +363,14 @@ public final class BytecodeHandlerConfig {
     private static ResolvedJavaType getExpandedType(AnnotationValue argumentConfig, ResolvedJavaType declaredType, Function<ResolvedJavaType, ResolvedJavaType> typeMap,
                     boolean expandedTypeEnabled) {
         ResolvedJavaType type = expandedTypeEnabled ? getExplicitExpandedType(argumentConfig) : null;
+        ExpansionKind expansionKind = getExpansionKind(argumentConfig);
         if (type == null) {
             type = declaredType;
         } else {
-            GraalError.guarantee(getExpansionKind(argumentConfig) == ExpansionKind.VIRTUAL,
-                            "expandedType requires VIRTUAL expansion");
+            GraalError.guarantee(expansionKind == ExpansionKind.VIRTUAL || expansionKind == ExpansionKind.MATERIALIZED,
+                            "expandedType requires VIRTUAL or MATERIALIZED expansion");
+            GraalError.guarantee(expansionKind != ExpansionKind.MATERIALIZED || !argumentConfig.getBoolean("returnValue"),
+                            "A materialized argument with an explicit expandedType cannot use returnValue: expanded fields belong to the incoming owner");
             GraalError.guarantee(type.isInstanceClass() && !type.isAbstract(),
                             "expandedType %s must be a concrete instance class", type);
             // Preserve the defining class loader when mapping the already resolved annotation type
@@ -376,7 +379,7 @@ public final class BytecodeHandlerConfig {
             GraalError.guarantee(declaredType.isAssignableFrom(type),
                             "expandedType %s must be a concrete instance class assignable to %s", type, declaredType);
         }
-        if (getExpansionKind(argumentConfig) == ExpansionKind.VIRTUAL) {
+        if (expansionKind == ExpansionKind.VIRTUAL) {
             GraalError.guarantee(type.getInstanceFields(true).length > 0,
                             "Virtual expansion type %s must have at least one instance field, including inherited fields", type);
         }

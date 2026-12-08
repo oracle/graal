@@ -138,10 +138,10 @@ public final class BytecodeHandlerCallSite {
             if (expandedType != null) {
                 int originalIndex = i;
                 ArgumentInfo field = handlerConfig.getAllArgumentInfos().stream().filter(info -> info.originalIndex() == originalIndex).findFirst().orElseThrow();
-                ResolvedJavaType expectedType = typeMap.apply(field.ownerType());
+                ResolvedJavaType expectedType = typeMap.apply(field.isOwner() ? field.type() : field.ownerType());
                 GraalError.guarantee(oldArguments[i].stamp(NodeView.DEFAULT) instanceof ObjectStamp stamp &&
                                 stamp.isExactType() && expectedType.equals(stamp.type()) && stamp.nonNull(),
-                                "Virtual argument %s of %s must have proven exact non-null type %s, got %s",
+                                "Expanded argument %s of %s must have proven exact non-null type %s, got %s",
                                 i, targetMethod, expectedType, oldArguments[i].stamp(NodeView.DEFAULT));
             }
         }

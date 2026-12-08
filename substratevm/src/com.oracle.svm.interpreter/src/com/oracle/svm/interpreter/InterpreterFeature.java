@@ -261,7 +261,7 @@ public class InterpreterFeature implements InternalFeature {
 
         LocalVariableTable interpreterVariableTable = interpreterRoot.getLocalVariableTable();
         int interpreterMethodSlot = findLocalSlotByName("method", interpreterVariableTable.getLocalsAt(0)); // parameter
-        int interpreterFrameSlot = findLocalSlotByName("frame", interpreterVariableTable.getLocalsAt(0)); // parameter
+        int interpreterFrameSlot = findLocalSlotByName("incomingFrame", interpreterVariableTable.getLocalsAt(0)); // parameter
         /*
          * Stack walking can observe executeBodyFromBCI after the root frame exists but before
          * curBCI has been written into it, e.g. on a stack-overflow edge through the interpreter
@@ -284,8 +284,10 @@ public class InterpreterFeature implements InternalFeature {
         LocalVariableTable interpreterJNIDowncallVariableTable = interpreterJNIDowncallRoot.getLocalVariableTable();
         int interpreterJNIDowncallMethodSlot = findLocalSlotByName("seedMethod", interpreterJNIDowncallVariableTable.getLocalsAt(0)); // parameter
 
+        InterpreterFrameAccess frameAccess = new HeapInterpreterFrame.Access();
+        ImageSingletons.add(InterpreterFrameAccess.class, frameAccess);
         ImageSingletons.add(InterpreterSupport.class, new InterpreterSupportImpl(bciSlot, interpreterStartBCISlot, interpreterMethodSlot, interpreterFrameSlot, intrinsicMethodSlot, intrinsicFrameSlot,
-                        interpreterJNIDowncallMethodSlot));
+                        interpreterJNIDowncallMethodSlot, frameAccess));
         ImageSingletons.add(InterpreterDirectivesSupport.class, new InterpreterDirectivesSupportImpl());
         ImageSingletons.add(InterpreterKnownCompiledEntryPoints.class, new InterpreterKnownCompiledEntryPoints(accessImpl, accessImpl.getMetaAccess()));
 
@@ -354,7 +356,7 @@ public class InterpreterFeature implements InternalFeature {
     private static ResolvedJavaMethod getExecuteBodyFromBCIMethod(MetaAccessProvider metaAccess) {
         ResolvedJavaType interpreterRootType = metaAccess.lookupJavaType(Interpreter.Root.class);
         return JVMCIReflectionUtil.getUniqueDeclaredMethod(metaAccess, interpreterRootType, "executeBodyFromBCI",
-                        InterpreterFrame.class, InterpreterResolvedJavaMethod.class, int.class, int.class, boolean.class);
+                        InterpreterFrame.class, InterpreterResolvedJavaMethod.class, int.class, int.class, boolean.class, byte[].class);
     }
 
     private static ResolvedJavaMethod getExecuteIntrinsicMethod(MetaAccessProvider metaAccess) {
