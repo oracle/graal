@@ -48,6 +48,7 @@ import com.oracle.svm.guest.staging.config.SubstrateGuestTarget;
 import com.oracle.svm.guest.staging.core.headers.LibCSupport;
 import com.oracle.svm.guest.staging.core.heap.GCCauseSupport;
 import com.oracle.svm.guest.staging.core.log.StdErrWriter;
+import com.oracle.svm.guest.staging.core.util.PlatformTimeUtils;
 import com.oracle.svm.hosted.classinitialization.ClassInitializationSupport;
 import com.oracle.svm.hosted.imagelayer.HostedImageLayerBuildingSupport;
 import com.oracle.svm.shared.ImageLayerBuildingSupportProvider;
@@ -127,8 +128,10 @@ final class GuestImageGeneratorSupport {
     static void installPlatformRuntimeSupport() {
         if (Platform.includedIn(Platform.LINUX.class) || Platform.includedIn(Platform.DARWIN.class)) {
             installPlatformSingleton(StdErrWriter.class, "com.oracle.svm.guest.staging.core.posix.PosixStdErrWriter");
+            installPlatformSingleton(PlatformTimeUtils.class, "com.oracle.svm.guest.staging.core.posix.PosixPlatformTimeUtils");
         } else if (Platform.includedIn(Platform.WINDOWS.class)) {
             installPlatformSingleton(StdErrWriter.class, "com.oracle.svm.guest.staging.core.windows.WindowsStdErrWriter");
+            installPlatformSingleton(PlatformTimeUtils.class, "com.oracle.svm.guest.staging.core.windows.WindowsPlatformTimeUtils");
         }
     }
 

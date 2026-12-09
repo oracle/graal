@@ -22,13 +22,13 @@
  * or visit www.oracle.com if you need additional information or have any
  * questions.
  */
-package com.oracle.svm.core.posix.pthread;
+package com.oracle.svm.guest.staging.core.posix.pthread;
 
 import org.graalvm.nativeimage.Platform;
 import org.graalvm.nativeimage.StackValue;
 
 import com.oracle.svm.shared.Uninterruptible;
-import com.oracle.svm.core.posix.PosixUtils;
+import com.oracle.svm.guest.staging.core.posix.PosixUtils;
 import com.oracle.svm.guest.staging.core.posix.headers.Pthread;
 import com.oracle.svm.guest.staging.core.posix.headers.Pthread.pthread_cond_t;
 import com.oracle.svm.guest.staging.core.posix.headers.Pthread.pthread_condattr_t;
@@ -38,7 +38,7 @@ import com.oracle.svm.guest.staging.core.posix.headers.linux.LinuxPthread;
 import com.oracle.svm.guest.staging.core.posix.headers.linux.LinuxTime;
 import com.oracle.svm.shared.util.TimeUtils;
 
-import jdk.graal.compiler.api.replacements.Fold;
+import com.oracle.svm.shared.meta.GuestFold;
 import org.graalvm.word.impl.Word;
 
 /**
@@ -71,7 +71,7 @@ public final class PthreadConditionUtils {
      * {@link LinuxTime#CLOCK_MONOTONIC}. Therefore, we use {@link Time#CLOCK_REALTIME} for both
      * absolute and relative waits on Darwin.
      */
-    @Fold
+    @GuestFold
     static boolean useMonotonicClockForRelativeWait() {
         return Platform.includedIn(Platform.LINUX.class);
     }
@@ -109,7 +109,7 @@ public final class PthreadConditionUtils {
     }
 
     /**
-     * The arguments are treated similarly to {@link jdk.internal.misc.Unsafe#park(boolean, long)}:
+     * The arguments are treated similarly to {@code jdk.internal.misc.Unsafe#park(boolean, long)}:
      * <ul>
      * <li>{@code !isAbsolute}: {@code time} is a relative delay in nanoseconds.</li>
      * <li>{@code isAbsolute}: {@code time} is a deadline in milliseconds since the Epoch (see

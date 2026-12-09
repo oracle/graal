@@ -22,16 +22,18 @@
  * or visit www.oracle.com if you need additional information or have any
  * questions.
  */
-package com.oracle.svm.core.util;
+package com.oracle.svm.guest.staging.core.util;
 
-import com.oracle.svm.guest.staging.core.graal.stackvalue.UnsafeStackValue;
-import org.graalvm.nativeimage.ImageSingletons;
 import org.graalvm.nativeimage.Platform;
 import org.graalvm.nativeimage.Platforms;
 import org.graalvm.nativeimage.c.struct.RawField;
 import org.graalvm.nativeimage.c.struct.RawStructure;
 import org.graalvm.word.PointerBase;
 
+import com.oracle.svm.guest.staging.core.graal.stackvalue.UnsafeStackValue;
+import com.oracle.svm.shared.imagelayer.LayeredGuestFoldResolver;
+import com.oracle.svm.shared.meta.GuestFold;
+import com.oracle.svm.shared.singletons.LayeredImageSingletonSupport;
 import com.oracle.svm.shared.util.BasedOnJDKFile;
 import com.oracle.svm.shared.util.TimeUtils;
 import com.oracle.svm.shared.Uninterruptible;
@@ -41,8 +43,9 @@ import com.oracle.svm.shared.Uninterruptible;
  */
 public abstract class PlatformTimeUtils {
 
+    @GuestFold(resolver = LayeredGuestFoldResolver.INITIAL_LAYER)
     public static PlatformTimeUtils singleton() {
-        return ImageSingletons.lookup(PlatformTimeUtils.class);
+        return LayeredImageSingletonSupport.singleton().lookup(PlatformTimeUtils.class, true, false);
     }
 
     @Platforms(Platform.HOSTED_ONLY.class)

@@ -22,7 +22,7 @@
  * or visit www.oracle.com if you need additional information or have any
  * questions.
  */
-package com.oracle.svm.core.posix.jdk;
+package com.oracle.svm.guest.staging.core.posix.jdk;
 
 import org.graalvm.nativeimage.Platforms;
 import org.graalvm.nativeimage.impl.InternalPlatform;
@@ -31,8 +31,8 @@ import com.oracle.svm.core.annotate.Substitute;
 import com.oracle.svm.core.annotate.TargetClass;
 import com.oracle.svm.shared.util.BasedOnJDKFile;
 
-import com.oracle.svm.core.util.PlatformTimeUtils;
-import com.oracle.svm.core.util.PlatformTimeUtils.SecondsNanos;
+import com.oracle.svm.guest.staging.core.util.PlatformTimeUtils;
+import com.oracle.svm.guest.staging.core.util.PlatformTimeUtils.SecondsNanos;
 
 @TargetClass(className = "jdk.internal.misc.VM")
 final class Target_jdk_internal_misc_VM {
