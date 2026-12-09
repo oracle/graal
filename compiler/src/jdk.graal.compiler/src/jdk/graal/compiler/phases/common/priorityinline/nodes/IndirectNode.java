@@ -44,9 +44,9 @@ public class IndirectNode extends CallTreeNode {
             return false;
         }
 
-        CallTreeNode direct = callTree().replaceWithDirectIfApplicable(this);
-        if (direct != this) {
-            callTree().restoreSubtreeInvariants(direct, false);
+        CallTreeNode replacement = callTree().refreshResolvedCall(this);
+        if (replacement != this) {
+            callTree().restoreSubtreeInvariants(replacement, false);
             return true;
         }
 

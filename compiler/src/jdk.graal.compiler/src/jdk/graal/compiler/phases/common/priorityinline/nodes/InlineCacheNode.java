@@ -360,9 +360,9 @@ public class InlineCacheNode extends ParentNode {
 
     @Override
     public boolean enhanceParameters() {
-        CallTreeNode direct = callTree().replaceWithDirectIfApplicable(this);
-        if (direct != this) {
-            callTree().restoreSubtreeInvariants(direct, false);
+        CallTreeNode replacement = callTree().refreshResolvedCall(this);
+        if (replacement != this) {
+            callTree().restoreSubtreeInvariants(replacement, false);
             return true;
         }
 

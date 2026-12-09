@@ -493,26 +493,56 @@ public class CallTree extends Graph {
         return expandCutoffNodeBypassPolicies(node);
     }
 
-    public CallTreeNode replaceWithDirectIfApplicable(CallTreeNode node) {
-        Invoke invoke = node.invoke();
-        if (invoke != null && invoke.asNode().isAlive()) {
-            ResolvedJavaMethod targetMethod = node.targetMethod();
-            if (policy.isExpandedOften(node) && !(targetMethod != null && (targetMethod.shouldBeInlined() || matchesForceInlineFilter(targetMethod) || matchDirectedInline(node) != null))) {
-                return node;
-            }
-            DevirtualizationInfo directTarget = InliningData.resolveDirectOrDevirtualizedTargetInfo(invoke);
-            if (directTarget != null) {
-                ResolvedJavaType resolvedDispatchedType = directTarget.dispatchedType();
-                CallTreeNode direct = createDirectChild(node.parent(), invoke, directTarget.targetMethod(), resolvedDispatchedType, null, true, node.getFrequency(), true);
-                copyDirectedInliningCallsites(node, direct);
-                incrementExpansionCount(node);
-                node.replaceAtPredecessor(direct);
-                node.safeRecursiveDelete();
-                return direct;
-            }
+    private boolean canExpandDirectTarget(CallTreeNode node) {
+        if (!policy.isExpandedOften(node)) {
+            return true;
         }
 
-        return node;
+        // Beyond the expansion limit, only explicit inlining requests for a known target apply.
+        ResolvedJavaMethod targetMethod = node.targetMethod();
+        if (targetMethod == null) {
+            return false;
+        }
+        if (targetMethod.shouldBeInlined() || matchesForceInlineFilter(targetMethod)) {
+            return true;
+        }
+        // A directed inlining rule can also select this particular call site.
+        return matchDirectedInline(node) != null;
+    }
+
+    /**
+     * Updates the call tree when a live invoke has a single target that can be determined without
+     * assumptions. If expansion is allowed, replaces the node with a direct child for that target.
+     * Otherwise, replaces an inline cache with a terminal node so the inliner stops exploring its
+     * stale profiled targets.
+     *
+     * @return the replacement, or {@code node} if the call tree was unchanged
+     */
+    public CallTreeNode refreshResolvedCall(CallTreeNode node) {
+        Invoke invoke = node.invoke();
+        if (invoke == null || !invoke.asNode().isAlive()) {
+            return node;
+        }
+        DevirtualizationInfo directTarget = InliningData.resolveDirectOrDevirtualizedTargetInfo(invoke);
+        if (directTarget == null) {
+            return node;
+        }
+
+        CallTreeNode replacement;
+        if (canExpandDirectTarget(node)) {
+            replacement = createDirectChild(node.parent(), invoke, directTarget.targetMethod(), directTarget.dispatchedType(), null, true, node.getFrequency(), true);
+            incrementExpansionCount(node);
+        } else if (node instanceof InlineCacheNode) {
+            // The target is known. A terminal node drops the stale profiled children
+            // while keeping the call out of further expansion.
+            replacement = createGenericChild(node.parent(), invoke, node.getFrequency(), DontInlineCause.NotUsedForInlining);
+        } else {
+            return node;
+        }
+        copyDirectedInliningCallsites(node, replacement);
+        node.replaceAtPredecessor(replacement);
+        node.safeRecursiveDelete();
+        return replacement;
     }
 
     public GraphCache.Ref<ResolvedJavaMethod, StructuredGraph> createIntrinsicGraph(ResolvedJavaMethod targetMethod, int invokeBci, boolean inOOMETry, Invoke.InlineControl inlineControl,

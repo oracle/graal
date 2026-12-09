@@ -93,6 +93,10 @@ public class RistrettoConstantReflectionProvider extends SubstrateConstantReflec
                 baseObject = iField.getDeclaringClass().getStaticStorage(kind.isPrimitive(), iField.getInstalledLayerNum());
             } else {
                 baseObject = snippetReflectionProvider.asObject(declaringClass.getJavaClass(), receiver);
+                // A null or incompatible receiver has no instance field value to fold.
+                if (baseObject == null) {
+                    return null;
+                }
             }
             return readConstant(iField.getJavaKind(), baseObject, iField);
         }
