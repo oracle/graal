@@ -38,6 +38,7 @@ import org.graalvm.word.Pointer;
 import org.graalvm.word.UnsignedWord;
 import org.graalvm.word.impl.Word;
 
+import com.oracle.svm.guest.staging.core.thread.OSThreadLocals;
 import com.oracle.svm.shared.NeverInline;
 import com.oracle.svm.core.SubstrateOptions;
 import com.oracle.svm.core.feature.InternalFeature;
@@ -131,8 +132,6 @@ public abstract class VMThreads {
      * this field after being removed from the linked list.
      */
     public static final FastThreadLocalWord<IsolateThread> nextTL = FastThreadLocalFactory.createWord("VMThreads.nextTL");
-    public static final FastThreadLocalWord<OSThreadId> OSThreadIdTL = FastThreadLocalFactory.createWord("VMThreads.OSThreadIdTL");
-    public static final FastThreadLocalWord<OSThreadHandle> OSThreadHandleTL = FastThreadLocalFactory.createWord("VMThreads.OSThreadHandleTL");
     public static final FastThreadLocalWord<Isolate> IsolateTL = FastThreadLocalFactory.createWord("VMThreads.IsolateTL");
     /** Cached for native entry paths that have not restored the code base register yet. */
     public static final FastThreadLocalWord<Pointer> CodeBaseTL = FastThreadLocalFactory.createWord("VMThreads.CodeBaseTL");
@@ -326,8 +325,8 @@ public abstract class VMThreads {
 
         /* Set well-known thread-local values before publishing the thread. */
         StartedByCurrentIsolate.set(startedByCurrentIsolate);
-        OSThreadIdTL.set(getCurrentOSThreadId());
-        OSThreadHandleTL.set(getCurrentOSThreadHandle());
+        OSThreadLocals.OSThreadIdTL.set(getCurrentOSThreadId());
+        OSThreadLocals.OSThreadHandleTL.set(getCurrentOSThreadHandle());
 
         /* Set initial safepoint counter value before publishing the thread. */
         assert !RecurringCallbackSupport.isCallbackInstalled(currentThread);
@@ -432,7 +431,7 @@ public abstract class VMThreads {
              * thread may only access image heap objects. It also must not execute any write
              * barriers.
              */
-            OSThreadHandle threadHandle = getOSThreadHandle(thread);
+            OSThreadHandle threadHandle = OSThreadLocals.getOSThreadHandle(thread);
             if (wasStartedByCurrentIsolate(thread)) {
                 /* Some other thread will close the thread handle of this thread. */
                 threadToCleanup = detachedOsThreadToCleanup.getAndSet(threadHandle);
@@ -624,7 +623,7 @@ public abstract class VMThreads {
      * for joining a thread. Depending on the platform, it can be necessary to explicitly free the
      * handle when it is no longer used. To avoid leaking resources, this method should therefore
      * only be called by {@link #attachCurrentThread}. All other places should access the thread
-     * local {@link #OSThreadHandleTL} instead.
+     * local {@link OSThreadLocals#OSThreadHandleTL} instead.
      */
     @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
     protected abstract OSThreadHandle getCurrentOSThreadHandle();
@@ -673,7 +672,7 @@ public abstract class VMThreads {
     public boolean verifyIsCurrentThread(IsolateThread thread) {
         OSThreadHandle osThreadHandle = getCurrentOSThreadHandle();
         OSThreadId osThreadId = getCurrentOSThreadId();
-        return OSThreadHandleTL.get(thread) == osThreadHandle && OSThreadIdTL.get(thread) == osThreadId;
+        return OSThreadLocals.OSThreadHandleTL.get(thread) == osThreadHandle && OSThreadLocals.OSThreadIdTL.get(thread) == osThreadId;
     }
 
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
@@ -722,16 +721,6 @@ public abstract class VMThreads {
                 ThreadsLock.unlockReadNoTransitionUnspecifiedOwner();
             }
         }
-    }
-
-    @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
-    public static OSThreadHandle getOSThreadHandle(IsolateThread isolateThread) {
-        return OSThreadHandleTL.get(isolateThread);
-    }
-
-    @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
-    public static OSThreadId getOSThreadId(IsolateThread isolateThread) {
-        return OSThreadIdTL.get(isolateThread);
     }
 
     public static boolean printLocationInfo(Log log, UnsignedWord value, boolean allowUnsafeOperations) {
@@ -1143,7 +1132,7 @@ public abstract class VMThreads {
 
         @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
         public boolean matchesThread(IsolateThread thread, ComparableWord identifier) {
-            return OSThreadIdTL.get(thread).equal(identifier);
+            return OSThreadLocals.OSThreadIdTL.get(thread).equal(identifier);
         }
     }
 }
