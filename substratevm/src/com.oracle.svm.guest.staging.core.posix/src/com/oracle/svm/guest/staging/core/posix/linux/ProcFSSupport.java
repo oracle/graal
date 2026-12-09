@@ -22,7 +22,7 @@
  * or visit www.oracle.com if you need additional information or have any
  * questions.
  */
-package com.oracle.svm.core.posix.linux;
+package com.oracle.svm.guest.staging.core.posix.linux;
 
 import org.graalvm.nativeimage.c.type.CCharPointer;
 import org.graalvm.nativeimage.c.type.WordPointer;
@@ -30,10 +30,10 @@ import org.graalvm.word.Pointer;
 import org.graalvm.word.UnsignedWord;
 
 import com.oracle.svm.shared.Uninterruptible;
-import com.oracle.svm.core.posix.PosixUtils;
+import com.oracle.svm.guest.staging.core.posix.PosixUtils;
 import org.graalvm.word.impl.Word;
 
-class ProcFSSupport {
+public class ProcFSSupport {
     private static final int ST_ADDR_START = 1;
     private static final int ST_ADDR_END = 2;
     private static final int ST_PERMS = 3;
@@ -64,7 +64,7 @@ class ProcFSSupport {
      */
     @Uninterruptible(reason = "Called during isolate initialization.")
     @SuppressWarnings("fallthrough")
-    static boolean findMapping(int fd, CCharPointer buffer, int bufferLen, UnsignedWord beginAddress, UnsignedWord endAddress,
+    public static boolean findMapping(int fd, CCharPointer buffer, int bufferLen, UnsignedWord beginAddress, UnsignedWord endAddress,
                     WordPointer startAddrPtr, WordPointer fileOffsetPtr, boolean needName) {
         int readOffset = 0;
         int endOffset = 0;

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025, 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2018, 2019, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -22,21 +22,17 @@
  * or visit www.oracle.com if you need additional information or have any
  * questions.
  */
-package com.oracle.svm.core.windows;
+package com.oracle.svm.guest.staging.core.windows;
 
-import java.io.IOException;
-
-import com.oracle.svm.core.annotate.Delete;
+import com.oracle.svm.core.annotate.Alias;
+import com.oracle.svm.core.annotate.RecomputeFieldValue;
 import com.oracle.svm.core.annotate.TargetClass;
 
-/**
- * Native functions don't exist on Windows.
- */
-@TargetClass(className = "sun.net.sdp.SdpSupport")
-final class Target_sun_net_sdp_SdpSupport {
-    @Delete
-    private static native int create0() throws IOException;
+public final class WindowsJavaNIOSubstitutions {
 
-    @Delete
-    private static native void convert0(int fd) throws IOException;
+    @TargetClass(className = "sun.nio.fs.Cancellable")
+    static final class Target_sun_nio_fs_Cancellable {
+        @Alias @RecomputeFieldValue(kind = RecomputeFieldValue.Kind.Manual)//
+        private long pollingAddress;
+    }
 }

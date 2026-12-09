@@ -22,7 +22,7 @@
  * or visit www.oracle.com if you need additional information or have any
  * questions.
  */
-package com.oracle.svm.core.windows;
+package com.oracle.svm.guest.staging.core.windows;
 
 import static com.oracle.svm.shared.Uninterruptible.CALLED_FROM_UNINTERRUPTIBLE_CODE;
 import static com.oracle.svm.core.annotate.RecomputeFieldValue.Kind.Custom;
@@ -83,7 +83,7 @@ public class WindowsUtils {
         long handle;
     }
 
-    static void setHandle(FileDescriptor descriptor, HANDLE handle) {
+    public static void setHandle(FileDescriptor descriptor, HANDLE handle) {
         SubstrateUtil.cast(descriptor, Target_java_io_FileDescriptor.class).handle = handle.rawValue();
     }
 
@@ -168,7 +168,7 @@ public class WindowsUtils {
         return length.aboveThan(Integer.MAX_VALUE) ? Integer.MAX_VALUE : (int) length.rawValue();
     }
 
-    static boolean flush(HANDLE handle) {
+    public static boolean flush(HANDLE handle) {
         if (handle == INVALID_HANDLE_VALUE()) {
             return false;
         }
@@ -210,14 +210,14 @@ public class WindowsUtils {
     public static final PointerBase UNINITIALIZED_HANDLE = Word.pointer(1);
 
     @CPointerTo(nameOfCType = "void*")
-    interface CFunctionPointerPointer<T extends CFunctionPointer> extends PointerBase {
+    public interface CFunctionPointerPointer<T extends CFunctionPointer> extends PointerBase {
         T read();
 
         void write(T value);
     }
 
     /** Sentinel value denoting the uninitialized pointer. */
-    static final PointerBase UNINITIALIZED_POINTER = Word.pointer(0xBAD);
+    public static final PointerBase UNINITIALIZED_POINTER = Word.pointer(0xBAD);
 
     /**
      * Retrieves and caches the address of an exported function from an already loaded DLL if the
@@ -225,7 +225,7 @@ public class WindowsUtils {
      * returns the cached value.
      */
     @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
-    static <T extends CFunctionPointer> T getAndCacheFunctionPointer(CFunctionPointerPointer<T> cachedFunctionPointer,
+    public static <T extends CFunctionPointer> T getAndCacheFunctionPointer(CFunctionPointerPointer<T> cachedFunctionPointer,
                     CCharPointer dllName, CCharPointer functionName) {
         T functionPointer = cachedFunctionPointer.read();
         if (functionPointer.equal(UNINITIALIZED_POINTER)) {
@@ -238,7 +238,7 @@ public class WindowsUtils {
     /** Retrieves the address of an exported function from an already loaded DLL. */
     @SuppressWarnings("unchecked")
     @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
-    static <T extends CFunctionPointer> T getFunctionPointer(CCharPointer dllName, CCharPointer functionName, boolean failOnError) {
+    public static <T extends CFunctionPointer> T getFunctionPointer(CCharPointer dllName, CCharPointer functionName, boolean failOnError) {
         PointerBase functionPointer = LibLoaderAPI.GetProcAddress(getDLLHandle(dllName), functionName);
         if (functionPointer.isNull() && failOnError) {
             CEntryPointActions.failFatally(WinBase.GetLastError(), functionName);

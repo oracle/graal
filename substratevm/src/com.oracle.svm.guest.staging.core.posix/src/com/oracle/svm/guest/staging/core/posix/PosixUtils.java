@@ -22,7 +22,7 @@
  * or visit www.oracle.com if you need additional information or have any
  * questions.
  */
-package com.oracle.svm.core.posix;
+package com.oracle.svm.guest.staging.core.posix;
 
 import static com.oracle.svm.guest.staging.core.posix.headers.Unistd._SC_GETPW_R_SIZE_MAX;
 import static com.oracle.svm.shared.Uninterruptible.CALLED_FROM_UNINTERRUPTIBLE_CODE;
@@ -30,50 +30,49 @@ import static com.oracle.svm.shared.Uninterruptible.CALLED_FROM_UNINTERRUPTIBLE_
 import java.io.FileDescriptor;
 
 import org.graalvm.nativeimage.Platform;
+import org.graalvm.nativeimage.StackValue;
 import org.graalvm.nativeimage.c.struct.SizeOf;
 import org.graalvm.nativeimage.c.type.CCharPointer;
 import org.graalvm.nativeimage.c.type.CIntPointer;
-import org.graalvm.nativeimage.c.type.CTypeConversion;
 import org.graalvm.nativeimage.c.type.CTypeConversion.CCharPointerHolder;
+import org.graalvm.nativeimage.c.type.CTypeConversion;
+import org.graalvm.nativeimage.c.type.WordPointer;
 import org.graalvm.word.Pointer;
 import org.graalvm.word.PointerBase;
 import org.graalvm.word.SignedWord;
 import org.graalvm.word.UnsignedWord;
 import org.graalvm.word.impl.Word;
 
-import com.oracle.svm.guest.staging.core.hub.DynamicHub;
-import com.oracle.svm.guest.staging.core.hub.LayoutEncoding;
-import com.oracle.svm.shared.util.SubstrateUtil;
 import com.oracle.svm.core.annotate.Alias;
 import com.oracle.svm.core.annotate.TargetClass;
+import com.oracle.svm.guest.staging.core.graal.KnownIntrinsics;
 import com.oracle.svm.guest.staging.core.graal.stackvalue.UnsafeStackValue;
 import com.oracle.svm.guest.staging.core.headers.LibC;
+import com.oracle.svm.guest.staging.core.hub.DynamicHub;
+import com.oracle.svm.guest.staging.core.hub.LayoutEncoding;
 import com.oracle.svm.guest.staging.core.memory.NullableNativeMemory;
 import com.oracle.svm.guest.staging.core.nmt.NmtCategory;
-import com.oracle.svm.guest.staging.core.graal.KnownIntrinsics;
 import com.oracle.svm.guest.staging.core.posix.headers.Dlfcn;
 import com.oracle.svm.guest.staging.core.posix.headers.Errno;
-import com.oracle.svm.guest.staging.core.posix.headers.Pwd;
+import com.oracle.svm.guest.staging.core.posix.headers.Pthread.pthread_attr_t;
+import com.oracle.svm.guest.staging.core.posix.headers.Pthread;
 import com.oracle.svm.guest.staging.core.posix.headers.Pwd.passwd;
 import com.oracle.svm.guest.staging.core.posix.headers.Pwd.passwdPointer;
+import com.oracle.svm.guest.staging.core.posix.headers.Pwd;
 import com.oracle.svm.guest.staging.core.posix.headers.Time;
 import com.oracle.svm.guest.staging.core.posix.headers.Unistd;
 import com.oracle.svm.guest.staging.core.posix.headers.Wait;
 import com.oracle.svm.guest.staging.core.posix.headers.darwin.DarwinTime;
 import com.oracle.svm.guest.staging.core.posix.headers.linux.LinuxTime;
-import com.oracle.svm.shared.util.BasedOnJDKFile;
-import com.oracle.svm.shared.util.VMError;
 import com.oracle.svm.shared.Uninterruptible;
-
-import org.graalvm.nativeimage.StackValue;
-import org.graalvm.nativeimage.c.type.WordPointer;
-import com.oracle.svm.guest.staging.core.posix.headers.Pthread;
-import com.oracle.svm.guest.staging.core.posix.headers.Pthread.pthread_attr_t;
-import com.oracle.svm.shared.util.UnsignedUtils;
-import com.oracle.svm.shared.c.libc.LibCBase;
-import com.oracle.svm.shared.c.libc.GLibC;
 import com.oracle.svm.shared.c.libc.BionicLibC;
+import com.oracle.svm.shared.c.libc.GLibC;
+import com.oracle.svm.shared.c.libc.LibCBase;
 import com.oracle.svm.shared.c.libc.MuslLibC;
+import com.oracle.svm.shared.util.BasedOnJDKFile;
+import com.oracle.svm.shared.util.SubstrateUtil;
+import com.oracle.svm.shared.util.UnsignedUtils;
+import com.oracle.svm.shared.util.VMError;
 
 public class PosixUtils {
     @TargetClass(java.io.FileDescriptor.class)
