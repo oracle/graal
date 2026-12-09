@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2014, 2020, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2014, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -253,7 +253,7 @@ public class OptionsParser {
                     } else if (optionType == Double.class) {
                         value = Double.parseDouble(valueString);
                     } else if (optionType == Integer.class) {
-                        value = (int) parseLong(valueString);
+                        value = Math.toIntExact(parseLong(valueString));
                     } else if (optionType == Long.class) {
                         value = parseLong(valueString);
                     } else {
@@ -261,6 +261,8 @@ public class OptionsParser {
                     }
                 } catch (NumberFormatException nfe) {
                     throw new IllegalArgumentException("Value for option '" + desc.getName() + "' has invalid number format: " + valueString);
+                } catch (ArithmeticException ae) {
+                    throw new IllegalArgumentException("Value for option '" + desc.getName() + "' is out of range for type " + optionType.getSimpleName() + ": " + valueString);
                 }
             }
         }
@@ -285,7 +287,34 @@ public class OptionsParser {
             valueString = valueString.substring(0, valueString.length() - 1);
         }
 
-        return Long.parseLong(valueString) * scale;
+        long value;
+        try {
+            value = Long.parseLong(valueString);
+        } catch (NumberFormatException e) {
+            if (isDecimal(valueString)) {
+                // Valid syntax whose magnitude exceeds the long range.
+                throw new ArithmeticException(valueString);
+            }
+            throw e;
+        }
+        return Math.multiplyExact(value, scale);
+    }
+
+    /**
+     * Determines whether {@code s} is an optionally signed decimal number, using the digits that
+     * {@link Long#parseLong(String)} accepts.
+     */
+    private static boolean isDecimal(String s) {
+        int start = !s.isEmpty() && (s.charAt(0) == '-' || s.charAt(0) == '+') ? 1 : 0;
+        if (start == s.length()) {
+            return false;
+        }
+        for (int i = start; i < s.length(); i++) {
+            if (Character.digit(s.charAt(i), 10) < 0) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**

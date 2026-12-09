@@ -244,6 +244,43 @@ public class TestOptionKey {
     }
 
     @Test
+    public void testIntegerOptionRange() {
+        OptionDescriptor integer = OPTION_DESCRIPTORS.get("MyIntegerOption");
+        OptionDescriptor longOption = OPTION_DESCRIPTORS.get("MyLongOption");
+        Assert.assertEquals(1024, parseOptionValue(integer, "1k"));
+        Assert.assertEquals(Integer.MIN_VALUE, parseOptionValue(integer, "-2g"));
+        Assert.assertEquals(Integer.MIN_VALUE, parseOptionValue(integer, "-2147483648"));
+        Assert.assertEquals(Integer.MAX_VALUE, parseOptionValue(integer, "2147483647"));
+        Assert.assertEquals(2147482624, parseOptionValue(integer, "2097151k"));
+        for (String value : new String[]{"4g", "2g", "-2097153k", "2147483648", "-2147483649", "18014398509481984k", "9223372036854775808k"}) {
+            IllegalArgumentException error = Assert.assertThrows(IllegalArgumentException.class, () -> parseOptionValue(integer, value));
+            Assert.assertTrue(error.getMessage(), error.getMessage().contains("MyIntegerOption"));
+            Assert.assertTrue(error.getMessage(), error.getMessage().contains("out of range for type Integer"));
+            Assert.assertTrue(error.getMessage(), error.getMessage().contains(value));
+        }
+        Assert.assertEquals(Long.MIN_VALUE, parseOptionValue(longOption, "-9223372036854775808"));
+        Assert.assertEquals(Long.MAX_VALUE, parseOptionValue(longOption, "9223372036854775807"));
+        Assert.assertEquals(Long.MIN_VALUE, parseOptionValue(longOption, "-8388608t"));
+        Assert.assertEquals(9223370937343148032L, parseOptionValue(longOption, "8388607t"));
+        for (String value : new String[]{"8388608t", "-8388609t", "9223372036854775808", "-9223372036854775809"}) {
+            IllegalArgumentException error = Assert.assertThrows(IllegalArgumentException.class, () -> parseOptionValue(longOption, value));
+            Assert.assertTrue(error.getMessage(), error.getMessage().contains("MyLongOption"));
+            Assert.assertTrue(error.getMessage(), error.getMessage().contains("out of range for type Long"));
+            Assert.assertTrue(error.getMessage(), error.getMessage().contains(value));
+        }
+        // Long.parseLong accepts non-ASCII decimal digits, so their overflow is a range error too.
+        Assert.assertEquals(Long.MAX_VALUE, parseOptionValue(longOption, "922337203685477580\uFF17"));
+        for (String value : new String[]{"922337203685477580\uFF18", "\uFF19223372036854775808"}) {
+            IllegalArgumentException error = Assert.assertThrows(IllegalArgumentException.class, () -> parseOptionValue(longOption, value));
+            Assert.assertTrue(error.getMessage(), error.getMessage().contains("out of range for type Long"));
+        }
+        IllegalArgumentException wideInteger = Assert.assertThrows(IllegalArgumentException.class, () -> parseOptionValue(integer, "922337203685477580\uFF18k"));
+        Assert.assertTrue(wideInteger.getMessage(), wideInteger.getMessage().contains("out of range for type Integer"));
+        IllegalArgumentException malformed = Assert.assertThrows(IllegalArgumentException.class, () -> parseOptionValue(integer, "4x"));
+        Assert.assertTrue(malformed.getMessage(), malformed.getMessage().contains("invalid number format"));
+    }
+
+    @Test
     public void testStability() {
         for (OptionStability s : OptionStability.values()) {
             Assert.assertTrue(s.name().equals("STABLE") || s.name().equals("EXPERIMENTAL"));

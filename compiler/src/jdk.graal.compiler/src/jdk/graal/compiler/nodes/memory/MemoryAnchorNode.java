@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2014, 2022, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2014, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -29,6 +29,7 @@ import static jdk.graal.compiler.nodeinfo.NodeCycles.CYCLES_0;
 import static jdk.graal.compiler.nodeinfo.NodeSize.SIZE_0;
 
 import jdk.graal.compiler.core.common.type.StampFactory;
+import jdk.graal.compiler.debug.GraalError;
 import jdk.graal.compiler.graph.Node;
 import jdk.graal.compiler.graph.NodeClass;
 import jdk.graal.compiler.nodeinfo.NodeInfo;
@@ -48,9 +49,18 @@ public final class MemoryAnchorNode extends FixedWithNextNode implements LIRLowe
 
     private final LocationIdentity[] locations;
 
+    /**
+     * Creates an anchor for the given locations. A singleton {@link MemoryKill#NO_LOCATION}
+     * denotes an anchor that kills no memory.
+     */
     public MemoryAnchorNode(LocationIdentity... locations) {
         super(TYPE, StampFactory.forVoid());
         this.locations = locations == null ? new LocationIdentity[0] : locations;
+        if (this.locations.length > 1) {
+            for (LocationIdentity location : this.locations) {
+                GraalError.guarantee(!NO_LOCATION.equals(location), "NO_LOCATION is only valid in a singleton memory anchor");
+            }
+        }
     }
 
     @Override
