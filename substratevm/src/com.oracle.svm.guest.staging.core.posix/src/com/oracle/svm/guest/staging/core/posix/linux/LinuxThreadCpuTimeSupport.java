@@ -22,25 +22,21 @@
  * or visit www.oracle.com if you need additional information or have any
  * questions.
  */
-package com.oracle.svm.core.posix.linux;
-
-import com.oracle.svm.guest.staging.core.posix.linux.LinuxLibCHelper;
+package com.oracle.svm.guest.staging.core.posix.linux;
 
 import org.graalvm.nativeimage.CurrentIsolate;
 import org.graalvm.nativeimage.IsolateThread;
 import org.graalvm.nativeimage.StackValue;
 import org.graalvm.nativeimage.c.type.CIntPointer;
 
-import com.oracle.svm.core.SubstrateOptions;
+import com.oracle.svm.guest.staging.core.thread.OSThreadLocals;
 import com.oracle.svm.shared.Uninterruptible;
-import com.oracle.svm.shared.singletons.AutomaticallyRegisteredImageSingleton;
 import com.oracle.svm.guest.staging.core.graal.stackvalue.UnsafeStackValue;
 import com.oracle.svm.guest.staging.core.posix.headers.Pthread.pthread_t;
 import com.oracle.svm.guest.staging.core.posix.headers.Time.timespec;
 import com.oracle.svm.guest.staging.core.posix.headers.linux.LinuxPthread;
 import com.oracle.svm.guest.staging.core.posix.headers.linux.LinuxTime;
 import com.oracle.svm.guest.staging.core.thread.ThreadCpuTimeSupport;
-import com.oracle.svm.guest.staging.core.thread.OSThreadLocals;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.RuntimeAccessOnly;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.SingleLayer;
 import com.oracle.svm.shared.singletons.traits.SingletonLayeredInstallationKind.InitialLayerOnly;
@@ -48,14 +44,19 @@ import com.oracle.svm.shared.singletons.traits.SingletonTraits;
 import com.oracle.svm.shared.util.BasedOnJDKFile;
 import com.oracle.svm.shared.util.TimeUtils;
 
-@AutomaticallyRegisteredImageSingleton(ThreadCpuTimeSupport.class)
 @SingletonTraits(access = RuntimeAccessOnly.class, layeredCallbacks = SingleLayer.class, layeredInstallationKind = InitialLayerOnly.class)
 public class LinuxThreadCpuTimeSupport implements ThreadCpuTimeSupport {
+    private final boolean supportsUserTime;
+
+    /** Records whether the target supports querying user time separately from system time. */
+    LinuxThreadCpuTimeSupport(boolean supportsUserTime) {
+        this.supportsUserTime = supportsUserTime;
+    }
 
     @Override
     @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
     public long getCurrentThreadCpuTime(boolean includeSystemTime) {
-        if (!includeSystemTime && !SubstrateOptions.GraalOS.getValue()) {
+        if (!includeSystemTime && supportsUserTime) {
             int tid = (int) OSThreadLocals.getOSThreadId(CurrentIsolate.getCurrentThread()).rawValue();
             assert tid != 0 : "OS thread id must be initialized before querying thread CPU time";
             return LinuxLibCHelper.getThreadUserTimeSlow(tid);
@@ -66,7 +67,7 @@ public class LinuxThreadCpuTimeSupport implements ThreadCpuTimeSupport {
     @Override
     @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
     public long getThreadCpuTime(IsolateThread isolateThread, boolean includeSystemTime) {
-        if (!includeSystemTime && !SubstrateOptions.GraalOS.getValue()) {
+        if (!includeSystemTime && supportsUserTime) {
             int tid = (int) OSThreadLocals.getOSThreadId(isolateThread).rawValue();
             assert tid != 0 : "OS thread id must be initialized before querying thread CPU time";
             return LinuxLibCHelper.getThreadUserTimeSlow(tid);

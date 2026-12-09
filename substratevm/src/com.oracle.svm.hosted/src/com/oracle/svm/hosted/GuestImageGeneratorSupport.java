@@ -27,6 +27,7 @@ package com.oracle.svm.hosted;
 import java.lang.reflect.Method;
 import java.nio.ByteOrder;
 import java.util.Map;
+import java.util.function.Function;
 
 import org.graalvm.nativeimage.ImageSingletons;
 import org.graalvm.nativeimage.Platform;
@@ -36,6 +37,7 @@ import org.graalvm.nativeimage.impl.RuntimeClassInitializationSupport;
 
 import com.oracle.svm.core.GuestImageSingletonSupport;
 import com.oracle.svm.core.GuestLibCSupport;
+import com.oracle.svm.core.SubstrateOptions;
 import com.oracle.svm.core.SubstrateTarget;
 import com.oracle.svm.core.config.ObjectLayoutCompilerSupport;
 import com.oracle.svm.core.imagelayer.ImageLayerBuildingSupport;
@@ -51,6 +53,7 @@ import com.oracle.svm.guest.staging.core.headers.WindowsAPIsSupport;
 import com.oracle.svm.guest.staging.core.heap.GCCauseSupport;
 import com.oracle.svm.guest.staging.core.log.StdErrWriter;
 import com.oracle.svm.guest.staging.core.stack.StackOverflowCheck;
+import com.oracle.svm.guest.staging.core.thread.ThreadCpuTimeSupport;
 import com.oracle.svm.guest.staging.core.util.PlatformTimeUtils;
 import com.oracle.svm.hosted.classinitialization.ClassInitializationSupport;
 import com.oracle.svm.hosted.imagelayer.HostedImageLayerBuildingSupport;
@@ -130,14 +133,23 @@ final class GuestImageGeneratorSupport {
      */
     static void installPlatformRuntimeSupport() {
         if (Platform.includedIn(Platform.LINUX.class) || Platform.includedIn(Platform.DARWIN.class)) {
-            installPlatformSingleton(StackOverflowCheck.PlatformSupport.class, Platform.includedIn(Platform.LINUX.class)
-                            ? "com.oracle.svm.guest.staging.core.posix.linux.LinuxStackOverflowSupport"
-                            : "com.oracle.svm.guest.staging.core.posix.darwin.DarwinStackOverflowSupport");
+            if (Platform.includedIn(Platform.LINUX.class)) {
+                installPlatformSingleton(StackOverflowCheck.PlatformSupport.class, "com.oracle.svm.guest.staging.core.posix.linux.LinuxStackOverflowSupport");
+                installPlatformSingleton(ThreadCpuTimeSupport.class, "com.oracle.svm.guest.staging.core.posix.linux.LinuxThreadCpuTimeSupport", type -> {
+                    GuestAccess access = GuestAccess.get();
+                    ResolvedJavaMethod ctor = JVMCIReflectionUtil.getDeclaredConstructor(type, access.lookupType(boolean.class));
+                    return access.invoke(ctor, null, JavaConstant.forBoolean(!SubstrateOptions.GraalOS.getValue()));
+                });
+            } else {
+                installPlatformSingleton(StackOverflowCheck.PlatformSupport.class, "com.oracle.svm.guest.staging.core.posix.darwin.DarwinStackOverflowSupport");
+                installPlatformSingleton(ThreadCpuTimeSupport.class, "com.oracle.svm.guest.staging.core.posix.darwin.DarwinThreadCpuTimeSupport");
+            }
             installPlatformSingleton(StdErrWriter.class, "com.oracle.svm.guest.staging.core.posix.PosixStdErrWriter");
             installPlatformSingleton(LibMSupport.class, "com.oracle.svm.guest.staging.core.posix.PosixLibMSupport");
             installPlatformSingleton(PlatformTimeUtils.class, "com.oracle.svm.guest.staging.core.posix.PosixPlatformTimeUtils");
         } else if (Platform.includedIn(Platform.WINDOWS.class)) {
             installPlatformSingleton(StackOverflowCheck.PlatformSupport.class, "com.oracle.svm.guest.staging.core.windows.WindowsStackOverflowSupport");
+            installPlatformSingleton(ThreadCpuTimeSupport.class, "com.oracle.svm.guest.staging.core.windows.WindowsThreadCpuTimeSupport");
             installPlatformSingleton(WindowsAPIsSupport.class, "com.oracle.svm.guest.staging.core.windows.WindowsAPIsSupport");
             installPlatformSingleton(StdErrWriter.class, "com.oracle.svm.guest.staging.core.windows.WindowsStdErrWriter");
             installPlatformSingleton(LibMSupport.class, "com.oracle.svm.guest.staging.core.windows.WindowsLibMSupport");
@@ -145,13 +157,18 @@ final class GuestImageGeneratorSupport {
         }
     }
 
-    /** As in automatic singleton registration, do not replace a key handled by layer loading. */
+    /** Constructs a platform service with its guest no-argument constructor. */
     private static void installPlatformSingleton(Class<?> key, String implementationClassName) {
+        installPlatformSingleton(key, implementationClassName, JVMCIReflectionUtil::newInstance);
+    }
+
+    /** As in automatic singleton registration, do not replace a key handled by layer loading. */
+    private static void installPlatformSingleton(Class<?> key, String implementationClassName, Function<ResolvedJavaType, JavaConstant> create) {
         if (!ImageSingletons.lookup(LoadedLayeredImageSingletonInfo.class).handledDuringLoading(key)) {
             GuestAccess access = GuestAccess.get();
             ResolvedJavaType implementation = access.lookupType(implementationClassName);
             VMError.guarantee(implementation != null, "Missing guest platform service %s", implementationClassName);
-            GuestImageSingletonSupport.add(access.lookupType(key), JVMCIReflectionUtil.newInstance(implementation));
+            GuestImageSingletonSupport.add(access.lookupType(key), create.apply(implementation));
         }
     }
 

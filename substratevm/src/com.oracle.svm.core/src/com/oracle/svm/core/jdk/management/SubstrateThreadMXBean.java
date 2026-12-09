@@ -31,7 +31,6 @@ import java.util.Objects;
 
 import javax.management.ObjectName;
 
-import org.graalvm.nativeimage.ImageSingletons;
 import org.graalvm.nativeimage.Platform;
 import org.graalvm.nativeimage.Platforms;
 
@@ -118,12 +117,12 @@ public final class SubstrateThreadMXBean implements com.sun.management.ThreadMXB
 
     @Override
     public boolean isThreadCpuTimeSupported() {
-        return ImageSingletons.contains(ThreadCpuTimeSupport.class);
+        return ThreadCpuTimeSupport.isSupported();
     }
 
     @Override
     public boolean isCurrentThreadCpuTimeSupported() {
-        return ImageSingletons.contains(ThreadCpuTimeSupport.class);
+        return ThreadCpuTimeSupport.isSupported();
     }
 
     @Override
