@@ -30,7 +30,7 @@ import static com.oracle.svm.guest.staging.core.windows.headers.StringAPISet.Mul
 import org.graalvm.nativeimage.c.type.CCharPointer;
 import org.graalvm.word.impl.Word;
 
-import com.oracle.svm.core.handles.PrimitiveArrayView;
+import com.oracle.svm.guest.staging.core.handles.PrimitiveArrayView;
 import com.oracle.svm.core.log.StringBuilderLog;
 import com.oracle.svm.shared.util.UnsignedUtils;
 import com.oracle.svm.guest.staging.core.windows.headers.WinBase;

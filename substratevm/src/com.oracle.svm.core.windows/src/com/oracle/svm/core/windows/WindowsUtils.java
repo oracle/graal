@@ -48,7 +48,7 @@ import com.oracle.svm.core.annotate.RecomputeFieldValue;
 import com.oracle.svm.core.annotate.TargetClass;
 import com.oracle.svm.guest.staging.c.function.CEntryPointActions;
 import com.oracle.svm.guest.staging.core.graal.stackvalue.UnsafeStackValue;
-import com.oracle.svm.core.handles.PrimitiveArrayView;
+import com.oracle.svm.guest.staging.core.handles.PrimitiveArrayView;
 import com.oracle.svm.shared.util.BasedOnJDKFile;
 import com.oracle.svm.guest.staging.core.windows.headers.FileAPI;
 import com.oracle.svm.guest.staging.core.windows.headers.LibLoaderAPI;
