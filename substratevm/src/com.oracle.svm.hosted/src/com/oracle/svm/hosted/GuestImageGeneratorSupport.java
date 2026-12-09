@@ -46,6 +46,8 @@ import com.oracle.svm.guest.staging.IsolateArgumentParser;
 import com.oracle.svm.guest.staging.JavaMainSupport;
 import com.oracle.svm.guest.staging.config.SubstrateGuestTarget;
 import com.oracle.svm.guest.staging.core.headers.LibCSupport;
+import com.oracle.svm.guest.staging.core.headers.LibMSupport;
+import com.oracle.svm.guest.staging.core.headers.WindowsAPIsSupport;
 import com.oracle.svm.guest.staging.core.heap.GCCauseSupport;
 import com.oracle.svm.guest.staging.core.log.StdErrWriter;
 import com.oracle.svm.guest.staging.core.util.PlatformTimeUtils;
@@ -128,9 +130,12 @@ final class GuestImageGeneratorSupport {
     static void installPlatformRuntimeSupport() {
         if (Platform.includedIn(Platform.LINUX.class) || Platform.includedIn(Platform.DARWIN.class)) {
             installPlatformSingleton(StdErrWriter.class, "com.oracle.svm.guest.staging.core.posix.PosixStdErrWriter");
+            installPlatformSingleton(LibMSupport.class, "com.oracle.svm.guest.staging.core.posix.PosixLibMSupport");
             installPlatformSingleton(PlatformTimeUtils.class, "com.oracle.svm.guest.staging.core.posix.PosixPlatformTimeUtils");
         } else if (Platform.includedIn(Platform.WINDOWS.class)) {
+            installPlatformSingleton(WindowsAPIsSupport.class, "com.oracle.svm.guest.staging.core.windows.WindowsAPIsSupport");
             installPlatformSingleton(StdErrWriter.class, "com.oracle.svm.guest.staging.core.windows.WindowsStdErrWriter");
+            installPlatformSingleton(LibMSupport.class, "com.oracle.svm.guest.staging.core.windows.WindowsLibMSupport");
             installPlatformSingleton(PlatformTimeUtils.class, "com.oracle.svm.guest.staging.core.windows.WindowsPlatformTimeUtils");
         }
     }

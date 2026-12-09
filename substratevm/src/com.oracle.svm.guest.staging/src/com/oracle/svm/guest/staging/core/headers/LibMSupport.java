@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023, 2023, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2024, 2024, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -22,33 +22,11 @@
  * or visit www.oracle.com if you need additional information or have any
  * questions.
  */
-package com.oracle.svm.core.headers;
+package com.oracle.svm.guest.staging.core.headers;
 
-import org.graalvm.nativeimage.ImageSingletons;
-
-import com.oracle.svm.core.imagelayer.LayeredFoldResolver;
 import com.oracle.svm.shared.Uninterruptible;
 
-import jdk.graal.compiler.api.replacements.Fold;
-
-public class WindowsAPIs {
-    @Uninterruptible(reason = Uninterruptible.CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
-    public static int getLastError() {
-        return win().getLastError();
-    }
-
-    @Uninterruptible(reason = Uninterruptible.CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
-    public static int wsaGetLastError() {
-        return win().wsaGetLastError();
-    }
-
-    @Fold(resolver = LayeredFoldResolver.InitialLayer.class)
-    public static boolean isSupported() {
-        return ImageSingletons.contains(WindowsAPIsSupport.class);
-    }
-
-    @Fold(resolver = LayeredFoldResolver.InitialLayer.class)
-    static WindowsAPIsSupport win() {
-        return ImageSingletons.lookup(WindowsAPIsSupport.class);
-    }
+public interface LibMSupport {
+    @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
+    double log(double value);
 }

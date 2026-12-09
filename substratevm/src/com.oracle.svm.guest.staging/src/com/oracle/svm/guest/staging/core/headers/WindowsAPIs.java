@@ -22,14 +22,27 @@
  * or visit www.oracle.com if you need additional information or have any
  * questions.
  */
-package com.oracle.svm.core.headers;
+package com.oracle.svm.guest.staging.core.headers;
+
+import org.graalvm.nativeimage.ImageSingletons;
 
 import com.oracle.svm.shared.Uninterruptible;
+import com.oracle.svm.shared.imagelayer.LayeredGuestFoldResolver;
+import com.oracle.svm.shared.meta.GuestFold;
 
-public interface WindowsAPIsSupport {
+public class WindowsAPIs {
     @Uninterruptible(reason = Uninterruptible.CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
-    int getLastError();
+    public static int getLastError() {
+        return win().getLastError();
+    }
 
     @Uninterruptible(reason = Uninterruptible.CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
-    int wsaGetLastError();
+    public static int wsaGetLastError() {
+        return win().wsaGetLastError();
+    }
+
+    @GuestFold(resolver = LayeredGuestFoldResolver.INITIAL_LAYER)
+    static WindowsAPIsSupport win() {
+        return ImageSingletons.lookup(WindowsAPIsSupport.class);
+    }
 }
