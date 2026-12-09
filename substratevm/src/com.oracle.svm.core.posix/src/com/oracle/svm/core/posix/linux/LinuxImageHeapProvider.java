@@ -65,7 +65,6 @@ import org.graalvm.word.impl.Word;
 import com.oracle.svm.core.SubstrateOptions;
 import com.oracle.svm.core.SubstrateTarget;
 import com.oracle.svm.core.feature.InternalFeature;
-import com.oracle.svm.core.code.DynamicMethodAddressResolutionHeapSupport;
 import com.oracle.svm.guest.staging.core.headers.LibC;
 import com.oracle.svm.guest.staging.core.heap.Heap;
 import com.oracle.svm.core.imagelayer.ImageLayerBuildingSupport;
@@ -179,44 +178,24 @@ public class LinuxImageHeapProvider extends AbstractImageHeapProvider {
     @Override
     @Uninterruptible(reason = "Called during isolate initialization.")
     public int initialize(Pointer reservedAddressSpace, UnsignedWord reservedSize, WordPointer heapBaseOut, WordPointer imageHeapEndOut) {
-        Pointer selfReservedMemory = Word.nullPointer();
         UnsignedWord requiredSize = getTotalRequiredAddressSpaceSize();
-        if (reservedAddressSpace.isNull()) {
+        Pointer reservationStart = reservedAddressSpace;
+        if (reservationStart.isNull()) {
             UnsignedWord alignment = Word.unsigned(Heap.getHeap().getHeapBaseAlignment());
-            selfReservedMemory = VirtualMemoryProvider.get().reserve(requiredSize, alignment, false);
-            if (selfReservedMemory.isNull()) {
+            reservationStart = VirtualMemoryProvider.get().reserve(requiredSize, alignment, false);
+            if (reservationStart.isNull()) {
                 return CEntryPointErrors.RESERVE_ADDRESS_SPACE_FAILED;
             }
         } else if (reservedSize.belowThan(requiredSize)) {
             return CEntryPointErrors.INSUFFICIENT_ADDRESS_SPACE;
         }
 
-        Pointer heapBase;
-        Pointer selfReservedHeapBase;
-        if (DynamicMethodAddressResolutionHeapSupport.isEnabled()) {
-            UnsignedWord preHeapRequiredBytes = getPreHeapAlignedSizeForDynamicMethodAddressResolver();
-            if (selfReservedMemory.isNonNull()) {
-                selfReservedHeapBase = selfReservedMemory.add(preHeapRequiredBytes);
-                heapBase = selfReservedHeapBase;
-            } else {
-                heapBase = reservedAddressSpace.add(preHeapRequiredBytes);
-                selfReservedHeapBase = Word.nullPointer();
-            }
-
-            int error = DynamicMethodAddressResolutionHeapSupport.get().initialize();
-            if (error != CEntryPointErrors.NO_ERROR) {
-                freeImageHeap(selfReservedHeapBase);
-                return error;
-            }
-
-            error = DynamicMethodAddressResolutionHeapSupport.get().install(heapBase);
-            if (error != CEntryPointErrors.NO_ERROR) {
-                freeImageHeap(selfReservedHeapBase);
-                return error;
-            }
-        } else {
-            heapBase = selfReservedMemory.isNonNull() ? selfReservedMemory : reservedAddressSpace;
-            selfReservedHeapBase = selfReservedMemory;
+        Pointer heapBase = reservationStart.add(getPreHeapAlignedSizeForDynamicMethodAddressResolver());
+        Pointer selfReservedHeapBase = reservedAddressSpace.isNull() ? heapBase : Word.nullPointer();
+        int error = initializeDynamicMethodAddressResolution(heapBase);
+        if (error != CEntryPointErrors.NO_ERROR) {
+            freeImageHeap(selfReservedHeapBase);
+            return error;
         }
 
         /* Update heap base and image heap end. */
@@ -588,10 +567,7 @@ public class LinuxImageHeapProvider extends AbstractImageHeapProvider {
         }
         VMError.guarantee(heapBase.notEqual(IMAGE_HEAP_BEGIN.get()), "reusing the image heap is no longer supported");
 
-        Pointer addressSpaceStart = (Pointer) heapBase;
-        if (DynamicMethodAddressResolutionHeapSupport.isEnabled()) {
-            addressSpaceStart = addressSpaceStart.subtract(getPreHeapAlignedSizeForDynamicMethodAddressResolver());
-        }
+        Pointer addressSpaceStart = ((Pointer) heapBase).subtract(getPreHeapAlignedSizeForDynamicMethodAddressResolver());
         if (VirtualMemoryProvider.get().free(addressSpaceStart, getTotalRequiredAddressSpaceSize()) != 0) {
             return CEntryPointErrors.FREE_IMAGE_HEAP_FAILED;
         }

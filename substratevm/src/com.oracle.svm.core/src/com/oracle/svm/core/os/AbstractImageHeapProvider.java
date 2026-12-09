@@ -47,6 +47,7 @@ import com.oracle.svm.shared.util.UnsignedUtils;
 import com.oracle.svm.shared.Uninterruptible;
 import com.oracle.svm.guest.staging.c.CGlobalData;
 import com.oracle.svm.guest.staging.c.CGlobalDataFactory;
+import com.oracle.svm.guest.staging.c.function.CEntryPointErrors;
 import com.oracle.svm.shared.util.VMError;
 
 public abstract class AbstractImageHeapProvider implements ImageHeapProvider {
@@ -59,10 +60,7 @@ public abstract class AbstractImageHeapProvider implements ImageHeapProvider {
      */
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
     protected UnsignedWord getTotalRequiredAddressSpaceSize() {
-        UnsignedWord size = getImageHeapEndOffsetInAddressSpace();
-        if (DynamicMethodAddressResolutionHeapSupport.isEnabled()) {
-            size = size.add(getPreHeapAlignedSizeForDynamicMethodAddressResolver());
-        }
+        UnsignedWord size = getImageHeapEndOffsetInAddressSpace().add(getPreHeapAlignedSizeForDynamicMethodAddressResolver());
         assert UnsignedUtils.isAMultiple(size, Word.unsigned(SubstrateOptions.getPageSize()));
         return size;
     }
@@ -142,17 +140,33 @@ public abstract class AbstractImageHeapProvider implements ImageHeapProvider {
     }
 
     /**
-     * Returns the space to reserve before the heap base for dynamic method address resolution.
-     * The size is rounded up so the heap base remains aligned after the pre-heap region is placed before it.
-     * @see DynamicMethodAddressResolutionHeapSupport
+     * Returns zero when dynamic method address resolution is disabled. Otherwise, returns the space
+     * to reserve before the heap base for dynamic method address resolution. The size is rounded up
+     * so the heap base remains aligned after the pre-heap region is placed before it.
      *
+     * @see DynamicMethodAddressResolutionHeapSupport
      */
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
     public static UnsignedWord getPreHeapAlignedSizeForDynamicMethodAddressResolver() {
+        if (!DynamicMethodAddressResolutionHeapSupport.isEnabled()) {
+            return Word.zero();
+        }
         UnsignedWord requiredPreHeapMemoryInBytes = DynamicMethodAddressResolutionHeapSupport.get().getRequiredPreHeapMemoryInBytes();
         /* Ensure there is enough space to properly align the heap base. */
         UnsignedWord heapBaseAlignment = Word.unsigned(Heap.getHeap().getHeapBaseAlignment());
         return roundUp((PointerBase) requiredPreHeapMemoryInBytes, heapBaseAlignment);
+    }
+
+    @Uninterruptible(reason = "Called during isolate initialization.")
+    protected int initializeDynamicMethodAddressResolution(Pointer heapBase) {
+        if (!DynamicMethodAddressResolutionHeapSupport.isEnabled()) {
+            return CEntryPointErrors.NO_ERROR;
+        }
+        int error = DynamicMethodAddressResolutionHeapSupport.get().initialize();
+        if (error == CEntryPointErrors.NO_ERROR) {
+            error = DynamicMethodAddressResolutionHeapSupport.get().install(heapBase);
+        }
+        return error;
     }
 
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
