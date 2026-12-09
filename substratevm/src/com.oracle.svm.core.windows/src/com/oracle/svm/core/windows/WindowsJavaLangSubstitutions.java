@@ -27,6 +27,7 @@ package com.oracle.svm.core.windows;
 import java.io.Console;
 import java.util.Objects;
 
+import com.oracle.svm.guest.staging.core.windows.WindowsUtils;
 import com.oracle.svm.shared.Uninterruptible;
 import com.oracle.svm.core.annotate.Alias;
 import com.oracle.svm.core.annotate.RecomputeFieldValue;

@@ -56,7 +56,7 @@ import com.oracle.svm.core.debug.SubstrateDebugInfoInstaller;
 import com.oracle.svm.core.debug.SubstrateDebugInfoProvider;
 import com.oracle.svm.core.os.RawFileOperationSupport;
 import com.oracle.svm.core.os.VirtualMemoryProvider;
-import com.oracle.svm.core.posix.PosixUtils;
+import com.oracle.svm.guest.staging.core.posix.PosixUtils;
 import com.oracle.svm.guest.staging.core.posix.headers.Time;
 import com.oracle.svm.guest.staging.core.posix.headers.linux.LinuxTime;
 import com.oracle.svm.guest.staging.c.CGlobalData;

@@ -24,8 +24,6 @@
  */
 package com.oracle.svm.core.posix.linux;
 
-import com.oracle.svm.guest.staging.core.posix.linux.LinuxLibCHelper;
-
 import static com.oracle.svm.core.Isolates.IMAGE_HEAP_A_RELOCATABLE_POINTER;
 import static com.oracle.svm.core.Isolates.IMAGE_HEAP_BEGIN;
 import static com.oracle.svm.core.Isolates.IMAGE_HEAP_END;
@@ -44,7 +42,7 @@ import static com.oracle.svm.core.imagelayer.ImageLayerSection.SectionEntries.HE
 import static com.oracle.svm.core.imagelayer.ImageLayerSection.SectionEntries.HEAP_WRITEABLE_PATCHED_BEGIN;
 import static com.oracle.svm.core.imagelayer.ImageLayerSection.SectionEntries.HEAP_WRITEABLE_PATCHED_END;
 import static com.oracle.svm.core.imagelayer.ImageLayerSection.SectionEntries.NEXT_SECTION;
-import static com.oracle.svm.core.posix.linux.ProcFSSupport.findMapping;
+import static com.oracle.svm.guest.staging.core.posix.linux.ProcFSSupport.findMapping;
 import static com.oracle.svm.core.util.PointerUtils.roundDown;
 import static com.oracle.svm.shared.util.UnsignedUtils.roundUp;
 import static org.graalvm.word.impl.Word.signed;
@@ -64,6 +62,7 @@ import org.graalvm.word.SignedWord;
 import org.graalvm.word.UnsignedWord;
 import org.graalvm.word.impl.Word;
 
+import com.oracle.svm.guest.staging.core.posix.linux.LinuxLibCHelper;
 import com.oracle.svm.core.SubstrateOptions;
 import com.oracle.svm.core.SubstrateTarget;
 import com.oracle.svm.core.feature.InternalFeature;
@@ -76,7 +75,7 @@ import com.oracle.svm.core.os.ImageHeapProvider;
 import com.oracle.svm.core.os.LayeredImageHeapSupport;
 import com.oracle.svm.core.os.VirtualMemoryProvider;
 import com.oracle.svm.core.os.VirtualMemoryProvider.Access;
-import com.oracle.svm.core.posix.PosixUtils;
+import com.oracle.svm.guest.staging.core.posix.PosixUtils;
 import com.oracle.svm.guest.staging.core.posix.headers.Errno;
 import com.oracle.svm.guest.staging.core.posix.headers.Fcntl;
 import com.oracle.svm.guest.staging.core.posix.headers.Unistd;

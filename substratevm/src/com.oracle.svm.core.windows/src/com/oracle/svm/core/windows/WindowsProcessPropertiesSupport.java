@@ -38,6 +38,7 @@ import org.graalvm.nativeimage.impl.ProcessPropertiesSupport;
 import org.graalvm.word.PointerBase;
 import org.graalvm.word.impl.Word;
 
+import com.oracle.svm.guest.staging.core.windows.WindowsUtils;
 import com.oracle.svm.core.BaseProcessPropertiesSupport;
 import com.oracle.svm.shared.singletons.AutomaticallyRegisteredImageSingleton;
 import com.oracle.svm.guest.staging.core.graal.stackvalue.UnsafeStackValue;

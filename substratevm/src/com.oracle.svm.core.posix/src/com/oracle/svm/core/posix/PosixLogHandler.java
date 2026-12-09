@@ -30,6 +30,7 @@ import org.graalvm.nativeimage.LogHandler;
 import org.graalvm.nativeimage.c.type.CCharPointer;
 import org.graalvm.word.UnsignedWord;
 
+import com.oracle.svm.guest.staging.core.posix.PosixUtils;
 import com.oracle.svm.core.SubstrateDiagnostics;
 import com.oracle.svm.shared.feature.AutomaticallyRegisteredFeature;
 import com.oracle.svm.core.feature.InternalFeature;

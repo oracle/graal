@@ -33,7 +33,7 @@ import org.graalvm.word.impl.Word;
 
 import com.oracle.svm.core.feature.InternalFeature;
 import com.oracle.svm.core.jdk.PlatformNativeLibrarySupport;
-import com.oracle.svm.core.windows.WindowsUtils;
+import com.oracle.svm.guest.staging.core.windows.WindowsUtils;
 import com.oracle.svm.guest.staging.core.windows.headers.LibLoaderAPI;
 import com.oracle.svm.guest.staging.core.windows.headers.WinBase.HMODULE;
 import com.oracle.svm.guest.staging.core.windows.headers.WindowsLibC;

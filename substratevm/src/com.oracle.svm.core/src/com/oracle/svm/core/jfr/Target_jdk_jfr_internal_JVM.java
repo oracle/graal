@@ -42,7 +42,7 @@ import com.oracle.svm.core.container.Container;
 import com.oracle.svm.core.container.OperatingSystem;
 import com.oracle.svm.core.jfr.traceid.JfrTraceId;
 import com.oracle.svm.core.snippets.ImplicitExceptions;
-import com.oracle.svm.core.util.PlatformTimeUtils;
+import com.oracle.svm.guest.staging.core.util.PlatformTimeUtils;
 import com.oracle.svm.guest.staging.util.PreallocatedExceptions;
 
 import jdk.jfr.internal.JVM;

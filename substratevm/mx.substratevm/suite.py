@@ -1812,7 +1812,6 @@ suite = {
             "sourceDirs": ["src"],
             "dependencies": [
                 "com.oracle.svm.truffle.nfi",
-                "com.oracle.svm.core.posix",
             ],
             "checkstyle": "com.oracle.svm.hosted",
             "javaCompliance" : "24+",
@@ -1830,7 +1829,6 @@ suite = {
             "sourceDirs": ["src"],
             "dependencies": [
                 "com.oracle.svm.truffle.nfi",
-                "com.oracle.svm.core.windows",
             ],
             "checkstyle": "com.oracle.svm.hosted",
             "javaCompliance" : "24+",

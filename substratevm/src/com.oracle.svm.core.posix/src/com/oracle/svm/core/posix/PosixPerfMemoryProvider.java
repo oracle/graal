@@ -24,8 +24,6 @@
  */
 package com.oracle.svm.core.posix;
 
-import com.oracle.svm.guest.staging.core.posix.PosixStat;
-
 import static com.oracle.svm.core.jvmstat.PerfManager.Options.PerfDataMemoryMappedFile;
 import static com.oracle.svm.guest.staging.core.posix.PosixStat.S_IRGRP;
 import static com.oracle.svm.guest.staging.core.posix.PosixStat.S_IROTH;
@@ -61,6 +59,8 @@ import org.graalvm.nativeimage.c.type.CTypeConversion;
 import org.graalvm.word.Pointer;
 import org.graalvm.word.impl.Word;
 
+import com.oracle.svm.guest.staging.core.posix.PosixUtils;
+import com.oracle.svm.guest.staging.core.posix.PosixStat;
 import com.oracle.svm.core.VMInspectionOptions;
 import com.oracle.svm.shared.feature.AutomaticallyRegisteredFeature;
 import com.oracle.svm.core.feature.InternalFeature;

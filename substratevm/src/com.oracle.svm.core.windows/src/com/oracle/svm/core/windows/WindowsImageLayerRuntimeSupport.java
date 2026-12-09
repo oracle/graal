@@ -36,6 +36,7 @@ import org.graalvm.word.Pointer;
 import org.graalvm.word.PointerBase;
 import org.graalvm.word.impl.Word;
 
+import com.oracle.svm.guest.staging.core.windows.WindowsUtils;
 import com.oracle.svm.core.CodeSynchronizationOperations;
 import com.oracle.svm.core.imagelayer.BuildingImageLayerPredicate;
 import com.oracle.svm.core.imagelayer.ImageLayerRuntimeSupport;

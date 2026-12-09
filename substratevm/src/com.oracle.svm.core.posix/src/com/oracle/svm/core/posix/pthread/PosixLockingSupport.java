@@ -32,6 +32,7 @@ import org.graalvm.nativeimage.LogHandler;
 import org.graalvm.nativeimage.c.struct.SizeOf;
 import org.graalvm.word.impl.Word;
 
+import com.oracle.svm.guest.staging.core.posix.pthread.PthreadConditionUtils;
 import com.oracle.svm.shared.NeverInline;
 import com.oracle.svm.guest.staging.core.graal.stackvalue.UnsafeStackValue;
 import com.oracle.svm.guest.staging.core.heap.RestrictHeapAccess;

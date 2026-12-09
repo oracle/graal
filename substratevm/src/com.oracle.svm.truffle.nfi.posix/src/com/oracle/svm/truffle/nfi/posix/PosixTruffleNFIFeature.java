@@ -37,7 +37,7 @@ import org.graalvm.word.impl.Word;
 import com.oracle.svm.core.feature.InternalFeature;
 import com.oracle.svm.guest.staging.core.graal.stackvalue.UnsafeStackValue;
 import com.oracle.svm.core.jdk.PlatformNativeLibrarySupport;
-import com.oracle.svm.core.posix.PosixUtils;
+import com.oracle.svm.guest.staging.core.posix.PosixUtils;
 import com.oracle.svm.guest.staging.core.posix.headers.Dlfcn;
 import com.oracle.svm.guest.staging.core.posix.headers.Dlfcn.GNUExtensions.Lmid_t;
 import com.oracle.svm.guest.staging.core.posix.headers.Dlfcn.GNUExtensions.Lmid_tPointer;

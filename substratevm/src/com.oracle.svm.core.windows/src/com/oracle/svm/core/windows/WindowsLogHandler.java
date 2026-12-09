@@ -28,6 +28,7 @@ import org.graalvm.nativeimage.LogHandler;
 import org.graalvm.nativeimage.c.type.CCharPointer;
 import org.graalvm.word.UnsignedWord;
 
+import com.oracle.svm.guest.staging.core.windows.WindowsUtils;
 import com.oracle.svm.core.SubstrateDiagnostics;
 import com.oracle.svm.guest.staging.core.headers.LibC;
 import com.oracle.svm.core.thread.VMThreads;

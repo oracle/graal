@@ -24,8 +24,6 @@
  */
 package com.oracle.svm.core.posix;
 
-import com.oracle.svm.guest.staging.core.posix.PosixStat;
-
 import java.nio.ByteOrder;
 
 import org.graalvm.nativeimage.ImageSingletons;
@@ -37,6 +35,9 @@ import org.graalvm.word.Pointer;
 import org.graalvm.word.SignedWord;
 import org.graalvm.word.UnsignedWord;
 
+import com.oracle.svm.guest.staging.core.posix.PosixUtils;
+
+import com.oracle.svm.guest.staging.core.posix.PosixStat;
 import com.oracle.svm.shared.Uninterruptible;
 import com.oracle.svm.shared.feature.AutomaticallyRegisteredFeature;
 import com.oracle.svm.core.feature.InternalFeature;

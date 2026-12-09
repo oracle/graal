@@ -26,13 +26,12 @@
 
 package com.oracle.svm.core.posix.attach;
 
-import com.oracle.svm.guest.staging.core.posix.attach.AttachHelper;
-
 import org.graalvm.word.Pointer;
 import org.graalvm.word.PointerBase;
 
+import com.oracle.svm.guest.staging.core.posix.attach.AttachHelper;
 import com.oracle.svm.core.attach.AttachListenerThread;
-import com.oracle.svm.core.posix.PosixUtils;
+import com.oracle.svm.guest.staging.core.posix.PosixUtils;
 import com.oracle.svm.guest.staging.core.posix.headers.Unistd;
 import com.oracle.svm.shared.util.BasedOnJDKFile;
 
