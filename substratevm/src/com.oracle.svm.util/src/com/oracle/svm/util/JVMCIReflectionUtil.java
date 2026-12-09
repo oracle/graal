@@ -479,6 +479,15 @@ public final class JVMCIReflectionUtil {
      * @throws IllegalArgumentException if {@code element} is not one of the supported JVMCI elements
      */
     public static String getGenericSignature(Annotated element) {
+        JavaConstant signature = getGenericSignatureConstant(element);
+        return signature.isNull() ? null : GuestAccess.get().asHostString(signature);
+    }
+
+    /**
+     * Like {@link #getGenericSignature(Annotated)}, but returns the guest string constant or
+     * {@link JavaConstant#NULL_POINTER} without copying the signature to the builder.
+     */
+    public static JavaConstant getGenericSignatureConstant(Annotated element) {
         GuestAccess access = GuestAccess.get();
         ResolvedJavaMethod accessor;
         if (element instanceof ResolvedJavaType) {
@@ -494,13 +503,9 @@ public final class JVMCIReflectionUtil {
         }
         JavaConstant receiver = asReflectionConstant(access, element);
         if (receiver == null || receiver.isNull()) {
-            return null;
+            return JavaConstant.NULL_POINTER;
         }
-        JavaConstant signature = access.invoke(accessor, receiver);
-        if (signature.isNull()) {
-            return null;
-        }
-        return access.asHostString(signature);
+        return access.invoke(accessor, receiver);
     }
 
     /**

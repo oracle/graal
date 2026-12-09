@@ -622,7 +622,10 @@ public class SVMHost extends HostVM {
 
     public AnalysisType lookupType(DynamicHub hub) {
         assert hub != null : "Hub must not be null";
-        JavaConstant hubConstant = GuestAccess.get().getSnippetReflection().forObject(hub);
+        return lookupType(GuestAccess.get().getSnippetReflection().forObject(hub));
+    }
+
+    public AnalysisType lookupType(JavaConstant hubConstant) {
         return hubToType.get(hubConstant);
     }
 
@@ -679,9 +682,8 @@ public class SVMHost extends HostVM {
         short flags = DynamicHub.makeFlags(originalType.isPrimitive(), originalType.isInterface(), isHidden, isRecord,
                         type.hasDefaultMethods(), type.declaresDefaultMethods(), isSealed, isVMInternal, isLinked, isProxyClass);
 
-        String signature = JVMCIReflectionUtil.getGenericSignature(originalType);
+        JavaConstant signatureConstant = JVMCIReflectionUtil.getGenericSignatureConstant(originalType);
         JavaConstant declaringClassConstant = getDeclaringClass(originalType, javaClassConstant);
-        JavaConstant signatureConstant = signature == null ? JavaConstant.NULL_POINTER : guestConstantReflection.forString(signature);
         return invokeDynamicHubConstructor(javaClassConstant, guestConstantReflection.forString(className), computeHubType(type), guestAccess.invokeStatic(computeReferenceType, javaClassConstant),
                         superHub, componentHub, type.isArray(), sourceFileNameConstant, modifiers, flags, guestClassLoader, nestHostConstant,
                         simpleBinaryNameConstant, declaringClassConstant, signatureConstant, layerId);
