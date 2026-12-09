@@ -65,6 +65,16 @@ import com.oracle.svm.shared.util.BasedOnJDKFile;
 import com.oracle.svm.shared.util.VMError;
 import com.oracle.svm.shared.Uninterruptible;
 
+import org.graalvm.nativeimage.StackValue;
+import org.graalvm.nativeimage.c.type.WordPointer;
+import com.oracle.svm.guest.staging.core.posix.headers.Pthread;
+import com.oracle.svm.guest.staging.core.posix.headers.Pthread.pthread_attr_t;
+import com.oracle.svm.shared.util.UnsignedUtils;
+import com.oracle.svm.shared.c.libc.LibCBase;
+import com.oracle.svm.shared.c.libc.GLibC;
+import com.oracle.svm.shared.c.libc.BionicLibC;
+import com.oracle.svm.shared.c.libc.MuslLibC;
+
 public class PosixUtils {
     @TargetClass(java.io.FileDescriptor.class)
     private static final class Target_java_io_FileDescriptor {
@@ -313,5 +323,33 @@ public class PosixUtils {
         } finally {
             NullableNativeMemory.free(alloc);
         }
+    }
+
+    /**
+     * Returns the guard size included in the pthread stack size, or the maximum unsigned word if
+     * the guard size cannot be queried. Thread creation and stack lookup need the same adjustment.
+     * <p>
+     * GR-73521: Return this helper to {@code PosixPlatformThreads} once it moves to the guest and
+     * Linux stack lookup can call it there.
+     */
+    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
+    public static UnsignedWord computeGuardSizeIncludedInStackSize(pthread_attr_t attr) {
+        if (Platform.includedIn(Platform.LINUX.class)) {
+            if (LibCBase.targetLibCIs(MuslLibC.class)) {
+                /* pthread_attr_getstack() already excludes the guard size correctly. */
+                return Word.zero();
+            } else if (LibCBase.targetLibCIs(GLibC.class) || LibCBase.targetLibCIs(BionicLibC.class)) {
+                /* pthread_attr_getstack() includes the guard size, so determine and subtract the guard size. */
+                WordPointer guardSizePtr = StackValue.get(WordPointer.class);
+                if (Pthread.pthread_attr_getguardsize(attr, guardSizePtr) != 0) {
+                    return UnsignedUtils.MAX_VALUE;
+                }
+                return guardSizePtr.read();
+            } else {
+                throw VMError.shouldNotReachHere("Unexpected libc implementation");
+            }
+        }
+        /* On other platforms, such as macOS, the guard size is excluded correctly. */
+        return Word.zero();
     }
 }

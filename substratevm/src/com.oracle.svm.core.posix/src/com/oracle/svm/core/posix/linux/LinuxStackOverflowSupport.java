@@ -33,7 +33,6 @@ import org.graalvm.word.impl.Word;
 
 import com.oracle.svm.core.posix.PosixUtils;
 import com.oracle.svm.guest.staging.core.posix.headers.Pthread;
-import com.oracle.svm.core.posix.thread.PosixPlatformThreads;
 import com.oracle.svm.guest.staging.core.stack.StackOverflowCheck;
 import com.oracle.svm.shared.util.UnsignedUtils;
 import com.oracle.svm.shared.Uninterruptible;
@@ -74,7 +73,7 @@ final class LinuxStackOverflowSupport implements StackOverflowCheck.PlatformSupp
             return false;
         }
 
-        UnsignedWord includedGuardSize = PosixPlatformThreads.computeGuardSizeIncludedInStackSize(attr);
+        UnsignedWord includedGuardSize = PosixUtils.computeGuardSizeIncludedInStackSize(attr);
         if (includedGuardSize == UnsignedUtils.MAX_VALUE) {
             return false;
         }
