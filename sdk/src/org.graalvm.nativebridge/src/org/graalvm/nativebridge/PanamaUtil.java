@@ -47,12 +47,76 @@ import java.lang.foreign.ValueLayout;
 import java.util.NoSuchElementException;
 import java.util.Objects;
 
+import org.graalvm.nativeimage.ImageInfo;
+import org.graalvm.nativeimage.Platform;
+import org.graalvm.nativeimage.StackValue;
+import org.graalvm.word.LocationIdentity;
+import org.graalvm.word.Pointer;
+
 /**
  * Utilities shared by generated Panama bridges and handwritten foreign-call support.
  */
 public final class PanamaUtil {
 
+    /**
+     * Size of the stack region below the caller's frame that {@link #prepareStackForUpcall()}
+     * commits. It covers the HotSpot stack shadow zone (8 pages on Windows AMD64, 12 pages in debug
+     * builds) and the frames between the caller and the first Java frame of the upcall.
+     * <p>
+     * Must be less than {@code 128 KB} which is the minimal {@code engine.HostCallStackHeadRoom} value.
+     */
+    private static final int UPCALL_STACK_SIZE = 64 * 1024;
+
+    /**
+     * Stride of the stack probes, the Windows page size.
+     */
+    private static final int STACK_PROBE_STRIDE = 4096;
+
     private PanamaUtil() {
+    }
+
+    /**
+     * Prepares the stack of the current thread for an upcall into the host. Called in the isolate
+     * immediately before each upcall stub invocation. Does nothing on platforms other than Windows.
+     * <p>
+     * Windows reserves a thread stack up front but commits it lazily, one page at a time. The page
+     * just below the committed part is a guard page. Touching the guard page commits it, moves the
+     * guard page one page down, and updates the stack limit recorded in the thread environment
+     * block. Touching any page further down faults, so the stack must be touched in order, from
+     * the top down.
+     * <p>
+     * Java code compiled by HotSpot does not touch the stack in order. On method entry it bangs the
+     * stack once, a whole shadow zone below the stack pointer, and relies on the pages in between
+     * being committed already. If they are not, the bang skips the guard page and faults. HotSpot
+     * handles the fault by committing the memory directly, which does not update the stack limit
+     * in the thread environment block. Windows then does not dispatch any later fault raised in a
+     * frame below that limit to the exception handler of HotSpot, and the process is terminated.
+     * <p>
+     * A JNI upcall enters Java through {@code JavaCalls::call_helper}, which prevents this, while a
+     * Panama upcall stub enters Java directly and does not. Before calling into Java,
+     * {@code JavaCalls::call_helper} checks that the shadow zone fits on the stack and calls
+     * {@code os::map_stack_shadow_pages}, which on Windows touches every page of the shadow zone
+     * from the top down, so that Windows commits them through the guard page.
+     * <p>
+     * This method does the same for a Panama upcall: it touches the pages below the caller's frame
+     * from the top down.
+     * <p>
+     * TODO: GR-76181, JDK-8394484
+     */
+    public static void prepareStackForUpcall() {
+        if (ImageInfo.inImageRuntimeCode() && Platform.includedIn(Platform.WINDOWS.class) && !Thread.currentThread().isVirtual()) {
+            /*
+             * The page of a stack value in the current frame is either committed or the guard page,
+             * because larger frames are probed by the method prologue. Volatile reads are neither
+             * removed nor reordered by the compiler, and unlike writes they cannot corrupt live
+             * stack data when this method is inlined into a caller with a large frame. A
+             * StackValue must not be used in a virtual thread, so virtual threads are skipped.
+             */
+            Pointer probeStart = StackValue.get(Long.BYTES);
+            for (int offset = 0; offset <= UPCALL_STACK_SIZE; offset += STACK_PROBE_STRIDE) {
+                probeStart.readWordVolatile(-offset, LocationIdentity.ANY_LOCATION);
+            }
+        }
     }
 
     /**

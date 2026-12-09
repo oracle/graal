@@ -120,6 +120,7 @@ public final class PanamaHostAccess {
     public int lookupEndPoints(int serviceId, MemorySegment handles, int handlesLength) {
         int count;
         try {
+            PanamaUtil.prepareStackForUpcall();
             count = (int) LOOKUP_END_POINTS.invokeExact(lookupEndPoints, CurrentIsolate.getIsolate().rawValue(), serviceId, handles, handlesLength);
         } catch (Throwable e) {
             throw PanamaUtil.handleInvokeException(e);
@@ -171,6 +172,7 @@ public final class PanamaHostAccess {
                 target = MemorySegment.NULL;
             }
             try {
+                PanamaUtil.prepareStackForUpcall();
                 SET_ISOLATE_PENDING_EXCEPTION.invokeExact(setIsolatePendingException, CurrentIsolate.getIsolate().rawValue(), target, size);
             } catch (Throwable e) {
                 throw PanamaUtil.handleInvokeException(e);
@@ -190,6 +192,7 @@ public final class PanamaHostAccess {
      */
     public boolean releaseObjectHandle(long handle) {
         try {
+            PanamaUtil.prepareStackForUpcall();
             return (boolean) RELEASE_OBJECT_HANDLE.invokeExact(releaseObjectHandle, handle);
         } catch (Throwable e) {
             throw PanamaUtil.handleInvokeException(e);
