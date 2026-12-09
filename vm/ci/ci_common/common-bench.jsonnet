@@ -97,6 +97,7 @@ local repo_config = import '../../../ci/repo-configuration.libsonnet';
   },
 
   polybench_vm_daily(os, arch, language, name = null): vm_common.vm_base(os, arch, 'daily', bench=true) + self.polybench_vm_common(os, arch) + vm.vm_java_Latest + {
+    notify_groups+:: if language == 'python' then ['python', 'python_bench'] else [],
     name: utils.hyphenize(['daily-bench-vm', vm.vm_setup.short_name, 'polybench', language, name, utils.jdk_and_hardware(self)]),
     teardown: [self.upload],
     timelimit: '4:00:00',
@@ -167,7 +168,7 @@ local repo_config = import '../../../ci/repo-configuration.libsonnet';
       ],
       timelimit: '45:00',
       name: 'daily-bench-vm-' + vm.vm_setup.short_name + '-agentscript-js-' + utils.jdk_and_hardware(self),
-      notify_groups:: ['javascript'],
+      notify_groups:: ['javascript', 'bench_triage'],
     },
   ] + [
     # Sulong polybench jobs

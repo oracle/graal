@@ -1,6 +1,6 @@
 {
   "README": "This file contains definitions that are useful for the jsonnet CI files of the graal and graal-enterprise repositories.",
   "ci": {
-    "overlay": "70807432280ff53edb27a0957bcd74c35b1377f6"
+    "overlay": "520e332ebcf87682f9a6557776dbbb9dcae99fa5"
   }
 }
