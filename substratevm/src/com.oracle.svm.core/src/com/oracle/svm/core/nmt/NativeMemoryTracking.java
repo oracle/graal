@@ -37,11 +37,8 @@ import org.graalvm.word.PointerBase;
 import org.graalvm.word.UnsignedWord;
 import org.graalvm.word.impl.Word;
 
-import com.oracle.svm.core.VMInspectionOptions;
 import com.oracle.svm.core.imagelayer.LayeredFoldResolver;
 import com.oracle.svm.core.memory.NativeMemory;
-import com.oracle.svm.core.os.ImageHeapProvider;
-import com.oracle.svm.guest.staging.jdk.RuntimeSupport;
 import com.oracle.svm.shared.Uninterruptible;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.AllAccess;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.SingleLayer;
@@ -77,8 +74,12 @@ public class NativeMemoryTracking {
     private final NmtMallocMemoryInfo mallocTotal;
     private final NmtVirtualMemoryInfo virtualMemTotal;
 
+    private final boolean zapNativeMemory;
+
+    /** Creates the initial layer's counters with the selected allocation zapping policy. */
     @Platforms(Platform.HOSTED_ONLY.class)
-    public NativeMemoryTracking() {
+    public NativeMemoryTracking(boolean zapNativeMemory) {
+        this.zapNativeMemory = zapNativeMemory;
         mallocTotal = new NmtMallocMemoryInfo();
         virtualMemTotal = new NmtVirtualMemoryInfo();
 
@@ -96,6 +97,18 @@ public class NativeMemoryTracking {
     @Fold(resolver = LayeredFoldResolver.InitialLayer.class)
     public static NativeMemoryTracking singleton() {
         return ImageSingletons.lookup(NativeMemoryTracking.class);
+    }
+
+    /** Returns whether the initial image was configured with native memory tracking. */
+    @Fold(resolver = LayeredFoldResolver.InitialLayer.class)
+    public static boolean isSupported() {
+        return ImageSingletons.contains(NativeMemoryTracking.class);
+    }
+
+    /** Returns whether tracked allocations should be filled on allocation and free. */
+    @Fold(resolver = LayeredFoldResolver.InitialLayer.class)
+    public static boolean shouldZapNativeMemory() {
+        return isSupported() && singleton().zapNativeMemory;
     }
 
     @Fold
@@ -309,26 +322,6 @@ public class NativeMemoryTracking {
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
     private NmtVirtualMemoryInfo getVirtualInfo(NmtCategory category) {
         return virtualMemCategories[category.ordinal()];
-    }
-
-    public static RuntimeSupport.Hook initializationHook() {
-        return _ -> {
-            NativeMemoryTracking.singleton().trackReserve(ImageHeapProvider.get().getImageHeapReservedBytes(), NmtCategory.ImageHeap);
-            NativeMemoryTracking.singleton().trackCommit(ImageHeapProvider.get().getImageHeapMappedBytes(), NmtCategory.ImageHeap);
-        };
-    }
-
-    public static RuntimeSupport.Hook teardownHook() {
-        return _ -> {
-            NativeMemoryTracking.singleton().printStatistics();
-        };
-    }
-
-    public void printStatistics() {
-        if (VMInspectionOptions.PrintNMTStatistics.getValue()) {
-            System.out.println();
-            System.out.println(generateReportString());
-        }
     }
 
     public String generateReportString() {

@@ -33,8 +33,6 @@ import org.graalvm.word.Pointer;
 import org.graalvm.word.PointerBase;
 import org.graalvm.word.UnsignedWord;
 
-import com.oracle.svm.core.SubstrateOptions;
-import com.oracle.svm.core.VMInspectionOptions;
 import com.oracle.svm.core.nmt.NativeMemoryTracking;
 import com.oracle.svm.core.nmt.NmtCategory;
 import com.oracle.svm.core.nmt.NmtMallocHeader;
@@ -64,7 +62,7 @@ public class NullableNativeMemory {
         T outerPointer = UntrackedNullableNativeMemory.malloc(getAllocationSize(size));
         T innerPtr = track(outerPointer, size, category);
 
-        if (SubstrateOptions.ZapNativeMemory.getValue() && VMInspectionOptions.hasNativeMemoryTrackingSupport()) {
+        if (NativeMemoryTracking.shouldZapNativeMemory()) {
             UnmanagedMemoryUtil.fill((Pointer) innerPtr, size, UNINITIALIZED_NATIVE_MEMORY);
         }
         return innerPtr;
@@ -115,7 +113,7 @@ public class NullableNativeMemory {
     public static <T extends PointerBase> T realloc(T ptr, UnsignedWord size, NmtCategory category) {
         if (ptr.isNull()) {
             return malloc(size, category);
-        } else if (!VMInspectionOptions.hasNativeMemoryTrackingSupport()) {
+        } else if (!NativeMemoryTracking.isSupported()) {
             return UntrackedNullableNativeMemory.realloc(ptr, getAllocationSize(size));
         }
 
@@ -137,7 +135,7 @@ public class NullableNativeMemory {
         NativeMemoryTracking.singleton().untrack(oldSize, oldCategory);
         T newInnerPtr = track(newOuterPointer, size, category);
 
-        if (SubstrateOptions.ZapNativeMemory.getValue() && VMInspectionOptions.hasNativeMemoryTrackingSupport() && size.aboveThan(oldSize)) {
+        if (NativeMemoryTracking.shouldZapNativeMemory() && size.aboveThan(oldSize)) {
             UnsignedWord numUninitializedBytes = size.subtract(oldSize);
             Pointer uninitializedStart = ((Pointer) newInnerPtr).add(oldSize);
             UnmanagedMemoryUtil.fill(uninitializedStart, numUninitializedBytes, UNINITIALIZED_NATIVE_MEMORY);
@@ -172,7 +170,7 @@ public class NullableNativeMemory {
             return;
         }
 
-        if (SubstrateOptions.ZapNativeMemory.getValue() && VMInspectionOptions.hasNativeMemoryTrackingSupport()) {
+        if (NativeMemoryTracking.shouldZapNativeMemory()) {
             NmtMallocHeader header = NativeMemoryTracking.getHeader(ptr);
             UnmanagedMemoryUtil.fill((Pointer) ptr, header.getAllocationSize(), FREED_NATIVE_MEMORY);
         }
@@ -183,7 +181,7 @@ public class NullableNativeMemory {
 
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
     private static UnsignedWord getAllocationSize(UnsignedWord size) {
-        if (VMInspectionOptions.hasNativeMemoryTrackingSupport()) {
+        if (NativeMemoryTracking.isSupported()) {
             return size.add(NativeMemoryTracking.sizeOfNmtHeader());
         }
         return size;
@@ -192,7 +190,7 @@ public class NullableNativeMemory {
     @SuppressWarnings("unchecked")
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
     private static <T extends PointerBase> T track(T outerPtr, UnsignedWord size, NmtCategory category) {
-        if (VMInspectionOptions.hasNativeMemoryTrackingSupport() && outerPtr.isNonNull()) {
+        if (NativeMemoryTracking.isSupported() && outerPtr.isNonNull()) {
             T innerPtr = (T) NativeMemoryTracking.singleton().initializeHeader(outerPtr, size, category);
             NativeMemoryTracking.singleton().track(innerPtr);
             return innerPtr;
@@ -202,7 +200,7 @@ public class NullableNativeMemory {
 
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
     private static PointerBase untrack(PointerBase innerPtr) {
-        if (VMInspectionOptions.hasNativeMemoryTrackingSupport()) {
+        if (NativeMemoryTracking.isSupported()) {
             return NativeMemoryTracking.singleton().untrack(innerPtr);
         }
         return innerPtr;
