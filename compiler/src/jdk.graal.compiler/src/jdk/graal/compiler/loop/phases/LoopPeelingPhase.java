@@ -26,7 +26,7 @@ package jdk.graal.compiler.loop.phases;
 
 import java.util.ArrayList;
 import java.util.Optional;
-import java.util.function.Supplier;
+import java.util.function.IntSupplier;
 
 import jdk.graal.compiler.debug.Assertions;
 import jdk.graal.compiler.debug.CounterKey;
@@ -124,7 +124,7 @@ public class LoopPeelingPhase extends LoopPhase<LoopPolicies> {
      * A node's estimated cost can change in place without a graph event. The estimate reflects
      * these changes at the next full scan.
      */
-    private static final class CandidateGraphSize extends NodeEventListener implements Supplier<Integer> {
+    private static final class CandidateGraphSize extends NodeEventListener implements IntSupplier {
         /**
          * The graph whose estimated node costs are tracked.
          */
@@ -145,7 +145,7 @@ public class LoopPeelingPhase extends LoopPhase<LoopPolicies> {
         }
 
         @Override
-        public Integer get() {
+        public int getAsInt() {
             if (!sampled) {
                 size = computeGraphSize(graph);
                 sampled = true;

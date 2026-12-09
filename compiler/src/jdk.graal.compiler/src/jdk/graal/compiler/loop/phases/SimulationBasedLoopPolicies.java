@@ -24,7 +24,7 @@
  */
 package jdk.graal.compiler.loop.phases;
 
-import java.util.function.Supplier;
+import java.util.function.IntSupplier;
 
 import jdk.graal.compiler.nodes.cfg.ControlFlowGraph;
 import jdk.graal.compiler.nodes.loop.DefaultLoopPolicies;
@@ -40,7 +40,7 @@ public final class SimulationBasedLoopPolicies extends DefaultLoopPolicies {
     }
 
     @Override
-    public boolean shouldPeel(Loop loop, ControlFlowGraph cfg, CoreProviders providers, int peelingIteration, Supplier<Integer> graphSize) {
+    public boolean shouldPeel(Loop loop, ControlFlowGraph cfg, CoreProviders providers, int peelingIteration, IntSupplier graphSize) {
         return SimulationBasedLoopPeeling.shouldPeel(peelingFactors, loop, cfg, providers, peelingIteration, graphSize);
     }
 }

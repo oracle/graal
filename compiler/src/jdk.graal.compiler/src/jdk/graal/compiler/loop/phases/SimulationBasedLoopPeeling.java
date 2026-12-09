@@ -31,7 +31,7 @@ import static jdk.graal.compiler.options.OptionType.Debug;
 import static org.graalvm.word.LocationIdentity.any;
 
 import java.util.List;
-import java.util.function.Supplier;
+import java.util.function.IntSupplier;
 
 import org.graalvm.collections.EconomicMap;
 import org.graalvm.collections.EconomicSet;
@@ -323,7 +323,7 @@ public class SimulationBasedLoopPeeling {
         return dominatedLoopInvariantConditions;
     }
 
-    private static boolean loopQualifiesForPeeling(Loop loop, StructuredGraph graph, ControlFlowGraph cfg, Supplier<Integer> graphSize) {
+    private static boolean loopQualifiesForPeeling(Loop loop, StructuredGraph graph, ControlFlowGraph cfg, IntSupplier graphSize) {
         if (!loop.canDuplicateLoop()) {
             return false;
         }
@@ -349,7 +349,7 @@ public class SimulationBasedLoopPeeling {
                 return false;
             }
         }
-        if (graphSize.get() > DuplicationOptions.MaxGraphSizeNodeCost.getValue(graph.getOptions())) {
+        if (graphSize.getAsInt() > DuplicationOptions.MaxGraphSizeNodeCost.getValue(graph.getOptions())) {
             PeelingsIgnored.increment(graph.getDebug());
             return false;
         }
@@ -601,7 +601,7 @@ public class SimulationBasedLoopPeeling {
     }
 
     @SuppressWarnings("try")
-    public static boolean shouldPeel(LoopPeelingFactors factors, Loop loop, ControlFlowGraph cfg, CoreProviders providers, int peelingIteration, Supplier<Integer> graphSize) {
+    public static boolean shouldPeel(LoopPeelingFactors factors, Loop loop, ControlFlowGraph cfg, CoreProviders providers, int peelingIteration, IntSupplier graphSize) {
         LoopBeginNode lb = loop.loopBegin();
         StructuredGraph graph = lb.graph();
 
