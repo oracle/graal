@@ -98,7 +98,10 @@ public abstract class JfrOldObjectTest extends JfrRecordingTest {
 
             if (object.getClass("type").getName().equals(expectedTypeName)) {
                 long startTime = event.getLong("startTime");
-                assertTrue(startTime > 0);
+                long allocationTime = event.getLong("allocationTime");
+                long objectAge = event.getLong("objectAge");
+                String timing = "Invalid old-object sample timing: startTime=" + startTime + ", allocationTime=" + allocationTime + ", objectAge=" + objectAge;
+                assertTrue(timing, startTime > 0);
 
                 assertEquals(0, event.getDuration().toMillis());
 
@@ -111,12 +114,12 @@ public abstract class JfrOldObjectTest extends JfrRecordingTest {
 
                 checkTopStackFrame(event, "testSampling");
 
-                long allocationTime = event.getLong("allocationTime");
-                assertTrue(allocationTime > 0);
-                assertTrue(allocationTime <= startTime);
+                assertTrue(timing, allocationTime > 0);
+                assertTrue(timing, allocationTime <= startTime);
 
                 assertTrue(event.getLong("objectSize") > 0);
-                assertTrue(event.getLong("objectAge") > 0);
+                /* Limited clock resolution can give sampling and emission the same timestamp. */
+                assertEquals(timing, startTime - allocationTime, objectAge);
                 assertTrue(event.getLong("lastKnownHeapUsage") > 0);
                 assertEquals(expectedArrayLength, event.getInt("arrayElements"));
 
