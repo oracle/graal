@@ -29,13 +29,13 @@ import org.graalvm.nativeimage.StackValue;
 
 import com.oracle.svm.shared.Uninterruptible;
 import com.oracle.svm.core.posix.PosixUtils;
-import com.oracle.svm.core.posix.headers.Pthread;
-import com.oracle.svm.core.posix.headers.Pthread.pthread_cond_t;
-import com.oracle.svm.core.posix.headers.Pthread.pthread_condattr_t;
-import com.oracle.svm.core.posix.headers.Time;
-import com.oracle.svm.core.posix.headers.Time.timespec;
-import com.oracle.svm.core.posix.headers.linux.LinuxPthread;
-import com.oracle.svm.core.posix.headers.linux.LinuxTime;
+import com.oracle.svm.guest.staging.core.posix.headers.Pthread;
+import com.oracle.svm.guest.staging.core.posix.headers.Pthread.pthread_cond_t;
+import com.oracle.svm.guest.staging.core.posix.headers.Pthread.pthread_condattr_t;
+import com.oracle.svm.guest.staging.core.posix.headers.Time;
+import com.oracle.svm.guest.staging.core.posix.headers.Time.timespec;
+import com.oracle.svm.guest.staging.core.posix.headers.linux.LinuxPthread;
+import com.oracle.svm.guest.staging.core.posix.headers.linux.LinuxTime;
 import com.oracle.svm.shared.util.TimeUtils;
 
 import jdk.graal.compiler.api.replacements.Fold;

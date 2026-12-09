@@ -32,7 +32,7 @@ import org.graalvm.word.UnsignedWord;
 import org.graalvm.word.impl.Word;
 
 import com.oracle.svm.core.posix.PosixUtils;
-import com.oracle.svm.core.posix.headers.Pthread;
+import com.oracle.svm.guest.staging.core.posix.headers.Pthread;
 import com.oracle.svm.core.posix.thread.PosixPlatformThreads;
 import com.oracle.svm.guest.staging.core.stack.StackOverflowCheck;
 import com.oracle.svm.shared.util.UnsignedUtils;

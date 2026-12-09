@@ -30,7 +30,8 @@ import static com.oracle.svm.shared.Uninterruptible.CALLED_FROM_UNINTERRUPTIBLE_
 import org.graalvm.nativeimage.c.struct.SizeOf;
 
 import com.oracle.svm.core.locks.PlatformLockingSupport;
-import com.oracle.svm.core.posix.headers.darwin.DarwinVirtualMemory;
+import com.oracle.svm.guest.staging.core.posix.darwin.DarwinSemaphore;
+import com.oracle.svm.guest.staging.core.posix.headers.darwin.DarwinVirtualMemory;
 import com.oracle.svm.core.posix.pthread.PosixLockingSupport;
 import com.oracle.svm.shared.Uninterruptible;
 import com.oracle.svm.shared.singletons.AutomaticallyRegisteredImageSingleton;

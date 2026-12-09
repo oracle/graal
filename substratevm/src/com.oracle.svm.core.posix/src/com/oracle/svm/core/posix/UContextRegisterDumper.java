@@ -27,9 +27,10 @@ package com.oracle.svm.core.posix;
 import org.graalvm.word.PointerBase;
 
 import com.oracle.svm.core.RegisterDumper;
+import com.oracle.svm.guest.staging.core.RegisterContext;
 import com.oracle.svm.shared.Uninterruptible;
 import com.oracle.svm.guest.staging.log.Log;
-import com.oracle.svm.core.posix.headers.Signal.ucontext_t;
+import com.oracle.svm.guest.staging.core.posix.headers.Signal.ucontext_t;
 
 public interface UContextRegisterDumper extends RegisterDumper {
     void dumpRegisters(Log log, ucontext_t uContext, boolean printLocationInfo, boolean allowJavaHeapAccess, boolean allowUnsafeOperations);
@@ -43,31 +44,31 @@ public interface UContextRegisterDumper extends RegisterDumper {
     PointerBase getIP(ucontext_t uContext);
 
     @Override
-    default void dumpRegisters(Log log, Context context, boolean printLocationInfo, boolean allowJavaHeapAccess, boolean allowUnsafeOperations) {
+    default void dumpRegisters(Log log, RegisterContext context, boolean printLocationInfo, boolean allowJavaHeapAccess, boolean allowUnsafeOperations) {
         dumpRegisters(log, (ucontext_t) context, printLocationInfo, allowJavaHeapAccess, allowUnsafeOperations);
     }
 
     @Override
     @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
-    default PointerBase getHeapBase(Context context) {
+    default PointerBase getHeapBase(RegisterContext context) {
         return getHeapBase((ucontext_t) context);
     }
 
     @Override
     @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
-    default PointerBase getThreadPointer(Context context) {
+    default PointerBase getThreadPointer(RegisterContext context) {
         return getThreadPointer((ucontext_t) context);
     }
 
     @Override
     @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
-    default PointerBase getSP(Context context) {
+    default PointerBase getSP(RegisterContext context) {
         return getSP((ucontext_t) context);
     }
 
     @Override
     @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
-    default PointerBase getIP(Context context) {
+    default PointerBase getIP(RegisterContext context) {
         return getIP((ucontext_t) context);
     }
 }

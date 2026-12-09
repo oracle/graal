@@ -24,13 +24,13 @@
  */
 package com.oracle.svm.core.posix.darwin;
 
-import static com.oracle.svm.core.posix.headers.darwin.DarwinVirtualMemory.VM_PROT_READ;
-import static com.oracle.svm.core.posix.headers.darwin.DarwinVirtualMemory.VM_PROT_WRITE;
-import static com.oracle.svm.core.posix.headers.darwin.DarwinVirtualMemory.VM_REGION_BASIC_INFO_64;
-import static com.oracle.svm.core.posix.headers.darwin.DarwinVirtualMemory.VM_REGION_SUBMAP_INFO_COUNT_64;
-import static com.oracle.svm.core.posix.headers.darwin.DarwinVirtualMemory.mach_task_self;
-import static com.oracle.svm.core.posix.headers.darwin.DarwinVirtualMemory.mach_vm_region;
-import static com.oracle.svm.core.posix.headers.darwin.DarwinVirtualMemory.vm_region_basic_info_data_64_t;
+import static com.oracle.svm.guest.staging.core.posix.headers.darwin.DarwinVirtualMemory.VM_PROT_READ;
+import static com.oracle.svm.guest.staging.core.posix.headers.darwin.DarwinVirtualMemory.VM_PROT_WRITE;
+import static com.oracle.svm.guest.staging.core.posix.headers.darwin.DarwinVirtualMemory.VM_REGION_BASIC_INFO_64;
+import static com.oracle.svm.guest.staging.core.posix.headers.darwin.DarwinVirtualMemory.VM_REGION_SUBMAP_INFO_COUNT_64;
+import static com.oracle.svm.guest.staging.core.posix.headers.darwin.DarwinVirtualMemory.mach_task_self;
+import static com.oracle.svm.guest.staging.core.posix.headers.darwin.DarwinVirtualMemory.mach_vm_region;
+import static com.oracle.svm.guest.staging.core.posix.headers.darwin.DarwinVirtualMemory.vm_region_basic_info_data_64_t;
 
 import org.graalvm.nativeimage.StackValue;
 import org.graalvm.nativeimage.c.type.CIntPointer;
@@ -39,8 +39,8 @@ import org.graalvm.word.UnsignedWord;
 
 import com.oracle.svm.shared.Uninterruptible;
 import com.oracle.svm.shared.singletons.AutomaticallyRegisteredImageSingleton;
-import com.oracle.svm.core.posix.headers.Pthread;
-import com.oracle.svm.core.posix.headers.darwin.DarwinPthread;
+import com.oracle.svm.guest.staging.core.posix.headers.Pthread;
+import com.oracle.svm.guest.staging.core.posix.headers.darwin.DarwinPthread;
 import com.oracle.svm.guest.staging.core.stack.StackOverflowCheck;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.AllAccess;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.SingleLayer;

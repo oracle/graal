@@ -24,13 +24,13 @@
  */
 package com.oracle.svm.core.posix.linux;
 
-import static com.oracle.svm.core.posix.headers.Mman.MAP_FAILED;
-import static com.oracle.svm.core.posix.headers.Mman.MAP_SHARED;
-import static com.oracle.svm.core.posix.headers.Mman.PROT_READ;
-import static com.oracle.svm.core.posix.headers.Mman.PROT_WRITE;
-import static com.oracle.svm.core.posix.headers.Mman.NoTransitions.mmap;
-import static com.oracle.svm.core.posix.headers.Mman.NoTransitions.shm_open;
-import static com.oracle.svm.core.posix.headers.Mman.NoTransitions.shm_unlink;
+import static com.oracle.svm.guest.staging.core.posix.headers.Mman.MAP_FAILED;
+import static com.oracle.svm.guest.staging.core.posix.headers.Mman.MAP_SHARED;
+import static com.oracle.svm.guest.staging.core.posix.headers.Mman.PROT_READ;
+import static com.oracle.svm.guest.staging.core.posix.headers.Mman.PROT_WRITE;
+import static com.oracle.svm.guest.staging.core.posix.headers.Mman.NoTransitions.mmap;
+import static com.oracle.svm.guest.staging.core.posix.headers.Mman.NoTransitions.shm_open;
+import static com.oracle.svm.guest.staging.core.posix.headers.Mman.NoTransitions.shm_unlink;
 
 import org.graalvm.nativeimage.StackValue;
 import org.graalvm.nativeimage.c.struct.SizeOf;
@@ -47,9 +47,9 @@ import com.oracle.svm.guest.staging.core.headers.LibC;
 import com.oracle.svm.core.os.VirtualMemoryProvider;
 import com.oracle.svm.core.os.VirtualMemoryProvider.Access;
 import com.oracle.svm.core.pltgot.GOTHeapSupport;
-import com.oracle.svm.core.posix.headers.Errno;
-import com.oracle.svm.core.posix.headers.Fcntl;
-import com.oracle.svm.core.posix.headers.Unistd;
+import com.oracle.svm.guest.staging.core.posix.headers.Errno;
+import com.oracle.svm.guest.staging.core.posix.headers.Fcntl;
+import com.oracle.svm.guest.staging.core.posix.headers.Unistd;
 import com.oracle.svm.core.thread.VMThreads;
 import com.oracle.svm.shared.Uninterruptible;
 import com.oracle.svm.guest.staging.c.CGlobalData;

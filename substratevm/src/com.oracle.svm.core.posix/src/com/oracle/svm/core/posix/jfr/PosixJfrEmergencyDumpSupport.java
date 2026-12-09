@@ -26,8 +26,8 @@
 
 package com.oracle.svm.core.posix.jfr;
 
-import static com.oracle.svm.core.posix.headers.Fcntl.O_NOFOLLOW;
-import static com.oracle.svm.core.posix.headers.Fcntl.O_RDONLY;
+import static com.oracle.svm.guest.staging.core.posix.headers.Fcntl.O_NOFOLLOW;
+import static com.oracle.svm.guest.staging.core.posix.headers.Fcntl.O_RDONLY;
 
 import java.nio.charset.StandardCharsets;
 
@@ -45,10 +45,10 @@ import com.oracle.svm.core.feature.InternalFeature;
 import com.oracle.svm.core.jfr.AbstractJfrEmergencyDumpSupport;
 import com.oracle.svm.core.jfr.JfrEmergencyDumpSupport;
 import com.oracle.svm.core.os.RawFileOperationSupport.RawFileDescriptor;
-import com.oracle.svm.core.posix.headers.Dirent;
-import com.oracle.svm.core.posix.headers.Fcntl;
-import com.oracle.svm.core.posix.headers.Time;
-import com.oracle.svm.core.posix.headers.Unistd;
+import com.oracle.svm.guest.staging.core.posix.headers.Dirent;
+import com.oracle.svm.guest.staging.core.posix.headers.Fcntl;
+import com.oracle.svm.guest.staging.core.posix.headers.Time;
+import com.oracle.svm.guest.staging.core.posix.headers.Unistd;
 import com.oracle.svm.shared.util.UnsignedUtils;
 import com.oracle.svm.shared.Uninterruptible;
 import com.oracle.svm.shared.feature.AutomaticallyRegisteredFeature;

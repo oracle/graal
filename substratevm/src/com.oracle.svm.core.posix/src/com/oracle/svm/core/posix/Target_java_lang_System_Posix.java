@@ -33,7 +33,7 @@ import com.oracle.svm.core.annotate.Alias;
 import com.oracle.svm.core.annotate.RecomputeFieldValue;
 import com.oracle.svm.core.annotate.Substitute;
 import com.oracle.svm.core.annotate.TargetClass;
-import com.oracle.svm.core.posix.headers.Time;
+import com.oracle.svm.guest.staging.core.posix.headers.Time;
 import com.oracle.svm.shared.util.TimeUtils;
 
 @TargetClass(java.lang.System.class)

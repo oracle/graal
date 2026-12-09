@@ -27,7 +27,7 @@ package com.oracle.svm.core.posix.jdk;
 import com.oracle.svm.core.annotate.Substitute;
 import com.oracle.svm.core.annotate.TargetClass;
 import com.oracle.svm.core.posix.PosixSignalHandlerSupport;
-import com.oracle.svm.core.posix.headers.Signal;
+import com.oracle.svm.guest.staging.core.posix.headers.Signal;
 
 @TargetClass(className = "jdk.internal.misc.Signal")
 final class Target_jdk_internal_misc_Signal {

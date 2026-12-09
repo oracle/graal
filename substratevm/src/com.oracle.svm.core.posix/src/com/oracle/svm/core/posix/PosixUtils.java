@@ -24,7 +24,7 @@
  */
 package com.oracle.svm.core.posix;
 
-import static com.oracle.svm.core.posix.headers.Unistd._SC_GETPW_R_SIZE_MAX;
+import static com.oracle.svm.guest.staging.core.posix.headers.Unistd._SC_GETPW_R_SIZE_MAX;
 import static com.oracle.svm.shared.Uninterruptible.CALLED_FROM_UNINTERRUPTIBLE_CODE;
 
 import java.io.FileDescriptor;
@@ -50,17 +50,17 @@ import com.oracle.svm.guest.staging.core.graal.stackvalue.UnsafeStackValue;
 import com.oracle.svm.guest.staging.core.headers.LibC;
 import com.oracle.svm.core.memory.NullableNativeMemory;
 import com.oracle.svm.core.nmt.NmtCategory;
-import com.oracle.svm.core.posix.headers.Dlfcn;
-import com.oracle.svm.core.posix.headers.Errno;
-import com.oracle.svm.core.posix.headers.Pwd;
-import com.oracle.svm.core.posix.headers.Pwd.passwd;
-import com.oracle.svm.core.posix.headers.Pwd.passwdPointer;
-import com.oracle.svm.core.posix.headers.Time;
-import com.oracle.svm.core.posix.headers.Unistd;
-import com.oracle.svm.core.posix.headers.Wait;
-import com.oracle.svm.core.posix.headers.darwin.DarwinTime;
-import com.oracle.svm.core.posix.headers.linux.LinuxTime;
 import com.oracle.svm.guest.staging.core.graal.KnownIntrinsics;
+import com.oracle.svm.guest.staging.core.posix.headers.Dlfcn;
+import com.oracle.svm.guest.staging.core.posix.headers.Errno;
+import com.oracle.svm.guest.staging.core.posix.headers.Pwd;
+import com.oracle.svm.guest.staging.core.posix.headers.Pwd.passwd;
+import com.oracle.svm.guest.staging.core.posix.headers.Pwd.passwdPointer;
+import com.oracle.svm.guest.staging.core.posix.headers.Time;
+import com.oracle.svm.guest.staging.core.posix.headers.Unistd;
+import com.oracle.svm.guest.staging.core.posix.headers.Wait;
+import com.oracle.svm.guest.staging.core.posix.headers.darwin.DarwinTime;
+import com.oracle.svm.guest.staging.core.posix.headers.linux.LinuxTime;
 import com.oracle.svm.shared.util.BasedOnJDKFile;
 import com.oracle.svm.shared.util.VMError;
 import com.oracle.svm.shared.Uninterruptible;

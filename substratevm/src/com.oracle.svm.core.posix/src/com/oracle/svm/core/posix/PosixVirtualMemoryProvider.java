@@ -24,19 +24,19 @@
  */
 package com.oracle.svm.core.posix;
 
-import static com.oracle.svm.core.posix.headers.Mman.MAP_ANON;
-import static com.oracle.svm.core.posix.headers.Mman.MAP_FAILED;
-import static com.oracle.svm.core.posix.headers.Mman.MAP_FIXED;
-import static com.oracle.svm.core.posix.headers.Mman.MAP_JIT;
-import static com.oracle.svm.core.posix.headers.Mman.MAP_NORESERVE;
-import static com.oracle.svm.core.posix.headers.Mman.MAP_PRIVATE;
-import static com.oracle.svm.core.posix.headers.Mman.PROT_EXEC;
-import static com.oracle.svm.core.posix.headers.Mman.PROT_NONE;
-import static com.oracle.svm.core.posix.headers.Mman.PROT_READ;
-import static com.oracle.svm.core.posix.headers.Mman.PROT_WRITE;
-import static com.oracle.svm.core.posix.headers.Mman.NoTransitions.mmap;
-import static com.oracle.svm.core.posix.headers.Mman.NoTransitions.mprotect;
-import static com.oracle.svm.core.posix.headers.Mman.NoTransitions.munmap;
+import static com.oracle.svm.guest.staging.core.posix.headers.Mman.MAP_ANON;
+import static com.oracle.svm.guest.staging.core.posix.headers.Mman.MAP_FAILED;
+import static com.oracle.svm.guest.staging.core.posix.headers.Mman.MAP_FIXED;
+import static com.oracle.svm.guest.staging.core.posix.headers.Mman.MAP_JIT;
+import static com.oracle.svm.guest.staging.core.posix.headers.Mman.MAP_NORESERVE;
+import static com.oracle.svm.guest.staging.core.posix.headers.Mman.MAP_PRIVATE;
+import static com.oracle.svm.guest.staging.core.posix.headers.Mman.PROT_EXEC;
+import static com.oracle.svm.guest.staging.core.posix.headers.Mman.PROT_NONE;
+import static com.oracle.svm.guest.staging.core.posix.headers.Mman.PROT_READ;
+import static com.oracle.svm.guest.staging.core.posix.headers.Mman.PROT_WRITE;
+import static com.oracle.svm.guest.staging.core.posix.headers.Mman.NoTransitions.mmap;
+import static com.oracle.svm.guest.staging.core.posix.headers.Mman.NoTransitions.mprotect;
+import static com.oracle.svm.guest.staging.core.posix.headers.Mman.NoTransitions.munmap;
 import static org.graalvm.word.impl.Word.nullPointer;
 
 import java.util.random.RandomGenerator;
@@ -55,7 +55,7 @@ import com.oracle.svm.core.SubstrateOptions;
 import com.oracle.svm.core.feature.InternalFeature;
 import com.oracle.svm.core.imagelayer.ImageLayerBuildingSupport;
 import com.oracle.svm.core.os.VirtualMemoryProvider;
-import com.oracle.svm.core.posix.headers.Unistd;
+import com.oracle.svm.guest.staging.core.posix.headers.Unistd;
 import com.oracle.svm.core.util.PointerUtils;
 import com.oracle.svm.guest.staging.c.CGlobalData;
 import com.oracle.svm.guest.staging.c.CGlobalDataFactory;

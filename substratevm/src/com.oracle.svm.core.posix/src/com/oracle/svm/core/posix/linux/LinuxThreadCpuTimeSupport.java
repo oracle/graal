@@ -24,6 +24,8 @@
  */
 package com.oracle.svm.core.posix.linux;
 
+import com.oracle.svm.guest.staging.core.posix.linux.LinuxLibCHelper;
+
 import org.graalvm.nativeimage.CurrentIsolate;
 import org.graalvm.nativeimage.IsolateThread;
 import org.graalvm.nativeimage.StackValue;
@@ -33,10 +35,10 @@ import com.oracle.svm.core.SubstrateOptions;
 import com.oracle.svm.shared.Uninterruptible;
 import com.oracle.svm.shared.singletons.AutomaticallyRegisteredImageSingleton;
 import com.oracle.svm.guest.staging.core.graal.stackvalue.UnsafeStackValue;
-import com.oracle.svm.core.posix.headers.Pthread.pthread_t;
-import com.oracle.svm.core.posix.headers.Time.timespec;
-import com.oracle.svm.core.posix.headers.linux.LinuxPthread;
-import com.oracle.svm.core.posix.headers.linux.LinuxTime;
+import com.oracle.svm.guest.staging.core.posix.headers.Pthread.pthread_t;
+import com.oracle.svm.guest.staging.core.posix.headers.Time.timespec;
+import com.oracle.svm.guest.staging.core.posix.headers.linux.LinuxPthread;
+import com.oracle.svm.guest.staging.core.posix.headers.linux.LinuxTime;
 import com.oracle.svm.guest.staging.core.thread.ThreadCpuTimeSupport;
 import com.oracle.svm.core.thread.VMThreads;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.RuntimeAccessOnly;
