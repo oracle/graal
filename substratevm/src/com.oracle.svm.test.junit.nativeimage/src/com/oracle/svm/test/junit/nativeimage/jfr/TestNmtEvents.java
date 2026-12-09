@@ -35,8 +35,8 @@ import org.graalvm.word.impl.Word;
 import org.junit.Test;
 
 import com.oracle.svm.core.jfr.JfrEvent;
-import com.oracle.svm.core.memory.NativeMemory;
-import com.oracle.svm.core.nmt.NmtCategory;
+import com.oracle.svm.guest.staging.core.memory.NativeMemory;
+import com.oracle.svm.guest.staging.core.nmt.NmtCategory;
 
 import jdk.jfr.Recording;
 import jdk.jfr.consumer.RecordedEvent;

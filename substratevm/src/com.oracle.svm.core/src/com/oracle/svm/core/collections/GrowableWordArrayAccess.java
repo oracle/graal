@@ -30,8 +30,8 @@ import org.graalvm.word.impl.Word;
 
 import com.oracle.svm.core.SubstrateTarget;
 import com.oracle.svm.guest.staging.core.UnmanagedMemoryUtil;
-import com.oracle.svm.core.memory.NullableNativeMemory;
-import com.oracle.svm.core.nmt.NmtCategory;
+import com.oracle.svm.guest.staging.core.memory.NullableNativeMemory;
+import com.oracle.svm.guest.staging.core.nmt.NmtCategory;
 
 public class GrowableWordArrayAccess {
     private static final int INITIAL_CAPACITY = 10;

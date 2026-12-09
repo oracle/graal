@@ -35,10 +35,10 @@ import org.junit.Test;
 
 import com.oracle.svm.core.SubstrateOptions;
 import com.oracle.svm.core.VMInspectionOptions;
-import com.oracle.svm.core.memory.NativeMemory;
-import com.oracle.svm.core.memory.NullableNativeMemory;
-import com.oracle.svm.core.nmt.NativeMemoryTracking;
-import com.oracle.svm.core.nmt.NmtCategory;
+import com.oracle.svm.guest.staging.core.memory.NativeMemory;
+import com.oracle.svm.guest.staging.core.memory.NullableNativeMemory;
+import com.oracle.svm.guest.staging.core.nmt.NativeMemoryTracking;
+import com.oracle.svm.guest.staging.core.nmt.NmtCategory;
 
 public class NativeMemoryTrackingTests {
     private static final int K = 1024;

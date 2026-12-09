@@ -39,8 +39,8 @@ import org.graalvm.word.WordBase;
 import org.graalvm.word.impl.Word;
 
 import com.oracle.svm.core.VMInspectionOptions;
-import com.oracle.svm.core.nmt.NativeMemoryTracking;
-import com.oracle.svm.core.nmt.NmtCategory;
+import com.oracle.svm.guest.staging.core.nmt.NativeMemoryTracking;
+import com.oracle.svm.guest.staging.core.nmt.NmtCategory;
 import com.oracle.svm.core.os.AuxiliaryImageIOProvider;
 import com.oracle.svm.core.os.AuxiliaryImageIOProvider.FileDesc;
 import com.oracle.svm.core.os.VirtualMemoryProvider;
