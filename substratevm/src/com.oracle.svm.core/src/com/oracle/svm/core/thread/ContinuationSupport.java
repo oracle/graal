@@ -40,7 +40,7 @@ import com.oracle.svm.core.SubstrateTarget;
 import com.oracle.svm.core.code.CodeInfoQueryResult;
 import com.oracle.svm.core.deopt.Deoptimizer;
 import com.oracle.svm.core.graal.nodes.WriteStackPointerNode;
-import com.oracle.svm.core.heap.StoredContinuation;
+import com.oracle.svm.guest.staging.core.heap.StoredContinuation;
 import com.oracle.svm.core.heap.StoredContinuationAccess;
 import com.oracle.svm.core.imagelayer.LayeredFoldResolver;
 import com.oracle.svm.core.stack.JavaFrame;

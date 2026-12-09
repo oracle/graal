@@ -38,13 +38,18 @@ import com.oracle.svm.core.jdk.strings.StringInternSupport;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.BuildtimeAccessOnly;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.NoLayeredCallbacks;
 import com.oracle.svm.shared.singletons.traits.SingletonTraits;
+import com.oracle.svm.util.GuestAccess;
 
 import jdk.graal.compiler.core.common.SuppressFBWarnings;
+import jdk.vm.ci.meta.JavaConstant;
 
 /**
  * Performs de-duplication of String without using {@link String#intern}. Calling
  * {@link String#intern} has negative side effects on the image size because all interned strings
  * must be maintained in an array in the image heap, see {@link StringInternSupport}.
+ * <p>
+ * {@code GR-82215} tracks migrating the remaining builder-string callers so this class only
+ * deduplicates guest strings represented as {@link JavaConstant} values.
  */
 @AutomaticallyRegisteredImageSingleton
 @SingletonTraits(access = BuildtimeAccessOnly.class, layeredCallbacks = NoLayeredCallbacks.class)
@@ -60,6 +65,7 @@ public class HostedStringDeduplication {
      * {@link ConcurrentMap#putIfAbsent}. The key and value are always the same.
      */
     private final ConcurrentMap<String, String> deduplicatedStrings = new ConcurrentHashMap<>();
+    private final ConcurrentMap<String, JavaConstant> deduplicatedGuestStrings = new ConcurrentHashMap<>();
 
     HostedStringDeduplication() {
     }
@@ -97,6 +103,25 @@ public class HostedStringDeduplication {
 
         assert !isInternedString(result);
         return result;
+    }
+
+    /**
+     * Returns a shared, non-interned guest string constant, or {@link JavaConstant#NULL_POINTER}
+     * for a null input. Use the canonical builder string as the key so equal text is transferred
+     * to the guest only once.
+     */
+    public JavaConstant deduplicateGuestString(String s) {
+        if (s == null) {
+            return JavaConstant.NULL_POINTER;
+        }
+        return deduplicatedGuestStrings.computeIfAbsent(deduplicate(s, true), text -> {
+            GuestAccess access = GuestAccess.get();
+            if (!access.isFullyIsolated()) {
+                return access.getSnippetReflection().forObject(text);
+            }
+            /* Make a fresh guest String even if the transfer returns an interned one. */
+            return access.invoke(access.elements.java_lang_String_init_String, null, access.asGuestString(text));
+        });
     }
 
     /**

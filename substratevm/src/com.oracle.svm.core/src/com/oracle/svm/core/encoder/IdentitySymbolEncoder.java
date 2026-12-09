@@ -28,6 +28,8 @@ import com.oracle.svm.shared.singletons.traits.BuiltinTraits.BuildtimeAccessOnly
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.NoLayeredCallbacks;
 import com.oracle.svm.shared.singletons.traits.SingletonTraits;
 
+import jdk.vm.ci.meta.ResolvedJavaType;
+
 /**
  * This encoder returns the symbol names unmodified.
  */
@@ -49,17 +51,17 @@ public final class IdentitySymbolEncoder implements SymbolEncoder {
     }
 
     @Override
-    public String encodeSourceFile(String sourceFileName, Class<?> clazz) {
+    public String encodeSourceFile(String sourceFileName, ResolvedJavaType type) {
         return sourceFileName;
     }
 
     @Override
-    public String encodeMethod(String methodName, Class<?> clazz) {
+    public String encodeMethod(String methodName, ResolvedJavaType type) {
         return methodName;
     }
 
     @Override
-    public String encodeField(String fieldName, Class<?> clazz) {
+    public String encodeField(String fieldName, ResolvedJavaType type) {
         return fieldName;
     }
 }

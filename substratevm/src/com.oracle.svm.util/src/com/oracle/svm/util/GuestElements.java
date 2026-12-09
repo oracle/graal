@@ -139,12 +139,17 @@ public abstract sealed class GuestElements permits GuestAccess.GuestElementsImpl
     public final ResolvedJavaMethod java_lang_Class_forName = lookupMethod(java_lang_Class, "forName", String.class, boolean.class, ClassLoader.class);
     public final ResolvedJavaMethod java_lang_Class_getAnnotation = lookupMethod(java_lang_Class, "getAnnotation", Class.class);
     public final ResolvedJavaMethod java_lang_Class_getClassLoader = lookupMethod(java_lang_Class, "getClassLoader");
+    public final ResolvedJavaMethod java_lang_Class_getDeclaringClass0 = lookupMethod(java_lang_Class, "getDeclaringClass0");
     public final ResolvedJavaMethod java_lang_Class_getGenericSignature0 = lookupMethod(java_lang_Class, "getGenericSignature0");
+    public final ResolvedJavaMethod java_lang_Class_getNestHost = lookupMethod(java_lang_Class, "getNestHost");
     public final ResolvedJavaMethod java_lang_Class_getNestMembers = lookupMethod(java_lang_Class, "getNestMembers");
     public final ResolvedJavaMethod java_lang_Class_getRecordComponents = lookupMethod(java_lang_Class, "getRecordComponents");
     public final ResolvedJavaMethod java_lang_Class_getSigners = lookupMethod(java_lang_Class, "getSigners");
+    public final ResolvedJavaMethod java_lang_Class_getSimpleBinaryName0 = lookupMethod(java_lang_Class, "getSimpleBinaryName0");
     public final ResolvedJavaMethod java_lang_Class_getModifiers = lookupMethod(java_lang_Class, "getModifiers");
     public final ResolvedJavaMethod java_lang_Class_getResourceAsStream = lookupMethod(java_lang_Class, "getResourceAsStream", String.class);
+    public final ResolvedJavaMethod java_lang_Class_isRecord = lookupMethod(java_lang_Class, "isRecord");
+    public final ResolvedJavaMethod java_lang_Class_isSealed = lookupMethod(java_lang_Class, "isSealed");
 
     public final ResolvedJavaType java_lang_ClassLoader = lookupType(ClassLoader.class);
     public final ResolvedJavaMethod java_lang_ClassLoader_getName = lookupMethod(java_lang_ClassLoader, "getName");
@@ -189,6 +194,7 @@ public abstract sealed class GuestElements permits GuestAccess.GuestElementsImpl
     public final ResolvedJavaMethod java_lang_Object_toString = lookupMethod(java_lang_Object, "toString");
 
     public final ResolvedJavaType java_lang_String = lookupType(String.class);
+    public final ResolvedJavaMethod java_lang_String_init_String = JVMCIReflectionUtil.getDeclaredConstructor(java_lang_String, java_lang_String);
 
     public final ResolvedJavaType java_lang_Package = lookupType(Package.class);
 
@@ -310,6 +316,7 @@ public abstract sealed class GuestElements permits GuestAccess.GuestElementsImpl
     public final ResolvedJavaType CFunction = lookupType(CFunction.class);
     public final ResolvedJavaType InvokeCFunctionPointer = lookupType(InvokeCFunctionPointer.class);
     public final ResolvedJavaType InternalVMMethod = lookupType("com.oracle.svm.guest.staging.jdk.InternalVMMethod");
+    public final ResolvedJavaType FillerArray = lookupType("com.oracle.svm.guest.staging.core.heap.FillerArray");
     public final ResolvedJavaType FieldValueTransformer = lookupType(FieldValueTransformer.class);
     public final ResolvedJavaMethod FieldValueTransformer_transform = lookupMethod(FieldValueTransformer, "transform", Object.class, Object.class);
     public final ResolvedJavaMethod FieldValueTransformer_isAvailable = lookupMethod(FieldValueTransformer, "isAvailable");

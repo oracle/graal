@@ -22,33 +22,36 @@
  * or visit www.oracle.com if you need additional information or have any
  * questions.
  */
-package com.oracle.svm.core.heap;
+package com.oracle.svm.guest.staging.core.heap;
 
 import org.graalvm.nativeimage.c.function.CodePointer;
 import org.graalvm.word.Pointer;
 import org.graalvm.word.impl.Word;
 
 import com.oracle.svm.guest.staging.hub.Hybrid;
-import com.oracle.svm.guest.staging.core.heap.Heap;
 
 /**
- * Persisted execution state of a yielded continuation, use via {@link StoredContinuationAccess}.
+ * Persisted execution state of a yielded continuation, use via {@code StoredContinuationAccess}.
  *
  * Stored continuations are {@link Hybrid} objects where the array part contains the raw stack data.
  * After writing the stack data into the object, we manually emit the correct GC write barriers for
  * all the references (see {@link Heap#dirtyAllReferencesOf}).
+ * <p>
+ * {@code GR-82223} tracks moving more stored-continuation support into the guest. The fields are
+ * public for the core {@code StoredContinuationAccess} helper and should become package-private
+ * once that helper accesses them from this package.
  */
 @Hybrid(componentType = Word.class)
 public final class StoredContinuation {
-    CodePointer ip;
+    public CodePointer ip;
 
     /**
      * The stack pointer (of the top frame) while yielding on the original carrier thread, for
      * adjusting frame pointers and spilled stack pointers when mounting on another carrier thread.
      */
-    Pointer originalCarrierSP;
+    public Pointer originalCarrierSP;
 
-    /** Must be allocated via {@link StoredContinuationAccess}. */
+    /** Must be allocated via {@code StoredContinuationAccess}. */
     private StoredContinuation() {
     }
 }

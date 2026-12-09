@@ -29,11 +29,14 @@ import org.graalvm.nativeimage.Platform;
 import org.graalvm.nativeimage.Platforms;
 
 import jdk.graal.compiler.api.replacements.Fold;
+import jdk.vm.ci.meta.ResolvedJavaType;
 
 /**
  * This interface provides hooks to encode the names of modules, packages, classes, source files,
  * methods, and fields. Encoding these symbols allows an implementation to control which names are
- * present in the image, as well as those included in stack traces and heap dumps.
+ * present in the image, as well as those included in stack traces and heap dumps. Type arguments
+ * may be hosted or analysis wrappers around guest JVMCI types; implementations that need a
+ * different representation should normalize them there.
  */
 @Platforms(Platform.HOSTED_ONLY.class)
 public interface SymbolEncoder {
@@ -43,11 +46,11 @@ public interface SymbolEncoder {
 
     String encodeClass(String className);
 
-    String encodeSourceFile(String sourceFileName, Class<?> clazz);
+    String encodeSourceFile(String sourceFileName, ResolvedJavaType type);
 
-    String encodeMethod(String methodName, Class<?> clazz);
+    String encodeMethod(String methodName, ResolvedJavaType type);
 
-    String encodeField(String fieldName, Class<?> clazz);
+    String encodeField(String fieldName, ResolvedJavaType type);
 
     @Fold
     static SymbolEncoder singleton() {

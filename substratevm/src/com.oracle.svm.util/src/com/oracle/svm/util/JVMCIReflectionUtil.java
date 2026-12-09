@@ -479,6 +479,15 @@ public final class JVMCIReflectionUtil {
      * @throws IllegalArgumentException if {@code element} is not one of the supported JVMCI elements
      */
     public static String getGenericSignature(Annotated element) {
+        JavaConstant signature = getGenericSignatureConstant(element);
+        return signature.isNull() ? null : GuestAccess.get().asHostString(signature);
+    }
+
+    /**
+     * Like {@link #getGenericSignature(Annotated)}, but returns the guest string constant or
+     * {@link JavaConstant#NULL_POINTER} without copying the signature to the builder.
+     */
+    public static JavaConstant getGenericSignatureConstant(Annotated element) {
         GuestAccess access = GuestAccess.get();
         ResolvedJavaMethod accessor;
         if (element instanceof ResolvedJavaType) {
@@ -494,13 +503,9 @@ public final class JVMCIReflectionUtil {
         }
         JavaConstant receiver = asReflectionConstant(access, element);
         if (receiver == null || receiver.isNull()) {
-            return null;
+            return JavaConstant.NULL_POINTER;
         }
-        JavaConstant signature = access.invoke(accessor, receiver);
-        if (signature.isNull()) {
-            return null;
-        }
-        return access.asHostString(signature);
+        return access.invoke(accessor, receiver);
     }
 
     /**
@@ -600,20 +605,41 @@ public final class JVMCIReflectionUtil {
      * Returns the Java language modifiers for {@code type}, equivalent to
      * {@link Class#getModifiers()} on the underlying class.
      * <p>
-     * Unlike {@link ResolvedJavaType#getModifiers()}, this method includes member-class modifiers
-     * such as {@link java.lang.reflect.Modifier#STATIC} that are stored in the {@code InnerClasses}
-     * attribute instead of the class access flags. Use this method when migrating code that
-     * depends on the Java language modifiers returned by core reflection. Otherwise, prefer
-     * {@link ResolvedJavaType#getModifiers()} to avoid invoking guest code.
+     * Unlike {@link ResolvedJavaType#getModifiers()}, this method includes modifiers stored in the
+     * {@code InnerClasses} attribute, such as {@link java.lang.reflect.Modifier#STATIC} on member
+     * classes and local records and enums. It invokes {@code Class.getModifiers()} directly:
+     * probing {@link ResolvedJavaType#isMember()} first can resolve the declaring class and throw a
+     * linkage error. Prefer {@link ResolvedJavaType#getModifiers()} when raw class access flags
+     * suffice.
      */
     public static int getJavaLanguageModifiers(ResolvedJavaType type) {
-        if (!type.isMember() && !type.isArray()) {
-            return type.getModifiers();
-        }
         GuestAccess access = GuestAccess.get();
         ConstantReflectionProvider constantReflection = access.getProviders().getConstantReflection();
         JavaConstant classConstant = constantReflection.asJavaClass(OriginalClassProvider.getOriginalType(type));
         return access.invoke(access.elements.java_lang_Class_getModifiers, classConstant).asInt();
+    }
+
+    /**
+     * Returns {@link Class#isRecord()} for the guest class mirror. HotSpot JVMCI can disagree with
+     * reflection when a nested record is final in its class header but not in its
+     * {@code InnerClasses} entry (GR-82738).
+     */
+    public static boolean isRecord(ResolvedJavaType type) {
+        GuestAccess access = GuestAccess.get();
+        ConstantReflectionProvider constantReflection = access.getProviders().getConstantReflection();
+        JavaConstant classConstant = constantReflection.asJavaClass(OriginalClassProvider.getOriginalType(type));
+        return access.invoke(access.elements.java_lang_Class_isRecord, classConstant).asBoolean();
+    }
+
+    /**
+     * Returns whether the guest class mirror is sealed, as reported by {@link Class#isSealed()}.
+     */
+    public static boolean isSealed(ResolvedJavaType type) {
+        // GR-82205: HotSpot JVMCI reports an empty PermittedSubclasses attribute as unsealed.
+        GuestAccess access = GuestAccess.get();
+        ConstantReflectionProvider constantReflection = access.getProviders().getConstantReflection();
+        JavaConstant classConstant = constantReflection.asJavaClass(OriginalClassProvider.getOriginalType(type));
+        return access.invoke(access.elements.java_lang_Class_isSealed, classConstant).asBoolean();
     }
 
     /**

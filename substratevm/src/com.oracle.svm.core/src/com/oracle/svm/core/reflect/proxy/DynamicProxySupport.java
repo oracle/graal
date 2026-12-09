@@ -110,9 +110,6 @@ public class DynamicProxySupport implements DynamicProxyRegistry {
     private final EconomicMap<ProxyCacheKey, Object> proxyCache = ImageHeapMap.create("proxyCache");
 
     @Platforms(Platform.HOSTED_ONLY.class) //
-    private final EconomicMap<Class<?>, ClassLoader> proxyClassClassloaders = EconomicMap.create();
-
-    @Platforms(Platform.HOSTED_ONLY.class) //
     private final Function<Class<?>, ClassLoader> loaderAccessor;
 
     @Platforms(Platform.HOSTED_ONLY.class)
@@ -177,45 +174,16 @@ public class DynamicProxySupport implements DynamicProxyRegistry {
                 reflectionSupport.register(AccessCondition.unconditional(), preserved, intf.getMethods());
             }
 
-            ClassLoader proxyRuntimeLoader = getCommonClassLoaderOrFail(null, loaderAccessor, interfaces);
-            /* Cache the loader for hub creation if it differs from the hosted proxy's loader. */
-            if (proxyRuntimeLoader != clazz.getClassLoader()) {
-                synchronized (proxyClassClassloaders) {
-                    proxyClassClassloaders.put(clazz, proxyRuntimeLoader);
-                }
-            }
+            /*
+             * Validate the effective loaders during registration so any incompatibility is stored
+             * in the proxy cache in the same way as other proxy creation errors.
+             */
+            getCommonClassLoaderOrFail(null, loaderAccessor, interfaces);
 
             return clazz;
         } catch (Throwable t) {
             return t;
         }
-    }
-
-    @Platforms(Platform.HOSTED_ONLY.class)
-    public ClassLoader getHubClassLoader(Class<?> clazz) {
-        /* Proxy arrays inherit the remapped loader of their elemental proxy class. */
-        Class<?> elementalType = clazz;
-        while (elementalType.isArray()) {
-            elementalType = elementalType.getComponentType();
-        }
-        if (!Proxy.isProxyClass(elementalType)) {
-            return loaderAccessor.apply(clazz);
-        }
-        /*
-         * Using synchronized on proxyClassClassloaders, since it is very rare that it gets written
-         * to in createProxyClass.
-         */
-        synchronized (proxyClassClassloaders) {
-            if (proxyClassClassloaders.containsKey(elementalType)) {
-                /*
-                 * If this is a proxy class we generated with createProxyClass, make sure it gets
-                 * the correct runtime-classloader (based on what runtime-classloader the interfaces
-                 * have that it was created for). Note that `null` is a valid classloader as well.
-                 */
-                return proxyClassClassloaders.get(elementalType);
-            }
-        }
-        return getCommonClassLoaderOrFail(null, loaderAccessor, elementalType.getInterfaces());
     }
 
     @Override

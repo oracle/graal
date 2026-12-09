@@ -117,7 +117,9 @@ public abstract class JavaStackFrameVisitor extends StackFrameVisitor {
      * physical frame. When a caller is walking virtual frames from a {@link DeoptimizedFrame},
      * {@code sp == null} because the deoptimized logical frame has no physical stack slot of its
      * own.
-     * When walking a {@link com.oracle.svm.core.heap.StoredContinuation} object, the {@code interpretedFrameData} is the replacement for {@code sp}.
+     * When walking a
+     * {@link com.oracle.svm.guest.staging.core.heap.StoredContinuation} object, the
+     * {@code interpretedFrameData} is the replacement for {@code sp}.
      *
      * The frame categories that reach this method use the parameters as follows:
      * <ul>

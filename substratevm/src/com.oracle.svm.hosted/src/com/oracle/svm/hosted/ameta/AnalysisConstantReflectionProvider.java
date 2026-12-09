@@ -380,18 +380,15 @@ public class AnalysisConstantReflectionProvider extends SharedConstantReflection
     @Override
     public ResolvedJavaType asJavaType(Constant constant) {
         if (constant instanceof JavaConstant javaConstant && metaAccess.isInstanceOf(javaConstant, Class.class)) {
-            /* All type constants must have a hosted object. */
-            Object hostedObject = Objects.requireNonNull(universe.getSnippetReflection().asObject(Object.class, javaConstant));
-            VMError.guarantee(!(hostedObject instanceof Class<?>), "Must not have java.lang.Class object: %s", hostedObject);
-            return getHostVM().lookupType((DynamicHub) hostedObject);
+            JavaConstant hubConstant = javaConstant instanceof ImageHeapConstant imageHub ? Objects.requireNonNull(imageHub.getHostedObject()) : javaConstant;
+            return getHostVM().lookupType(hubConstant);
         }
         return null;
     }
 
     @Override
     public JavaConstant asJavaClass(ResolvedJavaType type) {
-        JavaConstant hubConst = GuestAccess.get().getSnippetReflection().forObject(getHostVM().dynamicHub(type));
-        return universe.getHeapScanner().createImageHeapConstant(hubConst, ObjectScanner.OtherReason.UNKNOWN);
+        return universe.getHeapScanner().createImageHeapConstant(getHostVM().dynamicHubConstant(type), ObjectScanner.OtherReason.UNKNOWN);
     }
 
     @Override

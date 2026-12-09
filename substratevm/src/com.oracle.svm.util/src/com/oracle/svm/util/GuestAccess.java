@@ -423,6 +423,14 @@ public final class GuestAccess implements VMAccess {
     }
 
     /**
+     * Gets the nest host of a type by invoking {@link Class#getNestHost()} in the guest.
+     */
+    public ResolvedJavaType getNestHost(ResolvedJavaType type) {
+        JavaConstant classConstant = constantReflection.asJavaClass(OriginalClassProvider.getOriginalType(type));
+        return constantReflection.asJavaType(invoke(elements.java_lang_Class_getNestHost, classConstant));
+    }
+
+    /**
      * Gets the nest members of a type by invoking {@link Class#getNestMembers()} in the guest.
      */
     public ResolvedJavaType[] getNestMembers(ResolvedJavaType type) {

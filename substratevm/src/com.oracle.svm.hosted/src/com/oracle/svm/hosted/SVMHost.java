@@ -25,10 +25,7 @@
 package com.oracle.svm.hosted;
 
 import java.lang.reflect.AnnotatedElement;
-import java.lang.reflect.InvocationTargetException;
-import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
-import java.lang.reflect.Proxy;
 import java.nio.file.Path;
 import java.util.Collection;
 import java.util.Comparator;
@@ -47,7 +44,6 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
 
 import org.graalvm.collections.EconomicSet;
-import org.graalvm.nativeimage.AnnotationAccess;
 import org.graalvm.nativeimage.ImageSingletons;
 import org.graalvm.nativeimage.Platform;
 import org.graalvm.nativeimage.c.constant.CConstant;
@@ -84,14 +80,11 @@ import com.oracle.svm.core.encoder.SymbolEncoder;
 import com.oracle.svm.core.graal.meta.SubstrateForeignCallLinkage;
 import com.oracle.svm.core.graal.meta.SubstrateForeignCallsProvider;
 import com.oracle.svm.core.graal.stackvalue.StackValueNode;
-import com.oracle.svm.core.heap.FillerArray;
-import com.oracle.svm.core.heap.StoredContinuation;
 import com.oracle.svm.core.heap.Target_java_lang_ref_Reference;
 import com.oracle.svm.core.hub.PredefinedClassesSupport;
 import com.oracle.svm.core.imagelayer.DynamicImageLayerInfo;
 import com.oracle.svm.core.imagelayer.ImageLayerBuildingSupport;
 import com.oracle.svm.core.interpreter.InterpreterSupport;
-import com.oracle.svm.core.reflect.proxy.DynamicProxySupport;
 import com.oracle.svm.core.stringformat.StringFormatPhase;
 import com.oracle.svm.core.thread.ContinuationSupport;
 import com.oracle.svm.core.threadlocal.VMThreadLocalInfo;
@@ -99,11 +92,11 @@ import com.oracle.svm.core.threadlocal.VMThreadLocalSupport;
 import com.oracle.svm.core.util.Counter;
 import com.oracle.svm.core.util.HostedStringDeduplication;
 import com.oracle.svm.core.util.UserError;
+import com.oracle.svm.guest.staging.core.heap.StoredContinuation;
 import com.oracle.svm.guest.staging.core.heap.UnknownClass;
 import com.oracle.svm.guest.staging.core.hub.DynamicHub;
 import com.oracle.svm.guest.staging.core.hub.DynamicHubCompanion;
 import com.oracle.svm.guest.staging.hub.HubType;
-import com.oracle.svm.guest.staging.hub.Hybrid;
 import com.oracle.svm.guest.staging.hub.ReferenceType;
 import com.oracle.svm.hosted.analysis.SVMParsingSupport;
 import com.oracle.svm.hosted.c.libc.HostedLibCBase;
@@ -159,12 +152,12 @@ import jdk.graal.compiler.api.replacements.Fold;
 import jdk.graal.compiler.core.common.spi.ForeignCallDescriptor;
 import jdk.graal.compiler.core.common.spi.ForeignCallsProvider;
 import jdk.graal.compiler.debug.DebugContext;
-import jdk.graal.compiler.debug.GraalError;
 import jdk.graal.compiler.debug.MethodFilter;
 import jdk.graal.compiler.graph.Node;
 import jdk.graal.compiler.graph.Node.NodeIntrinsic;
 import jdk.graal.compiler.hotspot.word.HotSpotOperation;
 import jdk.graal.compiler.java.GraphBuilderPhase.Instance;
+import jdk.graal.compiler.java.LambdaUtils;
 import jdk.graal.compiler.nodes.StaticDeoptimizingNode;
 import jdk.graal.compiler.nodes.StructuredGraph;
 import jdk.graal.compiler.nodes.ValueNode;
@@ -184,6 +177,7 @@ import jdk.graal.compiler.phases.OptimisticOptimizations;
 import jdk.graal.compiler.phases.common.BoxNodeIdentityPhase;
 import jdk.graal.compiler.phases.common.CanonicalizerPhase;
 import jdk.graal.compiler.virtual.phases.ea.PartialEscapePhase;
+import jdk.graal.compiler.vmaccess.InvocationException;
 import jdk.internal.loader.NativeLibraries;
 import jdk.internal.vm.annotation.DontInline;
 import jdk.internal.vm.annotation.ForceInline;
@@ -201,8 +195,8 @@ import jdk.vm.ci.meta.annotation.Annotated;
 import jdk.vm.ci.runtime.JVMCI;
 
 public class SVMHost extends HostVM {
-    private final ConcurrentHashMap<AnalysisType, DynamicHub> typeToHub = new ConcurrentHashMap<>();
-    private final ConcurrentHashMap<DynamicHub, AnalysisType> hubToType = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<AnalysisType, JavaConstant> typeToHub = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<JavaConstant, AnalysisType> hubToType = new ConcurrentHashMap<>();
     private final boolean verifyNamingConventions;
 
     public enum UsageKind {
@@ -280,6 +274,8 @@ public class SVMHost extends HostVM {
     private final boolean isClosedTypeWorld = SubstrateOptions.useClosedTypeWorld();
     private final LayeredStaticFieldSupport layeredStaticFieldSupport;
     private final MetaAccessProvider originalMetaAccess;
+    private final ResolvedJavaMethod dynamicHubConstructor;
+    private final ResolvedJavaMethod computeReferenceType;
 
     private final ConstantExpressionRegistry constantExpressionRegistry;
 
@@ -295,6 +291,15 @@ public class SVMHost extends HostVM {
         this.annotationSubstitutions = annotationSubstitutions;
         this.missingRegistrationSupport = missingRegistrationSupport;
         this.originalMetaAccess = GuestAccess.get().getProviders().getMetaAccess();
+        /*
+         * Resolve this before hub creation starts, including the bootstrap hubs for Object and
+         * Cloneable. The constructor belongs to the original guest type, not the analysis universe.
+         */
+        this.dynamicHubConstructor = JVMCIReflectionUtil.getDeclaredConstructor(false, originalMetaAccess,
+                        originalMetaAccess.lookupJavaType(DynamicHub.class),
+                        Class.class, String.class, byte.class, ReferenceType.class, DynamicHub.class, DynamicHub.class, boolean.class,
+                        String.class, int.class, short.class, ClassLoader.class, Class.class, String.class, Object.class, String.class, int.class);
+        this.computeReferenceType = JVMCIReflectionUtil.getUniqueDeclaredMethod(originalMetaAccess, ReferenceType.class, "computeReferenceType", Class.class);
         this.stringTable = HostedStringDeduplication.singleton();
         this.forbiddenTypes = setupForbiddenTypes(options);
         this.automaticUnsafeTransformations = new AutomaticUnsafeTransformationSupport(options, annotationSubstitutions, loader);
@@ -469,18 +474,21 @@ public class SVMHost extends HostVM {
 
     @Override
     public void registerType(AnalysisType analysisType) {
-        DynamicHub hub = createHub(analysisType);
+        JavaConstant hub = createHub(analysisType);
 
         registerType(analysisType, hub);
     }
 
     @Override
     public void registerType(AnalysisType analysisType, int identityHashCode) {
-        DynamicHub hub = createHub(analysisType);
+        JavaConstant hub = createHub(analysisType);
 
+        /*
+         * The reverse-map key hashes the hub referent, so restore its persisted identity hash code
+         * before registering it in either map.
+         */
         ConstantReflectionProvider constantReflection = GuestAccess.get().getProviders().getConstantReflection();
-        JavaConstant hubConstant = GuestAccess.get().getSnippetReflection().forObject(hub);
-        int actualHashCode = constantReflection.makeIdentityHashCode(hubConstant, identityHashCode);
+        int actualHashCode = constantReflection.makeIdentityHashCode(hub, identityHashCode);
         if (actualHashCode != identityHashCode) {
             throw VMError.shouldNotReachHere("The identity hash code was already set to %d when trying to set it to %d from the base layer.",
                             actualHashCode, identityHashCode);
@@ -492,7 +500,7 @@ public class SVMHost extends HostVM {
     /**
      * Register the hub->type and type->hub mappings.
      */
-    private void registerType(AnalysisType analysisType, DynamicHub hub) {
+    private void registerType(AnalysisType analysisType, JavaConstant hub) {
         Object existing = typeToHub.put(analysisType, hub);
         assert existing == null;
         existing = hubToType.put(hub, analysisType);
@@ -523,7 +531,7 @@ public class SVMHost extends HostVM {
         if (optionAllowUnsafeAllocationOfAllInstantiatedTypes != null) {
             if (optionAllowUnsafeAllocationOfAllInstantiatedTypes) {
                 type.registerAsUnsafeAllocated("All types are registered as Unsafe allocated via option -H:+AllowUnsafeAllocationOfAllInstantiatedTypes");
-                typeToHub.get(type).setCanUnsafeAllocate();
+                dynamicHub(type).setCanUnsafeAllocate();
             } else {
                 /*
                  * No default registration for unsafe allocation, setting the explicit option has
@@ -532,7 +540,7 @@ public class SVMHost extends HostVM {
             }
         } else if (!missingRegistrationSupport.reportMissingRegistrationErrors(type)) {
             type.registerAsUnsafeAllocated("Type is not listed as ThrowMissingRegistrationError and therefore registered as Unsafe allocated automatically for compatibility reasons");
-            typeToHub.get(type).setCanUnsafeAllocate();
+            dynamicHub(type).setCanUnsafeAllocate();
         }
     }
 
@@ -587,6 +595,18 @@ public class SVMHost extends HostVM {
     }
 
     public DynamicHub dynamicHub(ResolvedJavaType type) {
+        JavaConstant hubConstant = dynamicHubConstant(type);
+        if (hubConstant.isNull()) {
+            return null;
+        }
+        return GuestAccess.get().asHostObject(DynamicHub.class, hubConstant);
+    }
+
+    /**
+     * Returns the raw guest hub constant, not an image-heap-wrapped constant. An unregistered
+     * supported type is represented by the guest null sentinel.
+     */
+    public JavaConstant dynamicHubConstant(ResolvedJavaType type) {
         AnalysisType aType;
         if (type instanceof AnalysisType) {
             aType = (AnalysisType) type;
@@ -596,126 +616,131 @@ public class SVMHost extends HostVM {
             throw VMError.shouldNotReachHere("Found unsupported type: " + type);
         }
         /* Ensure that the hub is registered in both typeToHub and hubToType. */
-        return typeToHub.get(aType);
+        JavaConstant hub = typeToHub.get(aType);
+        return hub == null ? JavaConstant.NULL_POINTER : hub;
     }
 
     public AnalysisType lookupType(DynamicHub hub) {
         assert hub != null : "Hub must not be null";
-        return hubToType.get(hub);
+        return lookupType(GuestAccess.get().getSnippetReflection().forObject(hub));
     }
 
-    private DynamicHub createHub(AnalysisType type) {
-        DynamicHub superHub = null;
+    public AnalysisType lookupType(JavaConstant hubConstant) {
+        return hubToType.get(hubConstant);
+    }
+
+    private JavaConstant createHub(AnalysisType type) {
+        GuestAccess guestAccess = GuestAccess.get();
+        ConstantReflectionProvider guestConstantReflection = guestAccess.getProviders().getConstantReflection();
+        JavaConstant superHub = JavaConstant.NULL_POINTER;
         if ((type.isInstanceClass() && type.getSuperclass() != null) || type.isArray()) {
-            superHub = dynamicHub(type.getSuperclass());
+            superHub = dynamicHubConstant(type.getSuperclass());
         }
-        Class<?> javaClass = OriginalClassProvider.getJavaClass(type);
-        DynamicHub componentHub = null;
+        ResolvedJavaType originalType = OriginalClassProvider.getOriginalType(type);
+        JavaConstant javaClassConstant = guestConstantReflection.asJavaClass(originalType);
+        /*
+         * Classes generated by DynamicProxySupport are proper proxy classes in the VM that
+         * defined them, so the guest Proxy.isProxyClass check also recognizes them.
+         */
+        boolean isProxyClass = JVMCIReflectionUtil.isProxyClass(originalType);
+        JavaConstant componentHub = JavaConstant.NULL_POINTER;
         if (type.isArray()) {
-            componentHub = dynamicHub(type.getComponentType());
-        } else if (javaClass == FillerArray.class) {
-            Hybrid hybrid = AnnotationAccess.getAnnotation(javaClass, Hybrid.class);
-            componentHub = dynamicHub(hybrid.componentType());
+            componentHub = dynamicHubConstant(type.getComponentType());
+        } else if (guestAccess.elements.FillerArray.equals(originalType)) {
+            componentHub = dynamicHubConstant(type.getUniverse().lookup(HybridGuestValue.get(originalType).componentType()));
         }
-        int modifiers = javaClass.getModifiers();
+        int modifiers = JVMCIReflectionUtil.getJavaLanguageModifiers(originalType);
 
-        ClassLoader hubClassLoader = DynamicProxySupport.singleton().getHubClassLoader(javaClass);
+        JavaConstant guestClassLoader = loader.getDynamicHubClassLoader(originalType, isProxyClass);
 
-        /* Class names must be interned strings according to the Java specification. */
-        String name = encoder.encodeClass(type.toClassName());
-        if (name.endsWith(BaseLayerType.BASE_LAYER_SUFFIX.substring(0, BaseLayerType.BASE_LAYER_SUFFIX.length() - 1))) {
-            name = name.substring(0, name.length() - BaseLayerType.BASE_LAYER_SUFFIX.length() + 1);
+        String className = encoder.encodeClass(type.toClassName());
+        if (className.endsWith(BaseLayerType.BASE_LAYER_SUFFIX.substring(0, BaseLayerType.BASE_LAYER_SUFFIX.length() - 1))) {
+            className = className.substring(0, className.length() - BaseLayerType.BASE_LAYER_SUFFIX.length() + 1);
         }
-        String className = name.intern();
         /*
          * There is no need to have file names and simple binary names as interned strings. So we
          * perform our own de-duplication.
          */
-        String sourceFileName = stringTable.deduplicate(encoder.encodeSourceFile(type.getSourceFileName(), javaClass), true);
-        String simpleBinaryName = stringTable.deduplicate(getSimpleBinaryName(javaClass), true);
+        JavaConstant sourceFileNameConstant = stringTable.deduplicateGuestString(encoder.encodeSourceFile(type.getSourceFileName(), type));
+        JavaConstant simpleBinaryNameConstant = stringTable.deduplicateGuestString(getSimpleBinaryName(originalType));
 
-        Class<?> nestHost = javaClass.getNestHost();
-        VMError.guarantee(platformSupported(nestHost), "The NestHost %s for %s is not available in this platform.", nestHost, javaClass);
+        ResolvedJavaType nestHostType = GuestAccess.get().getNestHost(originalType);
+        VMError.guarantee(platformSupported(nestHostType), "The NestHost %s for %s is not available in this platform.", nestHostType, originalType);
 
-        boolean isHidden = javaClass.isHidden();
-        boolean isRecord = javaClass.isRecord();
-        boolean isSealed = javaClass.isSealed();
+        boolean isHidden = originalType.isHidden();
+        boolean isRecord = JVMCIReflectionUtil.isRecord(originalType);
+        boolean isSealed = JVMCIReflectionUtil.isSealed(originalType);
         boolean isVMInternal = GuestAnnotationAccess.isAnnotationPresent(type, GuestAccess.elements().InternalVMMethod);
         boolean isLinked = type.isLinked();
 
-        nestHost = PredefinedClassesSupport.maybeAdjustLambdaNestHost(className, javaClass, classLoader, nestHost);
+        /* Predefined-class registration still uses builder class mirrors (GR-79830). */
+        if (LambdaUtils.isLambdaClassName(className) && PredefinedClassesSupport.isPredefined(originalType)) {
+            nestHostType = PredefinedClassesSupport.adjustLambdaNestHost(className, originalType, loader.classLoaderSupport.getGuestClassLoader());
+        }
+        JavaConstant nestHostConstant = guestConstantReflection.asJavaClass(nestHostType);
 
-        /*
-         * All proxy classes, even the ones that we create artificially via DynamicProxySupport, are
-         * proper proxy classes in the host VM.
-         */
-        boolean isProxyClass = Proxy.isProxyClass(javaClass);
-
-        short flags = DynamicHub.makeFlags(javaClass.isPrimitive(), javaClass.isInterface(), isHidden, isRecord,
+        short flags = DynamicHub.makeFlags(originalType.isPrimitive(), originalType.isInterface(), isHidden, isRecord,
                         type.hasDefaultMethods(), type.declaresDefaultMethods(), isSealed, isVMInternal, isLinked, isProxyClass);
 
-        return new DynamicHub(javaClass, className, computeHubType(type), ReferenceType.computeReferenceType(javaClass),
-                        superHub, componentHub, type.isArray(), sourceFileName, modifiers, flags, hubClassLoader, nestHost,
-                        simpleBinaryName, getDeclaringClass(javaClass), getSignature(javaClass), layerId);
+        JavaConstant signatureConstant = JVMCIReflectionUtil.getGenericSignatureConstant(originalType);
+        JavaConstant declaringClassConstant = getDeclaringClass(originalType, javaClassConstant);
+        return invokeDynamicHubConstructor(javaClassConstant, guestConstantReflection.forString(className), computeHubType(type), guestAccess.invokeStatic(computeReferenceType, javaClassConstant),
+                        superHub, componentHub, type.isArray(), sourceFileNameConstant, modifiers, flags, guestClassLoader, nestHostConstant,
+                        simpleBinaryNameConstant, declaringClassConstant, signatureConstant, layerId);
     }
 
-    private static final Method getSignature = ReflectionUtil.lookupMethod(Class.class, "getGenericSignature0");
-
-    private static String getSignature(Class<?> javaClass) {
-        try {
-            return (String) getSignature.invoke(javaClass);
-        } catch (IllegalAccessException | InvocationTargetException e) {
-            throw GraalError.shouldNotReachHere(e); // ExcludeFromJacocoGeneratedReport
-        }
+    private JavaConstant invokeDynamicHubConstructor(JavaConstant javaClassConstant, JavaConstant classNameConstant, byte hubType, JavaConstant referenceTypeConstant,
+                    JavaConstant superHubConstant, JavaConstant componentHubConstant, boolean isArray, JavaConstant sourceFileNameConstant, int modifiers, short flags,
+                    JavaConstant classLoaderConstant, JavaConstant nestHostConstant, JavaConstant simpleBinaryNameConstant,
+                    JavaConstant declaringClassConstant, JavaConstant signatureConstant, int hubLayerId) {
+        GuestAccess guestAccess = GuestAccess.get();
+        return guestAccess.invoke(dynamicHubConstructor, null,
+                        javaClassConstant,
+                        classNameConstant,
+                        JavaConstant.forByte(hubType),
+                        referenceTypeConstant,
+                        superHubConstant,
+                        componentHubConstant,
+                        JavaConstant.forBoolean(isArray),
+                        sourceFileNameConstant,
+                        JavaConstant.forInt(modifiers),
+                        JavaConstant.forShort(flags),
+                        classLoaderConstant,
+                        nestHostConstant,
+                        simpleBinaryNameConstant,
+                        declaringClassConstant,
+                        signatureConstant,
+                        JavaConstant.forInt(hubLayerId));
     }
 
-    private final Method getDeclaringClass0 = ReflectionUtil.lookupMethod(Class.class, "getDeclaringClass0");
-
-    private Object getDeclaringClass(Class<?> javaClass) {
+    private JavaConstant getDeclaringClass(ResolvedJavaType originalType, JavaConstant classMirror) {
+        GuestAccess access = GuestAccess.get();
+        ResolvedJavaMethod getDeclaringClass = access.elements.java_lang_Class_getDeclaringClass0;
         try {
-            return getDeclaringClass0.invoke(javaClass);
-        } catch (InvocationTargetException e) {
-            Throwable cause = e.getCause();
-            if (cause instanceof LinkageError) {
-                if (cause instanceof IncompatibleClassChangeError) {
-                    /*
-                     * While `IncompatibleClassChangeError` is a `LinkageError`, it doesn't actually
-                     * mean that the class that is supposed to declare `javaClass` cannot be linked,
-                     * but rather that there is some sort of mismatch between that class and
-                     * `javaClass`, so we just rethrow the error at run time.
-                     *
-                     * For example, there have been cases where the Kotlin compiler generates
-                     * anonymous classes that do not agree with their declaring classes on the
-                     * `InnerClasses` attribute.
-                     */
-                    return cause;
-                }
-                return handleLinkageError(javaClass, getDeclaringClass0.getName(), (LinkageError) cause);
+            return access.invoke(getDeclaringClass, classMirror);
+        } catch (InvocationException e) {
+            JavaConstant exception = e.getExceptionObject();
+            if (exception == null || !access.lookupType(LinkageError.class).isInstance(exception)) {
+                throw VMError.shouldNotReachHere(e);
             }
-            throw VMError.shouldNotReachHere(e);
-        } catch (IllegalAccessException e) {
-            throw VMError.shouldNotReachHere(e);
+            /*
+             * An IncompatibleClassChangeError can mean that the two classes disagree on the
+             * InnerClasses attribute, not that the declaring class cannot be linked. Always defer
+             * that error to run time (some Kotlin-generated classes have such a mismatch).
+             */
+            if (access.lookupType(IncompatibleClassChangeError.class).isInstance(exception) || !linkAtBuildTimeSupport.linkAtBuildTime(originalType)) {
+                return exception;
+            }
+            String message = "Discovered a type for which " + getDeclaringClass.getName() + " cannot be called: " + JVMCIReflectionUtil.getTypeName(originalType) + ". " +
+                            linkAtBuildTimeSupport.errorMessageFor(originalType);
+            throw new UnsupportedFeatureException(message, e.getCause() instanceof LinkageError ? e.getCause() : e);
         }
     }
 
-    private LinkageError handleLinkageError(Class<?> javaClass, String methodName, LinkageError linkageError) {
-        ResolvedJavaType type = originalMetaAccess.lookupJavaType(javaClass);
-        if (!linkAtBuildTimeSupport.linkAtBuildTime(type)) {
-            return linkageError; /* It's rethrown at run time. */
-        }
-        String message = "Discovered a type for which " + methodName + " cannot be called: " + javaClass.getTypeName() + ". " +
-                        linkAtBuildTimeSupport.errorMessageFor(type);
-        throw new UnsupportedFeatureException(message, linkageError);
-    }
-
-    private final Method getSimpleBinaryName0 = ReflectionUtil.lookupMethod(Class.class, "getSimpleBinaryName0");
-
-    private String getSimpleBinaryName(Class<?> javaClass) {
-        try {
-            return (String) getSimpleBinaryName0.invoke(javaClass);
-        } catch (IllegalAccessException | InvocationTargetException e) {
-            throw VMError.shouldNotReachHere(e);
-        }
+    private static String getSimpleBinaryName(ResolvedJavaType originalType) {
+        GuestAccess access = GuestAccess.get();
+        JavaConstant classConstant = access.getProviders().getConstantReflection().asJavaClass(originalType);
+        return access.asHostString(access.invoke(access.elements.java_lang_Class_getSimpleBinaryName0, classConstant));
     }
 
     public static boolean isUnknownClass(ResolvedJavaType resolvedJavaType) {
@@ -740,7 +765,7 @@ public class SVMHost extends HostVM {
                 return HubType.POD_INSTANCE;
             } else if (ContinuationSupport.isSupported() && GuestAccess.get().lookupType(StoredContinuation.class).equals(OriginalClassProvider.getOriginalType(type))) {
                 return HubType.STORED_CONTINUATION_INSTANCE;
-            } else if (GuestAccess.get().lookupType(FillerArray.class).equals(OriginalClassProvider.getOriginalType(type))) {
+            } else if (GuestAccess.elements().FillerArray.equals(OriginalClassProvider.getOriginalType(type))) {
                 return HubType.PRIMITIVE_ARRAY;
             }
             assert !GuestAccess.get().lookupType(Target_java_lang_ref_Reference.class).isAssignableFrom(OriginalClassProvider.getOriginalType(type)) : "should not see substitution type here";
@@ -1775,7 +1800,7 @@ public class SVMHost extends HostVM {
     @Override
     public String loaderName(AnalysisType type) {
         var originalLoader = OriginalClassProvider.getJavaClass(type).getClassLoader();
-        var runtimeLoader = typeToHub.get(type).getClassLoader();
+        var runtimeLoader = dynamicHub(type).getClassLoader();
         if (Objects.equals(originalLoader, runtimeLoader)) {
             return loaderName(originalLoader);
         }

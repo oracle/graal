@@ -333,7 +333,7 @@ public final class NativeImageClassLoaderSupport {
      * In fully isolated mode, this is the guest system class loader. Otherwise, it is a constant
      * reference to the hosted {@linkplain #getClassLoader() native image class loader}.
      */
-    private JavaConstant getGuestClassLoader() {
+    JavaConstant getGuestClassLoader() {
         GuestAccess guestAccess = GuestAccess.get();
         if (guestAccess.isFullyIsolated()) {
             return guestAccess.invokeStatic(guestAccess.elements.java_lang_ClassLoader_getSystemClassLoader);
