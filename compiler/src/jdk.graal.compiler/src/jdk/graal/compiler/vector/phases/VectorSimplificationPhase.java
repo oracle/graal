@@ -220,19 +220,11 @@ public class VectorSimplificationPhase extends PostRunCanonicalizationPhase<Core
             int narrowBits = extend.getInputBits();
             IntegerStamp stamp = (IntegerStamp) minMax.stamp(NodeView.DEFAULT);
             boolean canNarrow = false;
+            boolean zeroExtend = extend instanceof ZeroExtendNode;
             if (minMax instanceof MinNode || minMax instanceof MaxNode) {
                 canNarrow = NumUtil.minValue(narrowBits) <= stamp.lowerBound() && stamp.upperBound() <= NumUtil.maxValue(narrowBits);
-                if (canNarrow && extend instanceof ZeroExtendNode) {
-                    /*
-                     * We will want to take this min/max node's signed result, narrow it, then apply
-                     * zero extension to the result. If the result is signed, our stamp system won't
-                     * be able to represent the zero-extended value. Give up on this
-                     * micro-optimization.
-                     */
-                    if (stamp.lowerBound() < 0 && stamp.upperBound() >= 0) {
-                        canNarrow = false;
-                    }
-                }
+                /* The result fits in the signed narrow width, regardless of the input extension. */
+                zeroExtend = false;
             } else if (minMax instanceof UnsignedMinNode || minMax instanceof UnsignedMaxNode) {
                 canNarrow = Long.compareUnsigned(stamp.unsignedUpperBound(), NumUtil.maxValueUnsigned(narrowBits)) <= 0;
                 if (canNarrow) {
@@ -258,7 +250,6 @@ public class VectorSimplificationPhase extends PostRunCanonicalizationPhase<Core
                 // The min/max fits into the narrow bits without loss.
                 if (arch.narrowedVectorInstructionAvailable(minMax, (IntegerStamp) extend.getValue().stamp(NodeView.DEFAULT))) {
                     ValueNode narrowMinMax = subgraph.addWithoutUnique(new NarrowNode(minMax, narrowBits));
-                    boolean zeroExtend = extend instanceof ZeroExtendNode;
                     int wideBits = extend.getResultBits();
                     ValueNode wideMinMax = subgraph.addWithoutUnique(zeroExtend ? new ZeroExtendNode(narrowMinMax, wideBits) : new SignExtendNode(narrowMinMax, wideBits));
                     minMax.replaceAtUsages(wideMinMax, usage -> usage != narrowMinMax);
