@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2018, 2024, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2018, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -44,13 +44,15 @@ import java.lang.reflect.Type;
 import java.util.Map;
 import java.util.Set;
 
+import org.graalvm.polyglot.Context;
+
 /**
  * A special implementation for polyglot bindings, exposed to the embedder. The difference to a
  * normal polyglot value is that it preserves the language information for each member.
  */
 final class PolyglotBindingsValue extends PolyglotValueDispatch {
 
-    final Map<String, Object> values;
+    final Map<String, PolyglotBindings.Entry> values;
     final PolyglotLanguageContext languageContext;
     final PolyglotBindings bindings;
 
@@ -63,7 +65,15 @@ final class PolyglotBindingsValue extends PolyglotValueDispatch {
 
     @Override
     public Object getMember(Object context, Object receiver, String key) {
-        return values.get(key);
+        PolyglotBindings.Entry entry = values.get(key);
+        if (entry == null) {
+            return null;
+        }
+        Context creatorContext = languageContext.context.getContextAPIOrNull();
+        if (creatorContext == null) {
+            throw new IllegalStateException("The Context is already closed.");
+        }
+        return impl.getAPIAccess().newValue(entry.dispatch(), entry.languageContext(), entry.receiver(), creatorContext);
     }
 
     @Override
@@ -79,7 +89,7 @@ final class PolyglotBindingsValue extends PolyglotValueDispatch {
 
     @Override
     public void putMember(Object context, Object receiver, String key, Object member) {
-        values.put(key, ((PolyglotLanguageContext) context).context.asValue(member));
+        values.put(key, ((PolyglotLanguageContext) context).context.asBindingEntry(member));
     }
 
     @Override

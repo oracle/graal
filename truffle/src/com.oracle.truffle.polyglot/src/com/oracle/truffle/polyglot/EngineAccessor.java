@@ -745,11 +745,8 @@ final class EngineAccessor extends Accessor {
         @CompilerDirectives.TruffleBoundary
         public Object importSymbol(Object polyglotLanguageContext, TruffleLanguage.Env env, String symbolName) {
             PolyglotLanguageContext context = (PolyglotLanguageContext) polyglotLanguageContext;
-            Object value = context.context.polyglotBindings.get(symbolName);
-            if (value != null) {
-                return context.getAPIAccess().getValueReceiver(value);
-            }
-            return null;
+            PolyglotBindings.Entry entry = context.context.getPolyglotGuestBindings().get(symbolName);
+            return entry == null ? null : entry.receiver();
         }
 
         @Override
@@ -824,7 +821,7 @@ final class EngineAccessor extends Accessor {
             if (!PolyglotImpl.isGuestPrimitive(value) && !(value instanceof TruffleObject)) {
                 throw new IllegalArgumentException("Invalid exported value. Must be an interop value.");
             }
-            context.context.getPolyglotGuestBindings().put(symbolName, context.asValue(value));
+            context.context.getPolyglotGuestBindings().put(symbolName, new PolyglotBindings.Entry(context, value));
         }
 
         @Override
