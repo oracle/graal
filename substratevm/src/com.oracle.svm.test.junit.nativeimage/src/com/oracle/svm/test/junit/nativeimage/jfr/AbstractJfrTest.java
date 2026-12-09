@@ -33,6 +33,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -45,6 +46,7 @@ import org.graalvm.nativeimage.hosted.Feature;
 import org.graalvm.nativeimage.hosted.RuntimeProxyCreation;
 import org.junit.After;
 import org.junit.Assert;
+import org.junit.AssumptionViolatedException;
 import org.junit.BeforeClass;
 
 import com.oracle.svm.core.jfr.HasJfrSupport;
@@ -91,13 +93,28 @@ public abstract class AbstractJfrTest {
     }
 
     protected static void checkRecording(EventValidator validator, Path path, JfrRecordingState state, boolean validateTestedEventsOnly) throws Throwable {
-        JfrFileParser parser = new JfrFileParser(path);
-        parser.verify();
+        try {
+            JfrFileParser parser = new JfrFileParser(path);
+            parser.verify();
 
-        List<RecordedEvent> events = getEvents(path, state.testedEvents, validateTestedEventsOnly);
-        checkEvents(events, state.testedEvents);
-        if (validator != null) {
-            validator.validate(events);
+            List<RecordedEvent> events = getEvents(path, state.testedEvents, validateTestedEventsOnly);
+            checkEvents(events, state.testedEvents);
+            if (validator != null) {
+                validator.validate(events);
+            }
+        } catch (AssumptionViolatedException skipped) {
+            throw skipped;
+        } catch (Throwable failure) {
+            try {
+                Path directory = Path.of(System.getProperty("test.jfr.failureDirectory", "graal_dumps/jfr"));
+                Files.createDirectories(directory);
+                Path retained = directory.resolve(path.getFileName());
+                Files.copy(path, retained, StandardCopyOption.REPLACE_EXISTING);
+                System.err.println("JFR recording for failed validation: " + retained.toAbsolutePath());
+            } catch (IOException | RuntimeException captureFailure) {
+                failure.addSuppressed(captureFailure);
+            }
+            throw failure;
         }
     }
 
