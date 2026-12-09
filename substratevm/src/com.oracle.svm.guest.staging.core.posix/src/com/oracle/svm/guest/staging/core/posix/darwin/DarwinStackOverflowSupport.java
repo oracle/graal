@@ -22,7 +22,7 @@
  * or visit www.oracle.com if you need additional information or have any
  * questions.
  */
-package com.oracle.svm.core.posix.darwin;
+package com.oracle.svm.guest.staging.core.posix.darwin;
 
 import static com.oracle.svm.guest.staging.core.posix.headers.darwin.DarwinVirtualMemory.VM_PROT_READ;
 import static com.oracle.svm.guest.staging.core.posix.headers.darwin.DarwinVirtualMemory.VM_PROT_WRITE;
@@ -38,7 +38,6 @@ import org.graalvm.nativeimage.c.type.WordPointer;
 import org.graalvm.word.UnsignedWord;
 
 import com.oracle.svm.shared.Uninterruptible;
-import com.oracle.svm.shared.singletons.AutomaticallyRegisteredImageSingleton;
 import com.oracle.svm.guest.staging.core.posix.headers.Pthread;
 import com.oracle.svm.guest.staging.core.posix.headers.darwin.DarwinPthread;
 import com.oracle.svm.guest.staging.core.stack.StackOverflowCheck;
@@ -50,7 +49,6 @@ import com.oracle.svm.shared.util.VMError;
 import org.graalvm.word.impl.Word;
 
 @SingletonTraits(access = AllAccess.class, layeredCallbacks = SingleLayer.class, layeredInstallationKind = InitialLayerOnly.class)
-@AutomaticallyRegisteredImageSingleton(StackOverflowCheck.PlatformSupport.class)
 final class DarwinStackOverflowSupport implements StackOverflowCheck.PlatformSupport {
     @Override
     @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)

@@ -50,6 +50,7 @@ import com.oracle.svm.guest.staging.core.headers.LibMSupport;
 import com.oracle.svm.guest.staging.core.headers.WindowsAPIsSupport;
 import com.oracle.svm.guest.staging.core.heap.GCCauseSupport;
 import com.oracle.svm.guest.staging.core.log.StdErrWriter;
+import com.oracle.svm.guest.staging.core.stack.StackOverflowCheck;
 import com.oracle.svm.guest.staging.core.util.PlatformTimeUtils;
 import com.oracle.svm.hosted.classinitialization.ClassInitializationSupport;
 import com.oracle.svm.hosted.imagelayer.HostedImageLayerBuildingSupport;
@@ -129,10 +130,14 @@ final class GuestImageGeneratorSupport {
      */
     static void installPlatformRuntimeSupport() {
         if (Platform.includedIn(Platform.LINUX.class) || Platform.includedIn(Platform.DARWIN.class)) {
+            installPlatformSingleton(StackOverflowCheck.PlatformSupport.class, Platform.includedIn(Platform.LINUX.class)
+                            ? "com.oracle.svm.guest.staging.core.posix.linux.LinuxStackOverflowSupport"
+                            : "com.oracle.svm.guest.staging.core.posix.darwin.DarwinStackOverflowSupport");
             installPlatformSingleton(StdErrWriter.class, "com.oracle.svm.guest.staging.core.posix.PosixStdErrWriter");
             installPlatformSingleton(LibMSupport.class, "com.oracle.svm.guest.staging.core.posix.PosixLibMSupport");
             installPlatformSingleton(PlatformTimeUtils.class, "com.oracle.svm.guest.staging.core.posix.PosixPlatformTimeUtils");
         } else if (Platform.includedIn(Platform.WINDOWS.class)) {
+            installPlatformSingleton(StackOverflowCheck.PlatformSupport.class, "com.oracle.svm.guest.staging.core.windows.WindowsStackOverflowSupport");
             installPlatformSingleton(WindowsAPIsSupport.class, "com.oracle.svm.guest.staging.core.windows.WindowsAPIsSupport");
             installPlatformSingleton(StdErrWriter.class, "com.oracle.svm.guest.staging.core.windows.WindowsStdErrWriter");
             installPlatformSingleton(LibMSupport.class, "com.oracle.svm.guest.staging.core.windows.WindowsLibMSupport");
