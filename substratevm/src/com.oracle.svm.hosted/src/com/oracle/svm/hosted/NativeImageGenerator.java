@@ -1086,6 +1086,7 @@ public class NativeImageGenerator {
                     HostedImageLayerBuildingSupport.singleton().getLoadLayerArchiveSupport().verifyXmlInitialization(FutureDefaultsOptions.xmlInitializedAtRunTime());
                 }
                 GuestImageGeneratorSupport.installArgsSupport();
+                GuestImageGeneratorSupport.installPlatformRuntimeSupport();
                 if (javaMainMethod != null) {
                     installJavaMainSupport(javaMainClass, javaMainMethod);
                 }

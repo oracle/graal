@@ -22,7 +22,7 @@
  * or visit www.oracle.com if you need additional information or have any
  * questions.
  */
-package com.oracle.svm.core.log;
+package com.oracle.svm.guest.staging.core.windows;
 
 import static com.oracle.svm.shared.Uninterruptible.CALLED_FROM_UNINTERRUPTIBLE_CODE;
 
@@ -30,11 +30,34 @@ import org.graalvm.nativeimage.c.type.CCharPointer;
 import org.graalvm.word.UnsignedWord;
 
 import com.oracle.svm.shared.Uninterruptible;
+import com.oracle.svm.guest.staging.core.log.StdErrWriter;
+import com.oracle.svm.shared.singletons.traits.BuiltinTraits.RuntimeAccessOnly;
+import com.oracle.svm.shared.singletons.traits.BuiltinTraits.SingleLayer;
+import com.oracle.svm.shared.singletons.traits.SingletonLayeredInstallationKind.InitialLayerOnly;
+import com.oracle.svm.shared.singletons.traits.SingletonTraits;
+import com.oracle.svm.shared.util.VMError;
+import com.oracle.svm.guest.staging.core.windows.headers.FileAPI;
+import com.oracle.svm.guest.staging.core.windows.headers.WinBase.HANDLE;
 
-public interface StdErrWriter {
+@SingletonTraits(access = RuntimeAccessOnly.class, layeredCallbacks = SingleLayer.class, layeredInstallationKind = InitialLayerOnly.class)
+class WindowsStdErrWriter implements StdErrWriter {
+    @Override
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
-    void log(CCharPointer bytes, UnsignedWord length);
+    public void log(CCharPointer bytes, UnsignedWord length) {
+        if (!WindowsUtils.writeUninterruptibly(getStdErrHandle(), bytes, length)) {
+            throw VMError.shouldNotReachHere("Writing to stderr failed.");
+        }
+    }
+
+    @Override
+    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
+    public void flush() {
+        /* Flush and ignore errors. */
+        WindowsUtils.flushUninterruptibly(getStdErrHandle());
+    }
 
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
-    void flush();
+    private static HANDLE getStdErrHandle() {
+        return FileAPI.NoTransition.GetStdHandle(FileAPI.STD_ERROR_HANDLE());
+    }
 }

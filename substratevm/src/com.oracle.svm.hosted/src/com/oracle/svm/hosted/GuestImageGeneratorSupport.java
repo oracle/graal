@@ -31,6 +31,7 @@ import java.util.Map;
 import org.graalvm.nativeimage.ImageSingletons;
 import org.graalvm.nativeimage.Platform;
 import org.graalvm.nativeimage.impl.AnnotationExtractor;
+import org.graalvm.nativeimage.impl.ImageSingletonsSupport;
 import org.graalvm.nativeimage.impl.RuntimeClassInitializationSupport;
 
 import com.oracle.svm.core.GuestImageSingletonSupport;
@@ -46,6 +47,7 @@ import com.oracle.svm.guest.staging.JavaMainSupport;
 import com.oracle.svm.guest.staging.config.SubstrateGuestTarget;
 import com.oracle.svm.guest.staging.core.headers.LibCSupport;
 import com.oracle.svm.guest.staging.core.heap.GCCauseSupport;
+import com.oracle.svm.guest.staging.core.log.StdErrWriter;
 import com.oracle.svm.hosted.classinitialization.ClassInitializationSupport;
 import com.oracle.svm.hosted.imagelayer.HostedImageLayerBuildingSupport;
 import com.oracle.svm.shared.ImageLayerBuildingSupportProvider;
@@ -56,6 +58,7 @@ import com.oracle.svm.shared.c.libc.MuslLibC;
 import com.oracle.svm.shared.c.libc.NoLibC;
 import com.oracle.svm.shared.config.ObjectLayout;
 import com.oracle.svm.shared.config.ObjectLayout.IdentityHashMode;
+import com.oracle.svm.shared.singletons.LayeredImageSingletonSupport;
 import com.oracle.svm.shared.util.VMError;
 import com.oracle.svm.util.GuestAccess;
 import com.oracle.svm.util.JVMCIReflectionUtil;
@@ -115,6 +118,28 @@ final class GuestImageGeneratorSupport {
         ResolvedJavaType implementationType = access.lookupType(getLibCIdentityClass(selectedLibC));
         JavaConstant guestLibC = JVMCIReflectionUtil.newInstance(implementationType);
         GuestImageSingletonSupport.add(LibCBase.class, guestLibC);
+    }
+
+    /**
+     * Install the native target's runtime services in the guest registry. Other targets retain
+     * their own registrations (for example, Web Image's stack bounds implementation).
+     */
+    static void installPlatformRuntimeSupport() {
+        if (Platform.includedIn(Platform.LINUX.class) || Platform.includedIn(Platform.DARWIN.class)) {
+            installPlatformSingleton(StdErrWriter.class, "com.oracle.svm.guest.staging.core.posix.PosixStdErrWriter");
+        } else if (Platform.includedIn(Platform.WINDOWS.class)) {
+            installPlatformSingleton(StdErrWriter.class, "com.oracle.svm.guest.staging.core.windows.WindowsStdErrWriter");
+        }
+    }
+
+    /** As in automatic singleton registration, do not replace a key handled by layer loading. */
+    private static void installPlatformSingleton(Class<?> key, String implementationClassName) {
+        if (!ImageSingletons.lookup(LoadedLayeredImageSingletonInfo.class).handledDuringLoading(key)) {
+            GuestAccess access = GuestAccess.get();
+            ResolvedJavaType implementation = access.lookupType(implementationClassName);
+            VMError.guarantee(implementation != null, "Missing guest platform service %s", implementationClassName);
+            GuestImageSingletonSupport.add(access.lookupType(key), JVMCIReflectionUtil.newInstance(implementation));
+        }
     }
 
     /** Returns the shared identity class corresponding to the builder-selected libc. */
@@ -318,6 +343,10 @@ final class GuestImageGeneratorSupport {
     /** Installs the guest singleton registry and its image-layer support proxy. */
     static void installSingletonRegistry(HostedImageLayerBuildingSupport imageLayerSupport) {
         GuestImageSingletonSupport.install();
+        /* Runtime-only lookups during guest folding must use this registry, not a builder proxy. */
+        GuestAccess access = GuestAccess.get();
+        ResolvedJavaMethod getSupport = access.lookupMethod(access.lookupType(ImageSingletonsSupport.class), "get");
+        GuestImageSingletonSupport.add(LayeredImageSingletonSupport.class, access.invoke(getSupport, null));
         registerImageLayerBuildingSupport(imageLayerSupport);
     }
 

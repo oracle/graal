@@ -22,44 +22,51 @@
  * or visit www.oracle.com if you need additional information or have any
  * questions.
  */
-package com.oracle.svm.core.windows;
+package com.oracle.svm.guest.staging.core.posix;
 
 import static com.oracle.svm.shared.Uninterruptible.CALLED_FROM_UNINTERRUPTIBLE_CODE;
 
 import org.graalvm.nativeimage.c.type.CCharPointer;
+import org.graalvm.word.Pointer;
 import org.graalvm.word.UnsignedWord;
 
 import com.oracle.svm.shared.Uninterruptible;
-import com.oracle.svm.shared.singletons.AutomaticallyRegisteredImageSingleton;
-import com.oracle.svm.core.log.StdErrWriter;
+import com.oracle.svm.guest.staging.core.headers.LibC;
+import com.oracle.svm.guest.staging.core.log.StdErrWriter;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.RuntimeAccessOnly;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.SingleLayer;
 import com.oracle.svm.shared.singletons.traits.SingletonLayeredInstallationKind.InitialLayerOnly;
 import com.oracle.svm.shared.singletons.traits.SingletonTraits;
 import com.oracle.svm.shared.util.VMError;
-import com.oracle.svm.guest.staging.core.windows.headers.FileAPI;
-import com.oracle.svm.guest.staging.core.windows.headers.WinBase.HANDLE;
 
-@AutomaticallyRegisteredImageSingleton(value = StdErrWriter.class)
 @SingletonTraits(access = RuntimeAccessOnly.class, layeredCallbacks = SingleLayer.class, layeredInstallationKind = InitialLayerOnly.class)
-class WindowsStdErrWriter implements StdErrWriter {
+class PosixStdErrWriter implements StdErrWriter {
+    private static final int STDERR_FD = 2;
+
     @Override
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
     public void log(CCharPointer bytes, UnsignedWord length) {
-        if (!WindowsUtils.writeUninterruptibly(getStdErrHandle(), bytes, length)) {
-            throw VMError.shouldNotReachHere("Writing to stderr failed.");
+        /* Save and restore errno around calls that would otherwise change errno. */
+        int savedErrno = LibC.errno();
+        try {
+            if (!PosixUtils.writeUninterruptibly(STDERR_FD, (Pointer) bytes, length)) {
+                throw VMError.shouldNotReachHere("Writing to stderr failed.");
+            }
+        } finally {
+            LibC.setErrno(savedErrno);
         }
     }
 
     @Override
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
     public void flush() {
-        /* Flush and ignore errors. */
-        WindowsUtils.flushUninterruptibly(getStdErrHandle());
-    }
-
-    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
-    private static HANDLE getStdErrHandle() {
-        return FileAPI.NoTransition.GetStdHandle(FileAPI.STD_ERROR_HANDLE());
+        /* Save and restore errno around calls that would otherwise change errno. */
+        int savedErrno = LibC.errno();
+        try {
+            /* Flush and ignore errors. */
+            PosixUtils.flushUninterruptibly(STDERR_FD);
+        } finally {
+            LibC.setErrno(savedErrno);
+        }
     }
 }
