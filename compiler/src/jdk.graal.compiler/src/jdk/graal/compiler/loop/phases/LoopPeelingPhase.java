@@ -205,11 +205,20 @@ public class LoopPeelingPhase extends LoopPhase<LoopPolicies> {
                         }
                     }
                 }
+                boolean canReuseLoopsData = !graph.hasNode(GuardNode.TYPE);
+                if (canReuseLoopsData) {
+                    /*
+                     * Counted-loop detection can inspect dominators. Analyze the selected loops
+                     * while the CFG is current so later peels can use the cached results.
+                     */
+                    for (LoopBeginNode marked : toPeel) {
+                        data.loop(marked).detectCounted();
+                    }
+                }
                 if (!before.isCurrent()) {
                     /*
-                     * Peeling heuristics may create overflow guards of loops and run counted loop
-                     * detection. If that happens and we added additional nodes we need to reset the
-                     * loop fragments because additional code can be reachable in the loop body.
+                     * The peeling policy and counted-loop detection may add nodes. Reset the loop
+                     * fragments because additional code can be reachable in the loop body.
                      */
                     for (Loop l : data.loops()) {
                         l.invalidateFragmentsAndIVs();
@@ -227,10 +236,12 @@ public class LoopPeelingPhase extends LoopPhase<LoopPolicies> {
                      * each peel. Determining which floating guards are inside a loop can require
                      * looking up their anchors' blocks in the updated CFG. See
                      * "NOTE: Guard Handling: Referenced by loop phases" in LoopFragment.java.
-                     * Check for guards here because candidate analysis can have added them.
+                     * A rebuild replaces the Loop objects and their cached counted-loop results,
+                     * so continue rebuilding for the rest of the round.
                      */
-                    if (graph.hasNode(GuardNode.TYPE)) {
+                    if (!canReuseLoopsData || graph.hasNode(GuardNode.TYPE)) {
                         data = context.getLoopsDataProvider().getLoopsData(graph);
+                        canReuseLoopsData = false;
                     } else {
                         loop.invalidateFragmentsAndIVs();
                         data.getCFG().updateCachedLocalLoopFrequency(loop.loopBegin(), f -> f.decrementFrequency(1.0));
