@@ -90,6 +90,12 @@ public interface RistrettoInterpreterSupport {
     MethodProfile profileMethodEntry(InterpreterResolvedJavaMethod method);
 
     /**
+     * Whether invocation dispatch may find installed code or needs to compile on first entry in
+     * Xcomp mode. A positive result requires rechecking the entry point under safepoint protection.
+     */
+    boolean needsCompiledEntryLookup(InterpreterResolvedJavaMethod method);
+
+    /**
      * Returns the entry point of compiled code installed for {@code method}, if available.
      *
      * @param method the interpreter-resolved method whose installed code is queried

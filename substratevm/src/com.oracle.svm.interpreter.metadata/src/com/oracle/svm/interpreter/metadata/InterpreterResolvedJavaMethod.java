@@ -132,6 +132,12 @@ public class InterpreterResolvedJavaMethod extends InterpreterAnnotated implemen
      */
     private static final int ACC_INTERNAL = 0x40000000;
 
+    private static final int EXECUTION_KIND_MASK = 0x30000000;
+    public static final int EXECUTION_KIND_DEFAULT = 0;
+    public static final int EXECUTION_KIND_RUNTIME_BYTECODE = 0x10000000;
+    public static final int EXECUTION_KIND_RUNTIME_NATIVE = 0x20000000;
+    public static final int EXECUTION_KIND_INTRINSIC = 0x30000000;
+
     public static final InterpreterResolvedJavaMethod[] EMPTY_ARRAY = new InterpreterResolvedJavaMethod[0];
     public static final LocalVariableTable EMPTY_LOCAL_VARIABLE_TABLE = new LocalVariableTable(new Local[0]);
     public static final ExceptionHandler[] EMPTY_EXCEPTION_HANDLERS = new ExceptionHandler[0];
@@ -173,6 +179,7 @@ public class InterpreterResolvedJavaMethod extends InterpreterAnnotated implemen
      * Contains standard modifiers in the low 16 bits, and non-standard flags in the upper 16 bits.
      *
      * @see #ACC_SUBSTITUTED_NATIVE
+     * @see #getExecutionKind()
      * @see Constants
      */
     private final int flags;
@@ -321,7 +328,7 @@ public class InterpreterResolvedJavaMethod extends InterpreterAnnotated implemen
         this.name = MetadataUtil.requireNonNull(name);
         this.maxLocals = maxLocals;
         this.maxStackSize = 0;
-        this.flags = flags;
+        this.flags = (flags & ~EXECUTION_KIND_MASK) | EXECUTION_KIND_INTRINSIC;
         this.declaringClass = MetadataUtil.requireNonNull(declaringClass);
         this.signature = MetadataUtil.requireNonNull(signature);
         this.signatureSymbol = MetadataUtil.requireNonNull(signatureSymbol);
@@ -346,9 +353,11 @@ public class InterpreterResolvedJavaMethod extends InterpreterAnnotated implemen
         this.name = MetadataUtil.requireNonNull(m.getName());
         this.signatureSymbol = MetadataUtil.requireNonNull(m.getSignature());
         this.declaringClass = MetadataUtil.requireNonNull(declaringClass);
-        this.flags = m.getFlags();
-        assert (flags & ACC_SUBSTITUTED_NATIVE) == 0;
         CodeAttribute codeAttribute = (CodeAttribute) m.getAttribute(CodeAttribute.NAME);
+        assert (m.getFlags() & (ACC_SUBSTITUTED_NATIVE | EXECUTION_KIND_MASK)) == 0;
+        int executionKind = Modifier.isNative(m.getFlags()) ? EXECUTION_KIND_RUNTIME_NATIVE
+                        : codeAttribute != null ? EXECUTION_KIND_RUNTIME_BYTECODE : EXECUTION_KIND_DEFAULT;
+        this.flags = m.getFlags() | executionKind;
         if (codeAttribute != null) {
             this.maxLocals = codeAttribute.getMaxLocals();
             this.maxStackSize = codeAttribute.getMaxStack() + 1;
@@ -826,8 +835,17 @@ public class InterpreterResolvedJavaMethod extends InterpreterAnnotated implemen
         return getOriginalModifiers(getModifiers(), (flags & ACC_SUBSTITUTED_NATIVE) != 0);
     }
 
+    /** Modifier and VM flags, excluding the execution classification. */
     public final int getFlags() {
-        return flags;
+        return flags & ~EXECUTION_KIND_MASK;
+    }
+
+    /**
+     * Stable dispatch classification. The default retains the general AOT-entry policy, including
+     * methods without executable code. JIT installation and invalidation do not change this kind.
+     */
+    public final int getExecutionKind() {
+        return flags & EXECUTION_KIND_MASK;
     }
 
     @Override

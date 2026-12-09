@@ -978,7 +978,7 @@ public final class InterpreterToVM {
         traceInvocation(seedMethod, callKind, trace);
 
         // First, find the target method.
-        InterpreterResolvedJavaMethod target = resolveCallSiteTarget(seedMethod, calleeArgs, callKind, trace);
+        InterpreterResolvedJavaMethod target = callKind == CallKind.DIRECT ? seedMethod : resolveCallSiteTarget(seedMethod, calleeArgs, callKind, trace);
         return invokeResolvedTarget(seedMethod, target, calleeArgs, stayInInterpreter, trace);
     }
 
@@ -1015,16 +1015,19 @@ public final class InterpreterToVM {
 
     @AlwaysInline("Keep resolved invocation handling consistent across dispatch entries")
     private static Object invokeResolvedTarget(InterpreterResolvedJavaMethod seedMethod, InterpreterResolvedJavaMethod target, Object[] calleeArgs, boolean stayInInterpreter, boolean trace) {
-        boolean callRuntimeLoadedJNI = target.isNative() && target instanceof CremaResolvedJavaMethodImpl;
+        int executionKind = target.getExecutionKind();
+        boolean callRuntimeLoadedJNI = executionKind == InterpreterResolvedJavaMethod.EXECUTION_KIND_RUNTIME_NATIVE;
 
         // Next, determine whether the call should stay in interpreter or call the compiled target.
-        /* Runtime-loaded bytecode methods have only an interpreter stub as their AOT entry. */
+        /* Runtime bytecodes have only an interpreter stub, and bound intrinsics have no AOT entry. */
         boolean callAOTEntryPoint = !callRuntimeLoadedJNI &&
-                        (trace || !(target instanceof CremaResolvedJavaMethodImpl && target.hasBytecodes())) &&
+                        (trace || executionKind == InterpreterResolvedJavaMethod.EXECUTION_KIND_DEFAULT) &&
                         shouldCallAOTEntryPoint(stayInInterpreter, target, trace);
 
-        InterpreterUtil.guarantee(target.getSymbolicName() == seedMethod.getSymbolicName() && target.getSymbolicSignature() == seedMethod.getSymbolicSignature(),
-                        "Erroneous dispatching for seed: %s%n  With dispatch index: %s%n  Resulted in : %s", seedMethod, seedMethod.getVTableIndex(), target);
+        if (target != seedMethod) {
+            InterpreterUtil.guarantee(target.getSymbolicName() == seedMethod.getSymbolicName() && target.getSymbolicSignature() == seedMethod.getSymbolicSignature(),
+                            "Erroneous dispatching for seed: %s%n  With dispatch index: %s%n  Resulted in : %s", seedMethod, seedMethod.getVTableIndex(), target);
+        }
 
         /* arguments to Log methods might have side-effects */
         if (trace) {
@@ -1047,17 +1050,17 @@ public final class InterpreterToVM {
                 return Interpreter.JNIDowncallRoot.execute(target, calleeArgs);
             } else if (callAOTEntryPoint) {
                 return InterpreterStubSection.leaveInterpreter(target.getNativeEntryPoint(), target, calleeArgs);
-            } else {
-                // Note: this call may still end up in compiled code if JIT code is available.
+            } else if (SubstrateOptions.useRistretto() && RistrettoInterpreterSupport.singleton().needsCompiledEntryLookup(target)) {
                 return InterpreterStubSection.call(target, calleeArgs, false);
             }
+            return Interpreter.execute(target, calleeArgs);
         } catch (Throwable t) {
             throw SemanticJavaException.raiseInlined(t);
         }
     }
 
-    @AlwaysInline("Fold invocation tracing in the dispatch entry")
-    static InterpreterResolvedJavaMethod resolveCallSiteTarget(InterpreterResolvedJavaMethod seedMethod, Object[] calleeArgs, CallKind callKind, boolean trace) {
+    @NeverInline("Keep class initialization and dynamic lookup out of direct calls")
+    private static InterpreterResolvedJavaMethod resolveCallSiteTarget(InterpreterResolvedJavaMethod seedMethod, Object[] calleeArgs, CallKind callKind, boolean trace) {
         boolean isVirtual = callKind.hasLookup();
         if (callKind.isStatic()) {
             InterpreterUtil.guarantee(seedMethod.isStatic(), "Statically calling a non-static method: %s", seedMethod);
