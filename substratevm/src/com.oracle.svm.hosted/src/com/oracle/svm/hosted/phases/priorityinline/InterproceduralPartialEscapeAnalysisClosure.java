@@ -418,8 +418,7 @@ public class InterproceduralPartialEscapeAnalysisClosure extends PartialEscapeCl
     }
 
     /*
-     * Stop after 1st iteration and do not apply any side effects (we are just interested in the
-     * partial escape analysis)
+     * This analysis records inlining information without reporting graph changes.
      */
     @Override
     public boolean hasChanged() {

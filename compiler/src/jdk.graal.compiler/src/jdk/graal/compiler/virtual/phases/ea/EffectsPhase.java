@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2011, 2022, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2011, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -30,6 +30,7 @@ import java.util.Optional;
 
 import org.graalvm.collections.EconomicSet;
 
+import jdk.graal.compiler.core.common.GraalOptions;
 import jdk.graal.compiler.core.common.util.CompilationAlarm;
 import jdk.graal.compiler.debug.DebugContext;
 import jdk.graal.compiler.graph.Graph;
@@ -96,6 +97,7 @@ public abstract class EffectsPhase<CoreProvidersT extends CoreProviders> extends
         LoopUtility.removeObsoleteProxies(graph, context, canonicalizer);
         assert unscheduled || strategy != null;
         boolean changed = false;
+        boolean reuseVirtualObjectIds = GraalOptions.EscapeAnalysisReuseVirtualObjectIds.getValue(graph.getOptions());
         DebugContext debug = graph.getDebug();
         for (int iteration = 0; iteration < maxIterations; iteration++) {
             CompilationAlarm.checkProgress(graph);
@@ -112,8 +114,15 @@ public abstract class EffectsPhase<CoreProvidersT extends CoreProviders> extends
                 }
                 boolean postTriggered = false;
                 try (DebugContext.Scope scheduleScope = debug.scope("EffectsPhaseWithSchedule", schedule)) {
-                    Closure<?> closure = createEffectsClosure(context, schedule, cfg, graph.getOptions());
-                    ReentrantBlockIterator.apply(closure, cfg.getStartBlock());
+                    Closure<?> closure = createEffectsClosure(context, schedule, cfg, graph.getOptions(), reuseVirtualObjectIds);
+                    try {
+                        ReentrantBlockIterator.apply(closure, cfg.getStartBlock());
+                    } catch (PartialEscapeClosure.RetryWithoutVirtualObjectIdReuse retry) {
+                        PartialEscapeClosure.COUNTER_ID_REUSE_RESTARTS.increment(debug);
+                        reuseVirtualObjectIds = false;
+                        closure = createEffectsClosure(context, schedule, cfg, graph.getOptions(), reuseVirtualObjectIds);
+                        ReentrantBlockIterator.apply(closure, cfg.getStartBlock());
+                    }
 
                     if (closure.needsApplyEffects()) {
                         // apply the effects collected during this iteration
@@ -150,6 +159,15 @@ public abstract class EffectsPhase<CoreProvidersT extends CoreProviders> extends
         if (canonicalizer != null) {
             canonicalizer.applyIncremental(graph, context, changedNodes);
         }
+    }
+
+    /** Creates a closure and configures the ID policy for partial escape analysis. */
+    private Closure<?> createEffectsClosure(CoreProvidersT context, ScheduleResult schedule, ControlFlowGraph cfg, OptionValues options, boolean reuseVirtualObjectIds) {
+        Closure<?> closure = createEffectsClosure(context, schedule, cfg, options);
+        if (closure instanceof PartialEscapeClosure<?> pea) {
+            pea.setReuseVirtualObjectIds(reuseVirtualObjectIds);
+        }
+        return closure;
     }
 
     protected abstract Closure<?> createEffectsClosure(CoreProvidersT context, ScheduleResult schedule, ControlFlowGraph cfg, OptionValues options);

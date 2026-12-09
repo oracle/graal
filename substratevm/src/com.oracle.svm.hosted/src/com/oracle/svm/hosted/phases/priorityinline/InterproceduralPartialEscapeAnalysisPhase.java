@@ -426,7 +426,9 @@ public class InterproceduralPartialEscapeAnalysisPhase extends PartialEscapePhas
     }
 
     public InterproceduralPartialEscapeAnalysisPhase(CanonicalizerPhase canonicalizer, OptionValues options) {
-        super(true, canonicalizer, options);
+        // Each traversal starts on a fresh graph copy. A second traversal on the same copy could
+        // encounter virtual object IDs assigned by the first closure.
+        super(Math.min(1, GraalOptions.EscapeAnalysisIterations.getValue(options)), canonicalizer, options);
     }
 
     /**

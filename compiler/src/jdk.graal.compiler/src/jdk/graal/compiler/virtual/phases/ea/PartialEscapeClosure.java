@@ -25,6 +25,7 @@
 package jdk.graal.compiler.virtual.phases.ea;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.BitSet;
 import java.util.Iterator;
 import java.util.List;
@@ -84,6 +85,7 @@ import jdk.graal.compiler.nodes.virtual.AllocatedObjectNode;
 import jdk.graal.compiler.nodes.virtual.CommitAllocationNode;
 import jdk.graal.compiler.nodes.virtual.EnsureVirtualizedNode;
 import jdk.graal.compiler.nodes.virtual.EscapeObjectState;
+import jdk.graal.compiler.nodes.virtual.VirtualInstanceNode;
 import jdk.graal.compiler.nodes.virtual.VirtualObjectNode;
 import jdk.graal.compiler.nodes.virtual.VirtualObjectState;
 import jdk.vm.ci.meta.JavaConstant;
@@ -114,6 +116,122 @@ public abstract class PartialEscapeClosure<BlockT extends PartialEscapeBlockStat
      * The indexes into this array correspond to {@link VirtualObjectNode#getObjectId()}.
      */
     public final ArrayList<VirtualObjectNode> virtualObjects = new ArrayList<>();
+
+    /** Counts inactive virtual-object IDs reused at their allocation sites. */
+    private static final CounterKey COUNTER_IDS_REUSED = DebugContext.counter("VirtualObjectIdsReused");
+    /** Counts analysis traversals retried with fresh IDs. */
+    static final CounterKey COUNTER_ID_REUSE_RESTARTS = DebugContext.counter("VirtualObjectIdReuseRestarts");
+
+    /** Whether the current traversal can reuse inactive IDs. */
+    private boolean reuseVirtualObjectIds;
+    /** Lazily tracks eligible allocation sites by node identity. */
+    private EconomicMap<ValueNode, VirtualizationSite> virtualizationSites;
+    /** Descriptors whose IDs were reused during this traversal. Registering one again requires a retry. */
+    private ArrayList<VirtualObjectNode> retiredVirtualObjects;
+    /** Retained until the enclosing traversal observes a retry, even if a virtualizer handles the exception. */
+    private RetryWithoutVirtualObjectIdReuse requestedRetry;
+    /** Block currently being analyzed while reuse is enabled. */
+    private HIRBlock virtualizationBlock;
+    /** Distinguishes successive analysis visits, including revisits to the same block. */
+    private int virtualizationVisit;
+
+    /** Tracks descriptors issued on the last analysis visit to an allocation site. */
+    private static final class VirtualizationSite {
+        /** Block containing the allocation on the recorded visit. */
+        HIRBlock block;
+        /** Most recent traversal visit to the allocation. */
+        int visit;
+        /** The sole newly registered descriptor on that visit, or null if the visit is ineligible. */
+        VirtualObjectNode last;
+    }
+
+    /** Discards an analysis traversal before its effects can use conflicting descriptor IDs. */
+    static final class RetryWithoutVirtualObjectIdReuse extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+
+        RetryWithoutVirtualObjectIdReuse() {
+            super(null, null, false, false);
+        }
+    }
+
+    @Override
+    protected BlockT processBlock(HIRBlock block, BlockT state) {
+        if (reuseVirtualObjectIds) {
+            virtualizationBlock = block;
+            virtualizationVisit++;
+        }
+        return super.processBlock(block, state);
+    }
+
+    /**
+     * Only the standard closures can discard and replay a traversal. For example, interprocedural
+     * analysis updates its caller context and graph eagerly.
+     */
+    void setReuseVirtualObjectIds(boolean enabled) {
+        reuseVirtualObjectIds = enabled && (this instanceof Final || this instanceof PEReadEliminationClosure);
+    }
+
+    private RetryWithoutVirtualObjectIdReuse requestRetry() {
+        requestedRetry = new RetryWithoutVirtualObjectIdReuse();
+        return requestedRetry;
+    }
+
+    /** Immediate graph changes cannot be discarded if the traversal retries. */
+    private void prepareForStatefulGraphMutation() {
+        if (retiredVirtualObjects != null) {
+            throw requestRetry();
+        }
+        reuseVirtualObjectIds = false;
+    }
+
+    /**
+     * Reuse only a matching site's single allocation from an earlier visit to this nested block,
+     * and only when its slot is absent from the current state. Replacing the registry entry also
+     * removes the retired descriptor from materialization scans. A returning retired descriptor
+     * requires a fresh-ID retry rather than installing a second identity under the same ID.
+     */
+    void registerVirtualObject(ValueNode allocation, VirtualObjectNode virtual, PartialEscapeBlockState<?> state) {
+        int previousId = virtual.getObjectId();
+        // An off-graph descriptor can keep its numeric ID from an earlier closure.
+        boolean registered = previousId >= 0 && previousId < virtualObjects.size() && virtualObjects.get(previousId) == virtual;
+        if (previousId != -1 && !registered && retiredVirtualObjects != null && retiredVirtualObjects.contains(virtual)) {
+            throw requestRetry();
+        }
+        int id = virtualObjects.size();
+        if (reuseVirtualObjectIds && virtualizationBlock.getLoopDepth() >= 2) {
+            if (virtualizationSites == null) {
+                virtualizationSites = EconomicMap.create(Equivalence.IDENTITY);
+            }
+            VirtualizationSite site = virtualizationSites.get(allocation);
+            if (site == null) {
+                site = new VirtualizationSite();
+                virtualizationSites.put(allocation, site);
+            }
+            boolean newVisit = site.block != virtualizationBlock || site.visit != virtualizationVisit;
+            if (!registered && newVisit && site.last != null && site.block == virtualizationBlock &&
+                            site.last.getClass() == virtual.getClass() && site.last.type().equals(virtual.type()) &&
+                            site.last.entryCount() == virtual.entryCount() &&
+                            (!(virtual instanceof VirtualInstanceNode instance) || Arrays.equals(((VirtualInstanceNode) site.last).getFields(), instance.getFields())) &&
+                            !state.hasObjectState(site.last.getObjectId())) {
+                id = site.last.getObjectId();
+                if (retiredVirtualObjects == null) {
+                    retiredVirtualObjects = new ArrayList<>();
+                }
+                retiredVirtualObjects.add(virtualObjects.get(id));
+                virtualObjects.set(id, virtual);
+                COUNTER_IDS_REUSED.increment(debug);
+            }
+            site.last = newVisit && !registered ? virtual : null;
+            site.visit = virtualizationVisit;
+            site.block = virtualizationBlock;
+        }
+        if (!registered) {
+            if (id == virtualObjects.size()) {
+                virtualObjects.add(virtual);
+            }
+            virtual.setObjectId(id);
+        }
+    }
 
     /**
      * Indicates whether lock order must be preserved during PEA transformation.
@@ -337,6 +455,9 @@ public abstract class PartialEscapeClosure<BlockT extends PartialEscapeBlockStat
 
     protected boolean virtualize(ValueNode node, VirtualizerTool vt) {
         ((Virtualizable) node).virtualize(vt);
+        if (requestedRetry != null) {
+            throw requestedRetry;
+        }
         return true; // request further processing
     }
 
@@ -492,6 +613,11 @@ public abstract class PartialEscapeClosure<BlockT extends PartialEscapeBlockStat
     }
 
     protected void processNodeWithState(NodeWithState nodeWithState, PartialEscapeBlockState<?> state, GraphEffectList effects) {
+        Node node = nodeWithState.asNode();
+        if (!node.isAlive()) {
+            prepareForStatefulGraphMutation();
+            cfg.graph.addWithoutUnique(node);
+        }
         for (FrameState fs : nodeWithState.states()) {
             FrameState frameState = getUniqueFramestate(nodeWithState, fs);
             EconomicSet<VirtualObjectNode> virtual = EconomicSet.create(Equivalence.IDENTITY_WITH_SYSTEM_HASHCODE);
@@ -502,9 +628,10 @@ public abstract class PartialEscapeClosure<BlockT extends PartialEscapeBlockStat
         }
     }
 
-    private static FrameState getUniqueFramestate(NodeWithState nodeWithState, FrameState frameState) {
+    private FrameState getUniqueFramestate(NodeWithState nodeWithState, FrameState frameState) {
         if (frameState.hasMoreThanOneUsage()) {
             // Can happen for example from inlined snippets with multiple state split nodes.
+            prepareForStatefulGraphMutation();
             FrameState copy = (FrameState) frameState.copyWithInputs();
             nodeWithState.asNode().replaceFirstInput(frameState, copy);
             return copy;

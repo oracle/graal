@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2011, 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2011, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -334,9 +334,6 @@ class VirtualizerToolImpl extends CoreProvidersDelegate implements VirtualizerTo
         }
         effects.ensureAdded(node, position);
         if (node instanceof NodeWithState withState) {
-            if (!node.isAlive()) {
-                current.graph().addWithoutUnique(node);
-            }
             closure.processNodeWithState(withState, state, effects);
         }
     }
@@ -351,12 +348,8 @@ class VirtualizerToolImpl extends CoreProvidersDelegate implements VirtualizerTo
             ValueNode entry = entryState[i];
             entryState[i] = entry instanceof VirtualObjectNode ? entry : closure.getAliasAndResolve(state, entry);
         }
+        closure.registerVirtualObject(current, virtualObject, state);
         int id = virtualObject.getObjectId();
-        if (id == -1) {
-            id = closure.virtualObjects.size();
-            closure.virtualObjects.add(virtualObject);
-            virtualObject.setObjectId(id);
-        }
         state.addObject(id, new ObjectState(entryState, locks, ensureVirtualized));
         closure.addVirtualAlias(virtualObject, virtualObject);
         PartialEscapeClosure.COUNTER_ALLOCATION_REMOVED.increment(debug);
