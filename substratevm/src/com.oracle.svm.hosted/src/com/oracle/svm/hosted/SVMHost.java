@@ -668,7 +668,7 @@ public class SVMHost extends HostVM {
         VMError.guarantee(platformSupported(nestHostType), "The NestHost %s for %s is not available in this platform.", nestHostType, originalType);
 
         boolean isHidden = originalType.isHidden();
-        boolean isRecord = originalType.isRecord();
+        boolean isRecord = JVMCIReflectionUtil.isRecord(originalType);
         boolean isSealed = JVMCIReflectionUtil.isSealed(originalType);
         boolean isVMInternal = GuestAnnotationAccess.isAnnotationPresent(type, GuestAccess.elements().InternalVMMethod);
         boolean isLinked = type.isLinked();

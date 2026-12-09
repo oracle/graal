@@ -620,6 +620,18 @@ public final class JVMCIReflectionUtil {
     }
 
     /**
+     * Returns {@link Class#isRecord()} for the guest class mirror. HotSpot JVMCI can disagree with
+     * reflection when a nested record is final in its class header but not in its
+     * {@code InnerClasses} entry (GR-82738).
+     */
+    public static boolean isRecord(ResolvedJavaType type) {
+        GuestAccess access = GuestAccess.get();
+        ConstantReflectionProvider constantReflection = access.getProviders().getConstantReflection();
+        JavaConstant classConstant = constantReflection.asJavaClass(OriginalClassProvider.getOriginalType(type));
+        return access.invoke(access.elements.java_lang_Class_isRecord, classConstant).asBoolean();
+    }
+
+    /**
      * Returns whether the guest class mirror is sealed, as reported by {@link Class#isSealed()}.
      */
     public static boolean isSealed(ResolvedJavaType type) {
