@@ -34,10 +34,8 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 import org.graalvm.nativeimage.impl.ClassLoading;
-
 import com.oracle.svm.core.hub.DynamicHubUtils;
 import com.oracle.svm.core.hub.RuntimeClassLoading;
-import com.oracle.svm.guest.staging.hub.ClassDefinitionInfo;
 import com.oracle.svm.core.hub.crema.CremaSupport;
 import com.oracle.svm.core.hub.registry.SVMSymbols.SVMTypes;
 import com.oracle.svm.core.jdk.ModuleNative;
@@ -55,12 +53,12 @@ import com.oracle.svm.espresso.classfile.descriptors.Type;
 import com.oracle.svm.espresso.classfile.descriptors.TypeSymbols;
 import com.oracle.svm.espresso.classfile.descriptors.ValidationException;
 import com.oracle.svm.guest.staging.core.hub.DynamicHub;
+import com.oracle.svm.guest.staging.hub.ClassDefinitionInfo;
 import com.oracle.svm.guest.staging.log.Log;
 import com.oracle.svm.shared.util.BasedOnJDKFile;
 import com.oracle.svm.shared.util.ReflectionUtil;
 import com.oracle.svm.shared.util.SubstrateUtil;
 import com.oracle.svm.shared.util.VMError;
-
 import jdk.internal.loader.ClassLoaders;
 import jdk.vm.ci.meta.MetaUtil;
 import jdk.vm.ci.meta.ResolvedJavaType;
@@ -104,7 +102,6 @@ public abstract sealed class AbstractRuntimeClassRegistry extends AbstractClassR
             return loaded;
         }
         if (getClassLoader() == null) {
-            handleParallelSuperLoad(name);
             return loadBootstrapClass(name);
         }
         if (isParallelClassLoader()) {
@@ -120,7 +117,7 @@ public abstract sealed class AbstractRuntimeClassRegistry extends AbstractClassR
         if (existing != null) {
             return existing;
         }
-        handleParallelSuperLoad(name);
+        checkForClassCircularityBeforeWaiting(name);
         RuntimeClassLoading.guaranteeClassLoadingAllowed(name);
         Class<?> result = doLoadClass(name);
         if (result != null) {
@@ -130,6 +127,7 @@ public abstract sealed class AbstractRuntimeClassRegistry extends AbstractClassR
     }
 
     private Class<?> loadBootstrapClass(Symbol<Type> name) throws ClassNotFoundException {
+        checkForClassCircularityBeforeWaiting(name);
         Thread current = Thread.currentThread();
         boolean interrupted = false;
         boolean claimed = false;
@@ -174,18 +172,34 @@ public abstract sealed class AbstractRuntimeClassRegistry extends AbstractClassR
         }
     }
 
-    private void handleParallelSuperLoad(Symbol<Type> name) {
-        Symbol<Type> next;
+    /// If two threads are defining `A extends B` and `B extends A`, each could wait for
+    /// the class the other is defining. Following the pending supertype load for `name`
+    /// before waiting on a Java loader's class-loading lock or a bootstrap claim lets the
+    /// current thread encounter the same class name twice in {@link #loadSuperType} and
+    /// throw {@link ClassCircularityError}.
+    ///
+    /// The check also handles longer cycles, such as `A -> B -> C` and `C -> D -> A`,
+    /// because each recursive load can follow the next pending supertype in the chain.
+    ///
+    /// Read the pending supertype under `loadingLock` and release the lock before loading it,
+    /// since that load can call Java loader code.
+    private void checkForClassCircularityBeforeWaiting(Symbol<Type> name) {
+        Symbol<Type> next = null;
         synchronized (loadingLock) {
             Object entry = runtimeClasses.get(name);
-            if (getLoadedClass(entry) != null) {
-                return;
+            if (getLoadedClass(entry) == null && entry instanceof Placeholder state) {
+                // Does the unpublished placeholder for name have superLoads
+                var superLoads = state.superLoads;
+                if (!superLoads.isEmpty()) {
+                    // If both A -> B and A -> C are pending, following A -> C can miss
+                    // the A -> B -> A cycle and leave two threads deadlocked on loader locks.
+                    // HotSpot can hit the same deadlock by following only the last recorded supertype.
+                    next = superLoads.values().iterator().next();
+                }
             }
-            next = entry instanceof Placeholder state && !state.superLoads.isEmpty() ? state.superLoads.values().iterator().next() : null;
         }
         if (next != null) {
             RuntimeClassLoading.guaranteeClassLoadingAllowed(name);
-            // Resolve on this thread before entering Java loader code or waiting for a boot load.
             loadSuperType(name, next);
         }
     }
