@@ -40,7 +40,7 @@ import com.oracle.svm.guest.staging.core.posix.headers.Time.timespec;
 import com.oracle.svm.guest.staging.core.posix.headers.linux.LinuxPthread;
 import com.oracle.svm.guest.staging.core.posix.headers.linux.LinuxTime;
 import com.oracle.svm.guest.staging.core.thread.ThreadCpuTimeSupport;
-import com.oracle.svm.core.thread.VMThreads;
+import com.oracle.svm.guest.staging.core.thread.OSThreadLocals;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.RuntimeAccessOnly;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.SingleLayer;
 import com.oracle.svm.shared.singletons.traits.SingletonLayeredInstallationKind.InitialLayerOnly;
@@ -56,7 +56,7 @@ public class LinuxThreadCpuTimeSupport implements ThreadCpuTimeSupport {
     @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
     public long getCurrentThreadCpuTime(boolean includeSystemTime) {
         if (!includeSystemTime && !SubstrateOptions.GraalOS.getValue()) {
-            int tid = (int) VMThreads.getOSThreadId(CurrentIsolate.getCurrentThread()).rawValue();
+            int tid = (int) OSThreadLocals.getOSThreadId(CurrentIsolate.getCurrentThread()).rawValue();
             assert tid != 0 : "OS thread id must be initialized before querying thread CPU time";
             return LinuxLibCHelper.getThreadUserTimeSlow(tid);
         }
@@ -67,12 +67,12 @@ public class LinuxThreadCpuTimeSupport implements ThreadCpuTimeSupport {
     @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
     public long getThreadCpuTime(IsolateThread isolateThread, boolean includeSystemTime) {
         if (!includeSystemTime && !SubstrateOptions.GraalOS.getValue()) {
-            int tid = (int) VMThreads.getOSThreadId(isolateThread).rawValue();
+            int tid = (int) OSThreadLocals.getOSThreadId(isolateThread).rawValue();
             assert tid != 0 : "OS thread id must be initialized before querying thread CPU time";
             return LinuxLibCHelper.getThreadUserTimeSlow(tid);
         }
 
-        pthread_t pthread = (pthread_t) VMThreads.getOSThreadHandle(isolateThread);
+        pthread_t pthread = (pthread_t) OSThreadLocals.getOSThreadHandle(isolateThread);
         assert pthread.isNonNull() : "OS thread handle must be initialized before querying thread CPU time";
         return fastCpuTime(pthread);
     }

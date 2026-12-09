@@ -33,7 +33,7 @@ import org.graalvm.word.impl.Word;
 import com.oracle.svm.shared.Uninterruptible;
 import com.oracle.svm.shared.singletons.AutomaticallyRegisteredImageSingleton;
 import com.oracle.svm.guest.staging.core.thread.ThreadCpuTimeSupport;
-import com.oracle.svm.core.thread.VMThreads;
+import com.oracle.svm.guest.staging.core.thread.OSThreadLocals;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.RuntimeAccessOnly;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.SingleLayer;
 import com.oracle.svm.shared.singletons.traits.SingletonLayeredInstallationKind.InitialLayerOnly;
@@ -56,7 +56,7 @@ final class WindowsThreadCpuTimeSupport implements ThreadCpuTimeSupport {
     @Override
     @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
     public long getThreadCpuTime(IsolateThread isolateThread, boolean includeSystemTime) {
-        HANDLE hThread = (HANDLE) VMThreads.getOSThreadHandle(isolateThread);
+        HANDLE hThread = (HANDLE) OSThreadLocals.getOSThreadHandle(isolateThread);
         assert hThread.isNonNull() : "OS thread handle must be initialized before querying thread CPU time";
         return getThreadCpuTime(hThread, includeSystemTime);
     }

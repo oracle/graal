@@ -43,6 +43,7 @@ import org.graalvm.word.UnsignedWord;
 import org.graalvm.word.impl.ObjectAccess;
 import org.graalvm.word.impl.Word;
 
+import com.oracle.svm.guest.staging.core.thread.OSThreadLocals;
 import com.oracle.svm.core.SubstrateDiagnostics.DiagnosticThunkRegistry;
 import com.oracle.svm.core.SubstrateDiagnostics.DumpCodeCacheHistory;
 import com.oracle.svm.core.SubstrateDiagnostics.DumpDeoptStubPointer;
@@ -758,7 +759,7 @@ public class SubstrateDiagnostics {
                         }
                     }
                     log.string(", stack(").zhex(VMThreads.StackEnd.get(thread)).string(",").zhex(VMThreads.StackBase.get(thread)).string(")");
-                    log.string(", OS thread ").signed(VMThreads.OSThreadIdTL.get(thread)).string(" (").zhex(VMThreads.OSThreadHandleTL.get(thread)).string(")");
+                    log.string(", OS thread ").signed(OSThreadLocals.OSThreadIdTL.get(thread)).string(" (").zhex(OSThreadLocals.OSThreadHandleTL.get(thread)).string(")");
                     log.newline();
                     printed++;
                 }

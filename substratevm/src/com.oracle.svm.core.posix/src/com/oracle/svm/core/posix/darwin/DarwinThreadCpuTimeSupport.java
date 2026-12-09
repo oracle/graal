@@ -35,7 +35,7 @@ import com.oracle.svm.guest.staging.core.graal.stackvalue.UnsafeStackValue;
 import com.oracle.svm.guest.staging.core.posix.headers.darwin.DarwinThreadInfo;
 import com.oracle.svm.guest.staging.core.posix.headers.darwin.DarwinThreadInfo.thread_basic_info_data_t;
 import com.oracle.svm.guest.staging.core.thread.ThreadCpuTimeSupport;
-import com.oracle.svm.core.thread.VMThreads;
+import com.oracle.svm.guest.staging.core.thread.OSThreadLocals;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.RuntimeAccessOnly;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.SingleLayer;
 import com.oracle.svm.shared.singletons.traits.SingletonLayeredInstallationKind.InitialLayerOnly;
@@ -56,7 +56,7 @@ final class DarwinThreadCpuTimeSupport implements ThreadCpuTimeSupport {
     @Override
     @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
     public long getThreadCpuTime(IsolateThread isolateThread, boolean includeSystemTime) {
-        int machThread = (int) VMThreads.getOSThreadId(isolateThread).rawValue();
+        int machThread = (int) OSThreadLocals.getOSThreadId(isolateThread).rawValue();
         assert machThread != 0 : "OS thread id must be initialized before querying thread CPU time";
         return getThreadCpuTime(machThread, includeSystemTime);
     }
