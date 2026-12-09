@@ -26,15 +26,22 @@
 
 package com.oracle.svm.core.nmt;
 
-import org.graalvm.nativeimage.ImageSingletons;
-
+import com.oracle.svm.core.GuestImageSingletonSupport;
 import com.oracle.svm.core.SubstrateOptions;
 import com.oracle.svm.core.VMInspectionOptions;
 import com.oracle.svm.core.feature.InternalFeature;
 import com.oracle.svm.core.imagelayer.ImageLayerBuildingSupport;
 import com.oracle.svm.core.os.ImageHeapProvider;
+import com.oracle.svm.guest.staging.core.nmt.NativeMemoryTracking;
+import com.oracle.svm.guest.staging.core.nmt.NmtCategory;
 import com.oracle.svm.guest.staging.jdk.RuntimeSupport;
 import com.oracle.svm.shared.feature.AutomaticallyRegisteredFeature;
+import com.oracle.svm.util.GuestAccess;
+import com.oracle.svm.util.JVMCIReflectionUtil;
+
+import jdk.vm.ci.meta.JavaConstant;
+import jdk.vm.ci.meta.ResolvedJavaMethod;
+import jdk.vm.ci.meta.ResolvedJavaType;
 
 @AutomaticallyRegisteredFeature
 public class NmtFeature implements InternalFeature {
@@ -45,7 +52,10 @@ public class NmtFeature implements InternalFeature {
 
     @Override
     public void afterRegistration(AfterRegistrationAccess access) {
-        ImageSingletons.add(NativeMemoryTracking.class, new NativeMemoryTracking(SubstrateOptions.ZapNativeMemory.getValue()));
+        GuestAccess guest = GuestAccess.get();
+        ResolvedJavaType type = guest.lookupType(NativeMemoryTracking.class);
+        ResolvedJavaMethod constructor = JVMCIReflectionUtil.getDeclaredConstructor(type, guest.lookupType(boolean.class));
+        GuestImageSingletonSupport.add(type, guest.invoke(constructor, null, JavaConstant.forBoolean(SubstrateOptions.ZapNativeMemory.getValue())));
     }
 
     @Override

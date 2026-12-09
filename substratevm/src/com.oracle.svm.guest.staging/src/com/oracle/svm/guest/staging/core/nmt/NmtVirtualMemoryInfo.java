@@ -24,15 +24,15 @@
  * questions.
  */
 
-package com.oracle.svm.core.nmt;
+package com.oracle.svm.guest.staging.core.nmt;
 
 import static com.oracle.svm.shared.Uninterruptible.CALLED_FROM_UNINTERRUPTIBLE_CODE;
 
 import org.graalvm.nativeimage.Platform;
 import org.graalvm.nativeimage.Platforms;
 
-import com.oracle.svm.shared.Uninterruptible;
 import com.oracle.svm.guest.staging.core.jdk.UninterruptibleUtils.AtomicLong;
+import com.oracle.svm.shared.Uninterruptible;
 
 class NmtVirtualMemoryInfo {
 

@@ -24,7 +24,7 @@
  * questions.
  */
 
-package com.oracle.svm.core.nmt;
+package com.oracle.svm.guest.staging.core.nmt;
 
 import static com.oracle.svm.shared.Uninterruptible.CALLED_FROM_UNINTERRUPTIBLE_CODE;
 
@@ -37,17 +37,16 @@ import org.graalvm.word.PointerBase;
 import org.graalvm.word.UnsignedWord;
 import org.graalvm.word.impl.Word;
 
-import com.oracle.svm.core.imagelayer.LayeredFoldResolver;
-import com.oracle.svm.core.memory.NativeMemory;
+import com.oracle.svm.guest.staging.core.memory.NativeMemory;
 import com.oracle.svm.shared.Uninterruptible;
+import com.oracle.svm.shared.imagelayer.LayeredGuestFoldResolver;
+import com.oracle.svm.shared.meta.GuestFold;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.AllAccess;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.SingleLayer;
 import com.oracle.svm.shared.singletons.traits.SingletonLayeredInstallationKind.InitialLayerOnly;
 import com.oracle.svm.shared.singletons.traits.SingletonTraits;
 import com.oracle.svm.shared.util.UnsignedUtils;
 import com.oracle.svm.shared.util.VMError;
-
-import jdk.graal.compiler.api.replacements.Fold;
 
 /**
  * This class implements native memory tracking (NMT). There are two components to NMT: tracking
@@ -94,24 +93,24 @@ public class NativeMemoryTracking {
         }
     }
 
-    @Fold(resolver = LayeredFoldResolver.InitialLayer.class)
+    @GuestFold(resolver = LayeredGuestFoldResolver.INITIAL_LAYER)
     public static NativeMemoryTracking singleton() {
         return ImageSingletons.lookup(NativeMemoryTracking.class);
     }
 
     /** Returns whether the initial image was configured with native memory tracking. */
-    @Fold(resolver = LayeredFoldResolver.InitialLayer.class)
+    @GuestFold(resolver = LayeredGuestFoldResolver.INITIAL_LAYER)
     public static boolean isSupported() {
         return ImageSingletons.contains(NativeMemoryTracking.class);
     }
 
     /** Returns whether tracked allocations should be filled on allocation and free. */
-    @Fold(resolver = LayeredFoldResolver.InitialLayer.class)
+    @GuestFold(resolver = LayeredGuestFoldResolver.INITIAL_LAYER)
     public static boolean shouldZapNativeMemory() {
         return isSupported() && singleton().zapNativeMemory;
     }
 
-    @Fold
+    @GuestFold
     public static UnsignedWord sizeOfNmtHeader() {
         /*
          * Align the header to 16 bytes to preserve platform-specific malloc alignment up to 16

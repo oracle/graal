@@ -24,7 +24,7 @@
  * questions.
  */
 
-package com.oracle.svm.core.nmt;
+package com.oracle.svm.guest.staging.core.nmt;
 
 import org.graalvm.nativeimage.c.struct.RawField;
 import org.graalvm.nativeimage.c.struct.RawStructure;

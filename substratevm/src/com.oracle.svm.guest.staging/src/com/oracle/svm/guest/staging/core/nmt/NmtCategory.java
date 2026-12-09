@@ -23,7 +23,7 @@
  * or visit www.oracle.com if you need additional information or have any
  * questions.
  */
-package com.oracle.svm.core.nmt;
+package com.oracle.svm.guest.staging.core.nmt;
 
 import com.oracle.svm.shared.Uninterruptible;
 

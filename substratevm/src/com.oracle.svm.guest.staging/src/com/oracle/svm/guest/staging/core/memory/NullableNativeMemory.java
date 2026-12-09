@@ -23,7 +23,7 @@
  * or visit www.oracle.com if you need additional information or have any
  * questions.
  */
-package com.oracle.svm.core.memory;
+package com.oracle.svm.guest.staging.core.memory;
 
 import static com.oracle.svm.shared.Uninterruptible.CALLED_FROM_UNINTERRUPTIBLE_CODE;
 
@@ -32,14 +32,13 @@ import org.graalvm.nativeimage.impl.UnmanagedMemorySupport;
 import org.graalvm.word.Pointer;
 import org.graalvm.word.PointerBase;
 import org.graalvm.word.UnsignedWord;
-
-import com.oracle.svm.core.nmt.NativeMemoryTracking;
-import com.oracle.svm.core.nmt.NmtCategory;
-import com.oracle.svm.core.nmt.NmtMallocHeader;
-import com.oracle.svm.guest.staging.core.UnmanagedMemoryUtil;
-import com.oracle.svm.guest.staging.core.memory.UntrackedNullableNativeMemory;
-import com.oracle.svm.shared.Uninterruptible;
 import org.graalvm.word.impl.Word;
+
+import com.oracle.svm.guest.staging.core.UnmanagedMemoryUtil;
+import com.oracle.svm.guest.staging.core.nmt.NativeMemoryTracking;
+import com.oracle.svm.guest.staging.core.nmt.NmtCategory;
+import com.oracle.svm.guest.staging.core.nmt.NmtMallocHeader;
+import com.oracle.svm.shared.Uninterruptible;
 
 /**
  * Internal API for managing native memory. This class supports native memory tracking (NMT) and is
