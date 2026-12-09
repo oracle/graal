@@ -22,9 +22,7 @@
  * or visit www.oracle.com if you need additional information or have any
  * questions.
  */
-package com.oracle.svm.core.windows.headers;
-
-import com.oracle.svm.guest.staging.core.windows.headers.WindowsDirectives;
+package com.oracle.svm.guest.staging.core.windows.headers;
 
 import org.graalvm.nativeimage.c.CContext;
 import org.graalvm.nativeimage.c.constant.CConstant;
@@ -37,9 +35,9 @@ import org.graalvm.nativeimage.c.type.VoidPointer;
 import org.graalvm.word.PointerBase;
 import org.graalvm.word.WordBase;
 
-import com.oracle.svm.core.windows.headers.WinBase.FILETIME;
-import com.oracle.svm.core.windows.headers.WinBase.HANDLE;
-import com.oracle.svm.core.windows.headers.WinBase.LPHANDLE;
+import com.oracle.svm.guest.staging.core.windows.headers.WinBase.FILETIME;
+import com.oracle.svm.guest.staging.core.windows.headers.WinBase.HANDLE;
+import com.oracle.svm.guest.staging.core.windows.headers.WinBase.LPHANDLE;
 
 //Checkstyle: stop
 

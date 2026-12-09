@@ -22,9 +22,7 @@
  * or visit www.oracle.com if you need additional information or have any
  * questions.
  */
-package com.oracle.svm.core.windows.headers;
-
-import com.oracle.svm.guest.staging.core.windows.headers.WindowsDirectives;
+package com.oracle.svm.guest.staging.core.windows.headers;
 
 import org.graalvm.nativeimage.c.CContext;
 import org.graalvm.nativeimage.c.constant.CConstant;

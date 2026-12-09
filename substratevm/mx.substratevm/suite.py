@@ -670,6 +670,7 @@ suite = {
             "sourceDirs": ["src"],
             "dependencies": [
                 "com.oracle.svm.hosted",
+                "SVM_GUEST_STAGING",
             ],
             "requiresConcealed" : {
                 "jdk.internal.vm.ci" : [

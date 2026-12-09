@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025, 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2020, 2020, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -22,34 +22,37 @@
  * or visit www.oracle.com if you need additional information or have any
  * questions.
  */
-package com.oracle.svm.core.windows.headers;
+package com.oracle.svm.guest.staging.core.windows.headers;
 
-import com.oracle.svm.guest.staging.core.windows.headers.WindowsDirectives;
+import static org.graalvm.nativeimage.c.function.CFunction.Transition.NO_TRANSITION;
 
 import org.graalvm.nativeimage.c.CContext;
-import org.graalvm.nativeimage.c.constant.CConstant;
 import org.graalvm.nativeimage.c.function.CFunction;
-import org.graalvm.nativeimage.c.type.CCharPointer;
+import org.graalvm.nativeimage.c.function.CLibrary;
+import org.graalvm.nativeimage.c.type.CIntPointer;
+import org.graalvm.nativeimage.c.type.VoidPointer;
+import org.graalvm.nativeimage.c.type.WordPointer;
 
 import com.oracle.svm.guest.staging.core.windows.headers.WindowsLibC.WCharPointer;
 
 // Checkstyle: stop
 
 /**
- * Definitions for Windows stringapiset.h
+ * Definitions for Windows winver.h
  */
+@CLibrary("version")
 @CContext(WindowsDirectives.class)
-public class StringAPISet {
+public class WinVer {
 
-    /** The system-wide Windows ANSI code page. */
-    @CConstant
-    public static native int CP_ACP();
+    /** Determines the size of version information for a specified file if available. */
+    @CFunction(transition = NO_TRANSITION)
+    public static native int GetFileVersionInfoSizeW(WCharPointer lptstrFilename, CIntPointer lpdwHandle);
 
-    /** UTF-8 code page. */
-    @CConstant
-    public static native int CP_UTF8();
+    /** Retrieves version information for the specified file. */
+    @CFunction(transition = NO_TRANSITION)
+    public static native int GetFileVersionInfoW(WCharPointer lptstrFilename, int dwHandle, int dwLen, VoidPointer lpData);
 
-    /** Maps a character string to a UTF-16 (wide character) string. */
-    @CFunction(transition = CFunction.Transition.NO_TRANSITION)
-    public static native int MultiByteToWideChar(int CodePage, int dwFlags, CCharPointer lpMultiByteStr, int cbMultiByte, WCharPointer lpWideCharStr, int cchWideChar);
+    /** Retrieves specified version information from the specified version-information resource. */
+    @CFunction(transition = NO_TRANSITION)
+    public static native int VerQueryValueW(VoidPointer pBlock, WCharPointer lpSubBlock, WordPointer lplpBuffer, CIntPointer puLen);
 }

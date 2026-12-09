@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2018, 2018, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2025, 2025, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -22,44 +22,32 @@
  * or visit www.oracle.com if you need additional information or have any
  * questions.
  */
-
-package com.oracle.svm.core.windows.headers;
-
-import com.oracle.svm.guest.staging.core.windows.headers.WindowsDirectives;
+package com.oracle.svm.guest.staging.core.windows.headers;
 
 import org.graalvm.nativeimage.c.CContext;
+import org.graalvm.nativeimage.c.constant.CConstant;
 import org.graalvm.nativeimage.c.function.CFunction;
-import org.graalvm.nativeimage.c.function.CFunction.Transition;
-import org.graalvm.nativeimage.c.struct.CStruct;
-import org.graalvm.nativeimage.c.struct.SizeOf;
 import org.graalvm.nativeimage.c.type.CCharPointer;
 
-import com.oracle.svm.guest.staging.core.graal.stackvalue.UnsafeStackValue;
+import com.oracle.svm.guest.staging.core.windows.headers.WindowsLibC.WCharPointer;
 
 // Checkstyle: stop
 
+/**
+ * Definitions for Windows stringapiset.h
+ */
 @CContext(WindowsDirectives.class)
-public class WinSock {
+public class StringAPISet {
 
-    @CFunction(transition = Transition.NO_TRANSITION)
-    public static native int WSAGetLastError();
+    /** The system-wide Windows ANSI code page. */
+    @CConstant
+    public static native int CP_ACP();
 
-    /**
-     * Structure containing information about the WinSock implementation
-     */
-    @CStruct("WSADATA")
-    public interface WSADATA extends CCharPointer {
-    }
+    /** UTF-8 code page. */
+    @CConstant
+    public static native int CP_UTF8();
 
-    /**
-     * Initialize the WinSock library
-     */
-    @CFunction(transition = Transition.NO_TRANSITION)
-    public static native int WSAStartup(int wVersionRequired, WSADATA lpWSAData);
-
-    public static int init() {
-        WSADATA lpWSAData = (WSADATA) UnsafeStackValue.get(SizeOf.get(WSADATA.class), CCharPointer.class);
-        return WSAStartup(0x202 /* Version 2.2 */, lpWSAData);
-    }
-
+    /** Maps a character string to a UTF-16 (wide character) string. */
+    @CFunction(transition = CFunction.Transition.NO_TRANSITION)
+    public static native int MultiByteToWideChar(int CodePage, int dwFlags, CCharPointer lpMultiByteStr, int cbMultiByte, WCharPointer lpWideCharStr, int cchWideChar);
 }

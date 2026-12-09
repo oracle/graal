@@ -22,9 +22,7 @@
  * or visit www.oracle.com if you need additional information or have any
  * questions.
  */
-package com.oracle.svm.core.windows.headers;
-
-import com.oracle.svm.guest.staging.core.windows.headers.WindowsDirectives;
+package com.oracle.svm.guest.staging.core.windows.headers;
 
 import static org.graalvm.nativeimage.c.function.CFunction.Transition.NO_TRANSITION;
 
@@ -39,7 +37,7 @@ import org.graalvm.nativeimage.c.type.CLongPointer;
 import org.graalvm.nativeimage.c.type.VoidPointer;
 import org.graalvm.word.PointerBase;
 
-import com.oracle.svm.core.RegisterDumper;
+import com.oracle.svm.guest.staging.core.RegisterContext;
 
 // Checkstyle: stop
 
@@ -99,7 +97,7 @@ public class ErrHandlingAPI {
 
     /** Contains processor-specific register data. */
     @CStruct
-    public interface CONTEXT extends RegisterDumper.Context {
+    public interface CONTEXT extends RegisterContext {
         @CField
         int EFlags();
 
