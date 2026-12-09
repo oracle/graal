@@ -172,7 +172,7 @@ public final class PanamaHostAccess {
                 target = MemorySegment.NULL;
             }
             try {
-                PanamaUtil.prepareStackForUpcall();
+                PanamaUtil.prepareStackForExceptionUpcall();
                 SET_ISOLATE_PENDING_EXCEPTION.invokeExact(setIsolatePendingException, CurrentIsolate.getIsolate().rawValue(), target, size);
             } catch (Throwable e) {
                 throw PanamaUtil.handleInvokeException(e);

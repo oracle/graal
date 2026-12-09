@@ -49,7 +49,11 @@ import java.util.Objects;
 
 import org.graalvm.nativeimage.ImageInfo;
 import org.graalvm.nativeimage.Platform;
+import org.graalvm.nativeimage.Platforms;
 import org.graalvm.nativeimage.StackValue;
+import org.graalvm.nativeimage.c.CContext;
+import org.graalvm.nativeimage.c.function.CFunction;
+import org.graalvm.nativeimage.c.type.WordPointer;
 import org.graalvm.word.LocationIdentity;
 import org.graalvm.word.Pointer;
 
@@ -60,10 +64,9 @@ public final class PanamaUtil {
 
     /**
      * Size of the stack region below the caller's frame that {@link #prepareStackForUpcall()}
-     * commits. It covers the HotSpot stack shadow zone (8 pages on Windows AMD64, 12 pages in debug
-     * builds) and the frames between the caller and the first Java frame of the upcall.
-     * <p>
-     * Must be less than {@code 128 KB} which is the minimal {@code engine.HostCallStackHeadRoom} value.
+     * commits. It covers the default HotSpot stack shadow zone (8 pages on Windows AMD64, 12 pages
+     * in debug builds) and the frames between the caller and the first Java frame of the upcall. A
+     * shadow zone enlarged with {@code -XX:StackShadowPages} beyond 12 pages is not fully covered.
      */
     private static final int UPCALL_STACK_SIZE = 64 * 1024;
 
@@ -71,6 +74,15 @@ public final class PanamaUtil {
      * Stride of the stack probes, the Windows page size.
      */
     private static final int STACK_PROBE_STRIDE = 4096;
+
+    /**
+     * Size of the region at the end of the thread stack that the probe must not touch: the largest
+     * guard region HotSpot allows on Windows AMD64. HotSpot places its red, yellow and reserved
+     * zones at the end of the stack. Their flags {@code -XX:StackRedPages},
+     * {@code -XX:StackYellowPages} and {@code -XX:StackReservedPages} are limited to at most 3, 8
+     * and 10 pages of 4 KB, so the guard region never exceeds 84 KB whatever their values.
+     */
+    private static final int STACK_GUARD_SIZE = (3 + 8 + 10) * 4096;
 
     private PanamaUtil() {
     }
@@ -101,20 +113,79 @@ public final class PanamaUtil {
      * This method does the same for a Panama upcall: it touches the pages below the caller's frame
      * from the top down.
      * <p>
+     * The stack overflow check of the caller's frame does not cover the touched pages, so this
+     * method checks first that they fit on the stack above the HotSpot guard zones. If they do
+     * not, there is not enough stack left for the upcall, and this method throws a
+     * {@link StackOverflowError} in the isolate before touching any page.
+     * <p>
      * TODO: GR-76181, JDK-8394484
+     *
+     * @throws StackOverflowError if there is not enough stack space for the upcall
      */
     public static void prepareStackForUpcall() {
-        if (ImageInfo.inImageRuntimeCode() && Platform.includedIn(Platform.WINDOWS.class) && !Thread.currentThread().isVirtual()) {
+        touchStackForUpcall(true);
+    }
+
+    /**
+     * Best-effort variant of {@link #prepareStackForUpcall()} for the upcall that reports an
+     * exception escaping an entry point to the host. It never throws: if the probe does not fit on
+     * the stack, it touches only the pages that do. Unlike an ordinary upcall, the report has no
+     * shallower frame to unwind to, and failing to deliver it terminates the process, so attempting
+     * the upcall is never worse than giving up.
+     */
+    static void prepareStackForExceptionUpcall() {
+        touchStackForUpcall(false);
+    }
+
+    private static void touchStackForUpcall(boolean failIfNotFit) {
+        if (ImageInfo.inImageRuntimeCode() && Platform.includedIn(Platform.WINDOWS.class)) {
             /*
-             * The page of a stack value in the current frame is either committed or the guard page,
-             * because larger frames are probed by the method prologue. Volatile reads are neither
-             * removed nor reordered by the compiler, and unlike writes they cannot corrupt live
-             * stack data when this method is inlined into a caller with a large frame. A
-             * StackValue must not be used in a virtual thread, so virtual threads are skipped.
+             * This probe assumes its starting page is already committed or is the Windows guard
+             * page. If a large Native Image frame has skipped the guard page, probing downward from
+             * that frame cannot repair the gap (see GR-76181).
+             * Volatile reads are neither removed nor reordered by the compiler, and unlike writes
+             * they cannot corrupt live stack data when this method is inlined into a caller with a
+             * large frame.
              */
             Pointer probeStart = StackValue.get(Long.BYTES);
-            for (int offset = 0; offset <= UPCALL_STACK_SIZE; offset += STACK_PROBE_STRIDE) {
+            WordPointer stackLowLimit = StackValue.get(WordPointer.class);
+            WordPointer stackHighLimit = StackValue.get(WordPointer.class);
+            Kernel32.getCurrentThreadStackLimits(stackLowLimit, stackHighLimit);
+            Pointer stackEnd = stackLowLimit.read();
+            Pointer safeEnd = stackEnd.add(STACK_GUARD_SIZE);
+            int probeSize = UPCALL_STACK_SIZE;
+            if (probeStart.subtract(UPCALL_STACK_SIZE).belowThan(safeEnd)) {
+                if (failIfNotFit) {
+                    throw new StackOverflowError("Not enough stack space for an upcall into the host.");
+                }
+                probeSize = probeStart.aboveThan(safeEnd) ? (int) probeStart.subtract(safeEnd).rawValue() : -1;
+            }
+            for (int offset = 0; offset <= probeSize; offset += STACK_PROBE_STRIDE) {
                 probeStart.readWordVolatile(-offset, LocationIdentity.ANY_LOCATION);
+            }
+        }
+    }
+
+    /**
+     * Windows API functions used by {@link #prepareStackForUpcall()}.
+     */
+    @CContext(Kernel32.Directives.class)
+    @Platforms(Platform.WINDOWS.class)
+    private static final class Kernel32 {
+
+        /**
+         * Retrieves the boundaries of the stack reservation of the current thread. The function
+         * neither blocks nor calls back to Java, so it is called without a thread state
+         * transition.
+         */
+        @CFunction(value = "GetCurrentThreadStackLimits", transition = CFunction.Transition.NO_TRANSITION)
+        static native void getCurrentThreadStackLimits(WordPointer lowLimit, WordPointer highLimit);
+
+        static final class Directives implements CContext.Directives {
+
+            @Override
+            public boolean isInConfiguration() {
+                return Platform.includedIn(Platform.WINDOWS.class);
             }
         }
     }
