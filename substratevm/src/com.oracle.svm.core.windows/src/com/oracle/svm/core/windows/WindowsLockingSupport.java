@@ -29,8 +29,8 @@ import static com.oracle.svm.shared.Uninterruptible.CALLED_FROM_UNINTERRUPTIBLE_
 
 import com.oracle.svm.shared.util.TimeUtils;
 import com.oracle.svm.guest.staging.core.jdk.UninterruptibleUtils;
-import com.oracle.svm.core.windows.headers.WinBase.HANDLE;
-import com.oracle.svm.core.windows.headers.WinBase.LPHANDLE;
+import com.oracle.svm.guest.staging.core.windows.headers.WinBase.HANDLE;
+import com.oracle.svm.guest.staging.core.windows.headers.WinBase.LPHANDLE;
 import org.graalvm.nativeimage.ImageSingletons;
 import org.graalvm.nativeimage.LogHandler;
 import org.graalvm.nativeimage.c.struct.SizeOf;
@@ -42,9 +42,9 @@ import com.oracle.svm.core.locks.PlatformLockingSupport;
 import com.oracle.svm.guest.staging.log.Log;
 import com.oracle.svm.guest.staging.core.stack.StackOverflowCheck;
 import com.oracle.svm.core.thread.VMThreads.SafepointBehavior;
-import com.oracle.svm.core.windows.headers.Process;
-import com.oracle.svm.core.windows.headers.SynchAPI;
-import com.oracle.svm.core.windows.headers.WinBase;
+import com.oracle.svm.guest.staging.core.windows.headers.Process;
+import com.oracle.svm.guest.staging.core.windows.headers.SynchAPI;
+import com.oracle.svm.guest.staging.core.windows.headers.WinBase;
 import com.oracle.svm.shared.Uninterruptible;
 import com.oracle.svm.shared.singletons.AutomaticallyRegisteredImageSingleton;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.AllAccess;

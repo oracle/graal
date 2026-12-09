@@ -40,7 +40,7 @@ import com.oracle.svm.core.jdk.SignalHandlerSupport;
 import com.oracle.svm.core.jdk.Target_jdk_internal_misc_Signal;
 import com.oracle.svm.core.monitor.MonitorSupport;
 import com.oracle.svm.core.thread.PlatformThreads;
-import com.oracle.svm.core.windows.headers.WinBase;
+import com.oracle.svm.guest.staging.core.windows.headers.WinBase;
 import com.oracle.svm.shared.Uninterruptible;
 import com.oracle.svm.shared.singletons.AutomaticallyRegisteredImageSingleton;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.AllAccess;

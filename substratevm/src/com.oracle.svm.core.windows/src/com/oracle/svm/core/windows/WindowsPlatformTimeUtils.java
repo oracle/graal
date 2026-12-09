@@ -25,7 +25,7 @@
 package com.oracle.svm.core.windows;
 
 import static com.oracle.svm.shared.Uninterruptible.CALLED_FROM_UNINTERRUPTIBLE_CODE;
-import static com.oracle.svm.core.windows.headers.SysinfoAPI.GetSystemTimeAsFileTime;
+import static com.oracle.svm.guest.staging.core.windows.headers.SysinfoAPI.GetSystemTimeAsFileTime;
 
 import org.graalvm.nativeimage.StackValue;
 import org.graalvm.word.impl.Word;
@@ -38,7 +38,7 @@ import com.oracle.svm.shared.singletons.traits.SingletonLayeredInstallationKind.
 import com.oracle.svm.shared.singletons.traits.SingletonTraits;
 import com.oracle.svm.shared.util.BasedOnJDKFile;
 import com.oracle.svm.core.util.PlatformTimeUtils;
-import com.oracle.svm.core.windows.headers.WinBase.FILETIME;
+import com.oracle.svm.guest.staging.core.windows.headers.WinBase.FILETIME;
 
 @AutomaticallyRegisteredImageSingleton(PlatformTimeUtils.class)
 @SingletonTraits(access = RuntimeAccessOnly.class, layeredCallbacks = SingleLayer.class, layeredInstallationKind = InitialLayerOnly.class)

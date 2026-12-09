@@ -31,8 +31,8 @@ import org.graalvm.word.UnsignedWord;
 import com.oracle.svm.core.SubstrateDiagnostics;
 import com.oracle.svm.guest.staging.core.headers.LibC;
 import com.oracle.svm.core.thread.VMThreads;
-import com.oracle.svm.core.windows.headers.FileAPI;
-import com.oracle.svm.core.windows.headers.WinBase.HANDLE;
+import com.oracle.svm.guest.staging.core.windows.headers.FileAPI;
+import com.oracle.svm.guest.staging.core.windows.headers.WinBase.HANDLE;
 
 public class WindowsLogHandler implements LogHandler {
 

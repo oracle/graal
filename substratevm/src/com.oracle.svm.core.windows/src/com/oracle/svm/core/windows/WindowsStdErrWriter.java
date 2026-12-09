@@ -37,8 +37,8 @@ import com.oracle.svm.shared.singletons.traits.BuiltinTraits.SingleLayer;
 import com.oracle.svm.shared.singletons.traits.SingletonLayeredInstallationKind.InitialLayerOnly;
 import com.oracle.svm.shared.singletons.traits.SingletonTraits;
 import com.oracle.svm.shared.util.VMError;
-import com.oracle.svm.core.windows.headers.FileAPI;
-import com.oracle.svm.core.windows.headers.WinBase.HANDLE;
+import com.oracle.svm.guest.staging.core.windows.headers.FileAPI;
+import com.oracle.svm.guest.staging.core.windows.headers.WinBase.HANDLE;
 
 @AutomaticallyRegisteredImageSingleton(value = StdErrWriter.class)
 @SingletonTraits(access = RuntimeAccessOnly.class, layeredCallbacks = SingleLayer.class, layeredInstallationKind = InitialLayerOnly.class)

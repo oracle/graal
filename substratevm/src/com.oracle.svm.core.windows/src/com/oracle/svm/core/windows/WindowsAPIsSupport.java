@@ -25,8 +25,8 @@
 package com.oracle.svm.core.windows;
 
 import com.oracle.svm.shared.singletons.AutomaticallyRegisteredImageSingleton;
-import com.oracle.svm.core.windows.headers.WinBase;
-import com.oracle.svm.core.windows.headers.WinSock;
+import com.oracle.svm.guest.staging.core.windows.headers.WinBase;
+import com.oracle.svm.guest.staging.core.windows.headers.WinSock;
 import com.oracle.svm.shared.Uninterruptible;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.AllAccess;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.SingleLayer;

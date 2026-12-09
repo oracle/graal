@@ -26,7 +26,7 @@ package com.oracle.svm.core.windows;
 
 import static com.oracle.svm.shared.Uninterruptible.CALLED_FROM_UNINTERRUPTIBLE_CODE;
 import static com.oracle.svm.core.annotate.RecomputeFieldValue.Kind.Custom;
-import static com.oracle.svm.core.windows.headers.WinBase.INVALID_HANDLE_VALUE;
+import static com.oracle.svm.guest.staging.core.windows.headers.WinBase.INVALID_HANDLE_VALUE;
 
 import java.io.FileDescriptor;
 
@@ -50,11 +50,11 @@ import com.oracle.svm.guest.staging.c.function.CEntryPointActions;
 import com.oracle.svm.guest.staging.core.graal.stackvalue.UnsafeStackValue;
 import com.oracle.svm.core.handles.PrimitiveArrayView;
 import com.oracle.svm.shared.util.BasedOnJDKFile;
-import com.oracle.svm.core.windows.headers.FileAPI;
-import com.oracle.svm.core.windows.headers.LibLoaderAPI;
-import com.oracle.svm.core.windows.headers.WinBase;
-import com.oracle.svm.core.windows.headers.WinBase.HANDLE;
-import com.oracle.svm.core.windows.headers.WinBase.HMODULE;
+import com.oracle.svm.guest.staging.core.windows.headers.FileAPI;
+import com.oracle.svm.guest.staging.core.windows.headers.LibLoaderAPI;
+import com.oracle.svm.guest.staging.core.windows.headers.WinBase;
+import com.oracle.svm.guest.staging.core.windows.headers.WinBase.HANDLE;
+import com.oracle.svm.guest.staging.core.windows.headers.WinBase.HMODULE;
 import com.oracle.svm.guest.staging.core.windows.headers.WindowsLibC.WCharPointer;
 
 public class WindowsUtils {
@@ -66,7 +66,7 @@ public class WindowsUtils {
 
     public static int getpid(java.lang.Process process) {
         Target_java_lang_ProcessImpl processImpl = SubstrateUtil.cast(process, Target_java_lang_ProcessImpl.class);
-        return com.oracle.svm.core.windows.headers.Process.NoTransitions.GetProcessId(Word.pointer(processImpl.handle));
+        return com.oracle.svm.guest.staging.core.windows.headers.Process.NoTransitions.GetProcessId(Word.pointer(processImpl.handle));
     }
 
     @TargetClass(java.io.FileDescriptor.class)

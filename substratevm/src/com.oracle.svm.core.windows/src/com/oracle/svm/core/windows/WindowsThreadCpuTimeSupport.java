@@ -39,9 +39,9 @@ import com.oracle.svm.shared.singletons.traits.BuiltinTraits.SingleLayer;
 import com.oracle.svm.shared.singletons.traits.SingletonLayeredInstallationKind.InitialLayerOnly;
 import com.oracle.svm.shared.singletons.traits.SingletonTraits;
 import com.oracle.svm.shared.util.BasedOnJDKFile;
-import com.oracle.svm.core.windows.headers.Process;
-import com.oracle.svm.core.windows.headers.WinBase.FILETIME;
-import com.oracle.svm.core.windows.headers.WinBase.HANDLE;
+import com.oracle.svm.guest.staging.core.windows.headers.Process;
+import com.oracle.svm.guest.staging.core.windows.headers.WinBase.FILETIME;
+import com.oracle.svm.guest.staging.core.windows.headers.WinBase.HANDLE;
 
 @AutomaticallyRegisteredImageSingleton(ThreadCpuTimeSupport.class)
 @SingletonTraits(access = RuntimeAccessOnly.class, layeredCallbacks = SingleLayer.class, layeredInstallationKind = InitialLayerOnly.class)
