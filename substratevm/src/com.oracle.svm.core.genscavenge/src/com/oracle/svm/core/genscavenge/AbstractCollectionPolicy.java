@@ -34,7 +34,7 @@ import com.oracle.svm.guest.staging.IsolateArgumentParser;
 import com.oracle.svm.guest.staging.SubstrateGCOptions;
 import com.oracle.svm.core.heap.PhysicalMemory;
 import com.oracle.svm.guest.staging.core.jdk.UninterruptibleUtils;
-import com.oracle.svm.core.locks.VMMutex;
+import com.oracle.svm.guest.staging.core.locks.VMMutex;
 import com.oracle.svm.core.os.CommittedMemoryProvider;
 import com.oracle.svm.guest.staging.core.stack.StackOverflowCheck;
 import com.oracle.svm.core.thread.RecurringCallbackSupport;

@@ -30,9 +30,9 @@ import org.graalvm.nativeimage.IsolateThread;
 import org.graalvm.nativeimage.Platform;
 import org.graalvm.nativeimage.Platforms;
 
-import com.oracle.svm.core.locks.PlatformLockingSupport;
-import com.oracle.svm.core.locks.PlatformLockingSupport.PlatformCondition;
-import com.oracle.svm.core.locks.PlatformLockingSupport.PlatformMutex;
+import com.oracle.svm.guest.staging.core.locks.PlatformLockingSupport;
+import com.oracle.svm.guest.staging.core.locks.PlatformLockingSupport.PlatformCondition;
+import com.oracle.svm.guest.staging.core.locks.PlatformLockingSupport.PlatformMutex;
 import com.oracle.svm.core.thread.VMThreads.StatusSupport;
 import com.oracle.svm.guest.staging.core.threadlocal.FastThreadLocalBytes;
 import com.oracle.svm.guest.staging.core.threadlocal.FastThreadLocalFactory;

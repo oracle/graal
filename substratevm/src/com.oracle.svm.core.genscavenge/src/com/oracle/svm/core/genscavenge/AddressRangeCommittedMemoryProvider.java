@@ -54,7 +54,7 @@ import com.oracle.svm.core.VMInspectionOptions;
 import com.oracle.svm.core.graal.snippets.CEntryPointSnippets;
 import com.oracle.svm.guest.staging.core.heap.Heap;
 import com.oracle.svm.core.heap.ReferenceAccess;
-import com.oracle.svm.core.locks.VMMutex;
+import com.oracle.svm.guest.staging.core.locks.VMMutex;
 import com.oracle.svm.guest.staging.core.memory.NullableNativeMemory;
 import com.oracle.svm.guest.staging.core.metaspace.Metaspace;
 import com.oracle.svm.guest.staging.core.nmt.NativeMemoryTracking;

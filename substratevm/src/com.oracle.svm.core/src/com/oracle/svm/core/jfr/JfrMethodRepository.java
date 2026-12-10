@@ -34,7 +34,7 @@ import com.oracle.svm.core.jdk.StackTraceUtils;
 import com.oracle.svm.core.jfr.traceid.JfrEpoch;
 import com.oracle.svm.core.jfr.utils.JfrVisited;
 import com.oracle.svm.core.jfr.utils.JfrVisitedTable;
-import com.oracle.svm.core.locks.VMMutex;
+import com.oracle.svm.guest.staging.core.locks.VMMutex;
 import com.oracle.svm.shared.Uninterruptible;
 
 /**

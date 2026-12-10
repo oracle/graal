@@ -30,8 +30,8 @@ import org.graalvm.word.UnsignedWord;
 import org.graalvm.word.impl.Word;
 
 import com.oracle.svm.core.SubstrateTarget;
-import com.oracle.svm.core.locks.PlatformLockingSupport;
-import com.oracle.svm.core.locks.PlatformLockingSupport.PlatformMutex;
+import com.oracle.svm.guest.staging.core.locks.PlatformLockingSupport;
+import com.oracle.svm.guest.staging.core.locks.PlatformLockingSupport.PlatformMutex;
 import com.oracle.svm.core.os.VirtualMemoryProvider;
 import com.oracle.svm.guest.staging.c.CGlobalData;
 import com.oracle.svm.guest.staging.c.CGlobalDataFactory;

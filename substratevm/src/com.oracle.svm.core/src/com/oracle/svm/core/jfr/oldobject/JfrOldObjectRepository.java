@@ -44,7 +44,7 @@ import com.oracle.svm.core.jfr.JfrNativeEventWriterDataAccess;
 import com.oracle.svm.core.jfr.JfrRepository;
 import com.oracle.svm.core.jfr.JfrType;
 import com.oracle.svm.core.jfr.traceid.JfrEpoch;
-import com.oracle.svm.core.locks.VMMutex;
+import com.oracle.svm.guest.staging.core.locks.VMMutex;
 import com.oracle.svm.shared.Uninterruptible;
 
 public final class JfrOldObjectRepository implements JfrRepository {

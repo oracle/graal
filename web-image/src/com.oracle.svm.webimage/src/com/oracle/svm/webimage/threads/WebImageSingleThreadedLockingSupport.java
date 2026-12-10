@@ -26,7 +26,7 @@ package com.oracle.svm.webimage.threads;
 
 import static com.oracle.svm.shared.Uninterruptible.CALLED_FROM_UNINTERRUPTIBLE_CODE;
 
-import com.oracle.svm.core.locks.PlatformLockingSupport;
+import com.oracle.svm.guest.staging.core.locks.PlatformLockingSupport;
 import com.oracle.svm.shared.Uninterruptible;
 import com.oracle.svm.shared.singletons.AutomaticallyRegisteredImageSingleton;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.AllAccess;

@@ -30,7 +30,7 @@ import org.graalvm.nativeimage.CurrentIsolate;
 import org.graalvm.nativeimage.IsolateThread;
 
 import com.oracle.svm.core.heap.VMOperationInfos;
-import com.oracle.svm.core.locks.VMCondition;
+import com.oracle.svm.guest.staging.core.locks.VMCondition;
 import com.oracle.svm.core.thread.VMThreads.StatusSupport;
 import com.oracle.svm.guest.staging.core.threadlocal.FastThreadLocalFactory;
 import com.oracle.svm.guest.staging.core.threadlocal.FastThreadLocalInt;
