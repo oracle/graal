@@ -29,20 +29,18 @@ import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
-import java.util.concurrent.CompletableFuture;
+import java.util.IdentityHashMap;
+import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicInteger;
 
 import org.graalvm.nativeimage.impl.ClassLoading;
-
 import com.oracle.svm.core.hub.DynamicHubUtils;
 import com.oracle.svm.core.hub.RuntimeClassLoading;
-import com.oracle.svm.guest.staging.hub.ClassDefinitionInfo;
 import com.oracle.svm.core.hub.crema.CremaSupport;
 import com.oracle.svm.core.hub.registry.SVMSymbols.SVMTypes;
 import com.oracle.svm.core.jdk.ModuleNative;
 import com.oracle.svm.core.jdk.Target_java_lang_ClassLoader;
-import com.oracle.svm.guest.staging.core.hub.DynamicHub;
+import com.oracle.svm.core.thread.JavaThreads;
 import com.oracle.svm.espresso.classfile.ClassfileParser;
 import com.oracle.svm.espresso.classfile.ClassfileStream;
 import com.oracle.svm.espresso.classfile.ParserException;
@@ -54,40 +52,24 @@ import com.oracle.svm.espresso.classfile.descriptors.Symbol;
 import com.oracle.svm.espresso.classfile.descriptors.Type;
 import com.oracle.svm.espresso.classfile.descriptors.TypeSymbols;
 import com.oracle.svm.espresso.classfile.descriptors.ValidationException;
+import com.oracle.svm.guest.staging.core.hub.DynamicHub;
+import com.oracle.svm.guest.staging.hub.ClassDefinitionInfo;
 import com.oracle.svm.guest.staging.log.Log;
+import com.oracle.svm.shared.util.BasedOnJDKFile;
 import com.oracle.svm.shared.util.ReflectionUtil;
 import com.oracle.svm.shared.util.SubstrateUtil;
 import com.oracle.svm.shared.util.VMError;
-
 import jdk.internal.loader.ClassLoaders;
-import jdk.internal.misc.Unsafe;
 import jdk.vm.ci.meta.MetaUtil;
 import jdk.vm.ci.meta.ResolvedJavaType;
 
-/**
- * This class registry is used for ClassLoader instances if runtime class loading is supported.
- * <p>
- * Parallel class loading is currently disabled (see {@link Target_java_lang_ClassLoader}) and not
- * supported by this implementation (GR-62338). Note that the boot class loader is always considered
- * parallel-capable. To prevent issues until parallel class loading is implemented, the
- * {@link BootClassRegistry#doLoadClass(Symbol)} method is synchronized.
- * <p>
- * Classloaders synchronize on a class loading lock in their loadClass implementation. When parallel
- * class loading is disabled, this lock is the classloader object itself.
- * <p>
- * When defining a class, the registry synchronizes on the classloader if it is not
- * parallel-capable.
- * <p>
- * The registry synchronizes on the classloader during class resolution (such as
- * {@code Class.forName} or {@code ClassLoader.findBootstrapClassOrNull}) if the classloader is not
- * parallel-capable.
- * <p>
- * There are exactly 2 types of runtime class registries: the one used for the
- * {@linkplain BootClassRegistry boot class loader} and the one used for
- * {@linkplain UserDefinedClassRegistry all other class loaders}.
- */
+/// VM-side class loading state for one defining or initiating loader. Parallel-capable Java
+/// loaders provide their own synchronization in loadClass; the VM must not acquire their Java
+/// name locks before invoking that code. Bootstrap loads and final definitions use short-lived
+/// VM claims. Supertype resolution is tracked separately so another loading thread can repeat
+/// the resolution and detect circularity before it blocks on a loader or a VM claim.
+@BasedOnJDKFile("https://github.com/graalvm/labs-openjdk/blob/jvmci-25.6-b27/src/hotspot/share/classfile/systemDictionary.cpp#L420-L723")
 public abstract sealed class AbstractRuntimeClassRegistry extends AbstractClassRegistry permits BootClassRegistry, UserDefinedClassRegistry {
-    private static final Unsafe UNSAFE = Unsafe.getUnsafe();
     private static final Class<?>[] EMPTY_CLASS_ARRAY = new Class<?>[0];
     private static final ClassLoader bootLoader;
 
@@ -102,6 +84,9 @@ public abstract sealed class AbstractRuntimeClassRegistry extends AbstractClassR
      */
     private final Collection<Class<?>> strongHiddenClasses = new ArrayList<>();
 
+    /// Guards pending claims and atomic publication; never held across parsing, I/O or Java callbacks.
+    private final Object loadingLock = new Object();
+
     AbstractRuntimeClassRegistry() {
         super(new ConcurrentHashMap<>());
     }
@@ -112,39 +97,120 @@ public abstract sealed class AbstractRuntimeClassRegistry extends AbstractClassR
         if (aotClass != null) {
             return aotClass;
         }
+        Class<?> loaded = getLoadedClass(name);
+        if (loaded != null) {
+            return loaded;
+        }
+        if (getClassLoader() == null) {
+            return loadBootstrapClass(name);
+        }
         if (isParallelClassLoader()) {
             return loadClassInner(name);
-        } else {
-            if (runtimeClasses.get(name) instanceof Class<?> entry) {
-                return entry;
-            }
-            synchronized (getClassLoader()) {
-                return loadClassInner(name);
-            }
+        }
+        synchronized (getClassLoader()) {
+            return loadClassInner(name);
         }
     }
 
     private Class<?> loadClassInner(Symbol<Type> name) throws ClassNotFoundException {
-        if (getClassLoader() != null && isParallelClassLoader()) {
-            // GR-62338
-            throw VMError.unimplemented("Parallel class loading:" + getClassLoader());
+        Class<?> existing = getLoadedClass(name);
+        if (existing != null) {
+            return existing;
         }
-        Object existing = runtimeClasses.get(name);
-        if (existing instanceof Class<?> entry) {
-            // someone else won the race and populated the slot
-            return entry;
-        }
-        if (existing instanceof Placeholder placeholder && placeholder.isSuperProbingThread()) {
-            throw new ClassCircularityError(name.toString());
-        }
+        checkForClassCircularityBeforeWaiting(name);
         RuntimeClassLoading.guaranteeClassLoadingAllowed(name);
         Class<?> result = doLoadClass(name);
-        if (result == null) {
-            // The boot class loader can return null
-            return null;
+        if (result != null) {
+            registerClass(result, name);
         }
-        registerClass(result, name);
         return result;
+    }
+
+    private Class<?> loadBootstrapClass(Symbol<Type> name) throws ClassNotFoundException {
+        checkForClassCircularityBeforeWaiting(name);
+        Thread current = Thread.currentThread();
+        boolean interrupted = false;
+        Placeholder claimedPlaceholder = null;
+        try {
+            synchronized (loadingLock) {
+                while (true) {
+                    // The class may have been published since the first lookup or the last wait.
+                    Object entry = runtimeClasses.get(name);
+                    Class<?> loaded = loadedClassOrNull(entry);
+                    if (loaded != null) {
+                        return loaded;
+                    }
+                    if (entry instanceof Placeholder placeholder) {
+                        // A recursive request for a load this thread already owns is circular.
+                        if (placeholder.loadingThread == current) {
+                            throw new ClassCircularityError(name.toString());
+                        }
+
+                        // Wait for the active load or pending supertype resolutions to make progress, then recheck.
+                        if (placeholder.loadingThread != null || !placeholder.superLoads.isEmpty()) {
+                            try {
+                                loadingLock.wait();
+                            } catch (InterruptedException ignored) {
+                                // Restore the interrupt status when this method exits.
+                                interrupted = true;
+                            }
+                            continue;
+                        }
+                    }
+
+                    // Claim the name under loadingLock, then perform the load outside it.
+                    claimedPlaceholder = getOrCreatePlaceholder(name);
+                    claimedPlaceholder.loadingThread = current;
+                    break;
+                }
+            }
+            return loadClassInner(name);
+        } finally {
+            if (claimedPlaceholder != null) {
+                synchronized (loadingLock) {
+                    assert claimedPlaceholder.loadingThread == current;
+                    claimedPlaceholder.loadingThread = null;
+                    removeUnusedState(name, claimedPlaceholder);
+                    loadingLock.notifyAll();
+                }
+            }
+            if (interrupted) {
+                // Ensure callers can observe interrupts received while waiting for the load claim.
+                JavaThreads.restoreCurrentThreadInterrupt();
+            }
+        }
+    }
+
+    /// If two threads are defining `A extends B` and `B extends A`, each could wait for
+    /// the class the other is defining. Following the pending supertype load for `name`
+    /// before waiting on a Java loader's class-loading lock or a bootstrap claim lets the
+    /// current thread encounter the same class name twice in {@link #loadSuperType} and
+    /// throw {@link ClassCircularityError}.
+    ///
+    /// The check also handles longer cycles, such as `A -> B -> C` and `C -> D -> A`,
+    /// because each recursive load can follow the next pending supertype in the chain.
+    ///
+    /// Read the pending supertype under `loadingLock` and release the lock before loading it,
+    /// since that load can call Java loader code.
+    private void checkForClassCircularityBeforeWaiting(Symbol<Type> name) {
+        Symbol<Type> next = null;
+        synchronized (loadingLock) {
+            Object entry = runtimeClasses.get(name);
+            if (loadedClassOrNull(entry) == null && entry instanceof Placeholder state) {
+                // Does the unpublished placeholder for name have superLoads
+                var superLoads = state.superLoads;
+                if (!superLoads.isEmpty()) {
+                    // If both A -> B and A -> C are pending, following A -> C can miss
+                    // the A -> B -> A cycle and leave two threads deadlocked on loader locks.
+                    // HotSpot can hit the same deadlock by following only the last recorded supertype.
+                    next = superLoads.values().iterator().next();
+                }
+            }
+        }
+        if (next != null) {
+            RuntimeClassLoading.guaranteeClassLoadingAllowed(name);
+            loadSuperType(name, next);
+        }
     }
 
     protected boolean isParallelClassLoader() {
@@ -164,18 +230,112 @@ public abstract sealed class AbstractRuntimeClassRegistry extends AbstractClassR
     protected abstract boolean loaderIsBootOrPlatform();
 
     public final Class<?> defineClass(Symbol<Type> typeOrNull, byte[] b, int off, int len, ClassDefinitionInfo info) {
-        // GR-62338: for parallel class loaders this synchronization should be skipped.
-        Object syncObject = getClassLoader();
-        if (syncObject == null) {
-            syncObject = this;
+        RuntimeClassLoading.guaranteeClassLoadingAllowed(typeOrNull);
+        if (getClassLoader() != null && !isParallelClassLoader()) {
+            synchronized (getClassLoader()) {
+                return defineClassInner(typeOrNull, b, off, len, info);
+            }
         }
-        synchronized (syncObject) {
-            return defineClassInner(typeOrNull, b, off, len, info);
-        }
+        return defineClassInner(typeOrNull, b, off, len, info);
     }
 
     private Class<?> defineClassInner(Symbol<Type> typeOrNull, byte[] b, int off, int len, ClassDefinitionInfo info) {
-        RuntimeClassLoading.guaranteeClassLoadingAllowed(typeOrNull);
+        ParserKlass parsed = parseClass(typeOrNull, info, b, off, len);
+        Symbol<Type> type = typeOrNull == null ? parsed.getType() : typeOrNull;
+        assert typeOrNull == null || type == parsed.getType() || info.isHidden() : typeOrNull + " vs. " + parsed.getType();
+        checkProhibitedPackage(parsed);
+        if (info.addedToRegistry()) {
+            checkDuplicateDefinition(type, parsed, info);
+        }
+        int typeID = TypeIDs.singleton().nextTypeId();
+        if (info.isHidden()) {
+            parsed = ParserKlass.forHiddenClass(parsed, typeOrNull, typeID, ClassRegistries.getParsingContext());
+        }
+
+        // Loading supertypes can invoke arbitrary Java code. Complete it before taking the define claim.
+        // Track circularity by the original type, which hidden class supertypes can still reference.
+        ResolvedSuperTypes superTypes = resolveSuperTypes(parsed, type);
+        if (info.addedToRegistry()) {
+            beginDefinition(type);
+        }
+        try {
+            if (info.addedToRegistry()) {
+                checkDuplicateDefinition(type, parsed, info);
+            }
+            Class<?> clazz;
+            try {
+                clazz = createClass(parsed, info, type, typeID, superTypes);
+            } catch (ParserException.ClassFormatError error) {
+                throw new ClassFormatError(error.getMessage());
+            }
+            if (info.addedToRegistry()) {
+                registerClass(clazz, type);
+            } else if (info.isStrongHidden()) {
+                registerStrongHiddenClass(clazz);
+            }
+            traceDefine(info, getClassLoader(), clazz);
+            return clazz;
+        } finally {
+            if (info.addedToRegistry()) {
+                endDefinition(type);
+            }
+        }
+    }
+
+    private void checkDuplicateDefinition(Symbol<Type> type, ParserKlass parsed, ClassDefinitionInfo info) {
+        if (findLoadedClass(type) != null) {
+            String kind = Modifier.isInterface(parsed.getFlags()) ? "interface" : Modifier.isAbstract(parsed.getFlags()) ? "abstract class" : "class";
+            throw new LinkageError("Loader " + ClassRegistries.loaderNameAndId(getClassLoader()) + " attempted duplicate " + kind + " definition for " + getExternalName(parsed, info) + ".");
+        }
+    }
+
+    @BasedOnJDKFile("https://github.com/graalvm/labs-openjdk/blob/jvmci-25.6-b27/src/hotspot/share/classfile/systemDictionary.cpp#L1413-L1475")
+    private void beginDefinition(Symbol<Type> type) {
+        Thread current = Thread.currentThread();
+        boolean interrupted = false;
+        try {
+            synchronized (loadingLock) {
+                while (true) {
+                    Placeholder state = getOrCreatePlaceholder(type);
+                    if (state.definingThread == null) {
+                        state.definingThread = current;
+                        return;
+                    }
+                    if (state.definingThread == current) {
+                        throw new ClassCircularityError(type.toString());
+                    }
+                    try {
+                        loadingLock.wait();
+                    } catch (InterruptedException ignored) {
+                        interrupted = true;
+                    }
+                }
+            }
+        } finally {
+            if (interrupted) {
+                // Ensure callers can observe interrupts received while waiting for the definition claim.
+                JavaThreads.restoreCurrentThreadInterrupt();
+            }
+        }
+    }
+
+    private void endDefinition(Symbol<Type> type) {
+        synchronized (loadingLock) {
+            Placeholder state = (Placeholder) runtimeClasses.get(type);
+            assert state.definingThread == Thread.currentThread();
+            state.definingThread = null;
+            removeUnusedState(type, state);
+            loadingLock.notifyAll();
+        }
+    }
+
+    private void checkProhibitedPackage(ParserKlass parsed) {
+        if (!loaderIsBootOrPlatform() && parsed.getName().toString().startsWith("java/")) {
+            throw new SecurityException("Define class in prohibited package name: " + parsed.getName());
+        }
+    }
+
+    private ParserKlass parseClass(Symbol<Type> typeOrNull, ClassDefinitionInfo info, byte[] b, int off, int len) {
         byte[] data = b;
         if (off != 0 || b.length != len) {
             if (len < 0) {
@@ -186,45 +346,7 @@ public abstract sealed class AbstractRuntimeClassRegistry extends AbstractClassR
             }
             data = Arrays.copyOfRange(data, off, off + len);
         }
-        ParserKlass parsed = parseClass(typeOrNull, info, data);
-        Symbol<Type> type = typeOrNull == null ? parsed.getType() : typeOrNull;
-        assert typeOrNull == null || type == parsed.getType() || info.isHidden() : typeOrNull + " vs. " + parsed.getType();
-        checkProhibitedPackage(parsed);
-        if (info.addedToRegistry() && findLoadedClass(type) != null) {
-            String kind;
-            if (Modifier.isInterface(parsed.getFlags())) {
-                kind = "interface";
-            } else if (Modifier.isAbstract(parsed.getFlags())) {
-                kind = "abstract class";
-            } else {
-                kind = "class";
-            }
-            String externalName = getExternalName(parsed, info);
-            throw new LinkageError("Loader " + ClassRegistries.loaderNameAndId(getClassLoader()) + " attempted duplicate " + kind + " definition for " + externalName + ".");
-        }
-        int typeID = TypeIDs.singleton().nextTypeId();
-        if (info.isHidden()) {
-            parsed = ParserKlass.forHiddenClass(parsed, typeOrNull, typeID, ClassRegistries.getParsingContext());
-        }
-        Class<?> clazz;
-        try {
-            clazz = createClass(parsed, info, type, typeID);
-        } catch (ParserException.ClassFormatError error) {
-            throw new ClassFormatError(error.getMessage());
-        }
-        if (info.addedToRegistry()) {
-            registerClass(clazz, type);
-        } else if (info.isStrongHidden()) {
-            registerStrongHiddenClass(clazz);
-        }
-        traceDefine(info, getClassLoader(), clazz);
-        return clazz;
-    }
-
-    private void checkProhibitedPackage(ParserKlass parsed) {
-        if (!loaderIsBootOrPlatform() && parsed.getName().toString().startsWith("java/")) {
-            throw new SecurityException("Define class in prohibited package name: " + parsed.getName());
-        }
+        return parseClass(typeOrNull, info, data);
     }
 
     private ParserKlass parseClass(Symbol<Type> typeOrNull, ClassDefinitionInfo info, byte[] data) {
@@ -243,7 +365,10 @@ public abstract sealed class AbstractRuntimeClassRegistry extends AbstractClassR
         }
     }
 
-    private Class<?> createClass(ParserKlass parsed, ClassDefinitionInfo info, Symbol<Type> type, int typeID) {
+    private record ResolvedSuperTypes(Class<?> superClass, Class<?>[] superInterfaces) {
+    }
+
+    private ResolvedSuperTypes resolveSuperTypes(ParserKlass parsed, Symbol<Type> type) {
         Symbol<Type> superKlassType = parsed.getSuperKlass();
         assert superKlassType != null; // j.l.Object is always AOT
         // Load direct super interfaces
@@ -263,8 +388,13 @@ public abstract sealed class AbstractRuntimeClassRegistry extends AbstractClassR
         if (Modifier.isFinal(superClass.getModifiers())) {
             throw new IncompatibleClassChangeError("Class " + parsed.getType() + " is a subclass of final class " + superKlassType);
         }
-        checkNotHybrid(parsed);
+        return new ResolvedSuperTypes(superClass, superInterfaces);
+    }
 
+    private Class<?> createClass(ParserKlass parsed, ClassDefinitionInfo info, Symbol<Type> type, int typeID, ResolvedSuperTypes superTypes) {
+        checkNotHybrid(parsed);
+        Class<?> superClass = superTypes.superClass();
+        Class<?>[] superInterfaces = superTypes.superInterfaces();
         ClassLoader classLoader = getClassLoader();
         ByteSequence pkgString = TypeSymbols.getRuntimePackage(type);
         Module module = findModule(pkgString);
@@ -316,34 +446,79 @@ public abstract sealed class AbstractRuntimeClassRegistry extends AbstractClassR
     }
 
     public final Class<?> loadSuperType(Symbol<Type> name, Symbol<Type> superName) {
-        Placeholder placeholder = new Placeholder();
-        var prev = runtimeClasses.putIfAbsent(name, placeholder);
-        if (prev instanceof Placeholder otherPlaceHolder) {
-            if (otherPlaceHolder.isSuperProbingThread()) {
+        Thread current = Thread.currentThread();
+        synchronized (loadingLock) {
+            Placeholder state = getOrCreatePlaceholder(name);
+            if (state.superLoads.containsKey(current)) {
                 throw new ClassCircularityError(name.toString());
             }
-            otherPlaceHolder.addSuperProbingThread();
+            state.superLoads.put(current, superName);
         }
-        assert prev == null : prev;
         try (var _ = ClassLoading.allowArbitraryClassLoading()) {
-            return loadClass(superName);
+            Class<?> superType = loadClass(superName);
+            if (superType == null) {
+                throw new NoClassDefFoundError(superName.toString());
+            }
+            return superType;
         } catch (ClassNotFoundException e) {
             NoClassDefFoundError error = new NoClassDefFoundError(superName.toString());
             error.initCause(e);
             throw error;
         } finally {
-            runtimeClasses.remove(name, placeholder);
+            synchronized (loadingLock) {
+                Placeholder state = (Placeholder) runtimeClasses.get(name);
+                Symbol<Type> previous = state.superLoads.remove(current);
+                assert previous == superName;
+                removeUnusedState(name, state);
+                loadingLock.notifyAll();
+            }
         }
     }
 
     private void registerClass(Class<?> clazz, Symbol<Type> type) {
-        CremaSupport.singleton().recordLoadingConstraint(type, DynamicHub.fromClass(clazz), getClassLoader());
-        var previous = runtimeClasses.put(type, clazz);
-        assert previous == null || previous == clazz;
+        synchronized (loadingLock) {
+            Object entry = runtimeClasses.get(type);
+            Class<?> previous = loadedClassOrNull(entry);
+            if (previous != null && previous != clazz) {
+                throw new LinkageError("Loader " + ClassRegistries.loaderNameAndId(getClassLoader()) + " initiated loading of different classes for " + type);
+            }
+            CremaSupport.singleton().recordLoadingConstraint(type, DynamicHub.fromClass(clazz), getClassLoader());
+            if (entry instanceof Placeholder placeholder) {
+                placeholder.loadedClass = clazz;
+            } else {
+                runtimeClasses.put(type, clazz);
+            }
+        }
+    }
+
+    private Placeholder getOrCreatePlaceholder(Symbol<Type> type) {
+        assert Thread.holdsLock(loadingLock);
+        Object entry = runtimeClasses.get(type);
+        if (entry instanceof Placeholder placeholder) {
+            return placeholder;
+        }
+        Placeholder placeholder = new Placeholder();
+        placeholder.loadedClass = (Class<?>) entry;
+        runtimeClasses.put(type, placeholder);
+        return placeholder;
+    }
+
+    private void removeUnusedState(Symbol<Type> type, Placeholder state) {
+        assert Thread.holdsLock(loadingLock);
+        assert runtimeClasses.get(type) == state;
+        if (state.loadingThread == null && state.definingThread == null && state.superLoads.isEmpty()) {
+            if (state.loadedClass == null) {
+                runtimeClasses.remove(type);
+            } else {
+                runtimeClasses.put(type, state.loadedClass);
+            }
+        }
     }
 
     private void registerStrongHiddenClass(Class<?> clazz) {
-        strongHiddenClasses.add(clazz);
+        synchronized (strongHiddenClasses) {
+            strongHiddenClasses.add(clazz);
+        }
     }
 
     private static void traceDefine(ClassDefinitionInfo info, ClassLoader loader, Class<?> clazz) {
@@ -379,93 +554,13 @@ public abstract sealed class AbstractRuntimeClassRegistry extends AbstractClassR
         return "[class," + String.join(",", prefixes) + "] " + className + " loader=" + loaderDesc + (includeSource ? " source='" + source + "'" : "");
     }
 
-    /**
-     * See {@link AbstractClassRegistry#runtimeClasses}.
-     */
-    private static final class Placeholder extends CompletableFuture<Class<?>> {
-        private static final long SUPER_PROBING_OFFSET = UNSAFE.objectFieldOffset(Placeholder.class, "otherSuperProbingThreads");
-        private static final long THREAD_ARRAY_BASE_OFFSET = UNSAFE.arrayBaseOffset(Thread[].class);
-        private static final long THREAD_ELEMENT_SIZE = UNSAFE.arrayIndexScale(Thread[].class);
-        private static final AtomicInteger NEXT_ID = new AtomicInteger(0);
-        private final int id = NEXT_ID.getAndIncrement();
-        private final Thread thread;
-        private volatile Object otherSuperProbingThreads;
-
-        Placeholder() {
-            this.thread = Thread.currentThread();
-        }
-
-        @Override
-        public String toString() {
-            return "#" + id + ' ' + thread;
-        }
-
-        public boolean isSuperProbingThread() {
-            Thread t = Thread.currentThread();
-            if (t == thread) {
-                return true;
-            }
-            Object others = otherSuperProbingThreads;
-            if (t == others) {
-                return true;
-            }
-            if (others instanceof Thread[] otherThreads) {
-                for (Thread other : otherThreads) {
-                    if (other == t) {
-                        return true;
-                    }
-                }
-            }
-            return false;
-        }
-
-        public void addSuperProbingThread() {
-            Thread t = Thread.currentThread();
-            if (t == thread) {
-                return;
-            }
-            Object others = otherSuperProbingThreads;
-            if (others == null) {
-                Object found = UNSAFE.compareAndExchangeReference(this, SUPER_PROBING_OFFSET, null, t);
-                if (found == null) {
-                    return;
-                }
-                others = found;
-            }
-            if (others == t) {
-                return;
-            }
-            if (others instanceof Thread otherThread) {
-                // extend to array
-                Object found = UNSAFE.compareAndExchangeReference(this, SUPER_PROBING_OFFSET, otherThread, new Thread[]{otherThread, t});
-                if (found == otherThread) {
-                    return;
-                }
-                others = found;
-            }
-            Thread[] otherThreads = (Thread[]) others;
-            while (true) {
-                // try to insert in existing array
-                for (int i = 0; i < otherThreads.length; i++) {
-                    if (otherThreads[i] == t) {
-                        return;
-                    }
-                    if (otherThreads[i] == null) {
-                        if (UNSAFE.compareAndSetReference(otherThreads, THREAD_ARRAY_BASE_OFFSET + i * THREAD_ELEMENT_SIZE, null, t)) {
-                            return;
-                        }
-                    }
-                }
-                // we have to grow
-                Thread[] newArray = Arrays.copyOf(otherThreads, Math.max(otherThreads.length << 1, otherThreads.length + 1));
-                newArray[otherThreads.length] = t;
-                Object found = UNSAFE.compareAndExchangeReference(this, SUPER_PROBING_OFFSET, otherThreads, newArray);
-                if (found == otherThreads) {
-                    return;
-                }
-                otherThreads = (Thread[]) found;
-                // try to insert in that new array
-            }
-        }
+    /// Retains loading state until all loads, definitions and superclass resolutions finish.
+    /// Publication can happen before that cleanup: loadedClass is volatile for registry readers
+    /// that do not acquire loadingLock. All other fields are guarded by loadingLock.
+    static final class Placeholder {
+        volatile Class<?> loadedClass;
+        private Thread loadingThread;
+        private Thread definingThread;
+        private final Map<Thread, Symbol<Type>> superLoads = new IdentityHashMap<>();
     }
 }
