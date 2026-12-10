@@ -1430,14 +1430,17 @@ public class SubstrateGraphBuilderPlugins {
         return trait == null ? null : trait.metadata();
     }
 
+    /** Folds platform-group membership using the original guest types, without materializing a builder Class. */
     private static void registerPlatformPlugins(InvocationPlugins plugins) {
+        ResolvedJavaType targetPlatform = GuestAccess.get().lookupType(ImageSingletons.lookup(Platform.class).getClass());
         Registration r = new Registration(plugins, Platform.class);
         r.register(new RequiredInvocationPlugin("includedIn", Class.class) {
-            @SuppressWarnings("unchecked")
             @Override
             public boolean apply(GraphBuilderContext b, ResolvedJavaMethod targetMethod, Receiver receiver, ValueNode classNode) {
-                Class<? extends Platform> platform = constantObjectParameter(b, targetMethod, 0, Class.class, classNode);
-                boolean result = Platform.includedIn(platform);
+                checkParameterUsage(classNode.isConstant(), b, targetMethod, 0, "parameter is not a compile time constant");
+                ResolvedJavaType group = asConstantType(b, classNode);
+                checkParameterUsage(group != null, b, targetMethod, 0, "parameter is null");
+                boolean result = OriginalClassProvider.getOriginalType(group).isAssignableFrom(targetPlatform);
                 b.addPush(JavaKind.Boolean, ConstantNode.forBoolean(result));
                 return true;
             }
