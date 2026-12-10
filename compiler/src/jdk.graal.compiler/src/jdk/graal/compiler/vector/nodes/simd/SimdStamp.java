@@ -400,7 +400,19 @@ public class SimdStamp extends ArithmeticStamp {
 
     @Override
     public boolean isCompatible(Constant constant) {
-        return constant instanceof SimdConstant;
+        if (!(constant instanceof SimdConstant other) || getVectorLength() != other.getVectorLength()) {
+            return false;
+        }
+        for (int i = 0; i < getVectorLength(); i++) {
+            Constant component = other.getValue(i);
+            if (component instanceof JavaConstant javaConstant && javaConstant.getJavaKind() == JavaKind.Boolean) {
+                component = JavaConstant.forByte((byte) (javaConstant.asBoolean() ? 1 : 0));
+            }
+            if (!components[i].isCompatible(component)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     @Override
