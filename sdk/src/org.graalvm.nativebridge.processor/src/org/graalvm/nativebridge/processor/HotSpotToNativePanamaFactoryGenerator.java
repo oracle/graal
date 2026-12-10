@@ -236,7 +236,7 @@ final class HotSpotToNativePanamaFactoryGenerator extends AbstractHotSpotToNativ
         }
         generateMethodHandleInit(builder, linker, GET_ISOLATE, jlong, jlong);
         generateMethodHandleInit(builder, linker, ATTACH_ISOLATE, jlong, jlong);
-        generateMethodHandleInit(builder, linker, INIT_ISOLATE, jlong, jlong, addr, addr, addr);
+        generateMethodHandleInit(builder, linker, INIT_ISOLATE, jlong, jlong, addr, addr, addr, jint);
         generateMethodHandleInit(builder, linker, DETACH_ISOLATE, jint, jlong);
         if (needsDefaultLifecycle) {
             generateMethodHandleInit(builder, linker, TEAR_DOWN_ISOLATE, jint, jlong);
@@ -320,10 +320,12 @@ final class HotSpotToNativePanamaFactoryGenerator extends AbstractHotSpotToNativ
         CodeBuilder.Parameter hostLookupMethodHandlesAddress = CodeBuilder.newParameter(longType, "hostLookupMethodHandlesAddress");
         CodeBuilder.Parameter setPendingExceptionAddress = CodeBuilder.newParameter(longType, "setPendingExceptionAddress");
         CodeBuilder.Parameter releaseObjectHandleAddress = CodeBuilder.newParameter(longType, "releaseObjectHandleAddress");
+        CodeBuilder.Parameter stackProbeRequired = CodeBuilder.newParameter(intType, "stackProbeRequired");
         List<CodeBuilder.Parameter> parameters = List.of(isolateThreadParameter,
                         hostLookupMethodHandlesAddress,
                         setPendingExceptionAddress,
-                        releaseObjectHandleAddress);
+                        releaseObjectHandleAddress,
+                        stackProbeRequired);
         builder.methodStart(Set.of(Modifier.STATIC), "initializeIsolate", longType, parameters, List.of());
         builder.indent();
         builder.line("try {");
@@ -332,7 +334,8 @@ final class HotSpotToNativePanamaFactoryGenerator extends AbstractHotSpotToNativ
         CodeBuilder setPendingExceptionSegment = new CodeBuilder(builder).invokeStatic(typeCache.memorySegment, "ofAddress", setPendingExceptionAddress.name);
         CodeBuilder releaseObjectHandleSegment = new CodeBuilder(builder).invokeStatic(typeCache.memorySegment, "ofAddress", releaseObjectHandleAddress.name);
         CharSequence hostAccess = new CodeBuilder(builder).newInstance(typeCache.panamaHostAccess, THROWABLE_MARSHALLER,
-                        hostLookupMethodHandlesSegment.build(), setPendingExceptionSegment.build(), releaseObjectHandleSegment.build()).build();
+                        hostLookupMethodHandlesSegment.build(), setPendingExceptionSegment.build(), releaseObjectHandleSegment.build(),
+                        stackProbeRequired.name + " != 0").build();
         builder.lineStart().invokeStatic(typeCache.panamaHSIsolate, "create", hostAccess).lineEnd(";");
         CharSequence object = createCustomObject(builder, types, definition.implementation, List.of(), List.of());
         builder.lineStart("return ").invokeStatic(getTypeCache().referenceHandles, "create", object).lineEnd(";");
@@ -396,6 +399,7 @@ final class HotSpotToNativePanamaFactoryGenerator extends AbstractHotSpotToNativ
         CharSequence lookupEndPointStubVar = "lookupEndPointStub";
         CharSequence setIsolatePendingExceptionStubVar = "setIsolatePendingExceptionStub";
         CharSequence releaseObjectHandleStubVar = "releaseObjectHandleStub";
+        CharSequence stackProbeRequiredVar = "stackProbeRequired";
         CharSequence isolateAddressVar = "isolateAddress";
         CharSequence isolateThreadAddrVar = "isolateThreadAddress";
         CharSequence handleVar = "handle";
@@ -456,6 +460,7 @@ final class HotSpotToNativePanamaFactoryGenerator extends AbstractHotSpotToNativ
                         arenaVar).lineEnd(";");
         builder.lineStart().write(typeCache.memorySegment).space().write(releaseObjectHandleStubVar).write(" = ").invokeStatic(typeCache.panamaHostAccess, "releaseObjectHandleStub", arenaVar).lineEnd(
                         ";");
+        builder.lineStart().write(jint).space().write(stackProbeRequiredVar).write(" = ").invokeStatic(typeCache.panamaHostAccess, "isUpcallStackProbeRequired").write(" ? 1 : 0").lineEnd(";");
         builder.lineStart().write(typeCache.longUnaryOperator).space().write(attachIsolateCallbackVar).lineEnd(" = (ia) -> {");
         builder.indent();
         builder.line("try {");
@@ -535,7 +540,7 @@ final class HotSpotToNativePanamaFactoryGenerator extends AbstractHotSpotToNativ
         CodeBuilder getIsolateThreadId = new CodeBuilder(builder).invoke(nativeIsolateThreadVar, "getIsolateThreadId");
         selectHandle = new CodeBuilder(builder).memberSelect(isolateHandlerSnippet.defaultStartPointName(), INIT_ISOLATE, false);
         callHandle = new CodeBuilder(builder).invoke(selectHandle.build(), "invokeExact", initializeIsolateVar, getIsolateThreadId.build(), lookupEndPointStubVar, setIsolatePendingExceptionStubVar,
-                        releaseObjectHandleStubVar);
+                        releaseObjectHandleStubVar, stackProbeRequiredVar);
         builder.lineStart().write(handleVar).write(" = ").cast(jlong, callHandle.build()).lineEnd(";");
         builder.dedent();
         generateRethrowMethodHandleExceptions(builder, typeCache);
