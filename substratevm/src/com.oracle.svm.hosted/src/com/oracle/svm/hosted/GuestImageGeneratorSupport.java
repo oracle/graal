@@ -353,6 +353,17 @@ final class GuestImageGeneratorSupport {
         GuestImageSingletonSupport.add(key, hostProxy);
     }
 
+    /**
+     * Makes direct guest calls to {@link Platform#includedIn} use the concrete target selected by
+     * the builder. Non-isolated guests already see {@code platform} in the shared registry.
+     */
+    static void installPlatform(Platform platform) {
+        GuestAccess access = GuestAccess.get();
+        if (access.isFullyIsolated()) {
+            GuestImageSingletonSupport.add(Platform.class, JVMCIReflectionUtil.newInstance(access.lookupType(platform.getClass())));
+        }
+    }
+
     /** Creates and registers the target description in the guest context. */
     static void setupTargetDescription(SubstrateTarget target) {
         GuestAccess access = GuestAccess.get();
