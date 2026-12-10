@@ -208,6 +208,12 @@ public class RootNodeOverridesTest {
         });
 
         ContinuationResult cont = (ContinuationResult) root.getCallTarget().call();
+        root.readyForCompilation = true;
+        assertEquals(BytecodeTier.UNCACHED, cont.getBytecodeLocation().getBytecodeNode().getTier());
+        assertEquals(false, invokePrepareForCompilation(cont.getContinuationRootNode()));
+
+        cont.continueWith(123L);
+        assertEquals(BytecodeTier.CACHED, cont.getBytecodeLocation().getBytecodeNode().getTier());
         root.readyForCompilation = false;
         assertEquals(false, invokePrepareForCompilation(cont.getContinuationRootNode()));
         root.readyForCompilation = true;
@@ -282,8 +288,7 @@ public class RootNodeOverridesTest {
             }
         }
 
-        // This root node has no uncached interpreter, so there should be no override. The
-        // continuation root node should still delegate to the parent implementation.
+        // The generated readiness check should also honor an override inherited from a parent.
     }
 
     abstract static class ParentClassWithOverride extends RootNode {

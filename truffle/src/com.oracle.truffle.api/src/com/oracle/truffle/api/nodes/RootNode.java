@@ -555,24 +555,23 @@ public abstract class RootNode extends ExecutableNode {
     }
 
     /**
-     * Prepares this {@link RootNode} for compilation. This method is guaranteed to be called at
-     * least once before any code paths are executed as compiled code (see
-     * {@link CompilerDirectives#inCompiledCode()}) for a given compilation tier. It may be called
-     * multiple times per compilation and can be invoked concurrently by multiple compiler threads
-     * without synchronization; therefore, it must be thread-safe.
-     *
+     * Prepares this {@link RootNode} for compilation. The runtime calls this method before each
+     * compilation of this root, whether as the compilation root or as an inlined callee. This
+     * includes recompilations. The method may be called multiple times per compilation and
+     * concurrently by multiple compiler threads, so implementations must be thread-safe.
+     * <p>
      * By default, this method returns <code>true</code> to indicate sufficient profiling for
      * compilation, but implementations can return <code>false</code> if not. Returning
      * <code>false</code> for root compilations will defer the compilation to allow for additional
      * profiling, whereas otherwise returning <code>false</code> during inlining will disable
      * inlining for this call site. Any exception thrown will fail the compilation for this
      * {@link RootNode} permanently.
-     *
+     * <p>
      * Compilations are initiated by the runtime for optimization through partial evaluation and
      * compilation. The timing and threading of compilations are runtime-specific and should not be
      * relied upon. This method is not called for Truffle runtimes that do not support compilation,
      * such as the fallback runtime.
-     *
+     * <p>
      * Compilations may be initiated for the following reasons:
      * <ul>
      * <li>The {@link CallTarget} for this {@link RootNode} has been invoked frequently enough to

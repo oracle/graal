@@ -90,6 +90,10 @@ final class ContinuationRootNodeImplElement extends AbstractElement {
         b.statement("this.sp = sp");
         b.statement("this.location = location");
 
+        if (parent.model.usesBoxingElimination()) {
+            this.add(parent.compFinal(new CodeVariableElement(Set.of(PRIVATE, VOLATILE), types.Assumption, "stableTagsAssumption")));
+        }
+
         this.add(createExecute());
         this.add(createSyncToMaterializedFrame());
         this.add(createGetSourceRootNode());
@@ -103,14 +107,19 @@ final class ContinuationRootNodeImplElement extends AbstractElement {
         this.add(createIsCloningAllowed());
         this.add(createIsCloneUninitializedSupported());
         this.add(createFindBytecodeIndex());
-        this.addOptional(createPrepareForCompilation());
+        this.add(createPrepareForCompilation());
     }
 
-    private static void emitReconcileContinuationLocals(CodeTreeBuilder b, TypeMirror cachedBytecodeNodeType) {
-        b.startIf().string("bytecodeNode instanceof ").type(cachedBytecodeNodeType).string(" cachedBytecodeNode").end().startBlock();
-        b.startIf().string("!cachedBytecodeNode.checkStableTagsAssumption()").end().startBlock();
+    void emitCheckStableTagsAssumption(CodeTreeBuilder b, String continuationRootNode) {
+        b.declaration(types.Assumption, "cached", continuationRootNode + ".stableTagsAssumption");
+        b.startIf().string("cached != null && !cached.isValid()").end().startBlock();
         b.tree(GeneratorUtils.createTransferToInterpreterAndInvalidate());
         b.end();
+    }
+
+    private void emitReconcileContinuationLocals(CodeTreeBuilder b, TypeMirror cachedBytecodeNodeType) {
+        b.startIf().string("bytecodeNode instanceof ").type(cachedBytecodeNodeType).string(" cachedBytecodeNode").end().startBlock();
+        emitCheckStableTagsAssumption(b, "this");
         b.startStatement().startCall("cachedBytecodeNode", "reconcileContinuationLocals");
         b.string("bytecodeLocation.getBytecodeIndex()");
         b.string("parentFrame");
@@ -154,6 +163,7 @@ final class ContinuationRootNodeImplElement extends AbstractElement {
                 b.startIf().staticReference(types.TruffleOptions, "AOT").end().startBlock();
                 b.startStatement().startStaticCall(parent.cachedTailCallBytecodeNode.asType(), "reconcileContinuationLocals");
                 b.string("bytecodeNode");
+                b.string("this");
                 b.string("bytecodeLocation.getBytecodeIndex()");
                 b.string("parentFrame");
                 b.end(2);
@@ -340,18 +350,22 @@ final class ContinuationRootNodeImplElement extends AbstractElement {
     }
 
     private CodeExecutableElement createPrepareForCompilation() {
-        if (!parent.model.enableUncachedInterpreter) {
-            return null;
-        }
-
         CodeExecutableElement ex = BytecodeRootNodeElement.overrideImplementRootNodeMethod(parent.model, "prepareForCompilation", new String[]{"rootCompilation", "compilationTier", "lastTier"});
         CodeTreeBuilder b = ex.createBuilder();
-        b.startReturn();
-        b.startCall("root.prepareForCompilation").string("rootCompilation").string("compilationTier").string("lastTier").end();
-        b.string(" && ");
-        // Even if the root is ready, the continuation location may not have updated yet.
-        b.string("location.getBytecodeNode().getTier() != ").staticReference(types.BytecodeTier, "UNCACHED");
+        b.startIf().string("!").startCall("root.prepareForCompilation").variables(ex.getParameters()).end().end().startBlock();
+        b.returnFalse();
         b.end();
+        // Even if the root is ready, the continuation location may not have updated yet.
+        b.declaration(types.BytecodeLocation, "bytecodeLocation", "location");
+        b.startIf().string("bytecodeLocation == null || bytecodeLocation.getBytecodeNode().getTier() != ").staticReference(types.BytecodeTier, "CACHED").end().startBlock();
+        b.returnFalse();
+        b.end();
+        if (parent.model.usesBoxingElimination()) {
+            // Capture the current assumption for this compilation.
+            b.startDeclaration(parent.abstractBytecodeNode.asType(), "bytecodeNode").cast(parent.abstractBytecodeNode.asType()).string("bytecodeLocation.getBytecodeNode()").end();
+            b.statement("stableTagsAssumption = bytecodeNode.getCurrentStableTagsAssumption()");
+        }
+        b.returnTrue();
         return ex;
     }
 

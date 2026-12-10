@@ -47,7 +47,6 @@ import static javax.lang.model.element.Modifier.FINAL;
 import static javax.lang.model.element.Modifier.PRIVATE;
 import static javax.lang.model.element.Modifier.PUBLIC;
 import static javax.lang.model.element.Modifier.STATIC;
-import static javax.lang.model.element.Modifier.VOLATILE;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -125,7 +124,8 @@ final class BytecodeNodeElement extends AbstractElement {
             if (parent.model.usesBoxingElimination()) {
                 this.add(parent.compFinal(1, new CodeVariableElement(Set.of(PRIVATE, FINAL), arrayOf(type(byte.class)), "localTags_")));
                 if (parent.model.hasYieldOperation()) {
-                    this.add(parent.compFinal(new CodeVariableElement(Set.of(PRIVATE, VOLATILE), types.Assumption, "stableTagsAssumption_")));
+                    // Every node sharing localTags_ must invalidate the same assumption.
+                    this.add(new CodeVariableElement(Set.of(PRIVATE, FINAL), types.BytecodeSupport_LazyCyclicAssumption, "stableTagsAssumption_"));
                 }
             }
             this.add(createLoadConstantCompiled());
@@ -185,7 +185,7 @@ final class BytecodeNodeElement extends AbstractElement {
             this.add(createGetCachedLocalTagInternal());
             this.add(createSetCachedLocalTagInternal());
             if (parent.model.hasYieldOperation() && tier.isCached()) {
-                this.add(createCheckStableTagsAssumption());
+                this.add(createGetCurrentStableTagsAssumption());
                 this.add(createReconcileContinuationLocals());
                 if (handlerLayout.isTailCall()) {
                     this.add(createReconcileContinuationLocalsTailCall());
@@ -758,12 +758,8 @@ final class BytecodeNodeElement extends AbstractElement {
             b.end(2);
             if (parent.model.usesBoxingElimination() && parent.model.hasYieldOperation()) {
                 // Invalidate continuation call targets.
-                b.declaration(types.Assumption, "oldStableTagsAssumption", "this.stableTagsAssumption_");
-                b.startIf().string("oldStableTagsAssumption != null").end().startBlock();
-                b.startAssign("this.stableTagsAssumption_").startStaticCall(types.Assumption, "create");
-                b.doubleQuote("Stable local tags");
-                b.end(2);
-                b.startStatement().startCall("oldStableTagsAssumption.invalidate").doubleQuote("local tags updated").end(2);
+                b.startIf().string("this.stableTagsAssumption_ != null").end().startBlock();
+                b.startStatement().startCall("this.stableTagsAssumption_.invalidate").doubleQuote("local tags updated").end(2);
                 b.end(); // if
             }
         } else {
@@ -790,15 +786,15 @@ final class BytecodeNodeElement extends AbstractElement {
         return ex;
     }
 
-    private CodeExecutableElement createCheckStableTagsAssumption() {
+    private CodeExecutableElement createGetCurrentStableTagsAssumption() {
         if (!parent.model.usesBoxingElimination() || !parent.model.hasYieldOperation() || !tier.isCached()) {
             throw new AssertionError("Not supported.");
         }
 
-        CodeExecutableElement ex = new CodeExecutableElement(Set.of(PRIVATE), type(boolean.class), "checkStableTagsAssumption");
+        CodeExecutableElement ex = GeneratorUtils.override((DeclaredType) parent.abstractBytecodeNode.asType(), "getCurrentStableTagsAssumption");
         CodeTreeBuilder b = ex.createBuilder();
 
-        b.startReturn().string("this.stableTagsAssumption_.isValid()").end();
+        b.startReturn().startCall("this.stableTagsAssumption_.getAssumption").doubleQuote("Stable local tags").end(2);
         return ex;
     }
 
@@ -904,13 +900,12 @@ final class BytecodeNodeElement extends AbstractElement {
     private CodeExecutableElement createReconcileContinuationLocalsTailCall() {
         CodeExecutableElement ex = new CodeExecutableElement(Set.of(PRIVATE, STATIC), type(void.class), "reconcileContinuationLocals");
         ex.addParameter(new CodeVariableElement(parent.abstractBytecodeNode.asType(), "bytecodeNode"));
+        ex.addParameter(new CodeVariableElement(parent.continuationRootNodeImpl.asType(), "continuationRootNode"));
         ex.addParameter(new CodeVariableElement(type(int.class), "bci"));
         ex.addParameter(new CodeVariableElement(types.FrameWithoutBoxing, "parentFrame"));
         CodeTreeBuilder b = ex.createBuilder();
         b.startIf().string("bytecodeNode instanceof ").type(this.asType()).string(" cachedBytecodeNode").end().startBlock();
-        b.startIf().string("!cachedBytecodeNode.checkStableTagsAssumption()").end().startBlock();
-        b.tree(GeneratorUtils.createTransferToInterpreterAndInvalidate());
-        b.end();
+        parent.continuationRootNodeImpl.emitCheckStableTagsAssumption(b, "continuationRootNode");
         b.startStatement().startCall("cachedBytecodeNode", "reconcileContinuationLocals");
         b.string("bci");
         b.string("parentFrame");
@@ -1104,8 +1099,8 @@ final class BytecodeNodeElement extends AbstractElement {
             b.end();
         }
 
-        if (tier.isCached() && parent.model.usesBoxingElimination()) {
-            b.string("createCachedTags(this.localTags_.length)");
+        if (tier.isCached()) {
+            emitCreateCachedTagArguments(b, "this.localTags_.length");
         }
         b.end(2);
 
@@ -1125,6 +1120,17 @@ final class BytecodeNodeElement extends AbstractElement {
         return ex;
     }
 
+    private void emitCreateCachedTagArguments(CodeTreeBuilder b, String numLocals) {
+        if (parent.model.usesBoxingElimination()) {
+            b.startCall("createCachedTags").string(numLocals).end();
+            if (parent.model.hasYieldOperation()) {
+                b.startGroup().string(parent.configEncoder.checkHasYieldsBit("this.configEncoding")).string(" ? ");
+                b.startNew(types.BytecodeSupport_LazyCyclicAssumption).end();
+                b.string(" : null").end();
+            }
+        }
+    }
+
     private CodeExecutableElement createToCached() {
         CodeExecutableElement ex = GeneratorUtils.override(ElementUtils.findInstanceMethod(parent.abstractBytecodeNode, "toCached", null));
         CodeTreeBuilder b = ex.createBuilder();
@@ -1136,9 +1142,7 @@ final class BytecodeNodeElement extends AbstractElement {
                     for (VariableElement var : ElementFilter.fieldsIn(parent.abstractBytecodeNode.getEnclosedElements())) {
                         b.string("this.", var.getSimpleName().toString());
                     }
-                    if (parent.model.usesBoxingElimination()) {
-                        b.string("createCachedTags(numLocals)");
-                    }
+                    emitCreateCachedTagArguments(b, "numLocals");
                     b.end().end();
                     b.startAssign("cachedNode.oldBytecodesBox").string("this.allocateOldBytecodesBox()").end();
                     b.startReturn().string("cachedNode").end();
@@ -1147,9 +1151,7 @@ final class BytecodeNodeElement extends AbstractElement {
                     for (VariableElement var : ElementFilter.fieldsIn(parent.abstractBytecodeNode.getEnclosedElements())) {
                         b.string("this.", var.getSimpleName().toString());
                     }
-                    if (parent.model.usesBoxingElimination()) {
-                        b.string("createCachedTags(numLocals)");
-                    }
+                    emitCreateCachedTagArguments(b, "numLocals");
                     b.end().end();
                 }
                 break;
@@ -1162,18 +1164,14 @@ final class BytecodeNodeElement extends AbstractElement {
                         for (VariableElement var : ElementFilter.fieldsIn(parent.abstractBytecodeNode.getEnclosedElements())) {
                             b.string("this.", var.getSimpleName().toString());
                         }
-                        if (parent.model.usesBoxingElimination()) {
-                            b.string("createCachedTags(numLocals)");
-                        }
+                        emitCreateCachedTagArguments(b, "numLocals");
                         b.end().end();
                         b.end().startElseBlock();
                         b.startAssign("cachedNode").startCall("CachedBytecodeNode", "create");
                         for (VariableElement var : ElementFilter.fieldsIn(parent.abstractBytecodeNode.getEnclosedElements())) {
                             b.string("this.", var.getSimpleName().toString());
                         }
-                        if (parent.model.usesBoxingElimination()) {
-                            b.string("createCachedTags(numLocals)");
-                        }
+                        emitCreateCachedTagArguments(b, "numLocals");
                         b.end().end();
                         b.end();
                     } else {
@@ -1181,9 +1179,7 @@ final class BytecodeNodeElement extends AbstractElement {
                         for (VariableElement var : ElementFilter.fieldsIn(parent.abstractBytecodeNode.getEnclosedElements())) {
                             b.string("this.", var.getSimpleName().toString());
                         }
-                        if (parent.model.usesBoxingElimination()) {
-                            b.string("createCachedTags(numLocals)");
-                        }
+                        emitCreateCachedTagArguments(b, "numLocals");
                         b.end().end();
                     }
                     b.startAssign("cachedNode.oldBytecodesBox").string("this.allocateOldBytecodesBox()").end();
@@ -1194,18 +1190,14 @@ final class BytecodeNodeElement extends AbstractElement {
                     for (VariableElement var : ElementFilter.fieldsIn(parent.abstractBytecodeNode.getEnclosedElements())) {
                         b.string("this.", var.getSimpleName().toString());
                     }
-                    if (parent.model.usesBoxingElimination()) {
-                        b.string("createCachedTags(numLocals)");
-                    }
+                    emitCreateCachedTagArguments(b, "numLocals");
                     b.end().end();
                     b.end().startElseBlock();
                     b.startReturn().startCall("CachedBytecodeNode", "create");
                     for (VariableElement var : ElementFilter.fieldsIn(parent.abstractBytecodeNode.getEnclosedElements())) {
                         b.string("this.", var.getSimpleName().toString());
                     }
-                    if (parent.model.usesBoxingElimination()) {
-                        b.string("createCachedTags(numLocals)");
-                    }
+                    emitCreateCachedTagArguments(b, "numLocals");
                     b.end().end();
                     b.end();
                 } else {
@@ -1213,9 +1205,7 @@ final class BytecodeNodeElement extends AbstractElement {
                     for (VariableElement var : ElementFilter.fieldsIn(parent.abstractBytecodeNode.getEnclosedElements())) {
                         b.string("this.", var.getSimpleName().toString());
                     }
-                    if (parent.model.usesBoxingElimination()) {
-                        b.string("createCachedTags(numLocals)");
-                    }
+                    emitCreateCachedTagArguments(b, "numLocals");
                     b.end().end();
                 }
                 break;
@@ -1326,6 +1316,9 @@ final class BytecodeNodeElement extends AbstractElement {
             }
             if (parent.model.usesBoxingElimination()) {
                 b.string("this.localTags_");
+                if (parent.model.hasYieldOperation()) {
+                    b.string("this.stableTagsAssumption_");
+                }
             }
             b.end();
             b.end();
@@ -1542,6 +1535,9 @@ final class BytecodeNodeElement extends AbstractElement {
         CodeExecutableElement ex = GeneratorUtils.createConstructorUsingFields(Set.of(), this);
         if (parent.model.usesBoxingElimination()) {
             ex.addParameter(new CodeVariableElement(type(byte[].class), "cachedTags"));
+            if (parent.model.hasYieldOperation()) {
+                ex.addParameter(new CodeVariableElement(types.BytecodeSupport_LazyCyclicAssumption, "stableTagsAssumption"));
+            }
         }
 
         TypeMirror nodeArrayType = new ArrayCodeTypeMirror(types.Node);
@@ -1612,11 +1608,7 @@ final class BytecodeNodeElement extends AbstractElement {
             b.statement("this.localTags_ = cachedTags");
 
             if (parent.model.hasYieldOperation()) {
-                b.startAssign("this.stableTagsAssumption_");
-                b.string(parent.configEncoder.checkHasYieldsBit("this.configEncoding")).string(" ? ");
-                b.startStaticCall(types.Assumption, "create").doubleQuote("Stable local tags").end();
-                b.string(" : null");
-                b.end();
+                b.statement("this.stableTagsAssumption_ = stableTagsAssumption");
             }
         }
 

@@ -710,6 +710,55 @@ public class BytecodeDSLCompilationTest extends TestWithSynchronousCompiling {
     }
 
     @Test
+    public void testRootCompilationRequiresCachedBytecode() {
+        BasicInterpreter root = parseNode(run, BytecodeDSLTestLanguage.REF.get(null), "root", b -> {
+            b.beginRoot();
+            b.beginReturn();
+            b.emitLoadConstant(42L);
+            b.endReturn();
+            b.endRoot();
+        });
+        OptimizedCallTarget target = (OptimizedCallTarget) root.getCallTarget();
+        // Depending on the interpreter variant, the initial node is uninitialized or uncached.
+        assertEquals(BytecodeTier.UNCACHED, root.getBytecodeNode().getTier());
+        target.compile(true);
+        assertNotCompiled(target);
+
+        root.getBytecodeNode().setUncachedThreshold(0);
+        assertEquals(42L, target.call());
+        assertEquals(BytecodeTier.CACHED, root.getBytecodeNode().getTier());
+        target.compile(true);
+        assertCompiled(target);
+    }
+
+    @Test
+    public void testContinuationCompilationRequiresCachedBytecode() {
+        BasicInterpreter root = parseNode(run, BytecodeDSLTestLanguage.REF.get(null), "yieldingRoot", b -> {
+            b.beginRoot();
+            b.beginYield();
+            b.emitLoadConstant(1L);
+            b.endYield();
+            b.beginReturn();
+            b.emitLoadConstant(42L);
+            b.endReturn();
+            b.endRoot();
+        });
+        root.getBytecodeNode().setUncachedThreshold(0);
+        ContinuationResult suspended = (ContinuationResult) root.getCallTarget().call();
+        OptimizedCallTarget target = (OptimizedCallTarget) suspended.getContinuationCallTarget();
+        // The source root is cached, but the continuation still has its initial location.
+        assertEquals(BytecodeTier.CACHED, root.getBytecodeNode().getTier());
+        assertEquals(BytecodeTier.UNCACHED, suspended.getBytecodeLocation().getBytecodeNode().getTier());
+        target.compile(true);
+        assertNotCompiled(target);
+
+        assertEquals(42L, suspended.continueWith(null));
+        assertEquals(BytecodeTier.CACHED, suspended.getBytecodeLocation().getBytecodeNode().getTier());
+        target.compile(true);
+        assertCompiled(target);
+    }
+
+    @Test
     public void testBoxingEliminationStaleUncachedContinuation() {
         assumeTrue(hasBoxingElimination());
         assumeTrue(run.hasUncachedInterpreter());
