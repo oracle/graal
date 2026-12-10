@@ -54,7 +54,7 @@ public class NmtFeature implements InternalFeature {
     public void afterRegistration(AfterRegistrationAccess access) {
         GuestAccess guest = GuestAccess.get();
         ResolvedJavaType type = guest.lookupType(NativeMemoryTracking.class);
-        ResolvedJavaMethod constructor = JVMCIReflectionUtil.getDeclaredConstructor(type, guest.lookupType(boolean.class));
+        ResolvedJavaMethod constructor = JVMCIReflectionUtil.getDeclaredConstructor(type, guest.elements.primitiveBoolean);
         GuestImageSingletonSupport.add(type, guest.invoke(constructor, null, JavaConstant.forBoolean(SubstrateOptions.ZapNativeMemory.getValue())));
     }
 

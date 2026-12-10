@@ -137,7 +137,7 @@ final class GuestImageGeneratorSupport {
                 installPlatformSingleton(StackOverflowCheck.PlatformSupport.class, "com.oracle.svm.guest.staging.core.posix.linux.LinuxStackOverflowSupport");
                 installPlatformSingleton(ThreadCpuTimeSupport.class, "com.oracle.svm.guest.staging.core.posix.linux.LinuxThreadCpuTimeSupport", type -> {
                     GuestAccess access = GuestAccess.get();
-                    ResolvedJavaMethod ctor = JVMCIReflectionUtil.getDeclaredConstructor(type, access.lookupType(boolean.class));
+                    ResolvedJavaMethod ctor = JVMCIReflectionUtil.getDeclaredConstructor(type, access.elements.primitiveBoolean);
                     return access.invoke(ctor, null, JavaConstant.forBoolean(!SubstrateOptions.GraalOS.getValue()));
                 });
             } else {
@@ -447,7 +447,7 @@ final class GuestImageGeneratorSupport {
         ObjectLayout layout = ObjectLayout.singleton();
         ResolvedJavaType guestLayoutType = access.lookupType(ObjectLayout.class);
         ResolvedJavaType guestIdentityHashModeType = access.lookupType(IdentityHashMode.class);
-        ResolvedJavaType guestIntType = access.lookupType(int.class);
+        ResolvedJavaType guestIntType = access.elements.primitiveInt;
         ResolvedJavaMethod ctor = JVMCIReflectionUtil.getDeclaredConstructor(guestLayoutType,
                         guestIntType, guestIntType, guestIntType, guestIntType,
                         guestIntType, guestIntType, guestIntType, guestIntType,
