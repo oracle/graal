@@ -56,11 +56,11 @@ public class TestEmergencyDump extends JfrEmergencyDumpTest {
     public void test() throws Throwable {
         String[] testedEvents = new String[]{STRING_EVENT_NAME, JfrEvent.DumpReason.getName()};
         Path dumpFile = Path.of("svm_oom_pid_" + ProcessHandle.current().pid() + ".jfr");
+        recordingFiles.track(dumpFile);
         try {
             runEmergencyDumpScenario(testedEvents);
             assertEmergencyDump(dumpFile, testedEvents, createExpectedStrings());
         } finally {
-            Files.deleteIfExists(dumpFile);
             assertNoResidualTestedEvents(testedEvents);
         }
     }

@@ -145,9 +145,13 @@ public class TestVirtualThreadsExecutionSample extends JfrRecordingTest {
 
     private void waitForExecutionSample(Recording recording, boolean afterRotationOnly, AtomicLong expectedThreadId) throws Throwable {
         long deadline = System.nanoTime() + WAIT_FOR_SAMPLES_TIMEOUT.toNanos();
+        Path dump = null;
+
         while (System.nanoTime() < deadline) {
             if (expectedThreadId.get() > 0) {
-                Path dump = createTempJfrFile();
+                if (dump == null) {
+                    dump = createTempJfrFile();
+                }
                 recording.dump(dump);
                 List<RecordedEvent> events = getEvents(dump, new String[]{JfrEvent.ExecutionSample.getName()}, true);
                 if (hasResolvedExecutionSample(events, afterRotationOnly, expectedThreadId.get())) {

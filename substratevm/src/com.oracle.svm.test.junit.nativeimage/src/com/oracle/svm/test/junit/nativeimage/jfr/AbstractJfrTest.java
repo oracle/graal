@@ -30,10 +30,10 @@ import static org.junit.Assume.assumeTrue;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -44,10 +44,11 @@ import java.util.function.BooleanSupplier;
 import org.graalvm.nativeimage.ImageInfo;
 import org.graalvm.nativeimage.hosted.Feature;
 import org.graalvm.nativeimage.hosted.RuntimeProxyCreation;
-import org.junit.After;
 import org.junit.Assert;
-import org.junit.AssumptionViolatedException;
 import org.junit.BeforeClass;
+import org.junit.Rule;
+import org.junit.rules.TestWatcher;
+import org.junit.runner.Description;
 
 import com.oracle.svm.core.jfr.HasJfrSupport;
 import com.oracle.svm.core.jfr.SubstrateJVM;
@@ -61,7 +62,7 @@ import jdk.jfr.consumer.RecordingFile;
 
 /** Base class for JFR unit tests. */
 public abstract class AbstractJfrTest {
-    private final ArrayList<Path> jfrFiles = new ArrayList<>();
+    @Rule public final RecordingFiles recordingFiles = new RecordingFiles();
 
     @BeforeClass
     public static void checkForJFR() {
@@ -69,23 +70,10 @@ public abstract class AbstractJfrTest {
         assumeTrue("skipping JFR tests", !ImageInfo.inImageCode() || HasJfrSupport.get());
     }
 
-    @After
-    public void deleteTemporaryFiles() throws Throwable {
-        if (!isDebuggingEnabled()) {
-            for (Path f : jfrFiles) {
-                Files.deleteIfExists(f);
-            }
-        }
-    }
-
     protected Path createTempJfrFile() throws IOException {
         long id = new Random().nextLong(0, Long.MAX_VALUE);
         Path result = File.createTempFile(getClass().getName() + "-" + id, ".jfr").toPath();
-        jfrFiles.add(result);
-        if (isDebuggingEnabled()) {
-            System.out.println("JFR file: " + result);
-        }
-        return result;
+        return recordingFiles.track(result);
     }
 
     protected static Configuration getDefaultConfiguration() throws Throwable {
@@ -93,28 +81,13 @@ public abstract class AbstractJfrTest {
     }
 
     protected static void checkRecording(EventValidator validator, Path path, JfrRecordingState state, boolean validateTestedEventsOnly) throws Throwable {
-        try {
-            JfrFileParser parser = new JfrFileParser(path);
-            parser.verify();
+        JfrFileParser parser = new JfrFileParser(path);
+        parser.verify();
 
-            List<RecordedEvent> events = getEvents(path, state.testedEvents, validateTestedEventsOnly);
-            checkEvents(events, state.testedEvents);
-            if (validator != null) {
-                validator.validate(events);
-            }
-        } catch (AssumptionViolatedException skipped) {
-            throw skipped;
-        } catch (Throwable failure) {
-            try {
-                Path directory = Path.of(System.getProperty("test.jfr.failureDirectory", "graal_dumps/jfr"));
-                Files.createDirectories(directory);
-                Path retained = directory.resolve(path.getFileName());
-                Files.copy(path, retained, StandardCopyOption.REPLACE_EXISTING);
-                System.err.println("JFR recording for failed validation: " + retained.toAbsolutePath());
-            } catch (IOException | RuntimeException captureFailure) {
-                failure.addSuppressed(captureFailure);
-            }
-            throw failure;
+        List<RecordedEvent> events = getEvents(path, state.testedEvents, validateTestedEventsOnly);
+        checkEvents(events, state.testedEvents);
+        if (validator != null) {
+            validator.validate(events);
         }
     }
 
@@ -192,6 +165,57 @@ public abstract class AbstractJfrTest {
     private static boolean isDebuggingEnabled() {
         String debugRecording = System.getenv("DEBUG_RECORDING");
         return debugRecording != null && !"false".equals(debugRecording);
+    }
+
+    static final class RecordingFiles extends TestWatcher {
+        private final ArrayList<Path> files = new ArrayList<>();
+
+        Path track(Path path) {
+            files.add(path);
+            if (isDebuggingEnabled()) {
+                System.out.println("JFR file: " + path);
+            }
+            return path;
+        }
+
+        @Override
+        protected void failed(Throwable failure, Description description) {
+            String failureDirectory = System.getProperty("test.jfr.failureDirectory", "graal_dumps/jfr");
+            String testName = description.getTestClass().getSimpleName() + "." + description.getMethodName();
+            int nextNumber = 0;
+
+            for (Path file : files) {
+                try {
+                    if (Files.isRegularFile(file)) {
+                        Path directory = Files.createDirectories(Path.of(failureDirectory));
+                        Path retained;
+                        do {
+                            String suffix = nextNumber == 0 ? "" : "-" + nextNumber;
+                            retained = directory.resolve(testName + suffix + ".jfr");
+                            nextNumber++;
+                        } while (Files.exists(retained));
+
+                        Files.copy(file, retained);
+                        System.err.println("JFR recording for " + description.getDisplayName() + ": " + retained.toAbsolutePath());
+                    }
+                } catch (IOException | RuntimeException captureFailure) {
+                    failure.addSuppressed(captureFailure);
+                }
+            }
+        }
+
+        @Override
+        protected void finished(Description description) {
+            if (!isDebuggingEnabled()) {
+                for (Path file : files) {
+                    try {
+                        Files.deleteIfExists(file);
+                    } catch (IOException e) {
+                        throw new UncheckedIOException(e);
+                    }
+                }
+            }
+        }
     }
 
     private static final class ChronologicalComparator implements Comparator<RecordedEvent> {

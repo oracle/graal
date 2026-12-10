@@ -54,7 +54,7 @@ public class TestEmergencyDumpConstantPool extends JfrEmergencyDumpTest {
     @Test
     public void test() throws Throwable {
         String[] events = new String[]{CLASS_EVENT_NAME};
-        Path dumpFile = getEmergencyDumpFile();
+        Path dumpFile = recordingFiles.track(getEmergencyDumpFile());
         Files.deleteIfExists(dumpFile);
         // Checkstyle: stop
         Class<?> utf8NamedClass = Utf8Cläss漢Test.class;
@@ -92,7 +92,6 @@ public class TestEmergencyDumpConstantPool extends JfrEmergencyDumpTest {
                     recording.close();
                 }
             } finally {
-                Files.deleteIfExists(dumpFile);
                 assertNoResidualTestedEvents(events);
             }
         }
