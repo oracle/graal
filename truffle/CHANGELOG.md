@@ -18,6 +18,7 @@ This changelog summarizes major changes between Truffle versions relevant to lan
 * GR-35792: Polyglot isolate support now ships in the optional `org.graalvm.truffle:truffle-isolate` artifact, which requires JDK 22 or later.
   Language-isolate artifacts bring in this dependency automatically.
   The Truffle API still supports Java 17 and does not require the isolate artifact.
+* GR-82725: Added `TruffleLanguage.getSandboxPolicy()` to access the engine's sandbox policy without an entered context.
 
 ## Version 25.6
 

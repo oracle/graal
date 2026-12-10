@@ -1712,6 +1712,21 @@ public abstract class TruffleLanguage<C> {
     }
 
     /**
+     * Returns the {@link SandboxPolicy} of the engine associated with this language instance. All
+     * contexts of an engine use the same sandbox policy.
+     * <p>
+     * If a preinitialized language context is {@link #patchContext(Object, Env) patched}, this
+     * method returns the updated engine sandbox policy.
+     *
+     * @return the engine's sandbox policy
+     * @since 25.7
+     */
+    public final SandboxPolicy getSandboxPolicy() {
+        assert polyglotLanguageInstance != null : "getSandboxPolicy not supported for host language";
+        return LanguageAccessor.engineAccess().getEngineSandboxPolicy(polyglotLanguageInstance);
+    }
+
+    /**
      * Context local factory for Truffle languages. Creates a new value per context.
      *
      * @since 20.3
@@ -3770,8 +3785,10 @@ public abstract class TruffleLanguage<C> {
          *
          * @see SandboxPolicy
          * @see TruffleLanguage#createContext(Env)
+         * @deprecated Use {@link TruffleLanguage#getSandboxPolicy()} instead.
          * @since 23.0
          */
+        @Deprecated(since = "25.7")
         public SandboxPolicy getSandboxPolicy() {
             return LanguageAccessor.engineAccess().getContextSandboxPolicy(this.polyglotLanguageContext);
         }

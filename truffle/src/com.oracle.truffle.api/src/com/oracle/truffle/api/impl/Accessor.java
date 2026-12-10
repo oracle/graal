@@ -812,7 +812,7 @@ public abstract class Accessor {
 
         public abstract SandboxPolicy getContextSandboxPolicy(Object polyglotLanguageContext);
 
-        public abstract SandboxPolicy getEngineSandboxPolicy(Object polyglotInstrument);
+        public abstract SandboxPolicy getEngineSandboxPolicy(Object polyglotObject);
 
         public abstract void ensureInstrumentCreated(Object polyglotContextImpl, String instrumentId);
 

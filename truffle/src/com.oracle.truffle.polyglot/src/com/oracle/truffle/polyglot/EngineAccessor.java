@@ -2176,8 +2176,8 @@ final class EngineAccessor extends Accessor {
         }
 
         @Override
-        public SandboxPolicy getEngineSandboxPolicy(Object polyglotInstrument) {
-            return ((PolyglotInstrument) polyglotInstrument).engine.sandboxPolicy;
+        public SandboxPolicy getEngineSandboxPolicy(Object polyglotObject) {
+            return getEngine(polyglotObject).sandboxPolicy;
         }
 
         @Override
