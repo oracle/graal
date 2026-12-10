@@ -349,6 +349,9 @@ public final class HostedImageLayerBuildingSupport extends ImageLayerBuildingSup
         }
 
         if (isLayerUseOptionEnabled(hostedOptions)) {
+            // Create the BundleMember proxy as early as LayerCreate does so both builders assign
+            // the same proxy module names. Remove this workaround once GR-82271 stabilizes those names.
+            SubstrateOptionsParser.commandArgument(LayeredImageOptions.LayerUse, getLayerUseValue(hostedOptions).toString());
             SubstrateOptions.ClosedTypeWorldHubLayout.update(values, false);
             SubstrateOptions.StackOverflowCheckInPrologue.update(values, false);
             SubstrateOptions.SafepointCheckInEpilogue.update(values, false);
@@ -408,7 +411,7 @@ public final class HostedImageLayerBuildingSupport extends ImageLayerBuildingSup
     }
 
     private static String getLayerCreateValue(ValueWithOrigin<String> valueWithOrigin) {
-        return String.join(",", OptionUtils.resolveOptionValuesRedirection(LayeredImageOptions.LayerCreate, valueWithOrigin));
+        return valueWithOrigin.value();
     }
 
     private static boolean isLayerUseOptionEnabled(OptionValues values) {

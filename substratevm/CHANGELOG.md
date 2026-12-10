@@ -4,6 +4,7 @@ This changelog summarizes major changes to GraalVM Native Image.
 
 ## GraalVM 25.7
 
+* (GR-81515) LayerCreate no longer supports `@file` value redirection. Use ordinary argument files containing complete options and migrate saved bundles that contain the old syntax.
 * (GR-82232) (GR-81985) (GR-82495) The default Native Image CPU targets are now `haswell` on AMD64, `armv8.1-a+aes` on Linux AArch64, and a new `apple-m1` on macOS AArch64, enabling hardware acceleration for AES-GCM.
   On macOS AArch64, `-march=compatibility` selects the same CPU features as `-march=apple-m1`, including `AES`, `PMULL`, `SHA1`, `SHA2`, `SHA3`, and `SHA512`.
   Added the AMD64 targets `icelake-server`, `diamondrapids`, `znver3`, and `znver4`.

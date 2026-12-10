@@ -91,7 +91,14 @@ class APIOptionHandler extends NativeImage.OptionHandler<NativeImage> {
 
     record PathsOptionInfo(String delimiter, BundleMember.Role role, String valuePrefix) {
         String rewriteEntry(String entry, Function<String, String> pathRewriter) {
-            return entry.startsWith(valuePrefix) && entry.length() > valuePrefix.length() ? valuePrefix + pathRewriter.apply(entry.substring(valuePrefix.length())) : entry;
+            if (!entry.startsWith(valuePrefix) || entry.length() == valuePrefix.length()) {
+                return entry;
+            }
+            String path = pathRewriter.apply(entry.substring(valuePrefix.length()));
+            if (!delimiter.isEmpty() && path.contains(delimiter)) {
+                throw NativeImage.showError("Rewritten path '" + path + "' contains the path list delimiter '" + delimiter + "'.");
+            }
+            return valuePrefix + path;
         }
     }
 
@@ -549,7 +556,8 @@ class APIOptionHandler extends NativeImage.OptionHandler<NativeImage> {
         try {
             String transformedOptionValue = rawEntries.stream()
                             .filter(s -> !s.isEmpty() || !pathsOptionInfo.valuePrefix.isEmpty())
-                            .map(entry -> pathsOptionInfo.rewriteEntry(entry, path -> transformFunction.apply(tryCanonicalize(path), pathsOptionInfo.role).toString()))
+                            .map(entry -> pathsOptionInfo.rewriteEntry(entry, path -> transformFunction.apply(builderPath(path, pathsOptionInfo.role, argumentParts.option.origin),
+                                            pathsOptionInfo.role).toString()))
                             .collect(Collectors.joining(delimiter));
             /* Update argumentParts with transformed aggregate value and return as string */
             argumentParts.optionValue = transformedOptionValue;
@@ -650,6 +658,28 @@ class APIOptionHandler extends NativeImage.OptionHandler<NativeImage> {
             String optionName = option.rawName();
             return optionValue == null ? optionName : optionName + "=" + optionValue;
         }
+    }
+
+    private Path builderPath(String path, BundleMember.Role role, String origin) {
+        if (role == BundleMember.Role.InputReference && nativeImage.useBundle()) {
+            OptionOrigin optionOrigin = OptionOrigin.from(origin, false);
+            if (optionOrigin != null && optionOrigin.container() != null) {
+                var bundle = nativeImage.bundleSupport;
+                var container = bundle.originalPortablePath(Path.of(optionOrigin.container()));
+                if (container != null) {
+                    // The captured configuration still spells its paths in the source platform's syntax.
+                    var source = BundlePathMap.PortablePath.parseSource(container.style(), path);
+                    Path captured = bundle.resolveSubstitutedPath(source);
+                    if (captured != null) {
+                        return captured;
+                    }
+                    if (!container.style().isCurrent()) {
+                        return bundle.resolveUnsubstitutedPath(bundle.pathCanonicalizations.getOrDefault(source, source));
+                    }
+                }
+            }
+        }
+        return tryCanonicalize(path);
     }
 
     private Path tryCanonicalize(String path) {

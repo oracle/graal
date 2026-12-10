@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2016, 2023, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2016, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -24,15 +24,11 @@
  */
 package com.oracle.svm.driver;
 
-import java.util.List;
-
-import com.oracle.svm.core.imagelayer.LayeredImageOptions;
 import com.oracle.svm.driver.NativeImage.ArgumentQueue;
 import com.oracle.svm.hosted.driver.IncludeOptionsSupport;
 import com.oracle.svm.hosted.driver.IncludeOptionsSupport.ExtendedOption;
 import com.oracle.svm.hosted.driver.LayerOptionsSupport.LayerOption;
 import com.oracle.svm.shared.option.OptionOrigin;
-import com.oracle.svm.shared.option.OptionUtils;
 import com.oracle.svm.shared.util.LogUtils;
 
 class DefaultOptionHandler extends NativeImage.OptionHandler<NativeImage> {
@@ -109,8 +105,12 @@ class DefaultOptionHandler extends NativeImage.OptionHandler<NativeImage> {
         if (headArg.startsWith(nativeImage.oHLayerCreate)) {
             String rawLayerCreateValue = headArg.substring(nativeImage.oHLayerCreate.length());
             if (!rawLayerCreateValue.isEmpty()) {
-                List<String> layerCreateValue = OptionUtils.resolveOptionValuesRedirection(LayeredImageOptions.LayerCreate, rawLayerCreateValue, OptionOrigin.from(args.argumentOrigin));
-                LayerOption layerOption = LayerOption.parse(layerCreateValue);
+                LayerOption layerOption;
+                try {
+                    layerOption = LayerOption.parse(rawLayerCreateValue);
+                } catch (IllegalArgumentException e) {
+                    throw NativeImage.showError(e.getMessage());
+                }
                 for (ExtendedOption option : layerOption.extendedOptions()) {
                     var packageOptionValue = IncludeOptionsSupport.PackageOptionValue.from(option);
                     if (packageOptionValue == null) {

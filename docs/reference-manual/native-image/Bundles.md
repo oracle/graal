@@ -462,6 +462,8 @@ Native Image rejects a bundle whose major format version is newer than the versi
 A higher minor version within the same major version produces a warning, after which Native Image attempts to read the bundle.
 
 Support for older file formats does not restore removed build modes or make obsolete build options compatible with a newer Native Image version.
+In particular, bundles containing the retired `-H:LayerCreate=@file` syntax require regeneration or migration of their captured properties and argument files to ordinary argument-file syntax.
+Applying and deriving an unchanged bundle does not migrate that embedded syntax automatically.
 Bundles with `BuilderOnClasspath=true` are permanently unsupported because running the image builder on the class path has been removed.
 This mode will not be restored.
 Application and dependency compatibility with the JDK used for rebuilding must also be considered.

@@ -190,6 +190,8 @@ Running `native-image @preserve.args -cp classes Main` expands the file into:
 ```
 
 You can also use `@file` in the `Args` property of _native-image.properties_.
+For example, the `-H:Preserve` option in _preserve.args_ above is accepted on the command line.
+A library cannot enable it with `Args = @preserve.args` because options in the file inherit the restrictions of the library’s _native-image.properties_.
 The top-level file path is relative to the directory containing the properties file; nested references are relative to the including file.
 For properties embedded in a JAR, all referenced files are read from that JAR.
 For macro options, paths are relative to the macro option directory.
@@ -232,7 +234,7 @@ You can use `-H:Preserve` in the following ways:
 * `-H:Preserve=module=<module>`: preserves all elements from a given module.
 * `-H:Preserve=module=ALL-UNNAMED`: preserves all elements from the classpath (provided with `-cp`).
 * `-H:Preserve=package=<package>`: preserves all elements from a given package. You can use `*` to include all subpackages, for example: `-H:Preserve=package=com.my.pkg.*,package=com.another.pkg.*`. Note that only the `*` wildcard is supported; other regex patterns are not allowed.
-* `-H:Preserve=path=<cp-entry>`: preserves all elements from a given class-path entry
+* `-H:Preserve=path=<cp-entry>`: preserves all elements from a given class-path entry. The path cannot contain a comma because commas separate selectors.
 * You can combine any of the previous uses by separating them with a comma (`,`). For example: `-H:Preserve=path=<cp-entry>,module=<module>,module=<module2>,package=<package>`
 
 Native Image also preserves the corresponding lambda proxy class when a lambda proxy class generated for a preserved capturing class is reached.
