@@ -54,6 +54,8 @@ public final class UserDefinedClassRegistry extends AbstractRuntimeClassRegistry
         assert type.byteAt(0) == 'L' && type.byteAt(type.length() - 1) == ';' : type;
         String name = type.subSequence(1, type.length() - 1).toString().replace('/', '.');
         Class<?> result = loader.loadClass(name);
+        // A custom loader can return int.class for "int", so check for primitives even
+        // when the name matches. Let the caller decide how to report a lookup miss.
         if (result == null || DynamicHub.fromClass(result).isPrimitive() || !name.equals(result.getName())) {
             return null;
         }
