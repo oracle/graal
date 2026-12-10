@@ -71,13 +71,18 @@ public class SimdBlendWithConstantMaskNode extends BinaryNode implements VectorL
      *            entry is false
      * @param trueValues the value from which to select elements when the corresponding sector entry
      *            is true
-     * @param selector the value which determines the element sources when the blend is performed
+     * @param selector the array determining the element sources; it is not copied and its contents
+     *            must never be modified after this call
      */
     protected SimdBlendWithConstantMaskNode(ValueNode falseValues, ValueNode trueValues, boolean[] selector) {
         super(TYPE, SimdStamp.blend(falseValues.stamp(NodeView.DEFAULT), trueValues.stamp(NodeView.DEFAULT), selector), falseValues, trueValues);
         this.selector = selector;
     }
 
+    /**
+     * Creates a blend using the given selector array without copying it. Callers must never modify
+     * the array's contents after this call, as doing so invalidates the node's stamp.
+     */
     public static SimdBlendWithConstantMaskNode create(ValueNode falseValues, ValueNode trueValues, boolean[] selector) {
         return new SimdBlendWithConstantMaskNode(falseValues, trueValues, selector);
     }
@@ -116,6 +121,9 @@ public class SimdBlendWithConstantMaskNode extends BinaryNode implements VectorL
         return y;
     }
 
+    /**
+     * Returns the node's selector array without copying it. Callers must never modify its contents.
+     */
     public boolean[] getSelector() {
         return selector;
     }
