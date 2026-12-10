@@ -36,7 +36,7 @@ import com.oracle.svm.core.genscavenge.HeapParameters;
 import com.oracle.svm.core.genscavenge.ThreadLocalAllocation;
 import com.oracle.svm.core.graal.meta.SubstrateForeignCallsProvider;
 import com.oracle.svm.core.graal.snippets.GCAllocationSupport;
-import com.oracle.svm.core.heap.Pod;
+import com.oracle.svm.core.heap.PodBuildTimeSupport;
 import com.oracle.svm.core.snippets.SnippetRuntime;
 import com.oracle.svm.core.snippets.SnippetRuntime.SubstrateForeignCallDescriptor;
 import com.oracle.svm.guest.staging.snippets.SubstrateForeignCallTarget;
@@ -67,7 +67,7 @@ public class GenScavengeAllocationSupport implements GCAllocationSupport {
         if (ContinuationSupport.isSupported()) {
             foreignCalls.register(SLOW_NEW_STORED_CONTINUATION);
         }
-        if (Pod.RuntimeSupport.isPresent()) {
+        if (PodBuildTimeSupport.hasRuntimeSupport()) {
             foreignCalls.register(SLOW_NEW_POD_INSTANCE);
         }
     }

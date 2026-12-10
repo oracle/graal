@@ -54,7 +54,7 @@ import com.oracle.svm.core.feature.InternalFeature;
 import com.oracle.svm.core.graal.snippets.NonSnippetLowerings;
 import com.oracle.svm.core.heap.CodeReferenceMapEncoder;
 import com.oracle.svm.core.heap.InstanceReferenceMapEncoder;
-import com.oracle.svm.core.heap.Pod;
+import com.oracle.svm.guest.staging.core.heap.Pod;
 import com.oracle.svm.core.heap.ReferenceMapEncoder;
 import com.oracle.svm.guest.staging.core.heap.ReferenceMapIndex;
 import com.oracle.svm.core.heap.SmallestPossibleObject;

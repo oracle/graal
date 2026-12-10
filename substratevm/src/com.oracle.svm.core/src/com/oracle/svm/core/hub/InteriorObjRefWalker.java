@@ -42,7 +42,7 @@ import com.oracle.svm.guest.staging.core.hub.DynamicHub;
 import com.oracle.svm.guest.staging.core.hub.LayoutEncoding;
 import com.oracle.svm.guest.staging.core.graal.KnownIntrinsics;
 import com.oracle.svm.guest.staging.hub.DynamicHubSupport;
-import com.oracle.svm.core.heap.Pod;
+import com.oracle.svm.guest.staging.core.heap.Pod;
 import com.oracle.svm.core.heap.PodReferenceMapDecoder;
 import com.oracle.svm.core.heap.ReferenceInternals;
 import com.oracle.svm.guest.staging.core.heap.StoredContinuation;

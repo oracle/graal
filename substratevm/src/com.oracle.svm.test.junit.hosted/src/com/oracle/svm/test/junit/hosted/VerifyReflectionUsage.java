@@ -231,7 +231,6 @@ public class VerifyReflectionUsage extends VerifyReflectionUsageBase {
                     clazz("com.oracle.svm.hosted.foreign.ForeignFunctionsFeature"),
                     clazz("com.oracle.svm.hosted.foreign.ForeignFunctionsFeature$DirectUpcallStubFactory"),
                     clazz("com.oracle.svm.hosted.gc.shared.NativeGCAccessedFields"),
-                    clazz("com.oracle.svm.hosted.heap.PodFeature"),
                     clazz("com.oracle.svm.hosted.HKDFSupportFeature"),
                     clazz("com.oracle.svm.hosted.image.DisallowedImageHeapObjectFeature"),
                     clazz("com.oracle.svm.hosted.image.NativeImage"),

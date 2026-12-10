@@ -100,7 +100,7 @@ import com.oracle.svm.core.feature.InternalFeature;
 import com.oracle.svm.core.fieldvaluetransformer.FieldValueTransformerWithAvailability;
 import com.oracle.svm.core.fieldvaluetransformer.JVMCIFieldValueTransformerWithAvailability;
 import com.oracle.svm.core.graal.word.SubstrateWordTypes;
-import com.oracle.svm.core.heap.Pod;
+import com.oracle.svm.guest.staging.core.heap.Pod;
 import com.oracle.svm.core.reflect.target.ReflectionSubstitutionSupport;
 import com.oracle.svm.guest.staging.core.stack.StackOverflowCheck;
 import com.oracle.svm.core.util.UserError;
@@ -1332,7 +1332,8 @@ public final class TruffleBaseFeature implements InternalFeature {
         private static final class StaticObjectPodBasedSupport {
             static void onBuildInvocation(Class<?> storageSuperClass, Class<?> factoryInterface) {
                 if (PodSupport.isPresent()) {
-                    PodSupport.singleton().registerSuperclass(storageSuperClass, factoryInterface);
+                    GuestAccess guest = GuestAccess.get();
+                    PodSupport.singleton().registerSuperclass(guest.lookupType(storageSuperClass), guest.lookupType(factoryInterface));
                 }
             }
 

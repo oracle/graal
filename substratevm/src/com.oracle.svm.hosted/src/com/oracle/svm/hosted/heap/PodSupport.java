@@ -39,42 +39,46 @@ import java.lang.classfile.attribute.RuntimeVisibleAnnotationsAttribute;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.ConstantDescs;
 import java.lang.constant.MethodTypeDesc;
-import java.lang.reflect.Constructor;
-import java.lang.reflect.Method;
-import java.util.Arrays;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
+import java.util.stream.IntStream;
 
 import org.graalvm.nativeimage.ImageSingletons;
 import org.graalvm.nativeimage.Platforms;
 import org.graalvm.nativeimage.hosted.Feature;
 import org.graalvm.nativeimage.impl.InternalPlatform;
 
-import com.oracle.svm.core.deopt.DeoptTest;
-import com.oracle.svm.guest.staging.core.hub.LayoutEncoding;
-import com.oracle.svm.shared.feature.AutomaticallyRegisteredFeature;
+import com.oracle.svm.core.GuestImageSingletonSupport;
 import com.oracle.svm.core.feature.InternalFeature;
-import com.oracle.svm.core.heap.Pod;
-import com.oracle.svm.core.heap.Pod.Builder;
-import com.oracle.svm.core.heap.Pod.RuntimeSupport.PodFactory;
-import com.oracle.svm.core.heap.Pod.RuntimeSupport.PodInfo;
-import com.oracle.svm.core.heap.Pod.RuntimeSupport.PodSpec;
-import com.oracle.svm.guest.staging.hub.Hybrid;
+import com.oracle.svm.core.feature.JVMCIFeatureAccess;
 import com.oracle.svm.core.imagelayer.ImageLayerBuildingSupport;
 import com.oracle.svm.core.util.UserError;
-import com.oracle.svm.hosted.FeatureImpl.BeforeAnalysisAccessImpl;
+import com.oracle.svm.guest.staging.core.deopt.DeoptTest;
+import com.oracle.svm.guest.staging.core.heap.Pod;
+import com.oracle.svm.guest.staging.core.heap.Pod.Builder;
+import com.oracle.svm.guest.staging.core.heap.Pod.RuntimeSupport.PodFactory;
+import com.oracle.svm.guest.staging.core.hub.LayoutEncoding;
+import com.oracle.svm.guest.staging.hub.Hybrid;
 import com.oracle.svm.hosted.FeatureImpl.DuringSetupAccessImpl;
-import com.oracle.svm.hosted.NativeImageSystemClassLoader;
+import com.oracle.svm.hosted.FeatureImpl.OnRegistrationAccessImpl;
+import com.oracle.svm.hosted.NativeImageClassLoaderSupport;
+import com.oracle.svm.shared.feature.AutomaticallyRegisteredFeature;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.BuildtimeAccessOnly;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.NoLayeredCallbacks;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.PartiallyLayerAware;
 import com.oracle.svm.shared.singletons.traits.SingletonTraits;
-import com.oracle.svm.shared.util.ReflectionUtil;
+import com.oracle.svm.util.GuestAccess;
+import com.oracle.svm.util.GuestAnnotationAccess;
+import com.oracle.svm.util.JVMCIReflectionUtil;
+import com.oracle.svm.util.OriginalClassProvider;
 
-import jdk.vm.ci.meta.JavaKind;
+import jdk.vm.ci.meta.JavaConstant;
+import jdk.vm.ci.meta.ResolvedJavaMethod;
+import jdk.vm.ci.meta.ResolvedJavaType;
+import jdk.vm.ci.meta.Signature;
 
 /** Support for preparing the creation of {@link Pod} objects during the image build. */
 public interface PodSupport {
@@ -100,20 +104,41 @@ public interface PodSupport {
      * This method can be called multiple times for the same superclass and different factory
      * interfaces, and for the same factory interface and different superclasses.
      */
-    void registerSuperclass(Class<?> superClass, Class<?> factoryInterface);
+    void registerSuperclass(ResolvedJavaType superClass, ResolvedJavaType factoryInterface);
 
-    boolean isPodClass(Class<?> clazz);
+    boolean isPodClass(ResolvedJavaType type);
 
-    boolean mustReserveArrayFields(Class<?> clazz);
+    boolean mustReserveArrayFields(ResolvedJavaType type);
 }
 
 @AutomaticallyRegisteredFeature
 @Platforms(InternalPlatform.NATIVE_ONLY.class)
 @SingletonTraits(access = BuildtimeAccessOnly.class, layeredCallbacks = NoLayeredCallbacks.class, other = PartiallyLayerAware.class)
 final class PodFeature implements PodSupport, InternalFeature {
+    /*
+     * Use a dedicated package so generated classes land in the image loader's unnamed module,
+     * even when that loader also loads Pod.
+     */
+    private static final String GENERATED_CLASS_PREFIX = "com.oracle.svm.guest.generated.pod.Pod$$Generated";
     private static final AtomicInteger GENERATED_COUNTER = new AtomicInteger();
 
-    private final Map<PodSpec, PodInfo> pods = new ConcurrentHashMap<>();
+    /**
+     * JVMCI representation of
+     * {@link com.oracle.svm.guest.staging.core.heap.Pod.RuntimeSupport.PodSpec PodSpec} during image
+     * generation.
+     */
+    private record BuildTimePodSpec(ResolvedJavaType superType, ResolvedJavaType factoryType) {
+    }
+
+    /**
+     * JVMCI representation of
+     * {@link com.oracle.svm.guest.staging.core.heap.Pod.RuntimeSupport.PodInfo PodInfo} during image
+     * generation.
+     */
+    private record BuildTimePodInfo(ResolvedJavaType podType, ResolvedJavaMethod factoryConstructor) {
+    }
+
+    private final Map<BuildTimePodSpec, BuildTimePodInfo> pods = new ConcurrentHashMap<>();
 
     /**
      * These classes are ancestors of pod classes which directly inherit from {@link Object}, and so
@@ -121,9 +146,11 @@ final class PodFeature implements PodSupport, InternalFeature {
      * other fields where the length field must be. If a pod subclasses {@link Object} itself, it is
      * itself included in this set.
      */
-    private final Set<Class<?>> classesNeedingArrayFields = ConcurrentHashMap.newKeySet();
+    private final Set<ResolvedJavaType> classesNeedingArrayFields = ConcurrentHashMap.newKeySet();
 
-    private BeforeAnalysisAccess analysisAccess;
+    private JVMCIFeatureAccess.BeforeAnalysisAccess analysisAccess;
+    private NativeImageClassLoaderSupport classLoaderSupport;
+    private ResolvedJavaMethod registerPodMethod;
     private volatile boolean instantiated = false;
     private boolean sealed = false;
 
@@ -134,14 +161,24 @@ final class PodFeature implements PodSupport, InternalFeature {
 
     @Override
     public void onRegistration(OnRegistrationAccess access) {
+        classLoaderSupport = ((OnRegistrationAccessImpl) access).getImageClassLoader().classLoaderSupport;
         ImageSingletons.add(PodSupport.class, this);
     }
 
     @Override
     public void afterRegistration(AfterRegistrationAccess access) {
-        ImageSingletons.add(Pod.RuntimeSupport.class, new Pod.RuntimeSupport());
+        GuestAccess guestAccess = GuestAccess.get();
+        installRuntimeSupport(guestAccess);
+        registerSuperclass(guestAccess.lookupType(Object.class), guestAccess.lookupType(Supplier.class));
+    }
 
-        registerSuperclass(Object.class, Supplier.class);
+    private void installRuntimeSupport(GuestAccess guestAccess) {
+        ResolvedJavaType supportType = guestAccess.lookupType(Pod.RuntimeSupport.class);
+        ResolvedJavaMethod constructor = JVMCIReflectionUtil.getDeclaredConstructor(supportType);
+        JavaConstant support = guestAccess.invoke(constructor, null);
+        registerPodMethod = guestAccess.lookupMethod(supportType, "registerPod", Class.class, Class.class, Class.class,
+                        java.lang.reflect.Constructor.class);
+        GuestImageSingletonSupport.add(supportType, support);
     }
 
     @Override
@@ -151,49 +188,67 @@ final class PodFeature implements PodSupport, InternalFeature {
 
     @Override
     public void beforeAnalysis(Feature.BeforeAnalysisAccess access) {
-        this.analysisAccess = access;
-        access.registerReachabilityHandler(this::registerAsInstantiated, (Object[]) Builder.class.getDeclaredConstructors());
+        analysisAccess = (JVMCIFeatureAccess.BeforeAnalysisAccess) access;
+        GuestAccess guestAccess = GuestAccess.get();
+        ResolvedJavaType builderType = guestAccess.lookupType(Builder.class);
+        ResolvedJavaMethod[] constructors = builderType.getDeclaredConstructors(false);
+        analysisAccess.registerJVMCIReachabilityHandler(
+                        this::registerAsInstantiated, constructors);
     }
 
-    private void registerAsInstantiated(DuringAnalysisAccess access) {
+    private void registerAsInstantiated(JVMCIFeatureAccess.DuringAnalysisAccess access) {
         instantiated = true;
         pods.forEach((spec, podInfo) -> registerPodAsInstantiated(access, spec, podInfo));
     }
 
-    private static void registerPodAsInstantiated(BeforeAnalysisAccess a, PodSpec spec, PodInfo info) {
-        ((BeforeAnalysisAccessImpl) a).registerAsInHeap(info.podClass, "Pod class registered by PodFeature.");
-        Pod.RuntimeSupport.singleton().registerPod(spec, info);
+    private void registerPodAsInstantiated(JVMCIFeatureAccess.BeforeAnalysisAccess access, BuildTimePodSpec spec, BuildTimePodInfo info) {
+        access.registerAsInHeap(info.podType());
+        registerPod(spec, info);
+    }
+
+    private void registerPod(BuildTimePodSpec spec, BuildTimePodInfo info) {
+        GuestAccess guestAccess = GuestAccess.get();
+        JavaConstant superClass = guestAccess.getProviders().getConstantReflection().asJavaClass(spec.superType());
+        JavaConstant factoryInterface = guestAccess.getProviders().getConstantReflection().asJavaClass(spec.factoryType());
+        JavaConstant podClass = guestAccess.getProviders().getConstantReflection().asJavaClass(info.podType());
+        JavaConstant factoryConstructor = guestAccess.asExecutableConstant(info.factoryConstructor());
+        if (superClass == null || factoryInterface == null || podClass == null || factoryConstructor == null) {
+            throw UserError.abort("Unable to materialize guest constants for generated Pod %s", info.podType().toJavaName());
+        }
+
+        JavaConstant support = GuestImageSingletonSupport.lookup(registerPodMethod.getDeclaringClass());
+        guestAccess.invoke(registerPodMethod, support, superClass, factoryInterface, podClass, factoryConstructor);
     }
 
     @Override
-    public void registerSuperclass(Class<?> superClass, Class<?> factoryInterface) {
+    public void registerSuperclass(ResolvedJavaType superType, ResolvedJavaType factoryType) {
         if (sealed) {
             throw UserError.abort("Pod superclasses can not be registered after analysis has finished");
         }
-        if (superClass == null || factoryInterface == null) {
-            throw new NullPointerException();
-        }
-        var spec = new PodSpec(superClass, factoryInterface);
+        ResolvedJavaType superClass = OriginalClassProvider.getOriginalType(superType);
+        ResolvedJavaType factoryInterface = OriginalClassProvider.getOriginalType(factoryType);
+        BuildTimePodSpec spec = new BuildTimePodSpec(superClass, factoryInterface);
         if (pods.containsKey(spec)) {
             return;
         }
         if (!factoryInterface.isInterface()) {
             throw new IllegalArgumentException("Factory is not an interface: " + factoryInterface);
         }
-        for (Method method : factoryInterface.getMethods()) {
-            if (!method.getReturnType().isAssignableFrom(superClass)) {
-                throw new IllegalArgumentException("The return type of '" + method + "' is not assignable from '" + superClass.getName() + "'");
+        GuestAccess guestAccess = GuestAccess.get();
+        JavaConstant factoryClass = guestAccess.getProviders().getConstantReflection().asJavaClass(factoryInterface);
+        ResolvedJavaMethod[] factoryMethods = guestAccess.asResolvedJavaMethods(guestAccess.invoke(GuestAccess.elements().java_lang_Class_getMethods, factoryClass));
+        for (ResolvedJavaMethod method : factoryMethods) {
+            ResolvedJavaType returnType = (ResolvedJavaType) method.getSignature().getReturnType(method.getDeclaringClass());
+            if (!returnType.isAssignableFrom(superClass)) {
+                throw new IllegalArgumentException("The return type of '" + method.format("%H.%n(%p)") + "' is not assignable from '" + superClass.toJavaName() + "'");
             }
-            try {
-                superClass.getDeclaredConstructor(method.getParameterTypes());
-            } catch (NoSuchMethodException e) {
-                throw new IllegalArgumentException("Method '" + method + "' does not match any constructor in '" + superClass.getName() + "'", e);
+            if (findConstructor(superClass, method) == null) {
+                throw new IllegalArgumentException("Method '" + method.format("%H.%n(%p)") + "' does not match any constructor in '" + superClass.toJavaName() + "'");
             }
         }
-        Class<?> podClass = generatePodClass(superClass);
-        Constructor<?> factoryCtor = generatePodFactory(podClass, factoryInterface);
-
-        var info = new PodInfo(podClass, factoryCtor);
+        ResolvedJavaType podType = generatePodClass(superClass);
+        ResolvedJavaMethod factoryConstructor = generatePodFactory(podType, factoryInterface, factoryMethods);
+        BuildTimePodInfo info = new BuildTimePodInfo(podType, factoryConstructor);
         if (pods.putIfAbsent(spec, info) != null) {
             return; // lost a race with another thread
         }
@@ -201,28 +256,31 @@ final class PodFeature implements PodSupport, InternalFeature {
         if (instantiated) {
             registerPodAsInstantiated(analysisAccess, spec, info);
         }
-        Class<?> sup = podClass;
-        while (sup.getSuperclass() != Object.class) {
-            sup = sup.getSuperclass();
+        ResolvedJavaType objectType = guestAccess.elements.java_lang_Object;
+        ResolvedJavaType ancestorType = podType;
+        while (!ancestorType.getSuperclass().equals(objectType)) {
+            ancestorType = ancestorType.getSuperclass();
         }
-        classesNeedingArrayFields.add(sup);
+        classesNeedingArrayFields.add(ancestorType);
+    }
+
+    private static ResolvedJavaMethod findConstructor(ResolvedJavaType type, ResolvedJavaMethod method) {
+        Signature signature = method.getSignature();
+        ResolvedJavaType[] parameterTypes = new ResolvedJavaType[signature.getParameterCount(false)];
+        for (int i = 0; i < parameterTypes.length; i++) {
+            parameterTypes[i] = (ResolvedJavaType) signature.getParameterType(i, method.getDeclaringClass());
+        }
+        return JVMCIReflectionUtil.getDeclaredConstructor(true, type, parameterTypes);
     }
 
     /**
-     * Returns the {@link ClassDesc} for the given {@link Class}. This method handles primitive
-     * types, array types, and reference types by generating the appropriate descriptor string.
+     * Returns the descriptor for a resolved guest type.
      *
-     * @param clazz the class to get the descriptor for
-     * @return the ClassDesc instance representing the class
+     * @param type the resolved guest type
+     * @return the JVM descriptor for {@code type}
      */
-    private static ClassDesc classDesc(Class<?> clazz) {
-        if (clazz.isPrimitive()) {
-            return ClassDesc.ofDescriptor(String.valueOf(JavaKind.fromJavaClass(clazz).getTypeChar()));
-        } else if (clazz.isArray()) {
-            return ClassDesc.ofDescriptor("[" + classDesc(clazz.getComponentType()).descriptorString());
-        } else {
-            return ClassDesc.of(clazz.getName());
-        }
+    private static ClassDesc classDesc(ResolvedJavaType type) {
+        return ClassDesc.ofDescriptor(JVMCIReflectionUtil.getTypeDescriptor(type));
     }
 
     /**
@@ -230,8 +288,8 @@ final class PodFeature implements PodSupport, InternalFeature {
      * allocated as an instance class because its {@link LayoutEncoding} describes it as an array
      * and (2) is not subclassed since fields in a subclass would overlap with the array part.
      */
-    private static Class<?> generatePodClass(Class<?> superClass) {
-        String className = Pod.class.getName() + "$$Generated" + GENERATED_COUNTER.incrementAndGet();
+    private ResolvedJavaType generatePodClass(ResolvedJavaType superClass) {
+        String className = GENERATED_CLASS_PREFIX + GENERATED_COUNTER.incrementAndGet();
 
         ClassDesc thisCD = ClassDesc.of(className);
         ClassDesc superCD = classDesc(superClass);
@@ -241,14 +299,14 @@ final class PodFeature implements PodSupport, InternalFeature {
             clb.withFlags(ACC_PUBLIC | ACC_SUPER | ACC_SYNTHETIC | ACC_FINAL);
             clb.withSuperclass(superCD);
 
-            ClassDesc hybridCD = classDesc(Hybrid.class);
-            AnnotationValue byteClassValue = AnnotationValue.ofClass(classDesc(byte.class));
+            ClassDesc hybridCD = classDesc(GuestAccess.get().lookupType(Hybrid.class));
+            AnnotationValue byteClassValue = AnnotationValue.ofClass(ClassDesc.ofDescriptor("B"));
             Annotation hybridAnno = Annotation.of(hybridCD, AnnotationElement.of("componentType", byteClassValue));
             clb.with(RuntimeVisibleAnnotationsAttribute.of(hybridAnno));
         });
 
-        Class<?> podClass = NativeImageSystemClassLoader.singleton().predefineClass(className, data, 0, data.length);
-        assert podClass.getSuperclass() == superClass;
+        ResolvedJavaType podClass = classLoaderSupport.predefineClass(className, data);
+        assert podClass.getSuperclass().equals(superClass);
         return podClass;
     }
 
@@ -257,11 +315,11 @@ final class PodFeature implements PodSupport, InternalFeature {
      * subsequently substituted with {@link PodFactorySubstitutionMethod} to allocate pod instances
      * and invoke the matching superclass constructor on them.
      */
-    private static Constructor<?> generatePodFactory(Class<?> podClass, Class<?> factoryInterface) {
-        String name = Pod.class.getName() + "$$GeneratedFactory" + GENERATED_COUNTER.incrementAndGet();
+    private ResolvedJavaMethod generatePodFactory(ResolvedJavaType podClass, ResolvedJavaType factoryInterface, ResolvedJavaMethod[] factoryMethods) {
+        String name = GENERATED_CLASS_PREFIX + "Factory" + GENERATED_COUNTER.incrementAndGet();
 
         ClassDesc thisCD = ClassDesc.of(name);
-        ClassDesc podCD = classDesc(Pod.class);
+        ClassDesc podCD = classDesc(GuestAccess.get().lookupType(Pod.class));
         ClassDesc objectCD = ConstantDescs.CD_Object;
         ClassDesc factoryIntfCD = classDesc(factoryInterface);
 
@@ -271,7 +329,7 @@ final class PodFeature implements PodSupport, InternalFeature {
             clb.withSuperclass(objectCD);
             clb.withInterfaceSymbols(factoryIntfCD);
 
-            ClassDesc podFactoryCD = classDesc(PodFactory.class);
+            ClassDesc podFactoryCD = classDesc(GuestAccess.get().lookupType(PodFactory.class));
             AnnotationValue podClassValue = AnnotationValue.ofClass(classDesc(podClass));
             Annotation podFactoryAnno = Annotation.of(podFactoryCD, AnnotationElement.of("podClass", podClassValue));
             clb.with(RuntimeVisibleAnnotationsAttribute.of(podFactoryAnno));
@@ -290,18 +348,19 @@ final class PodFeature implements PodSupport, InternalFeature {
                 });
             });
 
-            for (Method method : factoryInterface.getMethods()) {
-                Class<?> returnType = method.getReturnType();
-                Class<?>[] paramTypes = method.getParameterTypes();
-                ClassDesc returnCD = classDesc(returnType);
-                ClassDesc[] paramCDs = Arrays.stream(paramTypes).map(PodFeature::classDesc).toArray(ClassDesc[]::new);
+            for (ResolvedJavaMethod method : factoryMethods) {
+                Signature signature = method.getSignature();
+                ClassDesc returnCD = classDesc((ResolvedJavaType) signature.getReturnType(method.getDeclaringClass()));
+                ClassDesc[] paramCDs = IntStream.range(0, signature.getParameterCount(false))
+                                .mapToObj(i -> classDesc((ResolvedJavaType) signature.getParameterType(i, method.getDeclaringClass())))
+                                .toArray(ClassDesc[]::new);
                 MethodTypeDesc mtd = MethodTypeDesc.of(returnCD, paramCDs);
 
                 String mname = method.getName();
                 int flags = ACC_PUBLIC | ACC_FINAL | ACC_SYNTHETIC;
                 clb.withMethod(mname, mtd, flags, mb -> {
-                    if (method.isAnnotationPresent(DeoptTest.class)) {
-                        ClassDesc deoptCD = classDesc(DeoptTest.class);
+                    if (GuestAnnotationAccess.isAnnotationPresent(method, GuestAccess.get().lookupType(DeoptTest.class))) {
+                        ClassDesc deoptCD = classDesc(GuestAccess.get().lookupType(DeoptTest.class));
                         mb.with(RuntimeVisibleAnnotationsAttribute.of(Annotation.of(deoptCD)));
                     }
                     mb.withCode(cb -> {
@@ -312,16 +371,17 @@ final class PodFeature implements PodSupport, InternalFeature {
             }
         });
 
-        Class<?> factoryClass = NativeImageSystemClassLoader.singleton().predefineClass(name, data, 0, data.length);
-        assert factoryInterface.isAssignableFrom(factoryClass);
-        return ReflectionUtil.lookupConstructor(factoryClass, Pod.class);
+        ResolvedJavaType factoryType = classLoaderSupport.predefineClass(name, data);
+        assert factoryInterface.isAssignableFrom(factoryType);
+        return JVMCIReflectionUtil.getDeclaredConstructor(factoryType, GuestAccess.get().lookupType(Pod.class));
     }
 
     @Override
-    public boolean isPodClass(Class<?> clazz) {
-        if ((clazz.getModifiers() & ACC_SYNTHETIC) != 0 && clazz.isAnnotationPresent(Hybrid.class)) {
-            for (PodInfo info : pods.values()) {
-                if (info.podClass == clazz) {
+    public boolean isPodClass(ResolvedJavaType type) {
+        ResolvedJavaType originalType = OriginalClassProvider.getOriginalType(type);
+        if ((originalType.getModifiers() & ACC_SYNTHETIC) != 0) {
+            for (BuildTimePodInfo info : pods.values()) {
+                if (info.podType().equals(originalType)) {
                     return true;
                 }
             }
@@ -330,8 +390,8 @@ final class PodFeature implements PodSupport, InternalFeature {
     }
 
     @Override
-    public boolean mustReserveArrayFields(Class<?> clazz) {
-        return classesNeedingArrayFields.contains(clazz);
+    public boolean mustReserveArrayFields(ResolvedJavaType type) {
+        return classesNeedingArrayFields.contains(OriginalClassProvider.getOriginalType(type));
     }
 
     @Override

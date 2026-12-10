@@ -22,7 +22,7 @@
  * or visit www.oracle.com if you need additional information or have any
  * questions.
  */
-package com.oracle.svm.core.heap;
+package com.oracle.svm.guest.staging.core.heap;
 
 import java.io.ByteArrayOutputStream;
 import java.lang.annotation.ElementType;
@@ -37,6 +37,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.function.Supplier;
 
+import com.oracle.svm.espresso.classfile.JavaKind;
 import com.oracle.svm.guest.staging.core.hub.DynamicHub;
 import com.oracle.svm.guest.staging.core.hub.LayoutEncoding;
 import com.oracle.svm.shared.config.ObjectLayout;
@@ -46,18 +47,17 @@ import org.graalvm.nativeimage.Platform;
 import org.graalvm.nativeimage.Platforms;
 import org.graalvm.word.UnsignedWord;
 
-import com.oracle.svm.core.config.ObjectLayoutCompilerSupport;
 import com.oracle.svm.guest.staging.hub.Hybrid;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.AllAccess;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.DisallowLayered;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.NoLayeredCallbacks;
 import com.oracle.svm.shared.singletons.traits.SingletonTraits;
-import com.oracle.svm.guest.staging.util.ImageHeapMap;
+import com.oracle.svm.shared.util.JavaKindUtil;
 import com.oracle.svm.shared.util.UnsignedUtils;
 
-import jdk.graal.compiler.api.replacements.Fold;
+import com.oracle.svm.guest.staging.util.ImageHeapMap;
+import com.oracle.svm.shared.meta.GuestFold;
 import org.graalvm.word.impl.BarrieredAccess;
-import jdk.vm.ci.meta.JavaKind;
 
 /**
  * A structure of fields, including object references, that is {@linkplain Builder modeled} at image
@@ -177,8 +177,8 @@ public final class Pod<T> {
                 throw new IllegalArgumentException("Fields cannot be of type void");
             }
 
-            JavaKind kind = JavaKind.fromJavaClass(type);
-            int size = ObjectLayoutCompilerSupport.sizeInBytes(ObjectLayout.singleton(), kind);
+            JavaKind kind = JavaKindUtil.fromJavaClass(type);
+            int size = ObjectLayout.singleton().sizeInBytes(kind);
             Field f = new Field(size, kind.isObject());
             fields.add(f);
             return f;
@@ -290,12 +290,12 @@ public final class Pod<T> {
 
     @SingletonTraits(access = AllAccess.class, layeredCallbacks = NoLayeredCallbacks.class, other = DisallowLayered.class)
     public static final class RuntimeSupport {
-        @Fold
+        @GuestFold
         public static boolean isPresent() {
             return ImageSingletons.contains(RuntimeSupport.class);
         }
 
-        @Fold
+        @GuestFold
         public static RuntimeSupport singleton() {
             return ImageSingletons.lookup(RuntimeSupport.class);
         }
@@ -350,6 +350,11 @@ public final class Pod<T> {
         @Platforms(Platform.HOSTED_ONLY.class)
         public boolean registerPod(PodSpec spec, PodInfo info) {
             return pods.putIfAbsent(spec, info) == null;
+        }
+
+        @Platforms(Platform.HOSTED_ONLY.class)
+        public boolean registerPod(Class<?> superClass, Class<?> factoryInterface, Class<?> podClass, Constructor<?> factoryCtor) {
+            return registerPod(new PodSpec(superClass, factoryInterface), new PodInfo(podClass, factoryCtor));
         }
 
         PodInfo getInfo(PodSpec spec) {

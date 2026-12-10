@@ -505,14 +505,14 @@ public class UniverseBuilder {
     }
 
     private static boolean mustReserveArrayFields(HostedInstanceClass clazz) {
-        if (PodSupport.isPresent() && PodSupport.singleton().mustReserveArrayFields(clazz.getJavaClass())) {
+        if (PodSupport.isPresent() && PodSupport.singleton().mustReserveArrayFields(clazz)) {
             return true;
         }
         if (HybridLayout.isHybrid(clazz)) {
             // A pod ancestor subclassing Object must have already reserved memory for the array
             // fields, unless the pod subclasses Object itself, in which case we would have returned
             // true earlier.
-            return !PodSupport.isPresent() || !PodSupport.singleton().isPodClass(clazz.getJavaClass());
+            return !PodSupport.isPresent() || !PodSupport.singleton().isPodClass(clazz);
         }
         return false;
     }

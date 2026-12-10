@@ -124,6 +124,7 @@ import jdk.graal.compiler.vmaccess.InvocationException;
 import jdk.internal.module.Modules;
 import jdk.internal.module.Resources;
 import jdk.vm.ci.meta.JavaConstant;
+import jdk.vm.ci.meta.ResolvedJavaType;
 
 /**
  * Provides class- and module-path support for native image builds.
@@ -339,6 +340,34 @@ public final class NativeImageClassLoaderSupport {
             return guestAccess.invokeStatic(guestAccess.elements.java_lang_ClassLoader_getSystemClassLoader);
         }
         return guestAccess.getSnippetReflection().forObject(getClassLoader());
+    }
+
+    /**
+     * Defines a generated class in the image class loader and returns its guest type. Rejects
+     * classes whose name is already visible to that loader.
+     */
+    public ResolvedJavaType predefineClass(String name, byte[] bytecodes) {
+        GuestAccess guest = GuestAccess.get();
+        if (!guest.isFullyIsolated()) {
+            return guest.lookupType(NativeImageSystemClassLoader.singleton().predefineClass(name, bytecodes, 0, bytecodes.length));
+        }
+        JavaConstant guestLoader = getGuestClassLoader();
+        JavaConstant guestName = guest.asGuestString(name);
+        try {
+            guest.invokeStatic(guest.elements.java_lang_Class_forName, guestName, JavaConstant.FALSE, guestLoader);
+            throw VMError.shouldNotReachHere("The class loader hierarchy already provides a class with the same name as the class submitted for predefinition: " + name);
+        } catch (InvocationException e) {
+            JavaConstant exceptionObject = e.getExceptionObject();
+            if (exceptionObject == null || !guest.elements.java_lang_ClassNotFoundException.isInstance(exceptionObject)) {
+                throw e;
+            }
+        }
+        var defineClass = guest.lookupMethod(guest.elements.java_lang_ClassLoader, "defineClass", String.class, byte[].class, int.class, int.class);
+        JavaConstant guestClass = guest.invoke(defineClass, guestLoader, guestName,
+                        guest.getSnippetReflection().forObject(bytecodes), JavaConstant.INT_0, JavaConstant.forInt(bytecodes.length));
+        ResolvedJavaType type = guest.getProviders().getConstantReflection().asJavaType(guestClass);
+        type.link();
+        return type;
     }
 
     /**

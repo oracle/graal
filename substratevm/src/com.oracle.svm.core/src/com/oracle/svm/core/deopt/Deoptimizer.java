@@ -53,6 +53,7 @@ import com.oracle.svm.core.code.CodeInfoTable;
 import com.oracle.svm.core.code.FrameInfoDecoder;
 import com.oracle.svm.core.code.FrameInfoQueryResult;
 import com.oracle.svm.core.code.FrameInfoQueryResult.ValueInfo;
+import com.oracle.svm.guest.staging.core.deopt.Specialize;
 import com.oracle.svm.guest.staging.core.code.UntetheredCodeInfo;
 import com.oracle.svm.core.collections.RingBuffer;
 import com.oracle.svm.shared.config.ObjectLayout;

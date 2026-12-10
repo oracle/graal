@@ -761,14 +761,15 @@ public class SVMHost extends HostVM {
         } else if (type.isInstanceClass()) {
             if (GuestAccess.elements().java_lang_ref_Reference.isAssignableFrom(OriginalClassProvider.getOriginalType(type))) {
                 return HubType.REFERENCE_INSTANCE;
-            } else if (PodSupport.isPresent() && PodSupport.singleton().isPodClass(OriginalClassProvider.getJavaClass(type))) {
+            } else if (PodSupport.isPresent() && PodSupport.singleton().isPodClass(type)) {
                 return HubType.POD_INSTANCE;
             } else if (ContinuationSupport.isSupported() && GuestAccess.get().lookupType(StoredContinuation.class).equals(OriginalClassProvider.getOriginalType(type))) {
                 return HubType.STORED_CONTINUATION_INSTANCE;
             } else if (GuestAccess.elements().FillerArray.equals(OriginalClassProvider.getOriginalType(type))) {
                 return HubType.PRIMITIVE_ARRAY;
             }
-            assert !GuestAccess.get().lookupType(Target_java_lang_ref_Reference.class).isAssignableFrom(OriginalClassProvider.getOriginalType(type)) : "should not see substitution type here";
+            assert !Target_java_lang_ref_Reference.class.descriptorString().equals(JVMCIReflectionUtil.getTypeDescriptor(OriginalClassProvider.getOriginalType(
+                            type))) : "should not see substitution type here";
             return HubType.INSTANCE;
         }
         return HubType.OTHER;
