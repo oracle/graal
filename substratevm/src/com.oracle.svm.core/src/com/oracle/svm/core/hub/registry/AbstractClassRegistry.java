@@ -80,10 +80,14 @@ public abstract class AbstractClassRegistry {
         if (aotClass != null || runtimeClasses == null) {
             return aotClass;
         }
-        return getLoadedClass(runtimeClasses.get(name));
+        return getLoadedClass(name);
     }
 
-    protected static Class<?> getLoadedClass(Object entry) {
+    protected final Class<?> getLoadedClass(Symbol<Type> name) {
+        return loadedClassOrNull(runtimeClasses.get(name));
+    }
+
+    protected static Class<?> loadedClassOrNull(Object entry) {
         if (entry instanceof Class<?> clazz) {
             return clazz;
         }
