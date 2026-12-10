@@ -1108,7 +1108,7 @@ public abstract class AArch64MacroAssembler extends AArch64Assembler {
         } else {
             assert scratch != null;
             assert !scratch.equals(zr);
-            mov(scratch, immediate);
+            movAddSubImmediate(size, scratch, immediate);
             add(size, dst, src, scratch);
         }
     }
@@ -1137,8 +1137,16 @@ public abstract class AArch64MacroAssembler extends AArch64Assembler {
             super.add(size, dst, dst, immediate & NumUtil.getNbitNumberInt(12));
         } else {
             assert !dst.equals(src);
-            mov(dst, immediate);
+            movAddSubImmediate(size, dst, immediate);
             add(size, dst, src, dst);
+        }
+    }
+
+    private void movAddSubImmediate(int size, Register dst, int immediate) {
+        if (size == 64 && immediate < 0) {
+            mov(dst, (long) immediate);
+        } else {
+            mov(dst, immediate);
         }
     }
 
@@ -1195,13 +1203,12 @@ public abstract class AArch64MacroAssembler extends AArch64Assembler {
         assert (!dst.equals(zr) && !src.equals(zr)) : dst + " " + src;
         if (-immediate > 0) {
             add(size, dst, src, -immediate, scratch);
-        }
-        if (NumUtil.isUnsignedNbit(24, immediate) || !dst.equals(src)) {
+        } else if (NumUtil.isUnsignedNbit(24, immediate) || !dst.equals(src)) {
             sub(size, dst, src, immediate);
         } else {
             assert scratch != null;
             assert !scratch.equals(zr);
-            mov(scratch, immediate);
+            movAddSubImmediate(size, scratch, immediate);
             sub(size, dst, src, scratch);
         }
     }
@@ -1230,7 +1237,7 @@ public abstract class AArch64MacroAssembler extends AArch64Assembler {
             super.sub(size, dst, dst, immediate & NumUtil.getNbitNumberInt(12));
         } else {
             assert !dst.equals(src);
-            mov(dst, immediate);
+            movAddSubImmediate(size, dst, immediate);
             sub(size, dst, src, dst);
         }
     }
