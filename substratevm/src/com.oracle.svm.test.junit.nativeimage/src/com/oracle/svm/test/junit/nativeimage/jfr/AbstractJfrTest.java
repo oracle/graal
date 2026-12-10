@@ -52,6 +52,7 @@ import org.junit.runner.Description;
 
 import com.oracle.svm.core.jfr.HasJfrSupport;
 import com.oracle.svm.core.jfr.SubstrateJVM;
+import com.oracle.svm.shared.util.ClassUtil;
 import com.oracle.svm.shared.util.TimeUtils;
 import com.oracle.svm.test.junit.nativeimage.jfr.utils.JfrFileParser;
 
@@ -181,7 +182,7 @@ public abstract class AbstractJfrTest {
         @Override
         protected void failed(Throwable failure, Description description) {
             String failureDirectory = System.getProperty("test.jfr.failureDirectory", "graal_dumps/jfr");
-            String testName = description.getTestClass().getSimpleName() + "." + description.getMethodName();
+            String testName = ClassUtil.getUnqualifiedName(description.getTestClass()) + "." + description.getMethodName();
             int nextNumber = 0;
 
             for (Path file : files) {
