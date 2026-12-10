@@ -31,7 +31,6 @@ import jdk.graal.compiler.core.common.type.ArithmeticOpTable.BinaryOp;
 import jdk.graal.compiler.core.common.type.ArithmeticOpTable.BinaryOp.Or;
 import jdk.graal.compiler.core.common.type.IntegerStamp;
 import jdk.graal.compiler.core.common.type.Stamp;
-import jdk.graal.compiler.core.common.type.StampFactory;
 import jdk.graal.compiler.debug.GraalError;
 import jdk.graal.compiler.graph.Node;
 import jdk.graal.compiler.graph.NodeStack;
@@ -352,7 +351,7 @@ public class ConditionalEliminationUtil {
     private static boolean hasLocallyDerivedStamp(ValueNode x, Stamp stamp) {
         Stamp operationStamp = null;
         if (x instanceof IntegerConvertNode<?> convert) {
-            operationStamp = convert.foldStamp(StampFactory.forInteger(convert.getInputBits()));
+            operationStamp = convert.foldStamp(convert.getValue().stamp(NodeView.DEFAULT).unrestricted());
         } else if (x instanceof UnaryArithmeticNode<?> unary) {
             operationStamp = unary.foldStamp(stampWithOnlyConstantFacts(unary.getValue()));
         } else if (x instanceof BinaryNode binary) {
