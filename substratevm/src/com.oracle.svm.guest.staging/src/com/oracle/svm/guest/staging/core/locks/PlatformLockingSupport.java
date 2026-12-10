@@ -22,7 +22,7 @@
  * or visit www.oracle.com if you need additional information or have any
  * questions.
  */
-package com.oracle.svm.core.locks;
+package com.oracle.svm.guest.staging.core.locks;
 
 import static com.oracle.svm.shared.Uninterruptible.CALLED_FROM_UNINTERRUPTIBLE_CODE;
 
@@ -30,8 +30,7 @@ import org.graalvm.nativeimage.ImageSingletons;
 import org.graalvm.word.PointerBase;
 
 import com.oracle.svm.shared.Uninterruptible;
-
-import jdk.graal.compiler.api.replacements.Fold;
+import com.oracle.svm.shared.meta.GuestFold;
 
 /**
  * Platform-specific locking support. Wrapper classes such as {@link VMMutex} are consumers of this
@@ -39,7 +38,7 @@ import jdk.graal.compiler.api.replacements.Fold;
  */
 public interface PlatformLockingSupport {
     /** Returns the platform-specific locking support singleton. */
-    @Fold
+    @GuestFold
     static PlatformLockingSupport singleton() {
         return ImageSingletons.lookup(PlatformLockingSupport.class);
     }

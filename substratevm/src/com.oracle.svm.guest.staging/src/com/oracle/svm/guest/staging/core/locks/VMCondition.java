@@ -22,7 +22,7 @@
  * or visit www.oracle.com if you need additional information or have any
  * questions.
  */
-package com.oracle.svm.core.locks;
+package com.oracle.svm.guest.staging.core.locks;
 
 import static com.oracle.svm.shared.Uninterruptible.CALLED_FROM_UNINTERRUPTIBLE_CODE;
 
@@ -34,7 +34,8 @@ import org.graalvm.word.impl.Word;
 
 import com.oracle.svm.guest.staging.core.c.CIsolateData;
 import com.oracle.svm.guest.staging.core.c.CIsolateDataFactory;
-import com.oracle.svm.core.locks.PlatformLockingSupport.PlatformCondition;
+import com.oracle.svm.guest.staging.core.locks.PlatformLockingSupport.PlatformCondition;
+import com.oracle.svm.shared.BuilderInvoked;
 import com.oracle.svm.shared.Uninterruptible;
 import com.oracle.svm.shared.util.SubstrateUtil;
 import com.oracle.svm.shared.util.VMError;
@@ -68,6 +69,7 @@ public class VMCondition extends VMLockingPrimitive {
         return name;
     }
 
+    @BuilderInvoked
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
     public VMMutex getMutex() {
         return mutex;

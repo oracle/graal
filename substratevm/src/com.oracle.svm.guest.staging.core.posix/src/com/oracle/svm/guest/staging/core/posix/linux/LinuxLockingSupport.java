@@ -22,26 +22,30 @@
  * or visit www.oracle.com if you need additional information or have any
  * questions.
  */
-package com.oracle.svm.core.posix.linux;
+package com.oracle.svm.guest.staging.core.posix.linux;
 
 import static com.oracle.svm.shared.Uninterruptible.CALLED_FROM_UNINTERRUPTIBLE_CODE;
 
+import org.graalvm.nativeimage.Platform;
+import org.graalvm.nativeimage.Platforms;
 import org.graalvm.nativeimage.c.struct.SizeOf;
 import org.graalvm.word.impl.Word;
 
-import com.oracle.svm.core.locks.PlatformLockingSupport;
 import com.oracle.svm.guest.staging.core.posix.headers.Semaphore;
-import com.oracle.svm.core.posix.pthread.PosixLockingSupport;
+import com.oracle.svm.guest.staging.core.posix.pthread.PosixLockingSupport;
 import com.oracle.svm.shared.Uninterruptible;
-import com.oracle.svm.shared.singletons.AutomaticallyRegisteredImageSingleton;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.AllAccess;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.NoLayeredCallbacks;
 import com.oracle.svm.shared.singletons.traits.SingletonLayeredInstallationKind.Duplicable;
 import com.oracle.svm.shared.singletons.traits.SingletonTraits;
 
-@AutomaticallyRegisteredImageSingleton(PlatformLockingSupport.class)
 @SingletonTraits(access = AllAccess.class, layeredCallbacks = NoLayeredCallbacks.class, layeredInstallationKind = Duplicable.class)
-final class LinuxLockingSupport extends PosixLockingSupport {
+public final class LinuxLockingSupport extends PosixLockingSupport {
+    /** Creates the guest-owned Linux locking implementation before analysis starts. */
+    @Platforms(Platform.HOSTED_ONLY.class)
+    public LinuxLockingSupport() {
+    }
+
     @Override
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
     public int semaphoreSize() {

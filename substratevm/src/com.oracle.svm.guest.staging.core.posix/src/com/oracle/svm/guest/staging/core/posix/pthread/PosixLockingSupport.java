@@ -22,7 +22,7 @@
  * or visit www.oracle.com if you need additional information or have any
  * questions.
  */
-package com.oracle.svm.core.posix.pthread;
+package com.oracle.svm.guest.staging.core.posix.pthread;
 
 import static com.oracle.svm.guest.staging.core.heap.RestrictHeapAccess.Access.NO_ALLOCATION;
 import static com.oracle.svm.shared.Uninterruptible.CALLED_FROM_UNINTERRUPTIBLE_CODE;
@@ -32,17 +32,15 @@ import org.graalvm.nativeimage.LogHandler;
 import org.graalvm.nativeimage.c.struct.SizeOf;
 import org.graalvm.word.impl.Word;
 
-import com.oracle.svm.guest.staging.core.posix.pthread.PthreadConditionUtils;
 import com.oracle.svm.shared.NeverInline;
+import com.oracle.svm.guest.staging.GuestStagingDependencyBridge;
 import com.oracle.svm.guest.staging.core.graal.stackvalue.UnsafeStackValue;
 import com.oracle.svm.guest.staging.core.heap.RestrictHeapAccess;
-import com.oracle.svm.core.locks.PlatformLockingSupport;
+import com.oracle.svm.guest.staging.core.locks.PlatformLockingSupport;
 import com.oracle.svm.guest.staging.log.Log;
 import com.oracle.svm.guest.staging.core.posix.headers.Errno;
 import com.oracle.svm.guest.staging.core.posix.headers.Pthread;
 import com.oracle.svm.guest.staging.core.posix.headers.Time;
-import com.oracle.svm.guest.staging.core.stack.StackOverflowCheck;
-import com.oracle.svm.core.thread.VMThreads.SafepointBehavior;
 import com.oracle.svm.shared.Uninterruptible;
 
 public abstract class PosixLockingSupport implements PlatformLockingSupport {
@@ -184,8 +182,7 @@ public abstract class PosixLockingSupport implements PlatformLockingSupport {
          * Functions are called very early and late during our execution, so there is not much we
          * can do when they fail.
          */
-        SafepointBehavior.preventSafepoints();
-        StackOverflowCheck.singleton().disableStackOverflowChecksForFatalError();
+        GuestStagingDependencyBridge.singleton().prepareForFatalError();
 
         Log.log().string(functionName).string(" returned ").signed(result).newline();
         ImageSingletons.lookup(LogHandler.class).fatalError();

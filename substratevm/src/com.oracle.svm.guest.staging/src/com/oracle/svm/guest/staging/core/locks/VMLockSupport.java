@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2021, 2021, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2021, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -22,31 +22,28 @@
  * or visit www.oracle.com if you need additional information or have any
  * questions.
  */
-package com.oracle.svm.core.locks;
+package com.oracle.svm.guest.staging.core.locks;
 
 import java.util.Comparator;
-import java.util.List;
 
 import org.graalvm.nativeimage.ImageSingletons;
 import org.graalvm.nativeimage.IsolateThread;
 import org.graalvm.nativeimage.Platform;
 import org.graalvm.nativeimage.Platforms;
 
-import com.oracle.svm.core.SubstrateDiagnostics.DiagnosticThunk;
-import com.oracle.svm.core.SubstrateDiagnostics.ErrorContext;
-import com.oracle.svm.core.feature.InternalFeature;
-import com.oracle.svm.core.imagelayer.LayeredFoldResolver;
 import com.oracle.svm.guest.staging.core.heap.RestrictHeapAccess;
 import com.oracle.svm.guest.staging.log.Log;
+import com.oracle.svm.guest.staging.util.AbstractImageHeapList;
 import com.oracle.svm.guest.staging.util.ImageHeapList;
+import com.oracle.svm.shared.BuilderInvoked;
+import com.oracle.svm.shared.imagelayer.LayeredGuestFoldResolver;
 import com.oracle.svm.shared.Uninterruptible;
+import com.oracle.svm.shared.meta.GuestFold;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.AllAccess;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.SingleLayer;
 import com.oracle.svm.shared.singletons.traits.SingletonLayeredInstallationKind.InitialLayerOnly;
 import com.oracle.svm.shared.singletons.traits.SingletonTraits;
 import com.oracle.svm.shared.util.VMError;
-
-import jdk.graal.compiler.api.replacements.Fold;
 
 /**
  * Registry and lifecycle owner for VM-level locking primitives that are reachable in an image.
@@ -56,44 +53,50 @@ import jdk.graal.compiler.api.replacements.Fold;
  * that are backed by platform-specific state.
  */
 @SingletonTraits(access = AllAccess.class, layeredCallbacks = SingleLayer.class, layeredInstallationKind = InitialLayerOnly.class)
-public class VMLockSupport {
+public final class VMLockSupport {
     /** All mutexes, so that we can initialize them at run time when the VM starts. */
-    private final List<VMMutex> mutexes = ImageHeapList.create(VMMutex.class, Comparator.comparing(VMMutex::getName));
+    private final AbstractImageHeapList<VMMutex> mutexes = ImageHeapList.create(VMMutex.class, Comparator.comparing(VMMutex::getName));
     /** All conditions, so that we can initialize them at run time when the VM starts. */
-    private final List<VMCondition> conditions = ImageHeapList.create(VMCondition.class, Comparator.comparing(VMCondition::getName));
+    private final AbstractImageHeapList<VMCondition> conditions = ImageHeapList.create(VMCondition.class, Comparator.comparing(VMCondition::getName));
     /** All semaphores, so that we can initialize them at run time when the VM starts. */
-    private final List<VMSemaphore> semaphores = ImageHeapList.create(VMSemaphore.class, Comparator.comparing(VMSemaphore::getName));
+    private final AbstractImageHeapList<VMSemaphore> semaphores = ImageHeapList.create(VMSemaphore.class, Comparator.comparing(VMSemaphore::getName));
 
-    @Platforms(Platform.HOSTED_ONLY.class) //
-    private ClassInstanceReplacer<VMMutex, VMMutex> mutexReplacer;
+    /** Creates the guest-owned registry before analysis starts. */
+    @Platforms(Platform.HOSTED_ONLY.class)
+    public VMLockSupport() {
+    }
 
-    @Fold(resolver = LayeredFoldResolver.InitialLayer.class)
+    /** Returns the guest-owned VM lock registry. */
+    @GuestFold(resolver = LayeredGuestFoldResolver.INITIAL_LAYER)
     public static VMLockSupport singleton() {
         return ImageSingletons.lookup(VMLockSupport.class);
     }
 
+    /** Creates and registers the runtime mutex that replaces {@code source}. */
+    @BuilderInvoked
     @Platforms(Platform.HOSTED_ONLY.class)
-    public void registerObjectReplacers(InternalFeature.DuringSetupAccess access) {
-        mutexReplacer = new ClassInstanceReplacer<>(VMMutex.class, mutexes, this::replaceVMMutex);
-
-        access.registerObjectReplacer(mutexReplacer);
-        access.registerObjectReplacer(new ClassInstanceReplacer<>(VMCondition.class, conditions, this::replaceVMCondition));
-        access.registerObjectReplacer(new ClassInstanceReplacer<>(VMSemaphore.class, semaphores, this::replaceSemaphore));
+    public VMMutex createRuntimeMutex(VMMutex source) {
+        VMMutex mutex = new RuntimeVMMutex(source.getName());
+        mutexes.add(mutex);
+        return mutex;
     }
 
+    /** Creates and registers the replacement for {@code source} using {@code runtimeMutex}. */
+    @BuilderInvoked
     @Platforms(Platform.HOSTED_ONLY.class)
-    private VMMutex replaceVMMutex(VMMutex source) {
-        return new RuntimeVMMutex(source.getName());
+    public VMCondition createRuntimeCondition(VMCondition source, VMMutex runtimeMutex) {
+        VMCondition condition = new RuntimeVMCondition((RuntimeVMMutex) runtimeMutex, source.getName());
+        conditions.add(condition);
+        return condition;
     }
 
+    /** Creates and registers the runtime semaphore that replaces {@code source}. */
+    @BuilderInvoked
     @Platforms(Platform.HOSTED_ONLY.class)
-    private VMCondition replaceVMCondition(VMCondition source) {
-        return new RuntimeVMCondition((RuntimeVMMutex) mutexReplacer.apply(source.getMutex()), source.getName());
-    }
-
-    @Platforms(Platform.HOSTED_ONLY.class)
-    private VMSemaphore replaceSemaphore(VMSemaphore source) {
-        return new RuntimeVMSemaphore(source.getName());
+    public VMSemaphore createRuntimeSemaphore(VMSemaphore source) {
+        VMSemaphore semaphore = new RuntimeVMSemaphore(source.getName());
+        semaphores.add(semaphore);
+        return semaphore;
     }
 
     /**
@@ -103,7 +106,7 @@ public class VMLockSupport {
      *         occurred.
      */
     @Uninterruptible(reason = "Too early for safepoints.")
-    public final boolean initialize() {
+    public boolean initialize() {
         for (int i = 0; i < mutexes.size(); i++) {
             if (mutexes.get(i).initialize() != 0) {
                 return false;
@@ -126,7 +129,7 @@ public class VMLockSupport {
      * Destroys all {@link VMMutex}, {@link VMCondition}, and {@link VMSemaphore} objects.
      */
     @Uninterruptible(reason = "The isolate teardown is in progress.")
-    public final void destroy() {
+    public void destroy() {
         for (int i = 0; i < semaphores.size(); i++) {
             int code = semaphores.get(i).destroy();
             VMError.guarantee(code == 0, "VMSemaphore.destroy() failed.");
@@ -141,36 +144,26 @@ public class VMLockSupport {
         }
     }
 
-    public static class DumpVMMutexes extends DiagnosticThunk {
-        @Override
-        public int maxInvocationCount() {
-            return 1;
-        }
-
-        @Override
-        @RestrictHeapAccess(access = RestrictHeapAccess.Access.NO_ALLOCATION, reason = "Must not allocate while printing diagnostics.")
-        public void printDiagnostics(Log log, ErrorContext context, int maxDiagnosticLevel, int invocationCount) {
-            log.string("VM mutexes:").indent(true);
-
-            VMLockSupport support = VMLockSupport.singleton();
-            for (int i = 0; i < support.mutexes.size(); i++) {
-                VMMutex mutex = support.mutexes.get(i);
-                IsolateThread owner = mutex.owner;
-                log.string("mutex \"").string(mutex.getName()).string("\" ");
-                if (owner.isNull()) {
-                    log.string("is unlocked.");
+    /** Prints the runtime mutex ownership state without allocating. */
+    @RestrictHeapAccess(access = RestrictHeapAccess.Access.NO_ALLOCATION, reason = "Must not allocate while printing diagnostics.")
+    public void printDiagnostics(Log log) {
+        log.string("VM mutexes:").indent(true);
+        for (int i = 0; i < mutexes.size(); i++) {
+            VMMutex mutex = mutexes.get(i);
+            IsolateThread owner = mutex.owner;
+            log.string("mutex \"").string(mutex.getName()).string("\" ");
+            if (owner.isNull()) {
+                log.string("is unlocked.");
+            } else {
+                log.string("is locked by ");
+                if (owner.equal(VMMutex.UNSPECIFIED_OWNER)) {
+                    log.string("an unspecified thread.");
                 } else {
-                    log.string("is locked by ");
-                    if (owner.equal(VMMutex.UNSPECIFIED_OWNER)) {
-                        log.string("an unspecified thread.");
-                    } else {
-                        log.string("thread ").zhex(owner);
-                    }
+                    log.string("thread ").zhex(owner);
                 }
-                log.newline();
             }
-
-            log.indent(false);
+            log.newline();
         }
+        log.indent(false);
     }
 }

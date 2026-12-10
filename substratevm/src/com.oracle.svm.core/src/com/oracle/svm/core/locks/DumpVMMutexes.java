@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023, 2023, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2026, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -22,35 +22,25 @@
  * or visit www.oracle.com if you need additional information or have any
  * questions.
  */
-
 package com.oracle.svm.core.locks;
 
-import com.oracle.svm.shared.Uninterruptible;
-import com.oracle.svm.shared.util.VMError;
+import com.oracle.svm.core.SubstrateDiagnostics.DiagnosticThunk;
+import com.oracle.svm.core.SubstrateDiagnostics.ErrorContext;
+import com.oracle.svm.guest.staging.core.heap.RestrictHeapAccess;
+import com.oracle.svm.guest.staging.core.locks.VMLockSupport;
+import com.oracle.svm.guest.staging.log.Log;
 
-public abstract class VMLockingPrimitive {
-    /**
-     * The function that initializes the locking primitive.
-     *
-     * @return zero in case of success, a non-zero value otherwise.
-     */
-    @Uninterruptible(reason = "Too early for safepoints.")
-    public int initialize() {
-        throw VMError.shouldNotReachHere("Locking primitive cannot be used during native image generation.");
+/** Core diagnostics adapter for the guest-owned VM lock registry. */
+public final class DumpVMMutexes extends DiagnosticThunk {
+    @Override
+    public int maxInvocationCount() {
+        return 1;
     }
 
-    /**
-     * The function that destroys the locking primitive.
-     *
-     * <p>
-     * Only a locking primitive that has been initialized by {@link #initialize()} should be
-     * destroyed using this function.
-     * </p>
-     *
-     * @return zero in case of success, a non-zero value otherwise.
-     */
-    @Uninterruptible(reason = "The isolate teardown is in progress.")
-    public int destroy() {
-        throw VMError.shouldNotReachHere("Locking primitive cannot be used during native image generation.");
+    /** Prints VM mutex state through the standard fatal-error diagnostics pipeline. */
+    @Override
+    @RestrictHeapAccess(access = RestrictHeapAccess.Access.NO_ALLOCATION, reason = "Must not allocate while printing diagnostics.")
+    public void printDiagnostics(Log log, ErrorContext context, int maxDiagnosticLevel, int invocationCount) {
+        VMLockSupport.singleton().printDiagnostics(log);
     }
 }

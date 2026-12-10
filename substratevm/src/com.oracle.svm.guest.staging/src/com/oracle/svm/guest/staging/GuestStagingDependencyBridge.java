@@ -440,6 +440,16 @@ public interface GuestStagingDependencyBridge {
     void setVerifyMode(String mode);
 
     /**
+     * Prevents safepoints and disables stack-overflow checks before an unrecoverable low-level
+     * runtime failure is reported.
+     * <p>
+     * Remove this method when VM thread safepoint state and stack-overflow fatal-error handling
+     * move to guest/staging as part of GR-73521.
+     */
+    @Uninterruptible(reason = "Prepares low-level fatal error handling.")
+    void prepareForFatalError();
+
+    /**
      * This method is called at the end of runtime options parsing.
      * <p>
      * Remove this method when runtime option parsing fully moves to guest/staging.

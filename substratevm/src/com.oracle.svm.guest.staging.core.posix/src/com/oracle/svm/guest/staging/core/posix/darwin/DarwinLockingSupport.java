@@ -23,27 +23,30 @@
  * questions.
  */
 
-package com.oracle.svm.core.posix.darwin;
+package com.oracle.svm.guest.staging.core.posix.darwin;
 
 import static com.oracle.svm.shared.Uninterruptible.CALLED_FROM_UNINTERRUPTIBLE_CODE;
 
+import org.graalvm.nativeimage.Platform;
+import org.graalvm.nativeimage.Platforms;
 import org.graalvm.nativeimage.c.struct.SizeOf;
 
-import com.oracle.svm.core.locks.PlatformLockingSupport;
-import com.oracle.svm.guest.staging.core.posix.darwin.DarwinSemaphore;
 import com.oracle.svm.guest.staging.core.posix.headers.darwin.DarwinVirtualMemory;
-import com.oracle.svm.core.posix.pthread.PosixLockingSupport;
+import com.oracle.svm.guest.staging.core.posix.pthread.PosixLockingSupport;
 import com.oracle.svm.shared.Uninterruptible;
-import com.oracle.svm.shared.singletons.AutomaticallyRegisteredImageSingleton;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.AllAccess;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.NoLayeredCallbacks;
 import com.oracle.svm.shared.singletons.traits.SingletonLayeredInstallationKind.Duplicable;
 import com.oracle.svm.shared.singletons.traits.SingletonTraits;
 import com.oracle.svm.shared.util.VMError;
 
-@AutomaticallyRegisteredImageSingleton(PlatformLockingSupport.class)
 @SingletonTraits(access = AllAccess.class, layeredCallbacks = NoLayeredCallbacks.class, layeredInstallationKind = Duplicable.class)
-final class DarwinLockingSupport extends PosixLockingSupport {
+public final class DarwinLockingSupport extends PosixLockingSupport {
+    /** Creates the guest-owned Darwin locking implementation before analysis starts. */
+    @Platforms(Platform.HOSTED_ONLY.class)
+    public DarwinLockingSupport() {
+    }
+
     @Override
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
     public int semaphoreSize() {
