@@ -156,6 +156,7 @@ import jdk.graal.compiler.nodes.extended.SwitchCaseProbabilityNode;
 import jdk.graal.compiler.nodes.extended.UnboxNode;
 import jdk.graal.compiler.nodes.extended.UnsafeMemoryLoadNode;
 import jdk.graal.compiler.nodes.extended.UnsafeMemoryStoreNode;
+import jdk.graal.compiler.nodes.extended.ValueAnchorNode;
 import jdk.graal.compiler.nodes.graphbuilderconf.GraphBuilderConfiguration.Plugins;
 import jdk.graal.compiler.nodes.graphbuilderconf.GraphBuilderContext;
 import jdk.graal.compiler.nodes.graphbuilderconf.InvocationPlugin;
@@ -2114,7 +2115,9 @@ public class StandardGraphBuilderPlugins {
                 GraalError.guarantee(type.isConstant(), "Class argument of GraalDirectives.uncheckedCast must be constant");
                 ResolvedJavaType targetType = b.getConstantReflection().asJavaType(type.asJavaConstant());
                 GraalError.guarantee(targetType != null, "Class argument of GraalDirectives.uncheckedCast must resolve to a Java type");
-                b.addPush(JavaKind.Object, PiNode.create(value, StampFactory.object(TypeReference.createTrustedWithoutAssumptions(targetType), true)));
+                /* The unchecked type and non-null guarantees only hold on paths reaching the cast. */
+                ValueAnchorNode anchor = b.add(new ValueAnchorNode());
+                b.addPush(JavaKind.Object, PiNode.create(value, StampFactory.object(TypeReference.createTrustedWithoutAssumptions(targetType), true), anchor));
                 return true;
             }
         });

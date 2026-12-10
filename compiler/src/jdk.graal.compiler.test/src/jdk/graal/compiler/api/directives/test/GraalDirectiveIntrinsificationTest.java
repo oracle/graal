@@ -29,6 +29,10 @@ import java.util.List;
 import jdk.graal.compiler.core.test.GraalCompilerTest;
 import org.graalvm.collections.EconomicSet;
 import jdk.graal.compiler.api.directives.GraalDirectives;
+import jdk.graal.compiler.nodes.PiNode;
+import jdk.graal.compiler.nodes.StructuredGraph;
+import jdk.graal.compiler.nodes.StructuredGraph.AllowAssumptions;
+import jdk.graal.compiler.nodes.extended.GuardingNode;
 import jdk.graal.compiler.nodes.graphbuilderconf.InvocationPlugin;
 import org.junit.Assert;
 import org.junit.Test;
@@ -43,6 +47,30 @@ import jdk.vm.ci.meta.ResolvedJavaType;
  * ensure directive semantics.
  */
 public class GraalDirectiveIntrinsificationTest extends GraalCompilerTest {
+
+    public static long unboxByKind(Object value, int kind) {
+        return switch (kind) {
+            case 1 -> GraalDirectives.uncheckedCast(value, Long.class);
+            case 2 -> GraalDirectives.uncheckedCast(value, Integer.class);
+            default -> 0L;
+        };
+    }
+
+    @Test
+    public void uncheckedCastRespectsControlFlow() {
+        test("unboxByKind", null, 0);
+        test("unboxByKind", 42L, 1);
+        test("unboxByKind", -3, 2);
+        StructuredGraph graph = parseEager("unboxByKind", AllowAssumptions.YES);
+        EconomicSet<GuardingNode> anchors = EconomicSet.create();
+        for (PiNode pi : graph.getNodes(PiNode.TYPE)) {
+            if (pi.getOriginalNode() == graph.getParameter(0)) {
+                Assert.assertNotNull("Unchecked cast must be anchored at the use", pi.getGuard());
+                anchors.add(pi.getGuard());
+            }
+        }
+        Assert.assertEquals("Each return kind establishes its own cast", 2, anchors.size());
+    }
 
     @Test
     public void ensureAllGraalDirectivesIntrinsified() {
