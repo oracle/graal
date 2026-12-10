@@ -123,7 +123,7 @@ public final class RightShiftNode extends ShiftNode<Shr> {
 
             if (forX instanceof ShiftNode) {
                 ShiftNode<?> other = (ShiftNode<?>) forX;
-                if (other.getY().isConstant()) {
+                if (other.getY().isJavaConstant()) {
                     int otherAmount = other.getConstantShiftAmount();
                     if (other instanceof RightShiftNode) {
                         int total = amount + otherAmount;
