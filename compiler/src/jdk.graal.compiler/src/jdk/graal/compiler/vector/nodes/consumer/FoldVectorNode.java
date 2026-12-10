@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2013, 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2013, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -97,6 +97,7 @@ import jdk.graal.compiler.nodes.calc.ConditionalNode;
 import jdk.graal.compiler.nodes.calc.ConvertNode;
 import jdk.graal.compiler.nodes.calc.FloatingNode;
 import jdk.graal.compiler.nodes.calc.IntegerConvertNode;
+import jdk.graal.compiler.nodes.calc.IntegerEqualsNode;
 import jdk.graal.compiler.nodes.calc.NarrowNode;
 import jdk.graal.compiler.nodes.calc.ZeroExtendNode;
 import jdk.graal.compiler.nodes.extended.AnchoringNode;
@@ -416,12 +417,13 @@ public final class FoldVectorNode extends FixedWithNextNode implements Lowerable
      * loop {
      *     accumulator = accumulator + someNarrowValue;
      * }
-     * someUsage = Extend(accumulator);
+     * someUsage = length == 0 ? initial : Extend(accumulator);
      * </pre>
      */
     private void narrowFold(NarrowNode narrow, AccumulatorNode accumulator, IntegerConvertNode<?> returnConvert) {
+        ValueNode initialBeforeNarrowing = getInitial();
         Stamp narrowStamp = narrow.stamp(NodeView.DEFAULT);
-        ValueNode narrowInitial = graph().addOrUnique(IntegerConvertNode.convert(getInitial(), narrowStamp.unrestricted(), NodeView.DEFAULT));
+        ValueNode narrowInitial = graph().addOrUnique(IntegerConvertNode.convert(initialBeforeNarrowing, narrowStamp.unrestricted(), NodeView.DEFAULT));
         this.setInitial(narrowInitial);
         ValueNode narrowAccumulator = op.unique(new AccumulatorNode(narrowStamp));
         narrow.replaceAndDelete(narrowAccumulator);
@@ -445,7 +447,15 @@ public final class FoldVectorNode extends FixedWithNextNode implements Lowerable
         this.setStamp(narrowResult.stamp(NodeView.DEFAULT));
         boolean zeroExtend = (returnConvert instanceof ZeroExtendNode);
         ValueNode outerExtend = graph().addOrUnique(IntegerConvertNode.convert(this, wideStamp, zeroExtend, NodeView.DEFAULT));
-        extendPlaceholder.replaceAndDelete(outerExtend);
+        ValueNode narrowedAndExtendedInitial = graph().addOrUniqueWithInputs(IntegerConvertNode.convert(narrowInitial, wideStamp, zeroExtend, NodeView.DEFAULT));
+        ValueNode result = outerExtend;
+        if (narrowedAndExtendedInitial != initialBeforeNarrowing) {
+            /* With no iterations, narrowing and extending the initial value can change it. */
+            ValueNode zero = ConstantNode.forIntegerStamp(length.stamp(NodeView.DEFAULT), 0, graph());
+            LogicNode zeroLength = graph().addOrUniqueWithInputs(IntegerEqualsNode.create(length, zero, NodeView.DEFAULT));
+            result = graph().addOrUniqueWithInputs(ConditionalNode.create(zeroLength, initialBeforeNarrowing, outerExtend, NodeView.DEFAULT));
+        }
+        extendPlaceholder.replaceAndDelete(result);
     }
 
     private void setInitial(ValueNode initial) {
