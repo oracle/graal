@@ -680,6 +680,7 @@ public abstract class DynamicObject implements TruffleObject {
                         "key == cachedKey",
                         "propertyFlagsEqual(propertyFlags, mode, oldShape, newShape, oldProperty, newProperty)",
                         "newLocation == null || newLocation.canStoreValue(value)",
+                        "newShape.isValid()",
         }, assumptions = "oldShapeValidAssumption", limit = "SHAPE_CACHE_LIMIT")
         static boolean doCached(DynamicObject receiver, Object key, Object value, int propertyFlags, int mode,
                         @Bind("receiver.getShape()") Shape shape,
@@ -2624,6 +2625,7 @@ public abstract class DynamicObject implements TruffleObject {
                         "keysEqual(cachedKeys, keys)",
                         "guard",
                         "plan != null",
+                        "newShape.isValid()",
                         "canStoreAll(newProperties, values, propertyFlags)"
         }, assumptions = {"oldShapeValidAssumption"}, limit = "SHAPE_CACHE_LIMIT")
         static void doCached(DynamicObject receiver, Object[] keys, Object[] values, int[] propertyFlags, int mode,
