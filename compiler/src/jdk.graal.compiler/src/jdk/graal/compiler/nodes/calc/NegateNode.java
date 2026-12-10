@@ -91,22 +91,21 @@ public class NegateNode extends UnaryArithmeticNode<Neg> implements NarrowableAr
         ValueNode synonym = UnaryArithmeticNode.findSynonym(forValue, negOp);
         if (synonym != null) {
             return synonym;
-        }
-        if (forValue instanceof NegateNode) {
-            return ((NegateNode) forValue).getValue();
-        }
-        if (forValue instanceof SubNode && !(forValue.stamp(view) instanceof FloatStamp)) {
-            SubNode sub = (SubNode) forValue;
+        } else if (forValue instanceof NegateNode negate) {
+            return negate.getValue();
+        } else if (forValue instanceof SubNode sub && !(forValue.stamp(view) instanceof FloatStamp)) {
             return SubNode.create(sub.getY(), sub.getX(), view);
-        }
-        // e.g. -(x >> 31) => x >>> 31
-        if (forValue instanceof RightShiftNode) {
-            RightShiftNode shift = (RightShiftNode) forValue;
-            Stamp stamp = forValue.stamp(view);
-            if (shift.getY().isConstant() && stamp instanceof IntegerStamp) {
+        } else if (forValue instanceof RightShiftNode shift) {
+            // e.g. -(x >> 31) => x >>> 31
+            if (shift.getY().isConstant() && forValue.stamp(view) instanceof IntegerStamp integerStamp) {
                 int shiftAmount = shift.getConstantShiftAmount();
-                if (shiftAmount == ((IntegerStamp) stamp).getBits() - 1) {
-                    return UnsignedRightShiftNode.create(shift.getX(), shift.getY(), view);
+                if (shiftAmount == integerStamp.getBits() - 1) {
+                    ValueNode unsignedShift = UnsignedRightShiftNode.create(shift.getX(), shift.getY(), view);
+                    if (integerStamp.getBits() < Integer.SIZE) {
+                        // Narrow shifts use int-stack semantics, so retain only the extracted sign bit.
+                        return AndNode.create(unsignedShift, BinaryArithmeticNode.createIntegerConstant(integerStamp, 1), view);
+                    }
+                    return unsignedShift;
                 }
             }
         }

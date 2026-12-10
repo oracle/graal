@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2020, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2020, 2026, Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2020, Arm Limited and affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
@@ -25,13 +25,23 @@
  */
 package jdk.graal.compiler.core.test;
 
+import org.junit.Assert;
 import org.junit.Test;
 
+import jdk.graal.compiler.nodes.ConstantNode;
+import jdk.graal.compiler.nodes.NodeView;
+import jdk.graal.compiler.nodes.ReturnNode;
 import jdk.graal.compiler.nodes.StructuredGraph;
+import jdk.graal.compiler.nodes.StructuredGraph.AllowAssumptions;
+import jdk.graal.compiler.nodes.ValueNode;
+import jdk.graal.compiler.nodes.calc.NarrowNode;
 import jdk.graal.compiler.nodes.calc.NegateNode;
 import jdk.graal.compiler.nodes.calc.NotNode;
 import jdk.graal.compiler.nodes.calc.RightShiftNode;
+import jdk.graal.compiler.nodes.calc.SignExtendNode;
 import jdk.graal.compiler.nodes.calc.UnsignedRightShiftNode;
+import jdk.vm.ci.code.InstalledCode;
+import jdk.vm.ci.code.InvalidInstalledCodeException;
 
 public class NegateCanonicalizationTest extends GraalCompilerTest {
 
@@ -67,6 +77,39 @@ public class NegateCanonicalizationTest extends GraalCompilerTest {
 
     public static long notNegateLong(long x) {
         return ~(-x);
+    }
+
+    public static int narrowNegateShape(int value) {
+        return value;
+    }
+
+    private void checkNarrowNegate(int bits) throws InvalidInstalledCodeException {
+        StructuredGraph graph = parseEager("narrowNegateShape", AllowAssumptions.YES);
+        ValueNode input = graph.addOrUnique(new NarrowNode(graph.getParameter(0), bits));
+        ValueNode distance = ConstantNode.forInt(bits - 1, graph);
+        ValueNode shifted = graph.addOrUnique(new RightShiftNode(input, distance));
+        ValueNode rewritten = graph.addOrUniqueWithInputs(NegateNode.create(shifted, NodeView.DEFAULT));
+        ValueNode result = graph.addOrUnique(new SignExtendNode(rewritten, 32));
+        ReturnNode ret = graph.getNodes().filter(ReturnNode.class).first();
+        ret.replaceFirstInput(ret.result(), result);
+        InstalledCode code = getCode(getResolvedJavaMethod("narrowNegateShape"), graph, true, false, getInitialOptions());
+        int signBit = 1 << (bits - 1);
+        // Include inputs whose upper int bits differ from the sign of the narrowed value.
+        for (int value : new int[]{-signBit, -1, 0, 1, signBit - 1, signBit, -signBit - 1}) {
+            int narrowed = (value << (Integer.SIZE - bits)) >> (Integer.SIZE - bits);
+            int expected = -(narrowed >> (bits - 1));
+            Assert.assertEquals("bits=" + bits + ", input=" + value, expected, ((Number) code.executeVarargs(value)).intValue());
+        }
+    }
+
+    @Test
+    public void testNegateByte() throws InvalidInstalledCodeException {
+        checkNarrowNegate(Byte.SIZE);
+    }
+
+    @Test
+    public void testNegateShort() throws InvalidInstalledCodeException {
+        checkNarrowNegate(Short.SIZE);
     }
 
     private void checkNodesOnlyUnsignedRightShift(String methodName) {
