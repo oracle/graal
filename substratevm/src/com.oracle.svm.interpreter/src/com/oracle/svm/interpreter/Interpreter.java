@@ -552,7 +552,8 @@ public final class Interpreter {
      * interpreter and returns as runtime-compiled code.
      */
     @AlwaysInline("Keep the operand-stack overlay virtual across interpreter returns")
-    private static void returnFromInterpreter(InterpreterResolvedJavaMethod method, int indent, long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack, Object returnValue) {
+    private static Object returnFromInterpreter(InterpreterResolvedJavaMethod method, int indent, long curBCI, InterpreterFrame frame, InterpreterOperandStack virtualStack, JavaKind returnKind) {
+        Object returnValue = virtualStack.peekKindAsObject(frame, returnKind);
         if (InterpreterTraceSupport.getValue()) {
             virtualStack.flushCache(frame);
             traceInterpreterReturn(method, indent, curBCI, virtualStack.topForFrameStackOperation());
@@ -564,6 +565,7 @@ public final class Interpreter {
                 DebuggerEvents.singleton().getEventHandler().onEventAt(currentThread, method, (int) curBCI, returnValue, flags);
             }
         }
+        return returnValue;
     }
 
     @NeverInline("Keep instruction tracing out of bytecode-handler stubs")
@@ -1140,16 +1142,19 @@ public final class Interpreter {
                             curBCI = lookupswitchHandler(curBCI, code, frame, virtualStack);
                             break;
 
-                        case IRETURN: // fall through
-                        case LRETURN: // fall through
-                        case FRETURN: // fall through
-                        case DRETURN: // fall through
-                        case ARETURN: // fall through
-                        case RETURN: {
-                            Object returnValue = virtualStack.peekKindAsObject(frame, method.getSignature().getReturnKind());
-                            returnFromInterpreter(method, indent, curBCI, frame, virtualStack, returnValue);
-                            return returnValue;
-                        }
+                        case IRETURN:
+                            /* Only ireturn needs the signature to distinguish the sub-word types. */
+                            return returnFromInterpreter(method, indent, curBCI, frame, virtualStack, method.getSignature().getReturnKind());
+                        case LRETURN:
+                            return returnFromInterpreter(method, indent, curBCI, frame, virtualStack, JavaKind.Long);
+                        case FRETURN:
+                            return returnFromInterpreter(method, indent, curBCI, frame, virtualStack, JavaKind.Float);
+                        case DRETURN:
+                            return returnFromInterpreter(method, indent, curBCI, frame, virtualStack, JavaKind.Double);
+                        case ARETURN:
+                            return returnFromInterpreter(method, indent, curBCI, frame, virtualStack, JavaKind.Object);
+                        case RETURN:
+                            return returnFromInterpreter(method, indent, curBCI, frame, virtualStack, JavaKind.Void);
                         // @formatter:off
                         // Bytecodes order is shuffled.
                         case GETSTATIC      : curBCI = getstaticHandler(curBCI, code, frame, virtualStack); break;
