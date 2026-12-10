@@ -979,7 +979,7 @@ public final class InterpreterToVM {
 
         // First, find the target method.
         InterpreterResolvedJavaMethod target = callKind == CallKind.DIRECT ? seedMethod : resolveCallSiteTarget(seedMethod, calleeArgs, callKind, trace);
-        return invokeResolvedTarget(seedMethod, target, calleeArgs, stayInInterpreter, trace);
+        return invokeResolvedTarget(target, calleeArgs, stayInInterpreter, trace);
     }
 
     /**
@@ -1002,8 +1002,8 @@ public final class InterpreterToVM {
         }
 
         int index = seedMethod.getVTableIndex() + InterpreterResolvedObjectType.itableOffsetToIndex(offset);
-        InterpreterResolvedJavaMethod target = peekAtInterpreterVTable(getInterpreterObjectType(receiverClass), index);
-        return invokeResolvedTarget(seedMethod, target, calleeArgs, stayInInterpreter, trace);
+        InterpreterResolvedJavaMethod target = checkDispatchTarget(seedMethod, peekAtInterpreterVTable(getInterpreterObjectType(receiverClass), index));
+        return invokeResolvedTarget(target, calleeArgs, stayInInterpreter, trace);
     }
 
     @AlwaysInline("Fold tracing in the dispatch entries")
@@ -1014,7 +1014,7 @@ public final class InterpreterToVM {
     }
 
     @AlwaysInline("Keep resolved invocation handling consistent across dispatch entries")
-    private static Object invokeResolvedTarget(InterpreterResolvedJavaMethod seedMethod, InterpreterResolvedJavaMethod target, Object[] calleeArgs, boolean stayInInterpreter, boolean trace) {
+    private static Object invokeResolvedTarget(InterpreterResolvedJavaMethod target, Object[] calleeArgs, boolean stayInInterpreter, boolean trace) {
         int executionKind = target.getExecutionKind();
         boolean callRuntimeLoadedJNI = executionKind == InterpreterResolvedJavaMethod.EXECUTION_KIND_RUNTIME_NATIVE;
 
@@ -1023,11 +1023,6 @@ public final class InterpreterToVM {
         boolean callAOTEntryPoint = !callRuntimeLoadedJNI &&
                         (trace || executionKind == InterpreterResolvedJavaMethod.EXECUTION_KIND_DEFAULT) &&
                         shouldCallAOTEntryPoint(stayInInterpreter, target, trace);
-
-        if (target != seedMethod) {
-            InterpreterUtil.guarantee(target.getSymbolicName() == seedMethod.getSymbolicName() && target.getSymbolicSignature() == seedMethod.getSymbolicSignature(),
-                            "Erroneous dispatching for seed: %s%n  With dispatch index: %s%n  Resulted in : %s", seedMethod, seedMethod.getVTableIndex(), target);
-        }
 
         /* arguments to Log methods might have side-effects */
         if (trace) {
@@ -1076,10 +1071,10 @@ public final class InterpreterToVM {
                 // Arrays do not have a vtable
                 return seedMethod;
             } else {
-                return peekAtInterpreterVTable(seedMethod.getDeclaringClass(), receiverClass, seedMethod.getVTableIndex(), callKind == CallKind.ITABLE_LOOKUP);
+                return checkDispatchTarget(seedMethod, peekAtInterpreterVTable(seedMethod.getDeclaringClass(), receiverClass, seedMethod.getVTableIndex(), callKind == CallKind.ITABLE_LOOKUP));
             }
         } else if (isVirtual && seedMethod.isDevirtualized()) {
-            InterpreterResolvedJavaMethod target = seedMethod.devirtualizationTarget();
+            InterpreterResolvedJavaMethod target = checkDispatchTarget(seedMethod, seedMethod.devirtualizationTarget());
             if (trace) {
                 forceTraceInterpreter().string("found devirtualized target: ").string(target.toString()).newline();
             }
@@ -1088,6 +1083,12 @@ public final class InterpreterToVM {
             InterpreterUtil.guarantee(!isVirtual, "Unable to perform a virtual dispatch for method: %s", seedMethod);
             return seedMethod;
         }
+    }
+
+    private static InterpreterResolvedJavaMethod checkDispatchTarget(InterpreterResolvedJavaMethod seedMethod, InterpreterResolvedJavaMethod target) {
+        InterpreterUtil.guarantee(target.getSymbolicName() == seedMethod.getSymbolicName() && target.getSymbolicSignature() == seedMethod.getSymbolicSignature(),
+                        "Erroneous dispatching for seed: %s%n  With dispatch index: %s%n  Resulted in : %s", seedMethod, seedMethod.getVTableIndex(), target);
+        return target;
     }
 
     static boolean canInvoke(InterpreterResolvedJavaMethod target) {
