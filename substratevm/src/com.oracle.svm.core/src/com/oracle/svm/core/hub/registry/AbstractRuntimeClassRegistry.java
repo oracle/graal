@@ -175,6 +175,7 @@ public abstract sealed class AbstractRuntimeClassRegistry extends AbstractClassR
                 }
             }
             if (interrupted) {
+                // Ensure callers can observe interrupts received while waiting for the load claim.
                 JavaThreads.restoreCurrentThreadInterrupt();
             }
         }
@@ -312,6 +313,7 @@ public abstract sealed class AbstractRuntimeClassRegistry extends AbstractClassR
             }
         } finally {
             if (interrupted) {
+                // Ensure callers can observe interrupts received while waiting for the definition claim.
                 JavaThreads.restoreCurrentThreadInterrupt();
             }
         }

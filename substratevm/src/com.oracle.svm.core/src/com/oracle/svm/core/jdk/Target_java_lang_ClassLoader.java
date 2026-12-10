@@ -491,6 +491,8 @@ final class Target_java_lang_NamedPackage {
 final class ParallelLockMapComputer implements FieldValueTransformer {
     @Override
     public Object transform(Object receiver, Object originalValue) {
+        // ClassLoader.getClassLoadingLock uses the loader monitor when parallelLockMap is null.
+        // A non-null map enables per-name locks, even when it starts empty.
         return RuntimeClassLoading.isSupported() && originalValue != null ? new ConcurrentHashMap<>() : null;
     }
 }
@@ -499,6 +501,8 @@ final class AssertionLockComputer implements FieldValueTransformer {
     @Override
     public Object transform(Object receiver, Object originalValue) {
         assert receiver != null;
+        // Recreate the JDK's separate assertion monitor for parallel-capable loaders
+        // when runtime class loading is enabled. Otherwise use the loader monitor.
         return RuntimeClassLoading.isSupported() && originalValue != receiver ? new Object() : receiver;
     }
 }
