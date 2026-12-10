@@ -438,7 +438,7 @@ public class Linker {
                 } else {
                     CallTarget callTarget = function.target();
                     if (callTarget == null) {
-                        var executableWrapper = new ExecuteHostFunctionNode(store.language(), module, function);
+                        var executableWrapper = new ExecuteHostFunctionNode(store.language(), function);
                         callTarget = executableWrapper.getCallTarget();
                         function.setImportedFunctionCallTarget(callTarget);
                     }

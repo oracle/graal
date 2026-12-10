@@ -47,10 +47,13 @@ import org.graalvm.wasm.WasmFunction;
 import org.graalvm.wasm.WasmFunctionInstance;
 import org.graalvm.wasm.WasmInstance;
 import org.graalvm.wasm.WasmLanguage;
-import org.graalvm.wasm.WasmModule;
-import org.graalvm.wasm.WasmType;
 import org.graalvm.wasm.exception.Failure;
 import org.graalvm.wasm.exception.WasmException;
+import org.graalvm.wasm.types.FunctionType;
+import org.graalvm.wasm.types.NumberType;
+import org.graalvm.wasm.types.ReferenceType;
+import org.graalvm.wasm.types.ValueType;
+import org.graalvm.wasm.types.VectorType;
 
 import com.oracle.truffle.api.CompilerAsserts;
 import com.oracle.truffle.api.CompilerDirectives;
@@ -65,24 +68,21 @@ import com.oracle.truffle.api.interop.UnsupportedTypeException;
 import com.oracle.truffle.api.nodes.ExplodeLoop;
 import com.oracle.truffle.api.nodes.RootNode;
 import com.oracle.truffle.api.profiles.BranchProfile;
-import org.graalvm.wasm.types.ValueType;
 
 /**
  * Wrapper call target for executing imported host functions in the parent context.
  */
 public final class ExecuteHostFunctionNode extends RootNode {
-    private final WasmModule module;
-    private final int functionTypeIndex;
+    private final FunctionType functionType;
     private final int functionIndex;
     private final BranchProfile errorBranch = BranchProfile.create();
     @Child private InteropLibrary functionInterop;
     @Child private InteropLibrary arrayInterop;
     @Child private InteropLibrary resultInterop;
 
-    public ExecuteHostFunctionNode(WasmLanguage language, WasmModule module, WasmFunction fn) {
+    public ExecuteHostFunctionNode(WasmLanguage language, WasmFunction fn) {
         super(language);
-        this.module = module;
-        this.functionTypeIndex = fn.typeIndex();
+        this.functionType = fn.type().asFunctionType();
         this.functionIndex = fn.index();
         this.functionInterop = InteropLibrary.getFactory().createDispatched(5);
         if (fn.resultCount() > 1) {
@@ -104,13 +104,12 @@ public final class ExecuteHostFunctionNode extends RootNode {
             Object executable = functionInstance.getImportedFunction();
             result = functionInterop.execute(executable, arguments);
 
-            int resultCount = module.symbolTable().functionTypeResultCount(functionTypeIndex);
+            int resultCount = functionType.resultTypes().length;
             CompilerAsserts.partialEvaluationConstant(resultCount);
             if (resultCount == 0) {
                 return WasmConstant.VOID;
             } else if (resultCount == 1) {
-                int resultType = module.symbolTable().functionTypeResultTypeAt(functionTypeIndex, 0);
-                return convertResult(result, resultType);
+                return convertResult(result, functionType.resultTypes()[0]);
             } else {
                 pushMultiValueResult(result, resultCount);
                 return WasmConstant.MULTI_VALUE;
@@ -126,24 +125,24 @@ public final class ExecuteHostFunctionNode extends RootNode {
      * of the correct boxed type because they're already converted on the JS side, so we only need
      * to unbox and can forego InteropLibrary.
      */
-    private Object convertResult(Object result, int resultType) throws UnsupportedMessageException {
+    private Object convertResult(Object result, ValueType resultType) throws UnsupportedMessageException {
         CompilerAsserts.partialEvaluationConstant(resultType);
-        ValueType closedResultType = module.closedTypeOf(resultType);
-        CompilerAsserts.partialEvaluationConstant(closedResultType);
-        return switch (resultType) {
-            case WasmType.I32_TYPE -> asInt(result);
-            case WasmType.I64_TYPE -> asLong(result);
-            case WasmType.F32_TYPE -> asFloat(result);
-            case WasmType.F64_TYPE -> asDouble(result);
-            default -> {
-                assert WasmType.isVectorType(resultType) || WasmType.isReferenceType(resultType);
-                if (!closedResultType.matchesValue(result)) {
-                    errorBranch.enter();
-                    throw WasmException.create(Failure.TYPE_MISMATCH);
-                }
-                yield result;
+        if (resultType instanceof NumberType numberType) {
+            return switch (numberType) {
+                case I32 -> asInt(result);
+                case I64 -> asLong(result);
+                case F32 -> asFloat(result);
+                case F64 -> asDouble(result);
+            };
+        } else if (resultType instanceof VectorType vectorType) {
+            if (vectorType.matchesValue(result)) {
+                return result;
             }
-        };
+        } else if (((ReferenceType) resultType).matchesValue(result)) {
+            return result;
+        }
+        errorBranch.enter();
+        throw WasmException.create(Failure.TYPE_MISMATCH);
     }
 
     @ExplodeLoop
@@ -164,25 +163,28 @@ public final class ExecuteHostFunctionNode extends RootNode {
             final long[] primitiveMultiValueStack = multiValueStack.primitiveStack();
             final Object[] objectMultiValueStack = multiValueStack.objectStack();
             for (int i = 0; i < resultCount; i++) {
-                int resultType = module.symbolTable().functionTypeResultTypeAt(functionTypeIndex, i);
+                ValueType resultType = functionType.resultTypes()[i];
                 CompilerAsserts.partialEvaluationConstant(resultType);
-                ValueType closedResultType = module.closedTypeOf(resultType);
-                CompilerAsserts.partialEvaluationConstant(closedResultType);
                 Object value = arrayInterop.readArrayElement(result, i);
-                switch (resultType) {
-                    case WasmType.I32_TYPE -> primitiveMultiValueStack[i] = asInt(value);
-                    case WasmType.I64_TYPE -> primitiveMultiValueStack[i] = asLong(value);
-                    case WasmType.F32_TYPE -> primitiveMultiValueStack[i] = Float.floatToRawIntBits(asFloat(value));
-                    case WasmType.F64_TYPE -> primitiveMultiValueStack[i] = Double.doubleToRawLongBits(asDouble(value));
-                    default -> {
-                        assert WasmType.isVectorType(resultType) || WasmType.isReferenceType(resultType);
-                        if (!closedResultType.matchesValue(value)) {
-                            errorBranch.enter();
-                            throw WasmException.create(Failure.INVALID_TYPE_IN_MULTI_VALUE);
-                        }
+                if (resultType instanceof NumberType numberType) {
+                    primitiveMultiValueStack[i] = switch (numberType) {
+                        case I32 -> asInt(value);
+                        case I64 -> asLong(value);
+                        case F32 -> Float.floatToRawIntBits(asFloat(value));
+                        case F64 -> Double.doubleToRawLongBits(asDouble(value));
+                    };
+                    continue;
+                } else if (resultType instanceof VectorType vectorType) {
+                    if (vectorType.matchesValue(value)) {
                         objectMultiValueStack[i] = value;
+                        continue;
                     }
+                } else if (((ReferenceType) resultType).matchesValue(value)) {
+                    objectMultiValueStack[i] = value;
+                    continue;
                 }
+                errorBranch.enter();
+                throw WasmException.create(Failure.INVALID_TYPE_IN_MULTI_VALUE);
             }
         } catch (UnsupportedMessageException | InvalidArrayIndexException e) {
             errorBranch.enter();
