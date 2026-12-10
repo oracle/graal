@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2017, 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2017, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -187,7 +187,7 @@ abstract class HostExecuteNode extends Node {
                 if (asVarArgs) {
                     for (int i = minArity; i < args.length; i++) {
                         Class<?> expectedType = types[minArity].getComponentType();
-                        Type expectedGenericType = getGenericComponentType(genericTypes[minArity]);
+                        Type expectedGenericType = cachedMethod.getVarArgsComponentType(genericTypes[minArity]);
 
                         Object operand = HostMethodScope.addToScopeStatic(scope, cachedMethod, i, args[i]);
                         convertedArguments[i] = toJavaNode.execute(node, hostContext, operand, expectedType, expectedGenericType, true);
@@ -302,7 +302,7 @@ abstract class HostExecuteNode extends Node {
                     assert overload.isVarArgs();
                     for (int i = 0; i < cachedArgTypes.length; i++) {
                         Class<?> expectedType = i < parameterCount - 1 ? types[i] : types[parameterCount - 1].getComponentType();
-                        Type expectedGenericType = i < parameterCount - 1 ? genericTypes[i] : getGenericComponentType(genericTypes[parameterCount - 1]);
+                        Type expectedGenericType = i < parameterCount - 1 ? genericTypes[i] : overload.getVarArgsComponentType(genericTypes[parameterCount - 1]);
                         Object operand = HostMethodScope.addToScopeStatic(scope, overload, i, args[i]);
                         convertedArguments[i] = toJavaNode.execute(node, hostContext, operand, expectedType, expectedGenericType, true);
                     }
@@ -364,7 +364,7 @@ abstract class HostExecuteNode extends Node {
             int parameterCount = method.getParameterCount();
             for (int i = 0; i < args.length; i++) {
                 Class<?> expectedType = i < parameterCount - 1 ? types[i] : types[parameterCount - 1].getComponentType();
-                Type expectedGenericType = i < parameterCount - 1 ? genericTypes[i] : getGenericComponentType(genericTypes[parameterCount - 1]);
+                Type expectedGenericType = i < parameterCount - 1 ? genericTypes[i] : method.getVarArgsComponentType(genericTypes[parameterCount - 1]);
                 Object operand = HostMethodScope.addToScopeDynamic(scope, args[i]);
                 convertedArguments[i] = toJavaNode.execute(node, context, operand, expectedType, expectedGenericType, true);
             }
@@ -883,10 +883,6 @@ abstract class HostExecuteNode extends Node {
     private static RuntimeException noApplicableOverloadsException(SingleMethod[] overloads, Object[] args) throws UnsupportedTypeException {
         String message = String.format("no applicable overload found (overloads: %s, arguments: %s)", Arrays.toString(overloads), arrayToStringWithTypes(args));
         throw UnsupportedTypeException.create(args, message);
-    }
-
-    private static Type getGenericComponentType(Type type) {
-        return type instanceof GenericArrayType ? ((GenericArrayType) type).getGenericComponentType() : ((Class<?>) type).getComponentType();
     }
 
     @TruffleBoundary

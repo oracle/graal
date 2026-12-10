@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2017, 2022, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2017, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -167,6 +167,15 @@ public class VarArgsTest extends ProxyLanguageEnvTest {
     }
 
     @Test
+    public void testGenericVarArgsComponentType() throws InteropException {
+        TruffleObject sum = asTruffleHostSymbol(Sum.class);
+        ListBasedTO one = new ListBasedTO(List.of(1));
+        ListBasedTO two = new ListBasedTO(List.of(2));
+        assertEquals(3L, INTEROP.invokeMember(sum, "sumLongLists", one, two));
+        assertEquals(4L, INTEROP.invokeMember(sum, "sumLongLists", two, two));
+    }
+
+    @Test
     public void testGenericReturnType() throws InteropException {
         for (Container<?> c : new Container<?>[]{new GenericContainer<>(), new GenericContainer2<>()}) {
             TruffleObject container = asTruffleObject(c);
@@ -233,6 +242,17 @@ public class VarArgsTest extends ProxyLanguageEnvTest {
 
     @SuppressWarnings("unused")
     public static class Sum {
+        @SafeVarargs
+        public static long sumLongLists(List<Long>... lists) {
+            long sum = 0;
+            for (List<Long> list : lists) {
+                for (long value : list) {
+                    sum += value;
+                }
+            }
+            return sum;
+        }
+
         public static String sum(int first) {
             return "I";
         }
