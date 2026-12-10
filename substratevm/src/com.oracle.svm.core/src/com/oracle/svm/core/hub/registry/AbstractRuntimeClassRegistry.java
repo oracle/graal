@@ -97,7 +97,7 @@ public abstract sealed class AbstractRuntimeClassRegistry extends AbstractClassR
         if (aotClass != null) {
             return aotClass;
         }
-        Class<?> loaded = getLoadedClass(runtimeClasses.get(name));
+        Class<?> loaded = getLoadedClass(name);
         if (loaded != null) {
             return loaded;
         }
@@ -113,7 +113,7 @@ public abstract sealed class AbstractRuntimeClassRegistry extends AbstractClassR
     }
 
     private Class<?> loadClassInner(Symbol<Type> name) throws ClassNotFoundException {
-        Class<?> existing = getLoadedClass(runtimeClasses.get(name));
+        Class<?> existing = getLoadedClass(name);
         if (existing != null) {
             return existing;
         }
@@ -130,39 +130,47 @@ public abstract sealed class AbstractRuntimeClassRegistry extends AbstractClassR
         checkForClassCircularityBeforeWaiting(name);
         Thread current = Thread.currentThread();
         boolean interrupted = false;
-        boolean claimed = false;
+        Placeholder claimedPlaceholder = null;
         try {
             synchronized (loadingLock) {
                 while (true) {
-                    Placeholder state = runtimeClasses.get(name) instanceof Placeholder placeholder ? placeholder : null;
-                    Class<?> loaded = getLoadedClass(runtimeClasses.get(name));
+                    // The class may have been published since the first lookup or the last wait.
+                    Object entry = runtimeClasses.get(name);
+                    Class<?> loaded = loadedClassOrNull(entry);
                     if (loaded != null) {
                         return loaded;
                     }
-                    if (state != null && state.loadingThread == current) {
-                        throw new ClassCircularityError(name.toString());
+                    if (entry instanceof Placeholder placeholder) {
+                        // A recursive request for a load this thread already owns is circular.
+                        if (placeholder.loadingThread == current) {
+                            throw new ClassCircularityError(name.toString());
+                        }
+
+                        // Wait for the active load or pending supertype resolutions to make progress, then recheck.
+                        if (placeholder.loadingThread != null || !placeholder.superLoads.isEmpty()) {
+                            try {
+                                loadingLock.wait();
+                            } catch (InterruptedException ignored) {
+                                // Restore the interrupt status when this method exits.
+                                interrupted = true;
+                            }
+                            continue;
+                        }
                     }
-                    if (state == null || state.loadingThread == null && state.superLoads.isEmpty()) {
-                        state = getOrCreatePlaceholder(name);
-                        state.loadingThread = current;
-                        claimed = true;
-                        break;
-                    }
-                    try {
-                        loadingLock.wait();
-                    } catch (InterruptedException ignored) {
-                        interrupted = true;
-                    }
+
+                    // Claim the name under loadingLock, then perform the load outside it.
+                    claimedPlaceholder = getOrCreatePlaceholder(name);
+                    claimedPlaceholder.loadingThread = current;
+                    break;
                 }
             }
             return loadClassInner(name);
         } finally {
-            if (claimed) {
+            if (claimedPlaceholder != null) {
                 synchronized (loadingLock) {
-                    Placeholder state = (Placeholder) runtimeClasses.get(name);
-                    assert state.loadingThread == current;
-                    state.loadingThread = null;
-                    removeUnusedState(name, state);
+                    assert claimedPlaceholder.loadingThread == current;
+                    claimedPlaceholder.loadingThread = null;
+                    removeUnusedState(name, claimedPlaceholder);
                     loadingLock.notifyAll();
                 }
             }
@@ -187,7 +195,7 @@ public abstract sealed class AbstractRuntimeClassRegistry extends AbstractClassR
         Symbol<Type> next = null;
         synchronized (loadingLock) {
             Object entry = runtimeClasses.get(name);
-            if (getLoadedClass(entry) == null && entry instanceof Placeholder state) {
+            if (loadedClassOrNull(entry) == null && entry instanceof Placeholder state) {
                 // Does the unpublished placeholder for name have superLoads
                 var superLoads = state.superLoads;
                 if (!superLoads.isEmpty()) {
@@ -468,7 +476,7 @@ public abstract sealed class AbstractRuntimeClassRegistry extends AbstractClassR
     private void registerClass(Class<?> clazz, Symbol<Type> type) {
         synchronized (loadingLock) {
             Object entry = runtimeClasses.get(type);
-            Class<?> previous = getLoadedClass(entry);
+            Class<?> previous = loadedClassOrNull(entry);
             if (previous != null && previous != clazz) {
                 throw new LinkageError("Loader " + ClassRegistries.loaderNameAndId(getClassLoader()) + " initiated loading of different classes for " + type);
             }
