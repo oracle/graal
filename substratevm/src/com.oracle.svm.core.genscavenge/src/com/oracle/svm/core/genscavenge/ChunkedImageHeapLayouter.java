@@ -195,13 +195,12 @@ public class ChunkedImageHeapLayouter implements ImageHeapLayouter {
     private ImageHeapLayoutInfo doLayout(ImageHeap imageHeap, int pageSize, ImageHeapObjectSorter objectSorter, ImageHeapLayouterControl control) {
         allocator = new ChunkedImageHeapAllocator(startOffset);
         for (ChunkedImageHeapPartition partition : getPartitions()) {
-            control.poll();
             partition.layout(allocator, objectSorter, control);
         }
-        return populateInfoObjects(imageHeap.countPatchAndVerifyDynamicHubs(), pageSize, control);
+        return populateInfoObjects(imageHeap.countPatchAndVerifyDynamicHubs(), pageSize);
     }
 
-    private ImageHeapLayoutInfo populateInfoObjects(int dynamicHubCount, int pageSize, ImageHeapLayouterControl control) {
+    private ImageHeapLayoutInfo populateInfoObjects(int dynamicHubCount, int pageSize) {
         // Determine writable start boundary from chunks: a chunk that contains writable objects
         // must also have a writable card table
         long offsetOfFirstWritableAlignedChunk = -1;
@@ -211,7 +210,6 @@ public class ChunkedImageHeapLayouter implements ImageHeapLayouter {
                 break; // (chunks are in ascending memory order)
             }
         }
-        control.poll();
 
         VMError.guarantee(offsetOfFirstWritableAlignedChunk >= 0 && offsetOfFirstWritableAlignedChunk % pageSize == 0, "Start of the writable part is assumed to be page-aligned");
         long offsetOfFirstWritableUnalignedChunk = -1;
@@ -225,7 +223,6 @@ public class ChunkedImageHeapLayouter implements ImageHeapLayouter {
             }
             offsetOfLastWritableUnalignedChunk = chunk.getBegin();
         }
-        control.poll();
 
         Object firstAlignedReadOnlyObject = firstNonNullValue(getAlignedReadOnlyRegular().firstObject, getAlignedReadOnlyRelocatable().firstObject);
         Object lastAlignedReadOnlyObject = firstNonNullValue(getAlignedReadOnlyRelocatable().lastObject, getAlignedReadOnlyRegular().lastObject);
@@ -240,8 +237,6 @@ public class ChunkedImageHeapLayouter implements ImageHeapLayouter {
                         getUnalignedReadOnly().firstObject, getUnalignedReadOnly().lastObject,
                         offsetOfFirstWritableAlignedChunk, offsetOfFirstWritableUnalignedChunk, offsetOfLastWritableUnalignedChunk,
                         dynamicHubCount);
-
-        control.poll();
 
         long writableEnd = getUnalignedWritable().getStartOffset() + getUnalignedWritable().getSize();
         long writableSize = writableEnd - offsetOfFirstWritableAlignedChunk;

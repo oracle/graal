@@ -216,7 +216,6 @@ final class AuxiliaryImagePersistence {
                         replacer.prologue(replacersAccess);
                     }
                     for (Object obj : metaObj.image.map.values()) {
-                        control.poll();
                         traverseReference(heap.getRootObject(), obj, true);
                     }
                     traversal.traverse((from, to) -> traverseReference(from, to, true));
@@ -232,7 +231,6 @@ final class AuxiliaryImagePersistence {
                 try (Timer _ = AuxiliaryImageTracing.persistTimers.traverseMetaObj.start()) {
                     control.poll();
                     traverseReference(heap.getRootObject(), metaObj, false);
-                    control.poll();
                     traversal.traverse((from, to) -> traverseReference(from, to, false));
                     assert traversal.isFinished();
                 }
