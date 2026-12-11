@@ -8,6 +8,8 @@ This changelog summarizes major changes to GraalVM Native Image.
 * (GR-82232) (GR-81985) (GR-82495) The default Native Image CPU targets are now `haswell` on AMD64, `armv8.1-a+aes` on Linux AArch64, and a new `apple-m1` on macOS AArch64, enabling hardware acceleration for AES-GCM.
   On macOS AArch64, `-march=compatibility` selects the same CPU features as `-march=apple-m1`, including `AES`, `PMULL`, `SHA1`, `SHA2`, `SHA3`, and `SHA512`.
   Added the AMD64 targets `icelake-server`, `diamondrapids`, `znver3`, and `znver4`.
+* (GR-76026) Native Image now supports runtime feature checks for `POPCNT` on AMD64.
+  This allows executables to use the instruction when available while preserving compatibility with older CPUs.
 * (GR-82155) Added vectorized code generation for memory copies, fills, and array initialization on supported targets.
 * (GR-50683) Introduced `--future-defaults=run-time-initialize-xml` that initializes most of the `java.xml` and `java.xml.crypto` modules at run time.
   When the JDK built-in XML catalog is reachable, Native Image parses it at build time with the builder’s catalog settings and XML parser limits.
@@ -19,8 +21,6 @@ This changelog summarizes major changes to GraalVM Native Image.
 
 ## GraalVM 25.6
 
-* (GR-76026) Added `POPCNT` to the default runtime-checked CPU features on AMD64 for faster Crema profile lookups.
-  Executables built for older CPUs retain a fallback when `POPCNT` is unavailable; this does not raise the minimum CPU requirements.
 * (GR-80932) Fixed image build failures caused by unused service providers with missing optional dependencies.
   Requesting an unlinkable provider still fails at run time.
 * (GR-80734) Added initial runtime support for `PrintFlagsFinal`.
