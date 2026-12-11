@@ -46,13 +46,7 @@ final class AuxiliaryImagePersistenceControl {
     }
 
     public void poll() throws AuxiliaryImagePersistenceCancelledException {
-        boolean cancel;
-        try {
-            cancel = callback.shouldCancel();
-        } catch (Throwable t) {
-            throw VMError.shouldNotReachHere("AuxiliaryImagePersistenceCallback must never throw", t);
-        }
-        if (cancel) {
+        if (shouldCancel()) {
             throw new AuxiliaryImagePersistenceCancelledException();
         }
     }
@@ -62,6 +56,18 @@ final class AuxiliaryImagePersistenceControl {
         count++;
         if ((count & MAYBEPOLL_INTERVAL_BITMASK) == 0) {
             poll();
+        }
+    }
+
+    boolean shouldCancelHeapLayout() {
+        return shouldCancel();
+    }
+
+    private boolean shouldCancel() {
+        try {
+            return callback.shouldCancel();
+        } catch (Throwable t) {
+            throw VMError.shouldNotReachHere("AuxiliaryImagePersistenceCallback must never throw", t);
         }
     }
 }

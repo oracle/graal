@@ -274,7 +274,7 @@ final class AuxiliaryImagePersistence {
                      */
                     int pageSize = SubstrateOptions.getPageSize();
                     auxImageHeapOffset = NumUtil.roundUp(AuxiliaryImageFileHeader.getAllHeadersSize(), pageSize);
-                    layout = layouter.layout(heap, pageSize, new BasicImageHeapObjectSorter(), () -> control.getCallback().shouldCancel());
+                    layout = layouter.layout(heap, pageSize, new BasicImageHeapObjectSorter(), control::shouldCancelHeapLayout);
                 }
 
                 if (layout.getSize() > maximumAllowedImageSize) {
