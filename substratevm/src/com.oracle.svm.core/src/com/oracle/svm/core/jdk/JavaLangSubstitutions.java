@@ -503,6 +503,14 @@ final class Target_java_lang_Math {
     @Substitute
     @Uninterruptible(reason = "Must not contain a safepoint.")
     @SubstrateForeignCallTarget(fullyUninterruptible = true, stubCallingConvention = false)
+    @TargetElement(onlyWith = IsAMD64.class)
+    public static double cbrt(double a) {
+        return UnaryMathIntrinsicGenerationNode.compute(a, UnaryOperation.CBRT);
+    }
+
+    @Substitute
+    @Uninterruptible(reason = "Must not contain a safepoint.")
+    @SubstrateForeignCallTarget(fullyUninterruptible = true, stubCallingConvention = false)
     public static double pow(double a, double b) {
         return BinaryMathIntrinsicGenerationNode.compute(a, b, BinaryOperation.POW);
     }
