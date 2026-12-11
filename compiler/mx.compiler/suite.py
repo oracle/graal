@@ -507,7 +507,10 @@ suite = {
     # depend on libgraal specific modules.
     "jdk.graal.compiler.libgraal" : {
       "subDir" : "src",
-      "sourceDirs" : ["src"],
+      "sourceDirs" : [
+        "src",
+        "resources",
+      ],
       "workingSets" : "Graal",
       "javaCompliance" : "24+",
       "forceJavac": True,

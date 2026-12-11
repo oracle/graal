@@ -1709,6 +1709,7 @@ suite = {
         "sulong:SULONG_TOOLCHAIN_LAUNCHERS",
       ],
       "build_args": [
+        "--initialize-at-run-time=com.oracle.truffle",
         "--initialize-at-build-time=com.oracle.truffle.llvm.toolchain.launchers",
         "--gc=epsilon",
         "-H:+UnlockExperimentalVMOptions",

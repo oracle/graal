@@ -99,6 +99,11 @@ public final class ImageHeapList {
             return runtimeList;
         }
 
+        /** Returns a copy of the list containing all hosted elements. */
+        public synchronized List<E> getHostedList() {
+            return new ArrayList<>(hostedList);
+        }
+
         public synchronized boolean needsUpdate() {
             return modified;
         }

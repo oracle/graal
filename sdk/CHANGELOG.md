@@ -8,6 +8,7 @@ This changelog summarizes major changes between GraalVM SDK versions. The main f
 * GR-81717: Contexts using the `CONSTRAINED` sandbox policy or stricter now default to the UTC time zone unless explicitly configured with `Context.Builder.timeZone`.
 * GR-35792: Calls between the host and internal polyglot isolates now use the Java Foreign Function and Memory API (Panama) by default.
   To use the Java Native Interface (JNI) instead, set the `engine.IsolateUsePanama` engine option to `false`.
+* GR-51046: Added `Feature.BeforeFieldValueAccess` and `Feature.BeforeAnalysisAccess#registerBeforeFieldValueAccessHandler` for registering Native Image field value transformers before fields are accessed.
 
 ## Version 25.5
 * GR-79961: [Auxiliary engine caching](https://github.com/oracle/graal/blob/master/truffle/docs/AuxiliaryEngineCaching.md) is now available in both Oracle GraalVM and GraalVM Community Edition.
