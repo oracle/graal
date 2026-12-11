@@ -481,6 +481,7 @@ meth protected com.oracle.truffle.api.object.Shape setDynamicType(java.lang.Obje
 meth protected com.oracle.truffle.api.object.Shape setFlags(int)
 meth public boolean allPropertiesMatch(java.util.function.Predicate<com.oracle.truffle.api.object.Property>)
 meth public boolean check(com.oracle.truffle.api.object.DynamicObject)
+ anno 0 java.lang.Deprecated(boolean forRemoval=false, java.lang.String since="25.7")
 meth public boolean hasProperty(java.lang.Object)
 meth public boolean isLeaf()
 meth public boolean isShared()
