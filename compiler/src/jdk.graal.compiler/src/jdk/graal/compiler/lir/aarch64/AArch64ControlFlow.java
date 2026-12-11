@@ -514,7 +514,7 @@ public class AArch64ControlFlow {
             GraalError.guarantee(!key.equals(scratch), "must not alias");
             Label jumpTable = new Label();
             // load start of jump table
-            masm.adr(scratch, jumpTable);
+            masm.loadJumpTableAddress(scratch, jumpTable);
             /*
              * Note scratch holds the start of the jump table and index stores the normalized index.
              * Because each jumpTable index is 4 bytes large, index should be scaled.
@@ -582,7 +582,7 @@ public class AArch64ControlFlow {
 
                 Label jumpTable = new Label();
                 // load start of jump table
-                masm.adr(jumpTableBase, jumpTable);
+                masm.loadJumpTableAddress(jumpTableBase, jumpTable);
                 /*
                  * Load jump table entry specified by the hash index. Note the size of load is
                  * dependent on the EntryFormat kind and the hash value must be scaled accordingly.
