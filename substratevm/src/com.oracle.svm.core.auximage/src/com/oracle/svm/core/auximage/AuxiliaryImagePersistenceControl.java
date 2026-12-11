@@ -31,7 +31,7 @@ import org.graalvm.word.impl.Word;
 import com.oracle.svm.shared.util.VMError;
 
 final class AuxiliaryImagePersistenceControl {
-    private static final int POLLING_FREQUENCY = 64;
+    private static final int MAYBEPOLL_INTERVAL_BITMASK = 64 - 1;
 
     private final AuxiliaryImagePersistenceCallback callback;
     private int count;
@@ -57,12 +57,10 @@ final class AuxiliaryImagePersistenceControl {
         }
     }
 
-    /*
-     * Used to avoid high-frequency polling.
-     */
+    /** Polls on every n-th invocation of this method. */
     public void maybePoll() throws AuxiliaryImagePersistenceCancelledException {
         count++;
-        if (count == POLLING_FREQUENCY) {
+        if ((count & MAYBEPOLL_INTERVAL_BITMASK) == 0) {
             poll();
         }
     }
