@@ -263,10 +263,13 @@ public final class PanamaIsolateAccess {
      */
     public void setHostPendingException(Throwable throwable) {
         NativeIsolateThread thread = this.isolate.enter();
-        try (Arena localArena = Arena.ofConfined()) {
+        Arena localArena = null;
+        try {
             int size;
             MemorySegment segment;
             try {
+                // Allocates in the host heap, which may be exhausted. Fall back to a NULL segment.
+                localArena = Arena.ofConfined();
                 int estimatedSize = Math.min(throwableMarshaller.inferSize(throwable), INITIAL_MARSHALLING_BUFFER_SIZE);
                 MemorySegmentBinaryOutput out = MemorySegmentBinaryOutput.create(localArena, estimatedSize);
                 throwableMarshaller.write(out, throwable);
@@ -282,7 +285,13 @@ public final class PanamaIsolateAccess {
                 throw PanamaUtil.handleInvokeException(e);
             }
         } finally {
-            thread.leave();
+            try {
+                if (localArena != null) {
+                    localArena.close();
+                }
+            } finally {
+                thread.leave();
+            }
         }
     }
 

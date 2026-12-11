@@ -188,9 +188,9 @@ public final class PanamaHostAccess {
      *
      * @param handle the host object handle to release
      */
-    public void releaseObjectHandle(long handle) {
+    public boolean releaseObjectHandle(long handle) {
         try {
-            RELEASE_OBJECT_HANDLE.invokeExact(releaseObjectHandle, handle);
+            return (boolean) RELEASE_OBJECT_HANDLE.invokeExact(releaseObjectHandle, handle);
         } catch (Throwable e) {
             throw PanamaUtil.handleInvokeException(e);
         }
@@ -219,6 +219,12 @@ public final class PanamaHostAccess {
      * @return the address of the exception transfer stub
      */
     public static MemorySegment setIsolatePendingExceptionStub(Arena arena) {
+        /*
+         * Initialize ForeignException now. When the host heap is exhausted, the end point falls
+         * back to the preallocated ForeignException.MARSHALLING_FAILED, and initializing the class
+         * at that point would allocate.
+         */
+        ForeignException.initialize();
         return Linker.nativeLinker().upcallStub(EndPoint.SET_ISOLATE_PENDING_EXCEPTION, descriptorOf(EndPoint.SET_ISOLATE_PENDING_EXCEPTION.type()), arena);
     }
 
@@ -266,7 +272,7 @@ public final class PanamaHostAccess {
 
         private static final MethodHandle LOOKUP_END_POINTS = resolveMethod("lookupEndPoints", int.class, long.class, int.class, MemorySegment.class, int.class);
         private static final MethodHandle SET_ISOLATE_PENDING_EXCEPTION = resolveMethod("setIsolatePendingException", void.class, long.class, MemorySegment.class, int.class);
-        private static final MethodHandle RELEASE_OBJECT_HANDLE = resolveMethod("releaseObjectHandle", void.class, long.class);
+        private static final MethodHandle RELEASE_OBJECT_HANDLE = resolveMethod("releaseObjectHandle", boolean.class, long.class);
 
         @SuppressWarnings("unused")
         @PanamaEntryPoint
@@ -291,30 +297,38 @@ public final class PanamaHostAccess {
         @SuppressWarnings("unused")
         @PanamaEntryPoint
         static void setIsolatePendingException(long isolateId, MemorySegment serializedException, int exceptionLength) {
+            PanamaNativeIsolateThread isolateThread;
             try {
-                PanamaNativeIsolate isolate = PanamaNativeIsolate.get(isolateId);
-                ForeignException exception;
-                if (serializedException.address() == 0L) {
-                    exception = ForeignException.MARSHALLING_FAILED;
-                } else {
-                    exception = ForeignException.create(serializedException.reinterpret(exceptionLength).toArray(ValueLayout.JAVA_BYTE), ForeignException.HOST_TO_GUEST);
-                }
-                ((PanamaNativeIsolateThread) isolate.getIsolateThread()).setIsolatePendingException(exception);
+                isolateThread = (PanamaNativeIsolateThread) PanamaNativeIsolate.get(isolateId).getIsolateThread();
             } catch (Throwable t) {
+                // The caller cannot be resolved.
+                throw new InternalError("Failed to pass an exception to the caller.", t);
+            }
+            ForeignException exception;
+            if (serializedException.address() == 0L) {
+                exception = ForeignException.MARSHALLING_FAILED;
+            } else {
                 try {
-                    ((PanamaNativeIsolateThread) PanamaNativeIsolate.get(isolateId).getIsolateThread()).setIsolatePendingException(ForeignException.MARSHALLING_FAILED);
-                } catch (Throwable setPendingExceptionFailure) {
-                    InternalError fatal = new InternalError("Failed to pass an exception to the caller.", t);
-                    fatal.addSuppressed(setPendingExceptionFailure);
-                    throw fatal;
+                    exception = ForeignException.create(serializedException.reinterpret(exceptionLength).toArray(ValueLayout.JAVA_BYTE), ForeignException.HOST_TO_GUEST);
+                } catch (Throwable t) {
+                    /*
+                     * Typically the host heap is exhausted. Pass the pre-allocated exception, which needs no allocation.
+                     */
+                    exception = ForeignException.MARSHALLING_FAILED;
                 }
             }
+            isolateThread.setIsolatePendingException(exception);
         }
 
         @SuppressWarnings("unused")
         @PanamaEntryPoint
-        static void releaseObjectHandle(long objectHandle) {
-            ReferenceHandles.remove(objectHandle);
+        static boolean releaseObjectHandle(long objectHandle) {
+            try {
+                ReferenceHandles.remove(objectHandle);
+                return true;
+            } catch (Throwable t) {
+                return false;
+            }
         }
 
         private static MethodHandle resolveMethod(String name, Class<?> rType, Class<?>... parameterTypes) {

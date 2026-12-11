@@ -40,10 +40,9 @@
  */
 package org.graalvm.nativebridge;
 
+import java.util.Arrays;
 import java.util.Collection;
-import java.util.Map;
 import java.util.Objects;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 import java.util.function.LongBinaryOperator;
 import java.util.function.LongUnaryOperator;
@@ -65,7 +64,7 @@ import java.util.function.LongUnaryOperator;
 public sealed class NativeIsolate extends AbstractIsolate<NativeIsolateThread> permits PanamaNativeIsolate {
 
     private static final long NULL = 0L;
-    private static final Map<Long, NativeIsolate> isolates = new ConcurrentHashMap<>();
+    private static volatile Registry isolates = new Registry(0);
 
     private final long isolateId;
     private final LongUnaryOperator attachThread;
@@ -162,12 +161,20 @@ public sealed class NativeIsolate extends AbstractIsolate<NativeIsolateThread> p
         return registerIsolate(isolate);
     }
 
-    static <T extends NativeIsolate> T registerIsolate(T isolate) {
-        NativeIsolate previous = isolates.put(isolate.getIsolateId(), isolate);
+    static synchronized <T extends NativeIsolate> T registerIsolate(T isolate) {
+        NativeIsolate previous = isolates.get(isolate.getIsolateId());
         if (previous != null && !previous.isDisposed()) {
             throw new IllegalStateException("NativeIsolate for isolate 0x" + Long.toHexString(isolate.getIsolateId()) + " already exists and is not disposed.");
         }
+        isolates = isolates.withChange(previous, isolate);
         return isolate;
+    }
+
+    private static synchronized void unregisterIsolate(NativeIsolate isolate) {
+        // A new isolate may already have reused the address of the disposed isolate.
+        if (isolates.get(isolate.isolateId) == isolate) {
+            isolates = isolates.withChange(isolate, null);
+        }
     }
 
     NativeIsolateThread createIsolateThread(Thread thread, boolean nativeThread, long isolateThreadId) {
@@ -199,12 +206,59 @@ public sealed class NativeIsolate extends AbstractIsolate<NativeIsolateThread> p
     boolean doIsolateShutdown(NativeIsolateThread shutdownThread) {
         boolean success = tearDown.applyAsLong(isolateId, shutdownThread.isolateThread) == 0;
         if (success) {
-            isolates.computeIfPresent(isolateId, (@SuppressWarnings("unused") var id, var nativeIsolate) -> (nativeIsolate == NativeIsolate.this ? null : nativeIsolate));
+            unregisterIsolate(this);
         }
         return success;
     }
 
     static Collection<? extends NativeIsolate> getAllNativeIsolates() {
-        return isolates.values();
+        return Arrays.stream(isolates.entries).filter(Objects::nonNull).toList();
+    }
+
+    /**
+     * Primitive long map that does not require autoboxing allocation, lookup is allocation free.
+     * Autoboxing allocations may cause OutOfMemoryError in guest to host endpoints when host heap is exhausted.
+     * Only registration and teardown build new tables. Once published, a table is never modified, so readers do not need to lock.
+     */
+    private static final class Registry {
+        private final NativeIsolate[] entries;
+        private final int size;
+        private final int shift;
+
+        Registry(int size) {
+            this.size = size;
+            int capacity = 2;
+            while (capacity / 2 < size) {
+                capacity = Math.multiplyExact(capacity, 2);
+            }
+            entries = new NativeIsolate[capacity];
+            shift = Long.SIZE - Integer.numberOfTrailingZeros(capacity);
+        }
+
+        NativeIsolate get(long id) {
+            return entries[findSlot(id)];
+        }
+
+        private int findSlot(long id) {
+            // Use the high product bits because isolate addresses are aligned.
+            int index = (int) ((id * 0x9e3779b97f4a7c15L) >>> shift);
+            while (entries[index] != null && entries[index].isolateId != id) {
+                index = (index + 1) & (entries.length - 1);
+            }
+            return index;
+        }
+
+        Registry withChange(NativeIsolate remove, NativeIsolate add) {
+            Registry next = new Registry(size - (remove == null ? 0 : 1) + (add == null ? 0 : 1));
+            for (NativeIsolate entry : entries) {
+                if (entry != null && entry != remove) {
+                    next.entries[next.findSlot(entry.isolateId)] = entry;
+                }
+            }
+            if (add != null) {
+                next.entries[next.findSlot(add.isolateId)] = add;
+            }
+            return next;
+        }
     }
 }
