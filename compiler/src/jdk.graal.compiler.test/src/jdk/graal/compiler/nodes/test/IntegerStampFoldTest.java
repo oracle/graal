@@ -38,8 +38,10 @@ import jdk.graal.compiler.nodes.ConstantNode;
 import jdk.graal.compiler.nodes.NodeView;
 import jdk.graal.compiler.nodes.ParameterNode;
 import jdk.graal.compiler.nodes.ValueNode;
+import jdk.graal.compiler.nodes.calc.AndNode;
 import jdk.graal.compiler.nodes.calc.CompressBitsNode;
 import jdk.graal.compiler.nodes.calc.NegateNode;
+import jdk.graal.compiler.nodes.calc.RightShiftNode;
 import jdk.graal.compiler.nodes.calc.UnsignedRightShiftNode;
 import jdk.graal.compiler.test.GraalTest;
 import jdk.graal.compiler.util.EconomicHashSet;
@@ -132,6 +134,20 @@ public class IntegerStampFoldTest extends GraalTest {
         ValueNode innerShift = UnsignedRightShiftNode.create(parameter(8, -1, 0), ConstantNode.forInt(20), NodeView.DEFAULT);
         ValueNode combinedShift = UnsignedRightShiftNode.create(innerShift, ConstantNode.forInt(20), NodeView.DEFAULT);
         assertTrue(!combinedShift.isJavaConstant(), "narrow repeated unsigned shifts must not fold to a wide-shift zero constant: %s", combinedShift);
+    }
+
+    @Test
+    public void testNarrowRightShiftAndMaskCanonicalization() {
+        // The 8-bit shift is computed in 32 bits, so >> 25 leaves only bits 0-6 free of sign bits
+        // and a mask of 0x80 still observes a sign-filled bit.
+        ValueNode signBitMasked = AndNode.create(RightShiftNode.create(parameter(8, -128, 127), ConstantNode.forInt(25), NodeView.DEFAULT),
+                        ConstantNode.forIntegerBits(8, -128), NodeView.DEFAULT);
+        assertTrue(signBitMasked instanceof AndNode and && and.getX() instanceof RightShiftNode, "expected the narrow arithmetic shift to be kept: %s", signBitMasked);
+
+        ValueNode lowBitsMasked = AndNode.create(RightShiftNode.create(parameter(8, -128, 127), ConstantNode.forInt(1), NodeView.DEFAULT),
+                        ConstantNode.forIntegerBits(8, 0x7F), NodeView.DEFAULT);
+        assertTrue(lowBitsMasked instanceof AndNode and && and.getX() instanceof UnsignedRightShiftNode,
+                        "expected the narrow arithmetic shift to become an unsigned shift: %s", lowBitsMasked);
     }
 
     private static ParameterNode parameter(int bits, long lowerBound, long upperBound) {
