@@ -55,7 +55,7 @@ public class AndNodeCanonicalizationTest extends GraalCompilerTest {
     }
 
     public static int andSelfNegationIntReferenceSnippet(@SuppressWarnings("unused") int x) {
-        return -1;
+        return 0;
     }
 
     @Test
@@ -75,7 +75,7 @@ public class AndNodeCanonicalizationTest extends GraalCompilerTest {
     }
 
     public static long andSelfNegationLongReferenceSnippet(@SuppressWarnings("unused") long x) {
-        return -1L;
+        return 0L;
     }
 
     @Test
@@ -152,6 +152,6 @@ public class AndNodeCanonicalizationTest extends GraalCompilerTest {
         StructuredGraph referenceGraph = parseForCompile(getResolvedJavaMethod(referenceSnippet));
         StructuredGraph testGraph = parseForCompile(getResolvedJavaMethod(testSnippet));
         createCanonicalizerPhase().apply(testGraph, getDefaultHighTierContext());
-        assertEquals(referenceGraph, testGraph, true, false);
+        assertEquals(referenceGraph, testGraph, true, true);
     }
 }

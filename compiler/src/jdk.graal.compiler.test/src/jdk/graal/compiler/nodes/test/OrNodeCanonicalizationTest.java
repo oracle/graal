@@ -152,6 +152,6 @@ public class OrNodeCanonicalizationTest extends GraalCompilerTest {
         StructuredGraph referenceGraph = parseForCompile(getResolvedJavaMethod(referenceSnippet));
         StructuredGraph testGraph = parseForCompile(getResolvedJavaMethod(testSnippet));
         createCanonicalizerPhase().apply(testGraph, getDefaultHighTierContext());
-        assertEquals(referenceGraph, testGraph, true, false);
+        assertEquals(referenceGraph, testGraph, true, true);
     }
 }
