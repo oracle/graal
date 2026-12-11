@@ -24,16 +24,12 @@
  */
 package jdk.graal.compiler.truffle.hotspot;
 
-import java.util.Map;
+import static jdk.graal.compiler.truffle.hotspot.HotSpotTruffleCompilerImpl.Options.OutlineTruffleInterpreterBytecodeHandler;
 
-import jdk.graal.compiler.annotation.AnnotationValue;
-import jdk.graal.compiler.annotation.AnnotationValueSupport;
 import jdk.graal.compiler.core.phases.HighTier;
 import jdk.graal.compiler.options.OptionValues;
 import jdk.graal.compiler.phases.common.CanonicalizerPhase;
 import jdk.graal.compiler.truffle.host.HostInliningPhase;
-import jdk.vm.ci.meta.ResolvedJavaMethod;
-import jdk.vm.ci.meta.ResolvedJavaType;
 
 public class HotSpotHostInliningPhase extends HostInliningPhase {
 
@@ -50,17 +46,12 @@ public class HotSpotHostInliningPhase extends HostInliningPhase {
     }
 
     @Override
-    protected boolean forceShallowInline(CallTree caller, ResolvedJavaMethod callee, InliningPhaseContext context) {
-        if (super.forceShallowInline(caller, callee, context)) {
-            return true;
-        }
-
+    protected boolean isBytecodeHandlerInliningCandidate(CallTree caller, InliningPhaseContext context) {
         /*
-         * [GR-74052] Shallow inlining methods annotated with EarlyInline is a workaround on HotSpot
-         * to mitigate performance penalties from outlined bytecode handlers. Remove this workaround
-         * after [GR-72604] got resolved.
+         * Without outlining, a call from the switch to a small handler can be more expensive than
+         * the handler itself. Consider direct handler calls for regular inlining, but do not
+         * interfere with outlining when it is enabled. See GR-74052 and GR-72604.
          */
-        Map<ResolvedJavaType, AnnotationValue> declaredAnnotationValues = AnnotationValueSupport.getDeclaredAnnotationValues(callee);
-        return context.isBytecodeSwitch && caller.isRoot() && declaredAnnotationValues.containsKey(context.env.types().CompilerDirectives_EarlyInline);
+        return context.isBytecodeSwitch && caller.isRoot() && !OutlineTruffleInterpreterBytecodeHandler.getValue(context.options);
     }
 }

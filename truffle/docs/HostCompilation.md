@@ -36,7 +36,8 @@ If a method that is annotated with `@BytecodeInterpreterSwitch` calls a method w
 In other words, any such method will be treated by the inlining phase just as if it were part of the root bytecode switch method.
 This allows bytecode interpreter switches to be composed of multiple methods if needed.
 Helper methods in a split interpreter can also inline back into the root when they carry the same `@BytecodeInterpreterHandlerConfig`.
-By contrast, methods annotated with `@BytecodeInterpreterHandler` are intentionally not host-inlined directly into `@BytecodeInterpreterSwitch` methods, so that bytecode-handler outlining remains intact.
+When bytecode-handler outlining is enabled, host inlining leaves handler calls intact so they can be outlined.
+When outlining is disabled on HotSpot, a direct call from a configured switch to a `@BytecodeInterpreterHandler` can be inlined if it meets the regular host-inlining heuristics and leaves no calls on the handler's fast path.
 
 Native image, during closed world analysis, computes all methods that are reachable for runtime compilation.
 Any potentially reachable method from `RootNode.execute(...)` is determined as runtime compilable.

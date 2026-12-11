@@ -24,16 +24,23 @@
  */
 package jdk.graal.compiler.truffle.test;
 
+import static jdk.graal.compiler.truffle.hotspot.HotSpotTruffleCompilerImpl.Options.OutlineTruffleInterpreterBytecodeHandler;
+
+import java.util.List;
+
 import org.junit.Assert;
 import org.junit.Assume;
 import org.junit.Test;
 
 import com.oracle.truffle.api.CompilerDirectives.EarlyInline;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
+import com.oracle.truffle.api.HostCompilerDirectives.BytecodeInterpreterHandler;
+import com.oracle.truffle.api.HostCompilerDirectives.BytecodeInterpreterHandlerConfig;
+import com.oracle.truffle.api.HostCompilerDirectives.BytecodeInterpreterHandlerConfig.Argument;
 import com.oracle.truffle.api.HostCompilerDirectives.BytecodeInterpreterSwitch;
+import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
 import com.oracle.truffle.api.Truffle;
 
-import jdk.graal.compiler.annotation.AnnotationValue;
-import jdk.graal.compiler.annotation.AnnotationValueSupport;
 import jdk.graal.compiler.core.phases.HighTier;
 import jdk.graal.compiler.debug.DebugContext;
 import jdk.graal.compiler.hotspot.HotSpotBackend;
@@ -50,34 +57,27 @@ import jdk.graal.compiler.truffle.hotspot.TruffleCommunityCompilerConfiguration;
 import jdk.vm.ci.meta.ResolvedJavaMethod;
 
 /**
- * Regression tests for GR-74052.
- * <p>
- * This verifies the HotSpot-only workaround in {@link HotSpotHostInliningPhase} that force-shallow
- * inlines {@link EarlyInline EarlyInline}-annotated helpers at a {@link BytecodeInterpreterSwitch
- * BytecodeInterpreterSwitch} root even when regular host-inlining heuristics would reject the call.
- * <p>
- * This test becomes obsolete once HotSpot has direct bytecode-handler support and the workaround
- * can be removed as part of GR-72604.
+ * Verifies that HotSpot inlines only eligible bytecode handlers when outlining is disabled and
+ * does not force-inline methods annotated for guest compilation.
  */
 public class HotSpotHostInliningTest extends TruffleCompilerImplTest {
 
     @Test
-    public void testEarlyInlineForceShallowInline() throws Throwable {
+    public void testHandlerInlining() throws Throwable {
         Assume.assumeTrue("HotSpot-only test", getBackend() instanceof HotSpotBackend);
-
-        runTest("testWithoutEarlyInline");
-        runTest("testWithEarlyInline");
-        runTest("testShallowInline");
-    }
-
-    private void runTest(String methodName) throws Throwable {
-        // initialize the Truffle runtime to ensure that all intrinsics are applied
         Truffle.getRuntime();
 
+        runTest("smallHandlerSwitch", false, null);
+        runTest("smallHandlerSwitch", true, "smallHandler");
+        runTest("cutoffHandlerSwitch", false, "cutoffHandler");
+        runTest("handlerWithCallSwitch", false, "handlerWithCall");
+        runTest("earlyInlineHelperSwitch", false, "earlyInlineHelper");
+    }
+
+    private void runTest(String methodName, boolean outlineHandlers, String expectedInvoke) throws Throwable {
         ResolvedJavaMethod method = getResolvedJavaMethod(methodName);
-        AnnotationValue notInlined = AnnotationValueSupport.getAnnotationValue(method, HostInliningTest.ExpectNotInlined.class);
         OptionValues options = new OptionValues(HostInliningTest.createHostInliningOptions(HostInliningTest.NODE_COST_LIMIT, -1),
-                        HostInliningPhase.Options.TruffleHostInliningMaxSubtreeInvokes, 0);
+                        HostInliningPhase.Options.TruffleHostInliningMaxSubtreeInvokes, 2, OutlineTruffleInterpreterBytecodeHandler, outlineHandlers);
         StructuredGraph graph = parseForCompile(method, options);
 
         getMethod(methodName).invoke(null, 41);
@@ -85,9 +85,7 @@ public class HotSpotHostInliningTest extends TruffleCompilerImplTest {
         try (DebugContext.Scope _ = graph.getDebug().scope("Testing", method, graph)) {
             HighTierContext context = getEagerHighTierContext();
             getInstalledHostInliningPhase(options).apply(graph, context);
-            HostInliningTest.assertInvokesFound(graph,
-                            notInlined != null ? notInlined.getList("name", String.class) : null,
-                            notInlined != null ? notInlined.getList("count", Integer.class) : null);
+            HostInliningTest.assertInvokesFound(graph, expectedInvoke != null ? List.of(expectedInvoke) : null, expectedInvoke != null ? List.of(1) : null);
         }
     }
 
@@ -106,37 +104,52 @@ public class HotSpotHostInliningTest extends TruffleCompilerImplTest {
     }
 
     @BytecodeInterpreterSwitch
-    @HostInliningTest.ExpectNotInlined(name = {"method"}, count = {1})
-    static int testWithoutEarlyInline(int value) {
-        return method(value);
+    @BytecodeInterpreterHandlerConfig(maximumOperationCode = 0, arguments = {@Argument(returnValue = true)})
+    static int smallHandlerSwitch(int value) {
+        return smallHandler(value);
     }
 
     @BytecodeInterpreterSwitch
-    static int testWithEarlyInline(int value) {
-        return earlyInlineMethod(value);
+    @BytecodeInterpreterHandlerConfig(maximumOperationCode = 0, arguments = {@Argument(returnValue = true)})
+    static int cutoffHandlerSwitch(int value) {
+        return cutoffHandler(value);
     }
 
     @BytecodeInterpreterSwitch
-    @HostInliningTest.ExpectNotInlined(name = {"nestedMethod"}, count = {1})
-    static int testShallowInline(int value) {
-        return earlyInlineNestedMethod(value);
+    @BytecodeInterpreterHandlerConfig(maximumOperationCode = 0, arguments = {@Argument(returnValue = true)})
+    static int handlerWithCallSwitch(int value) {
+        return handlerWithCall(value);
     }
 
-    static int method(int value) {
+    @BytecodeInterpreterSwitch
+    static int earlyInlineHelperSwitch(int value) {
+        return earlyInlineHelper(value);
+    }
+
+    @BytecodeInterpreterHandler(0)
+    static int smallHandler(int value) {
         return value + 1;
     }
 
-    @EarlyInline
-    static int earlyInlineMethod(int value) {
+    @BytecodeInterpreterHandler(0)
+    @InliningCutoff
+    static int cutoffHandler(int value) {
         return value + 1;
     }
 
-    @EarlyInline
-    static int earlyInlineNestedMethod(int value) {
-        return nestedMethod(value);
+    @BytecodeInterpreterHandler(0)
+    static int handlerWithCall(int value) {
+        return boundary(value);
     }
 
-    static int nestedMethod(int value) {
+    @EarlyInline
+    @InliningCutoff
+    static int earlyInlineHelper(int value) {
+        return value + 1;
+    }
+
+    @TruffleBoundary
+    static int boundary(int value) {
         return value + 1;
     }
 }
