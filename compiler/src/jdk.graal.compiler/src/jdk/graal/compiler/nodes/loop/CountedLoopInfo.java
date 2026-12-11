@@ -575,11 +575,11 @@ public class CountedLoopInfo {
             range = initValue - endValue;
             absStride = -getLimitCheckedIV().constantStride();
         }
-        if (isLimitIncluded) {
-            range += 1;
-        }
-        long denominator = range + absStride - 1;
-        return Long.divideUnsigned(denominator, absStride);
+        // Divide before rounding: range + absStride - 1 can overflow even as an unsigned long.
+        // An inclusive limit needs floor(range / absStride) + 1, without incrementing range.
+        long quotient = Long.divideUnsigned(range, absStride);
+        boolean roundUp = isLimitIncluded || Long.remainderUnsigned(range, absStride) != 0;
+        return quotient + (roundUp ? 1 : 0);
     }
 
     public IntegerHelper getCounterIntegerHelper() {
