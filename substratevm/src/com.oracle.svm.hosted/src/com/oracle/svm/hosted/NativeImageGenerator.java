@@ -1075,6 +1075,7 @@ public class NativeImageGenerator {
                 installDefaultExceptionHandler(options, imageName);
                 SubstrateTarget target = createTarget();
                 ImageSingletons.add(Platform.class, loader.platform);
+                GuestImageGeneratorSupport.installPlatform(loader.platform);
                 ImageSingletons.add(SubstrateTarget.class, target);
                 GuestImageGeneratorSupport.setupTargetDescription(target);
 
