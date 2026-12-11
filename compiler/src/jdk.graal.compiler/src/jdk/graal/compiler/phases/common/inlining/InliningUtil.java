@@ -1160,7 +1160,7 @@ public class InliningUtil extends ValueMergeUtil {
             GraalError.guarantee(receiver.getStackKind() == JavaKind.Object, "unexpected receiver kind %s", receiver.getStackKind());
             // Use the original receiver so the type guard does not depend on the null guard.
             // Guard scheduling can then prioritize the speculation, including for a null receiver.
-            LoadHubOrNullNode receiverHub = graph.unique(new LoadHubOrNullNode(providers.getStampProvider(), receiver));
+            ValueNode receiverHub = graph.addOrUniqueWithInputs(LoadHubOrNullNode.create(receiver, providers));
             ConstantNode typeHub = ConstantNode.forConstant(receiverHub.stamp(NodeView.DEFAULT),
                             providers.getConstantReflection().asObjectHub(type), providers.getMetaAccess(), graph);
 
