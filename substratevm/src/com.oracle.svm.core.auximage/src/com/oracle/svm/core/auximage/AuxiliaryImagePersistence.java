@@ -337,6 +337,8 @@ final class AuxiliaryImagePersistence {
         }
 
         private void traverseReference(Object from, Object to, boolean callReplacers) {
+            control.maybePoll();
+
             assert from != null;
             assert to != null && to != CLEAR_REFERENCE_SENTINEL && to != NULL_SENTINEL;
             if (isDiscovered(to)) {
