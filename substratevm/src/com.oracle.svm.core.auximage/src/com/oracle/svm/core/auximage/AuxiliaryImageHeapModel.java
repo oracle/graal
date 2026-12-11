@@ -88,7 +88,6 @@ final class AuxiliaryImageHeapModel implements ImageHeap {
     }
 
     private static boolean isImmutable(Object obj) {
-        // GR-21784: retain sufficient analysis results to reliably decide at runtime
         return obj instanceof String || obj instanceof Byte || obj instanceof Character || obj instanceof Short || obj instanceof Integer ||
                         obj instanceof Long || obj instanceof Float || obj instanceof Double || obj instanceof Boolean || obj instanceof StoredContinuation;
     }
