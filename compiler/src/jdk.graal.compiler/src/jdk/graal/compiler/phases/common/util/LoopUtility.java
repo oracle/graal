@@ -850,7 +850,7 @@ public class LoopUtility {
              * divided by a constant specifying how many abstract instructions code size increase we
              * are willing to spend per abstract cycle performance reduction
              */
-            double sizeIncrease = (double) loopSize / (double) costReductionFactor;
+            double sizeIncrease = (double) estimatePartialUnrollSizeIncrease(loop, loopSize) / (double) costReductionFactor;
             double cost = endCostIncrease + exitCostIncrease + sizeIncrease;
             boolean doUnroll = benefit >= cost || ForceUnroll.getValue(loopBegin.getOptions());
             if (doUnroll) {
@@ -866,6 +866,32 @@ public class LoopUtility {
         debug.log(DebugContext.BASIC_LEVEL, "shouldPartiallyUnroll %s unrolled loop is too large %s, inverted? %s ", loopBegin, loopSize, loop.counted().isInverted());
         return false;
 
+    }
+
+    /**
+     * Estimates the size of the additional segment in a partial unroll.
+     *
+     * @param loop the counted loop being considered for partial unrolling
+     * @param loopSize the estimated size of the entire loop in {@linkplain NodeSize} units
+     * @return the estimated size increase in {@linkplain NodeSize} units
+     */
+    public static int estimatePartialUnrollSizeIncrease(Loop loop, int loopSize) {
+        LoopBeginNode loopBegin = loop.loopBegin();
+        int duplicationSize = loopSize;
+        /*
+         * Discount the reused limit test, its sole-use condition, the counted exit, and the
+         * backedge when stitching into a main loop with a single backedge. Loops with multiple
+         * backedges need a merge before stitching, so use the full loop size for the merge
+         * decision.
+         */
+        if (loopBegin.isMainLoop() && loopBegin.loopEnds().count() == 1) {
+            IfNode limitTest = loop.counted().getLimitTest();
+            assert limitTest.condition().hasExactlyOneUsage() : "Only loops with a single-use counted condition are eligible for partial unrolling";
+            duplicationSize -= limitTest.estimatedNodeSize().value + limitTest.condition().estimatedNodeSize().value + loop.counted().getCountedExit().estimatedNodeSize().value;
+            duplicationSize -= loopBegin.getSingleLoopEnd().estimatedNodeSize().value;
+            assert duplicationSize >= 0 : "Shared control exceeds loop size: " + duplicationSize;
+        }
+        return duplicationSize;
     }
 
     /**
