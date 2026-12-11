@@ -28,8 +28,21 @@ package jdk.graal.compiler.core.test;
 import org.junit.Assert;
 import org.junit.Test;
 
+import jdk.graal.compiler.core.common.type.StampFactory;
+import jdk.graal.compiler.core.common.type.StampPair;
+import jdk.graal.compiler.core.common.type.TypeReference;
+import jdk.graal.compiler.nodes.FixedGuardNode;
+import jdk.graal.compiler.nodes.ParameterNode;
+import jdk.graal.compiler.nodes.PiNode;
+import jdk.graal.compiler.nodes.ReturnNode;
 import jdk.graal.compiler.nodes.StructuredGraph;
+import jdk.graal.compiler.nodes.StructuredGraph.AllowAssumptions;
+import jdk.graal.compiler.nodes.ValueNode;
+import jdk.graal.compiler.nodes.debug.BlackholeNode;
 import jdk.graal.compiler.nodes.extended.LoadHubOrNullNode;
+import jdk.graal.compiler.nodes.java.InstanceOfNode;
+import jdk.vm.ci.meta.DeoptimizationAction;
+import jdk.vm.ci.meta.DeoptimizationReason;
 
 /**
  * Exercises nullable hub lookups on different refinements of the same receiver.
@@ -91,9 +104,35 @@ public class LoadHubOrNullPiTest extends GraalCompilerTest {
         test("piChainSnippet", new Base(), Parent.class);
     }
 
+    @Test
+    public void shareNullableLookupsThroughPi() {
+        StructuredGraph graph = new StructuredGraph.Builder(getInitialOptions(), getDebugContext(), AllowAssumptions.NO).build();
+        ValueNode receiver = graph.addWithoutUnique(new ParameterNode(0, StampPair.createSingle(StampFactory.object())));
+        TypeReference type = TypeReference.createTrustedWithoutAssumptions(getMetaAccess().lookupJavaType(Base.class));
+        var condition = graph.addOrUniqueWithInputs(InstanceOfNode.createAllowNull(type, receiver, null, null));
+        FixedGuardNode guard = graph.add(new FixedGuardNode(condition, DeoptimizationReason.ClassCastException, DeoptimizationAction.InvalidateReprofile));
+        ValueNode cast = graph.addOrUniqueWithInputs(PiNode.create(receiver, StampFactory.object(type), guard));
+
+        LoadHubOrNullNode original = graph.unique(new LoadHubOrNullNode(getProviders().getStampProvider(), receiver));
+        LoadHubOrNullNode refined = graph.unique(new LoadHubOrNullNode(getProviders().getStampProvider(), cast));
+        BlackholeNode use = graph.add(new BlackholeNode(original));
+        ReturnNode ret = graph.add(new ReturnNode(refined));
+        graph.start().setNext(use);
+        use.setNext(guard);
+        guard.setNext(ret);
+
+        createCanonicalizerPhase().apply(graph, getProviders());
+        Assert.assertSame("Nullable lookups should share the original hub load", original, ret.result());
+    }
+
     @Override
     protected void checkMidTierGraph(StructuredGraph graph) {
         super.checkMidTierGraph(graph);
-        Assert.assertEquals("Exact type checks should share the nullable hub lookup", 1, graph.getNodes().filter(LoadHubOrNullNode.class).count());
+        int nullableHubs = graph.getNodes().filter(LoadHubOrNullNode.class).count();
+        if (graph.method().getName().equals("piChainSnippet")) {
+            Assert.assertEquals("The receiver is proven non-null by instanceof", 0, nullableHubs);
+        } else {
+            Assert.assertEquals("The first exact type check has a nullable receiver", 1, nullableHubs);
+        }
     }
 }
