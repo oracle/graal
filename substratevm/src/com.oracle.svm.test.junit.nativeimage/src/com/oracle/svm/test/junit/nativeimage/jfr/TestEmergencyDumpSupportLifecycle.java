@@ -62,6 +62,7 @@ public class TestEmergencyDumpSupportLifecycle extends JfrEmergencyDumpTest {
         AbstractJfrEmergencyDumpSupport support = getEmergencyDumpSupport();
         String originalUserDir = System.getProperty("user.dir");
         Path dumpFile = Path.of("svm_oom_pid_" + ProcessHandle.current().pid() + ".jfr");
+        recordingFiles.track(dumpFile);
         try {
             support.initialize();
             Files.deleteIfExists(dumpFile);
@@ -76,7 +77,6 @@ public class TestEmergencyDumpSupportLifecycle extends JfrEmergencyDumpTest {
 
             assertTrue("emergency dump file does not exist.", Files.exists(dumpFile));
         } finally {
-            Files.deleteIfExists(dumpFile);
             if (originalUserDir == null) {
                 System.clearProperty("user.dir");
             } else {

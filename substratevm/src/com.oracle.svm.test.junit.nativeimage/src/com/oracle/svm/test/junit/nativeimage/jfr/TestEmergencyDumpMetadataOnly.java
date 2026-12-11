@@ -47,7 +47,7 @@ public class TestEmergencyDumpMetadataOnly extends JfrEmergencyDumpTest {
     @Test
     public void test() throws Throwable {
         String[] events = new String[]{JfrEvent.DumpReason.getName()};
-        Path dumpFile = getEmergencyDumpFile();
+        Path dumpFile = recordingFiles.track(getEmergencyDumpFile());
         Files.deleteIfExists(dumpFile);
 
         Recording recording = null;
@@ -71,7 +71,6 @@ public class TestEmergencyDumpMetadataOnly extends JfrEmergencyDumpTest {
                     recording.close();
                 }
             } finally {
-                Files.deleteIfExists(dumpFile);
                 assertNoResidualTestedEvents(events);
             }
         }

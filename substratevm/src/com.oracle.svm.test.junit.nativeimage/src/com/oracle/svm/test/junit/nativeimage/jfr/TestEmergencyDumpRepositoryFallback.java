@@ -25,22 +25,23 @@
 
 package com.oracle.svm.test.junit.nativeimage.jfr;
 
+import static java.nio.file.StandardCopyOption.REPLACE_EXISTING;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
-import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
-import java.util.Comparator;
 import java.util.List;
 
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 
 import com.oracle.svm.core.jfr.AbstractJfrEmergencyDumpSupport;
 import com.oracle.svm.core.jfr.JfrEvent;
 import com.oracle.svm.core.jfr.SubstrateJVM;
-import com.oracle.svm.shared.util.ClassUtil;
 import com.oracle.svm.test.junit.nativeimage.jfr.events.StringEvent;
 
 import jdk.jfr.Configuration;
@@ -52,48 +53,47 @@ public class TestEmergencyDumpRepositoryFallback extends JfrEmergencyDumpTest {
     private static final String OUT_OF_MEMORY_REASON = "Out of Memory";
     private static final String NON_ASCII_PATH_PART = "Gr\u00fc\u00dfe_\u4f60\u597d";
 
+    @Rule public final TemporaryFolder temporaryFolder = TemporaryFolder.builder().assureDeletion().build();
+
     @Test
     public void testRepositoryEmergencyChunkIsMergedIntoEmergencyDump() throws Throwable {
+        /* Use separate non-ASCII paths for the emergency chunk and the final dump. */
         AbstractJfrEmergencyDumpSupport support = getEmergencyDumpSupport();
-        String tempDirectoryPrefix = ClassUtil.getUnqualifiedName(getClass()) + "-" + NON_ASCII_PATH_PART;
-        Path repositoryDir = Files.createTempDirectory(tempDirectoryPrefix + "-repository-");
-        Path dumpDir = Files.createTempDirectory(tempDirectoryPrefix + "-dump-");
+        Path repositoryDir = temporaryFolder.newFolder("repository-" + NON_ASCII_PATH_PART).toPath();
+        Path dumpDir = temporaryFolder.newFolder("dump-" + NON_ASCII_PATH_PART).toPath();
+        Path fallbackFile = Path.of("svm_oom_pid_" + ProcessHandle.current().pid() + ".jfr");
+        Path dumpFile = dumpDir.resolve(fallbackFile);
+        boolean fallbackWasAbsent = Files.notExists(fallbackFile);
+        resetEmergencyChunkPathCallCount(support);
+        SubstrateJVM.get().setRepositoryLocation(repositoryDir.toString());
+        SubstrateJVM.get().setDumpPath(dumpDir.toString());
+
+        /* Force the VM to create an emergency repository chunk and emit the dump. */
         String[] events = new String[]{STRING_EVENT_NAME, JfrEvent.DumpReason.getName()};
-        try {
-            resetEmergencyChunkPathCallCount(support);
-            SubstrateJVM.get().setRepositoryLocation(repositoryDir.toString());
-            SubstrateJVM.get().setDumpPath(dumpDir.toString());
-
-            Recording recording = null;
-            try {
-                recording = createInMemoryRecording(events);
-                /*
-                 * JFR may already have an active repository chunk open for the recording. Close it so
-                 * dumpOnOutOfMemoryError() has to create the emergency repository chunk itself.
-                 */
-                SubstrateJVM.get().setOutput(null);
-                emitStringEvent("repository-fallback");
-                SubstrateJVM.get().dumpOnOutOfMemoryError();
-                recording.stop();
-            } finally {
-                if (recording != null) {
-                    recording.close();
-                }
-            }
-
-            assertTrue("expected repository fallback emergency chunk path to be used",
-                            getEmergencyChunkPathCallCount(support) > 0);
-
-            Path dumpFile = dumpDir.resolve("svm_oom_pid_" + ProcessHandle.current().pid() + ".jfr");
-            assertTrue("emergency dump file does not exist.", Files.exists(dumpFile));
-
-            List<RecordedEvent> dumpedEvents = getEvents(dumpFile, events, true);
-            assertEquals(2, dumpedEvents.size());
-            assertDumpContents(dumpedEvents);
+        Path retainedDump = null;
+        try (Recording recording = createInMemoryRecording(events)) {
+            /* Close any active repository chunk before requesting the dump. */
+            SubstrateJVM.get().setOutput(null);
+            emitStringEvent("repository-fallback");
+            SubstrateJVM.get().dumpOnOutOfMemoryError();
+            recording.stop();
         } finally {
-            deleteRecursively(repositoryDir);
-            deleteRecursively(dumpDir);
+            /* Move this run's dump outside the scratch directories before they are deleted. */
+            if (Files.isRegularFile(dumpFile)) {
+                retainedDump = Files.move(dumpFile, createTempJfrFile(), REPLACE_EXISTING);
+            } else if (fallbackWasAbsent && Files.isRegularFile(fallbackFile)) {
+                Files.move(fallbackFile, createTempJfrFile(), REPLACE_EXISTING);
+            }
         }
+
+        /* Verify that the runtime used the configured dump directory and merged the chunk. */
+        assertTrue("expected repository fallback emergency chunk path to be used",
+                        getEmergencyChunkPathCallCount(support) > 0);
+        assertNotNull("emergency dump missing from " + dumpDir, retainedDump);
+
+        List<RecordedEvent> dumpedEvents = getEvents(retainedDump, events, true);
+        assertEquals(2, dumpedEvents.size());
+        assertDumpContents(dumpedEvents);
     }
 
     private static Recording createInMemoryRecording(String[] events) throws Throwable {
@@ -128,25 +128,5 @@ public class TestEmergencyDumpRepositoryFallback extends JfrEmergencyDumpTest {
         }
         assertTrue("Expected StringEvent not found in emergency dump", foundStringEvent);
         assertTrue("Expected DumpReason event not found in emergency dump", foundDumpReason);
-    }
-
-    private static void deleteRecursively(Path root) throws IOException {
-        if (!Files.exists(root)) {
-            return;
-        }
-        try (var paths = Files.walk(root)) {
-            paths.sorted(Comparator.reverseOrder()).forEach(path -> {
-                try {
-                    Files.deleteIfExists(path);
-                } catch (IOException e) {
-                    throw new RuntimeException(e);
-                }
-            });
-        } catch (RuntimeException e) {
-            if (e.getCause() instanceof IOException ioException) {
-                throw ioException;
-            }
-            throw e;
-        }
     }
 }

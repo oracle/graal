@@ -49,37 +49,26 @@ public class TestRecordingDestinationPath extends JfrRecordingTest {
     public void testNonAsciiDestinationPath() throws Throwable {
         String[] events = new String[]{CLASS_EVENT_NAME};
         Path path = createNonAsciiJfrPath("destination");
-        try {
-            Recording recording = startRecording(events, getDefaultConfiguration(), null, path);
-            emitClassEvent();
+        Recording recording = startRecording(events, getDefaultConfiguration(), null, path);
+        emitClassEvent();
 
-            stopRecording(recording, TestRecordingDestinationPath::validateEvents);
-        } finally {
-            Files.deleteIfExists(path);
-        }
+        stopRecording(recording, TestRecordingDestinationPath::validateEvents);
     }
 
     @Test
     public void testNonAsciiDumpPath() throws Throwable {
         String[] events = new String[]{CLASS_EVENT_NAME};
         Path path = createNonAsciiJfrPath("dump");
-        Recording recording = null;
-        try {
-            recording = createInMemoryRecording(events);
+        try (Recording recording = createInMemoryRecording(events)) {
             emitClassEvent();
 
             recording.dump(path);
             checkRecording(TestRecordingDestinationPath::validateEvents, path, new JfrRecordingState(events), true);
-        } finally {
-            if (recording != null) {
-                recording.close();
-            }
-            Files.deleteIfExists(path);
         }
     }
 
-    private static Path createNonAsciiJfrPath(String prefix) throws IOException {
-        return Files.createTempFile("TestRecordingDestinationPath_" + prefix + "_" + NON_ASCII_PATH_PART + "_", ".jfr");
+    private Path createNonAsciiJfrPath(String prefix) throws IOException {
+        return recordingFiles.track(Files.createTempFile("TestRecordingDestinationPath_" + prefix + "_" + NON_ASCII_PATH_PART + "_", ".jfr"));
     }
 
     private static Recording createInMemoryRecording(String[] events) throws Throwable {

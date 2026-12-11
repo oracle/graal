@@ -1320,7 +1320,9 @@ def _native_junit(
             group_image_args = ['-ea', '-esa'] + feature_args + build_args + list(group_build_args) + extra_image_args + ['--macro:junit=' + group_unittest_file] + svm_experimental_options(['-H:Path=' + group_dir])
             unittest_image = native_image(group_image_args)
             image_pattern_replacement = unittest_image + ".exe" if mx.is_windows() else unittest_image
-            group_run_args = [arg.replace('${unittest.image}', image_pattern_replacement) for arg in run_args]
+            # Keep failed recordings outside the temporary image directory and within CI log collection.
+            failure_directory = join(mx.primary_suite().dir, 'graal_dumps', 'jfr')
+            group_run_args = ['-Dtest.jfr.failureDirectory=' + failure_directory] + [arg.replace('${unittest.image}', image_pattern_replacement) for arg in run_args]
             mx.log('Running: ' + ' '.join(map(shlex.quote, [unittest_image] + group_run_args)))
 
             effective_test_classes_per_run = test_classes_per_run if test_classes_per_run else sys.maxsize
