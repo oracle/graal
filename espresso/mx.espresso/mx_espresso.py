@@ -74,17 +74,13 @@ def _java_truffle_command(args):
     return [java, '-truffle'] + args
 
 
-def _espresso_standalone_command(args, with_sulong=False, allow_jacoco=True, jdk=None, use_optimized_runtime=True, force_cp=False):
+def _espresso_standalone_command(args, with_sulong=False, jdk=None, use_optimized_runtime=True, force_cp=False):
     """Espresso standalone command from distribution jars + arguments"""
     vm_args, args = mx.extract_VM_args(args, useDoubleDash=True, defaultAllVMArgs=False)
     distributions = ['ESPRESSO', 'ESPRESSO_LAUNCHER', 'ESPRESSO_LIBS_RESOURCES', 'ESPRESSO_RUNTIME_RESOURCES', 'TRUFFLE_NFI_LIBFFI']
     distributions += resolve_truffle_dist_names(use_optimized_runtime=use_optimized_runtime)
     if with_sulong:
         distributions += ['SULONG_NFI', 'SULONG_NATIVE']
-    if allow_jacoco:
-        jacoco_args = ['--vm.' + arg for arg in mx_gate.get_jacoco_agent_args() or []]
-    else:
-        jacoco_args = []
     jdk = jdk or mx.get_jdk()
     if jdk.version >= mx.VersionSpec("24"):
         # adopt "JDK-8342380: Implement JEP 498: Warn upon Use of Memory-Access Methods in sun.misc.Unsafe"
@@ -95,7 +91,6 @@ def _espresso_standalone_command(args, with_sulong=False, allow_jacoco=True, jdk
     return (
         vm_args
         + mx.get_runtime_jvm_args(distributions, jdk=jdk, force_cp=force_cp)
-        + jacoco_args
         # This is needed for Truffle since JEP 472: Prepare to Restrict the Use of JNI
         + ['--enable-native-access=' + ('ALL-UNNAMED' if force_cp else 'org.graalvm.truffle')]
         + ([main_class] if force_cp else ["--module", "org.graalvm.espresso.launcher/" + main_class]) + args
@@ -186,7 +181,7 @@ def _run_espresso_meta(args, nonZeroIsFatal=True, timeout=None):
     """Run Espresso (standalone) on Espresso (launcher)"""
     return _run_espresso([
         '--vm.Xss4m',
-    ] + _espresso_standalone_command(args, allow_jacoco=False, jdk=_espresso_input_jdk(), use_optimized_runtime=False), nonZeroIsFatal=nonZeroIsFatal, timeout=timeout)
+    ] + _espresso_standalone_command(args, jdk=_espresso_input_jdk(), use_optimized_runtime=False), nonZeroIsFatal=nonZeroIsFatal, timeout=timeout)
 
 
 def _run_verify_imports(s):
