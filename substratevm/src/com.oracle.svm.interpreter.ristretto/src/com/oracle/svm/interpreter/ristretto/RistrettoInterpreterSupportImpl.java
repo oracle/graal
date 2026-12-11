@@ -90,6 +90,13 @@ final class RistrettoInterpreterSupportImpl implements RistrettoInterpreterSuppo
     }
 
     @Override
+    @AlwaysInline("Keep ordinary interpreted calls in the dispatcher")
+    public boolean needsCompiledEntryLookup(InterpreterResolvedJavaMethod method) {
+        RistrettoMethod rMethod = (RistrettoMethod) method.getRistrettoMethod();
+        return (rMethod != null && rMethod.installedCode != null) || isJITXCompEnabled();
+    }
+
+    @Override
     @Uninterruptible(reason = "Prevent a safepoint between checking an installed Ristretto entry point and entering it.", callerMustBe = true)
     public CFunctionPointer getInstalledCodeEntryPoint(InterpreterResolvedJavaMethod method) {
         RistrettoMethod rMethod = (RistrettoMethod) method.getRistrettoMethod();
