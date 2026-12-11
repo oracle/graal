@@ -134,8 +134,7 @@ public class HostedJavaThreadsFeature extends JavaThreadsFeature {
 
             @Override
             public Object transform(Object receiver, Object originalValue) {
-                ThreadGroup group = (ThreadGroup) receiver;
-                return reachableThreadGroups.get(group).ngroups;
+                return requireReachableThreadGroup((ThreadGroup) receiver).ngroups;
             }
         });
 
@@ -153,8 +152,7 @@ public class HostedJavaThreadsFeature extends JavaThreadsFeature {
 
             @Override
             public Object transform(Object receiver, Object originalValue) {
-                ThreadGroup group = (ThreadGroup) receiver;
-                return reachableThreadGroups.get(group).groups;
+                return requireReachableThreadGroup((ThreadGroup) receiver).groups;
             }
         });
 
@@ -173,6 +171,13 @@ public class HostedJavaThreadsFeature extends JavaThreadsFeature {
         resetThreadTracker(access, "java.util.jar.JarFile$ThreadTrackHolder", "TRACKER", trackerType);
         resetThreadTracker(access, "jdk.internal.event.EventHelper$ThreadTrackHolder", "TRACKER", trackerType);
         resetThreadTracker(access, "sun.security.provider.certpath.ForwardBuilder$ThreadTrackerHolder", "AIA_TRACKER", trackerType);
+    }
+
+    /** Thread-group field transformers may only use groups registered during analysis. */
+    private ReachableThreadGroup requireReachableThreadGroup(ThreadGroup group) {
+        ReachableThreadGroup reachableGroup = reachableThreadGroups.get(group);
+        UserError.guarantee(reachableGroup != null, "Cannot write thread group '%s' to the image heap: it was not registered as reachable during analysis.", group.getName());
+        return reachableGroup;
     }
 
     /**
