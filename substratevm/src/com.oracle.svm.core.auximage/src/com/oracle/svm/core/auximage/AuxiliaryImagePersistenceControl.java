@@ -31,7 +31,7 @@ import org.graalvm.word.impl.Word;
 import com.oracle.svm.shared.util.VMError;
 
 final class AuxiliaryImagePersistenceControl {
-    private static final int MAYBEPOLL_INTERVAL_BITMASK = 64 - 1;
+    private static final int MAYBEPOLL_INTERVAL_BITMASK = 16384 - 1;
 
     private final AuxiliaryImagePersistenceCallback callback;
     private int count;
@@ -46,6 +46,7 @@ final class AuxiliaryImagePersistenceControl {
     }
 
     public void poll() throws AuxiliaryImagePersistenceCancelledException {
+        count = 0;
         if (shouldCancel()) {
             throw new AuxiliaryImagePersistenceCancelledException();
         }
