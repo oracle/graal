@@ -32,6 +32,7 @@ A Truffle guest language implementation must ensure that a safepoint is polled r
 For example, a single arithmetic expression completes within a constant number of CPU cycles.
 However, a loop that summarizes values over an array uses a non-constant time dependent on the actual array size.
 This typically means that safepoints are best polled at the end of loops and at the end of function or method calls to cover recursion.
+The Truffle runtime polls on both normal and exceptional call target exits, including for Bytecode DSL interpreters.
 In addition, any guest language code that blocks the execution, like guest language locks, need to use the  `TruffleSafepoint.setBlocked(Interrupter)` API to allow cooperative polling of safepoints while the thread is waiting.
 
 Calls to `@TruffleBoundary` methods do not introduce implicit guest safepoints in compiled guest code.
