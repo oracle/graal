@@ -31,6 +31,8 @@ import jdk.graal.compiler.api.directives.GraalDirectives;
 import jdk.graal.compiler.core.common.GraalOptions;
 import jdk.graal.compiler.core.test.GraalCompilerTest;
 import jdk.graal.compiler.loop.phases.LoopPeelingPhase;
+import jdk.graal.compiler.nodes.FrameState;
+import jdk.graal.compiler.nodes.LoopBeginNode;
 import jdk.graal.compiler.nodes.StructuredGraph;
 import jdk.graal.compiler.nodes.StructuredGraph.AllowAssumptions;
 import jdk.graal.compiler.nodes.loop.DefaultLoopPolicies;
@@ -40,6 +42,7 @@ import jdk.graal.compiler.phases.common.CanonicalizerPhase;
 import jdk.graal.compiler.phases.common.DisableOverflownCountedLoopsPhase;
 import jdk.graal.compiler.phases.util.GraphOrder;
 import jdk.graal.compiler.virtual.phases.ea.PartialEscapePhase;
+import org.junit.Assert;
 import org.junit.Test;
 
 import jdk.graal.compiler.loop.phases.SimulationBasedLoopPeeling;
@@ -362,6 +365,64 @@ public class SimulationBasedLoopPeelingRegressionTest extends GraalCompilerTest 
         g.clearAllStateAfterForTestingOnly();
         CanonicalizerPhase.create().apply(g, getDefaultHighTierContext());
         assert GraphOrder.assertSchedulableGraph(g);
+    }
+
+    public static long deadFrameStateSnippet(byte x, byte y) {
+        int init = 2147483520 + x * 2;
+        int lim = 2147483447 + y;
+        long s = 0;
+        long n = 0;
+        int i = init;
+        do {
+            s += Math.min(1, 1);
+            n++;
+            i--;
+        } while (i > lim);
+        return s * 31 + n;
+    }
+
+    @BytecodeParserForceInline
+    public static int minWrapper() {
+        return Math.min(1, 1);
+    }
+
+    public static long deadOuterFrameStateSnippet(byte x, byte y) {
+        int init = 2147483520 + x * 2;
+        int lim = 2147483447 + y;
+        long s = 0;
+        long n = 0;
+        int i = init;
+        do {
+            s += minWrapper();
+            n++;
+            i--;
+        } while (i > lim);
+        return s * 31 + n;
+    }
+
+    @Test
+    public void testDeadFrameState() {
+        testDeadFrameState("deadFrameStateSnippet");
+    }
+
+    @Test
+    public void testDeadOuterFrameState() {
+        testDeadFrameState("deadOuterFrameStateSnippet");
+    }
+
+    private void testDeadFrameState(String snippet) {
+        OptionValues options = new OptionValues(getInitialOptions(), LoopPolicies.Options.PeelALot, true,
+                        LoopPeelingPhase.Options.IterativePeelingLimit, 1);
+        // The before-state for the intrinsified Math.min must be removed during parsing.
+        // Run peeling without prior canonicalization to expose any retained loop phis.
+        StructuredGraph graph = parseEager(snippet, AllowAssumptions.NO, options);
+        Assert.assertFalse("calls must be inlined during parsing", graph.getInvokes().iterator().hasNext());
+        bindArguments(graph, new Object[]{(byte) 127, (byte) -127});
+        Assert.assertTrue("parser must remove unused frame states", graph.getNodes(FrameState.TYPE).filter(s -> s.hasNoUsages()).isEmpty());
+        new DisableOverflownCountedLoopsPhase().apply(graph);
+        new LoopPeelingPhase(new DefaultLoopPolicies(), CanonicalizerPhase.create()).apply(graph, getDefaultHighTierContext());
+        Assert.assertEquals("peelings", 1, graph.getNodes(LoopBeginNode.TYPE).first().peelings());
+        Assert.assertTrue(GraphOrder.assertSchedulableGraph(graph));
     }
 
     @Test
