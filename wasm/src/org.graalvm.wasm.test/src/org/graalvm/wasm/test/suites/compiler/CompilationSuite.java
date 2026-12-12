@@ -44,12 +44,16 @@ import static org.graalvm.wasm.test.WasmTestUtils.hexStringToByteArray;
 import static org.graalvm.wasm.utils.WasmBinaryTools.compileWat;
 
 import java.io.IOException;
+import java.util.Map;
 
 import org.graalvm.polyglot.Context;
 import org.graalvm.polyglot.Engine;
 import org.graalvm.polyglot.Source;
 import org.graalvm.polyglot.Value;
 import org.graalvm.polyglot.io.ByteSequence;
+import org.graalvm.polyglot.proxy.ProxyArray;
+import org.graalvm.polyglot.proxy.ProxyExecutable;
+import org.graalvm.polyglot.proxy.ProxyObject;
 import org.graalvm.wasm.WasmConstant;
 import org.graalvm.wasm.WasmLanguage;
 import org.graalvm.wasm.vector.Vector128Ops;
@@ -58,6 +62,38 @@ import org.junit.Assume;
 import org.junit.Test;
 
 public class CompilationSuite {
+
+    /**
+     * Tests compilation of host imports returning {@code externref} or {@code (i32, externref)}.
+     */
+    @Test
+    public void importedReferenceResultsCompile() throws IOException, InterruptedException {
+        Assume.assumeTrue("Optimizing runtime is not available", Engine.supportsCompilation());
+        byte[] binary = compileWat("imported-reference-results", """
+                        (module
+                          (import "env" "single" (func $single (result externref)))
+                          (import "env" "multi" (func $multi (result i32 externref)))
+                          (func (export "single") (result externref) call $single)
+                          (func (export "multi") (result i32 externref) call $multi))
+                        """);
+        Source source = Source.newBuilder(WasmLanguage.ID, ByteSequence.create(binary), "imported-reference-results").build();
+        Context.Builder builder = Context.newBuilder(WasmLanguage.ID).allowExperimentalOptions(true);
+        builder.option("engine.BackgroundCompilation", "false");
+        builder.option("engine.CompilationFailureAction", "Throw");
+        builder.option("engine.CompileImmediately", "true");
+        try (Context context = builder.build()) {
+            ProxyExecutable single = args -> "ref";
+            ProxyExecutable multi = args -> ProxyArray.fromArray(42, "ref");
+            ProxyObject env = ProxyObject.fromMap(Map.of("single", single, "multi", multi));
+            Value exports = context.eval(source).newInstance(ProxyObject.fromMap(Map.of("env", env))).getMember("exports");
+            for (int i = 0; i < 3; i++) {
+                Assert.assertEquals("ref", exports.invokeMember("single").asString());
+                Value results = exports.invokeMember("multi");
+                Assert.assertEquals(42, results.getArrayElement(0).asInt());
+                Assert.assertEquals("ref", results.getArrayElement(1).asString());
+            }
+        }
+    }
 
     @Test
     public void fallbackWideningLoadsCompile() throws IOException, InterruptedException {
