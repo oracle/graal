@@ -130,6 +130,9 @@ public abstract class PointsToAnalysis extends AbstractAnalysisEngine {
                     ConstantReflectionProvider constantReflectionProvider, WordTypes wordTypes, UnsupportedFeatures unsupportedFeatures, DebugContext debugContext, TimerCollection timerCollection,
                     ClassInclusionPolicy classInclusionPolicy) {
         super(options, universe, hostVM, metaAccess, snippetReflectionProvider, constantReflectionProvider, wordTypes, unsupportedFeatures, debugContext, timerCollection, classInclusionPolicy);
+        if (!hostVM.isClosedTypeWorld() && !analysisPolicy.removeSaturatedTypeFlows()) {
+            throw AnalysisError.userError("Open-world points-to analysis requires -H:+" + PointstoOptions.RemoveSaturatedTypeFlows.getName() + " to represent unknown runtime types.");
+        }
         AnalysisError.guarantee(!analysisPolicy.removeSaturatedTypeFlows() || analysisPolicy.aliasArrayTypeFlows(),
                         "RemoveSaturatedTypeFlows requires AliasArrayTypeFlows.");
         AnalysisError.guarantee(!analysisPolicy.useConservativeUnsafeAccess() || analysisPolicy.removeSaturatedTypeFlows(),

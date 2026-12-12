@@ -41,13 +41,15 @@ import com.oracle.graal.pointsto.standalone.test.classes.StandalonePrimitivePred
 import com.oracle.graal.pointsto.util.AnalysisError;
 
 /**
+ * Checks user-facing configuration errors at analysis construction, before roots are registered.
+ * <p>
  * Verifies that context-sensitive analysis rejects primitive-value tracking and predicates, which
- * it does not support yet, whatever route selects the context-sensitive policy. Each test passes
- * its policy after any analysis options given on the command line, so every context-sensitive
- * policy is covered whatever policy the suite runs under. The diagnostic names the mode in effect,
- * the option that selected it, and the remedy.
+ * it does not support yet, whatever route selects the context-sensitive policy. Each predicate-rejection
+ * test passes its policy after any analysis options given on the command line, so every
+ * context-sensitive policy is covered whatever policy the suite runs under. The diagnostic names
+ * the mode in effect, the option that selected it, and the remedy.
  */
-public class StandaloneContextSensitivePredicateRejectionTest extends StandaloneAnalysisTest {
+public class StandaloneAnalysisConfigurationRejectionTest extends StandaloneAnalysisTest {
 
     private static final String TRACK_PRIMITIVE_VALUES = "-H:+TrackPrimitiveValues";
     private static final String USE_PREDICATES = "-H:+UsePredicates";
@@ -117,6 +119,13 @@ public class StandaloneContextSensitivePredicateRejectionTest extends Standalone
         String message = assertRejected(policyOption(ContextSensitivity.insens), ALLOCATION_SITE_SENSITIVE_HEAP, depth, USE_PREDICATES);
         assertContains(message, CALLING_CONTEXT_MODE + ALLOCATION_SITE_SENSITIVE_HEAP + " " + depth + ")", USE_PREDICATES, TURN_OFF_BOTH,
                         "select context-insensitive analysis with " + NO_ALLOCATION_SITE_SENSITIVE_HEAP + ".");
+    }
+
+    /** Open bounds require saturation even when conservative unsafe access does not require it. */
+    @Test
+    public void testOpenWorldWithoutSaturationRejected() {
+        String message = assertRejected("-H:-StandaloneClosedTypeWorld", "-H:-RemoveSaturatedTypeFlows", "-H:-UseConservativeUnsafeAccess");
+        assertContains(message, "Open-world points-to analysis requires -H:+RemoveSaturatedTypeFlows");
     }
 
     /**
