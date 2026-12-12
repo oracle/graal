@@ -549,10 +549,10 @@ public final class Shape {
             CompilerAsserts.neverPartOfCompilation();
             int flags = shapeFlags;
             if (shared) {
-                flags = shapeFlags | FLAG_SHARED_SHAPE;
+                flags |= FLAG_SHARED_SHAPE;
             }
             if (propertyAssumptions) {
-                flags = shapeFlags | FLAG_ALLOW_PROPERTY_ASSUMPTIONS;
+                flags |= FLAG_ALLOW_PROPERTY_ASSUMPTIONS;
             }
 
             int implicitCastFlags = (allowImplicitCastIntToDouble ? LayoutImpl.INT_TO_DOUBLE_FLAG : 0) | (allowImplicitCastIntToLong ? LayoutImpl.INT_TO_LONG_FLAG : 0);
@@ -1806,7 +1806,7 @@ public final class Shape {
                 Shape[] prevArray = (Shape[]) prev;
                 for (Shape prevShape : prevArray) {
                     if (prevShape == nextShape) {
-                        break;
+                        return;
                     }
                 }
                 Shape[] nextArray = Arrays.copyOf(prevArray, prevArray.length + 1);

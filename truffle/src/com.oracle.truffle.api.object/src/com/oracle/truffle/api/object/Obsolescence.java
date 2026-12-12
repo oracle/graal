@@ -115,12 +115,13 @@ abstract class Obsolescence {
         final LayoutImpl layout = thiz.getLayout();
         Shape thisParent = thiz;
         Shape otherParent = other;
-        Supplier<Shape> lastMergeResult = null;
+        Shape mergeThisParent = null;
+        Shape mergeOtherParent = null;
         int diff = 0;
         for (int i = 0; i < MaxMergeDepth; i++) {
             if (thisParent == otherParent) {
-                // found a common ancestor, so we are done
-                return lastMergeResult;
+                // Validate only the selected prefix pair, not the suffixes that will be replayed.
+                return mergeThisParent == null ? null : makeMergeResult(thiz, other, mergeThisParent, mergeOtherParent, checkOnly);
             }
 
             if (thisParent.getParent() == null || otherParent.getParent() == null) {
@@ -154,13 +155,9 @@ abstract class Obsolescence {
                     if (!isLocationCompatible(layout, thisLast.getLocation(), otherLast.getLocation())) {
                         return null;
                     }
-                    if (checkOnly) {
-                        // Dummy result indicating success.
-                        lastMergeResult = () -> null;
-                    } else {
-                        // We want to merge at the uppermost mismatch, so don't return immediately.
-                        lastMergeResult = makeMergeResult(thiz, other, thisParent, otherParent, thisLast, otherLast);
-                    }
+                    // We want to merge at the uppermost mismatch, so don't return immediately.
+                    mergeThisParent = thisParent;
+                    mergeOtherParent = otherParent;
                 }
             }
 
@@ -170,18 +167,28 @@ abstract class Obsolescence {
         return null;
     }
 
-    private static Supplier<Shape> makeMergeResult(Shape thiz, Shape other, Shape thisParent, Shape otherParent, Property thisProperty, Property otherProperty) {
+    private static Supplier<Shape> makeMergeResult(Shape thiz, Shape other, Shape thisParent, Shape otherParent, boolean checkOnly) {
         CompilerAsserts.neverPartOfCompilation();
+        Property thisProperty = thisParent.getLastProperty();
+        Property otherProperty = otherParent.getLastProperty();
         assert isSameProperty(thisProperty, otherProperty);
+        // A replacement can affect an earlier property, not just the candidate's last property.
+        boolean thisIsWider = isShapeAssignableFrom(thisParent, otherParent);
+        if (!thisIsWider && !isShapeAssignableFrom(otherParent, thisParent)) {
+            return null;
+        }
+        if (checkOnly) {
+            // Dummy result indicating success, after validating the complete prefix maps.
+            return () -> null;
+        }
         return () -> {
             Shape succ = null;
             if (thiz.isValid() && other.isValid() && thisParent.isValid() && otherParent.isValid()) {
-                LayoutImpl layout = thisParent.getLayout();
-                if (isLocationAssignableFrom(layout, thisProperty.getLocation(), otherProperty.getLocation())) {
+                if (thisIsWider) {
                     markObsolete(otherParent, thisParent, otherProperty, thisProperty);
                     assert !otherParent.isValid();
                     succ = thiz; // this shape is wider
-                } else if (isLocationAssignableFrom(layout, otherProperty.getLocation(), thisProperty.getLocation())) {
+                } else {
                     markObsolete(thisParent, otherParent, thisProperty, otherProperty);
                     assert !thisParent.isValid();
                     succ = other; // other shape is wider
@@ -192,6 +199,21 @@ abstract class Obsolescence {
             }
             return succ;
         };
+    }
+
+    /**
+     * Check that the destination prefix can store every source property, including hidden keys.
+     */
+    private static boolean isShapeAssignableFrom(Shape destination, Shape source) {
+        if (destination.getPropertyMap().size() != source.getPropertyMap().size()) {
+            return false;
+        }
+        return source.getPropertyMap().allEntriesMatch(entry -> {
+            Property sourceProperty = entry.getValue();
+            Property destinationProperty = destination.getProperty(entry.getKey());
+            return destinationProperty != null && destinationProperty.getFlags() == sourceProperty.getFlags() &&
+                            isLocationAssignableFrom(destination.getLayout(), destinationProperty.getLocation(), sourceProperty.getLocation());
+        });
     }
 
     public static boolean isLocationCompatible(LayoutImpl layout, Location thisLoc, Location otherLoc) {

@@ -41,6 +41,9 @@
 package com.oracle.truffle.api.object;
 
 import java.util.Iterator;
+import java.util.Map;
+import java.util.Objects;
+import java.util.function.Predicate;
 
 /**
  * Immutable property map.
@@ -75,4 +78,17 @@ abstract class PropertyMap implements ImmutableMap<Object, Property> {
     public abstract PropertyMap replaceCopy(Property oldValue, Property newValue);
 
     public abstract PropertyMap removeCopy(Property value);
+
+    /**
+     * Tests entries in unspecified order, stopping at the first predicate failure.
+     */
+    public boolean allEntriesMatch(Predicate<? super Map.Entry<Object, Property>> predicate) {
+        Objects.requireNonNull(predicate);
+        for (Map.Entry<Object, Property> entry : entrySet()) {
+            if (!predicate.test(entry)) {
+                return false;
+            }
+        }
+        return true;
+    }
 }
