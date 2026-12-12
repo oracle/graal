@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2013, 2024, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2013, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -136,7 +136,8 @@ public final class HotSpotTruffleRuntime extends OptimizedTruffleRuntime {
      */
     private void onFirstCompilation() {
         installDefaultListeners();
-        // make sure lookup types are installed lazily when the first compilation is scheduled
+        // Load guest lookup types before the compiler thread needs them. Host types were loaded
+        // before registering the runtime.
         getLookupTypes();
     }
 

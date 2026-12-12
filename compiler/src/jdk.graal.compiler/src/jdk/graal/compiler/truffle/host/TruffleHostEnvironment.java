@@ -189,7 +189,7 @@ public abstract class TruffleHostEnvironment {
         boolean isBytecodeInterpreterSwitchBoundary = hostTypes.BytecodeInterpreterSwitchBoundary != null &&
                         declaredAnnotationValues.containsKey(unwrapType.apply(hostTypes.BytecodeInterpreterSwitchBoundary));
         boolean isInliningCutoff = declaredAnnotationValues.containsKey(unwrapType.apply(hostTypes.InliningCutoff));
-        boolean isInliningRoot = hostTypes.InliningRoot != null && declaredAnnotationValues.containsKey(unwrapType.apply(hostTypes.InliningRoot));
+        boolean isInliningRoot = declaredAnnotationValues.containsKey(unwrapType.apply(hostTypes.InliningRoot));
         return new HostMethodInfo(isTruffleBoundary, isBytecodeInterpreterSwitch, isBytecodeInterpreterHandler, isBytecodeInterpreterHandlerConfig, isBytecodeInterpreterSwitchBoundary,
                         isInliningCutoff, isInliningRoot);
     }

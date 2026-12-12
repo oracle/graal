@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2025, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -56,7 +56,7 @@ public final class TruffleVersions {
 
     public static final int MIN_JDK_VERSION = 25;
     public static final int MAX_JDK_VERSION = 26;
-    public static final Version MIN_COMPILER_VERSION = Version.create(25, 1, 0);
+    public static final Version MIN_COMPILER_VERSION = Version.create(25, 7, 0);
     public static final Version NEXT_VERSION_UPDATE = Version.create(25, 8);
     public static final Version TRUFFLE_API_VERSION;
     static {
