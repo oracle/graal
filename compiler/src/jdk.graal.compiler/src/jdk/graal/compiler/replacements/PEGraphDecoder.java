@@ -171,6 +171,17 @@ import jdk.vm.ci.meta.ResolvedJavaType;
  */
 public abstract class PEGraphDecoder extends SimplifyingGraphDecoder {
 
+    protected ValueNode replacePluginResult(@SuppressWarnings("unused") FixedWithNextNode result) {
+        return null;
+    }
+
+    protected void afterInvocationPlugin(@SuppressWarnings("unused") FixedWithNextNode predecessor, @SuppressWarnings("unused") FixedWithNextNode last,
+                    @SuppressWarnings("unused") boolean consumed) {
+    }
+
+    protected void beforeInlineReturn(@SuppressWarnings("unused") List<ControlSinkNode> exits, @SuppressWarnings("unused") boolean singleReturn) {
+    }
+
     private static final Object CACHED_NULL_VALUE = new Object();
 
     private static final TimerKey InvocationPluginTimer = DebugContext.timer("PartialEvaluation-InvocationPlugin").doc("Time spent in invocation plugins.");
@@ -1013,7 +1024,6 @@ public abstract class PEGraphDecoder extends SimplifyingGraphDecoder {
     @Override
     protected void cleanupGraph(MethodScope rootMethodScope) {
         super.cleanupGraph(rootMethodScope);
-
         for (FrameState frameState : graph.getNodes(FrameState.TYPE)) {
             if (frameState.bci == BytecodeFrame.UNWIND_BCI) {
                 /*
@@ -1117,6 +1127,7 @@ public abstract class PEGraphDecoder extends SimplifyingGraphDecoder {
             registerNode(loopScope, invokeData.callTargetOrderId, callTarget, false, false);
         }
         appendInvoke(methodScope, loopScope, invokeData, callTarget);
+        continueAt((FixedNode) lookupNode(loopScope, invokeData.nextOrderId));
     }
 
     @SuppressWarnings("try")
@@ -1237,6 +1248,20 @@ public abstract class PEGraphDecoder extends SimplifyingGraphDecoder {
             InvocationPluginReceiver invocationPluginReceiver = new InvocationPluginReceiver(graphBuilderContext);
 
             if (invocationPlugin.execute(graphBuilderContext, targetMethod, invocationPluginReceiver.init(targetMethod, arguments), arguments)) {
+                if (!invocationPlugin.isDecorator() && graphBuilderContext.pushedNode != null && graphBuilderContext.pushedNode == graphBuilderContext.lastInstr &&
+                                graphBuilderContext.lastInstr.predecessor() == invokePredecessor) {
+                    var result = graphBuilderContext.lastInstr;
+                    ValueNode replacement = replacePluginResult(result);
+                    if (replacement != null) {
+                        // The hook can rematerialize a value immediately before the read.
+                        FixedWithNextNode last = (FixedWithNextNode) result.predecessor();
+                        last.setNext(null);
+                        graphBuilderContext.lastInstr = last;
+                        result.safeDelete();
+                        graphBuilderContext.pushedNode = replacement;
+                    }
+                }
+                afterInvocationPlugin(invokePredecessor, graphBuilderContext.lastInstr, graphBuilderContext.invokeConsumed);
                 if (invocationPlugin.isDecorator()) {
                     graphBuilderContext.lastInstr.setNext(invoke.asFixedNode());
                     return false;
@@ -1257,6 +1282,7 @@ public abstract class PEGraphDecoder extends SimplifyingGraphDecoder {
                         graphBuilderContext.lastInstr.setNext(afterInvoke);
                     }
                     deleteInvoke(invoke);
+                    continueAt(afterInvoke);
                 } else {
                     assert graphBuilderContext.pushedNode == null : "Why push a node when the invoke does not return anyway?";
                     invoke.asNode().replaceAtUsages(null);
@@ -1379,6 +1405,7 @@ public abstract class PEGraphDecoder extends SimplifyingGraphDecoder {
         predecessor = afterMethodScopeCreation(inlineScope, predecessor);
 
         LoopScope inlineLoopScope = createInitialLoopScope(inlineScope, predecessor);
+        continueAt(predecessor.next());
 
         /*
          * The GraphEncoder assigns parameters a nodeId immediately after the fixed nodes.
@@ -1515,6 +1542,7 @@ public abstract class PEGraphDecoder extends SimplifyingGraphDecoder {
         assert invoke.next() == null;
         assert !(invoke instanceof InvokeWithExceptionNode) || ((InvokeWithExceptionNode) invoke).exceptionEdge() == null;
 
+        beforeInlineReturn(returnAndUnwindNodes, returnNodeCount == 1 && !inlineScope.loopExplosion.mergeLoops());
         ValueNode returnValue;
         if (returnNodeCount == 0) {
             returnValue = null;
@@ -1530,6 +1558,7 @@ public abstract class PEGraphDecoder extends SimplifyingGraphDecoder {
             Pair<ValueNode, FixedNode> returnAnchorPair = InliningUtil.replaceInvokeAtUsages(invokeNode, returnValue, nodeAfterInvoke(methodScope, loopScope, invokeData, prevBegin));
             returnValue = returnAnchorPair.getLeft();
             FixedNode next = returnAnchorPair.getRight();
+            continueAt(next);
             if (next == prevBegin) {
                 // Reusing the previous BeginNode; just remove the ReturnNode.
                 returnNode.replaceAtPredecessor(null);
