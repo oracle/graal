@@ -28,6 +28,7 @@ import static jdk.graal.compiler.nodeinfo.NodeCycles.CYCLES_IGNORED;
 import static jdk.graal.compiler.nodeinfo.NodeSize.SIZE_IGNORED;
 
 import java.util.List;
+import java.util.function.IntSupplier;
 
 import org.graalvm.collections.EconomicMap;
 import org.junit.Assert;
@@ -315,7 +316,7 @@ public class AggressivePartialUnrollInvertedTest extends GraalCompilerTest {
             }
 
             @Override
-            public boolean shouldPeel(Loop loop, ControlFlowGraph cfg, CoreProviders providers, int peelingIteration) {
+            public boolean shouldPeel(Loop loop, ControlFlowGraph cfg, CoreProviders providers, int peelingIteration, IntSupplier graphSize) {
                 return false;
             }
 

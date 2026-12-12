@@ -26,6 +26,7 @@ package jdk.graal.compiler.loop.test;
 
 import java.util.List;
 import java.util.Random;
+import java.util.function.IntSupplier;
 
 import org.graalvm.collections.EconomicMap;
 import org.junit.Test;
@@ -370,7 +371,7 @@ public class AggressivePartialUnrollRegressionTest extends GraalCompilerTest {
             }
 
             @Override
-            public boolean shouldPeel(Loop loop, ControlFlowGraph cfg, CoreProviders providers, int peelingIteration) {
+            public boolean shouldPeel(Loop loop, ControlFlowGraph cfg, CoreProviders providers, int peelingIteration, IntSupplier graphSize) {
                 return false;
             }
 
