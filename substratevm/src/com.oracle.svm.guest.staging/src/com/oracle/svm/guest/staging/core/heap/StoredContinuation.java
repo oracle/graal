@@ -32,10 +32,15 @@ import com.oracle.svm.guest.staging.hub.Hybrid;
 
 /**
  * Persisted execution state of a yielded continuation, use via {@code StoredContinuationAccess}.
- *
+ * <p>
  * Stored continuations are {@link Hybrid} objects where the array part contains the raw stack data.
  * After writing the stack data into the object, we manually emit the correct GC write barriers for
- * all the references (see {@link Heap#dirtyAllReferencesOf}).
+ * all the references (see {@link Heap#dirtyAllReferencesOf}). Following initialization, an object
+ * is considered effectively immutable, and only GC is expected to write the references it contains.
+ * Therefore, implicit write barriers intentionally do not support stored continuations, and they
+ * cannot have declared object reference fields.
+ * <p>
+ * Objects of this type can reside in unaligned chunks.
  * <p>
  * {@code GR-82223} tracks moving more stored-continuation support into the guest. The fields are
  * public for the core {@code StoredContinuationAccess} helper and should become package-private
