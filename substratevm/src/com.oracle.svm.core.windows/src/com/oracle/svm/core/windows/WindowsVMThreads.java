@@ -31,12 +31,13 @@ import org.graalvm.nativeimage.StackValue;
 import org.graalvm.nativeimage.c.type.CCharPointer;
 import org.graalvm.word.impl.Word;
 
+import com.oracle.svm.guest.staging.core.thread.OSThreadLocals;
 import com.oracle.svm.shared.singletons.AutomaticallyRegisteredImageSingleton;
 import com.oracle.svm.guest.staging.core.headers.LibC;
 import com.oracle.svm.core.thread.VMThreads;
-import com.oracle.svm.core.windows.headers.Process;
-import com.oracle.svm.core.windows.headers.SynchAPI;
-import com.oracle.svm.core.windows.headers.WinBase;
+import com.oracle.svm.guest.staging.core.windows.headers.Process;
+import com.oracle.svm.guest.staging.core.windows.headers.SynchAPI;
+import com.oracle.svm.guest.staging.core.windows.headers.WinBase;
 import com.oracle.svm.guest.staging.core.thread.OSThreadHandle;
 import com.oracle.svm.guest.staging.core.thread.OSThreadId;
 import com.oracle.svm.shared.Uninterruptible;
@@ -82,7 +83,7 @@ public final class WindowsVMThreads extends VMThreads {
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
     public boolean verifyIsCurrentThread(IsolateThread thread) {
         OSThreadId osThreadId = getCurrentOSThreadId();
-        return OSThreadIdTL.get(thread).equal(osThreadId);
+        return OSThreadLocals.OSThreadIdTL.get(thread).equal(osThreadId);
     }
 
     @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)

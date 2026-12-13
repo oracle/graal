@@ -51,6 +51,7 @@ import org.graalvm.word.PointerBase;
 import org.graalvm.word.UnsignedWord;
 import org.graalvm.word.impl.Word;
 
+import com.oracle.svm.guest.staging.core.thread.OSThreadLocals;
 import com.oracle.svm.core.AssertionsSupport;
 import com.oracle.svm.core.CPUFeatureAccess;
 import com.oracle.svm.core.IsolateListenerSupport;
@@ -852,7 +853,7 @@ public final class CEntryPointSnippets extends SubstrateTemplates implements Sni
             /* Free the native resources of the last thread. */
             IsolateThreadCache.clear();
             PlatformThreads.detach(currentThread);
-            PlatformThreads.singleton().closeOSThreadHandle(VMThreads.getOSThreadHandle(currentThread));
+            PlatformThreads.singleton().closeOSThreadHandle(OSThreadLocals.getOSThreadHandle(currentThread));
 
             /* Free VM-internal native memory and tear down the Java heap. */
             CodeInfoTable.tearDown();

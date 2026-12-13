@@ -43,6 +43,7 @@ import org.graalvm.word.UnsignedWord;
 import org.graalvm.word.impl.ObjectAccess;
 import org.graalvm.word.impl.Word;
 
+import com.oracle.svm.guest.staging.core.thread.OSThreadLocals;
 import com.oracle.svm.core.SubstrateDiagnostics.DiagnosticThunkRegistry;
 import com.oracle.svm.core.SubstrateDiagnostics.DumpCodeCacheHistory;
 import com.oracle.svm.core.SubstrateDiagnostics.DumpDeoptStubPointer;
@@ -98,6 +99,7 @@ import com.oracle.svm.guest.staging.option.RuntimeOptionKey;
 import com.oracle.svm.guest.staging.util.AbstractImageHeapList;
 import com.oracle.svm.guest.staging.util.ImageHeapList;
 import com.oracle.svm.shared.BuildPhaseProvider;
+import com.oracle.svm.guest.staging.core.RegisterContext;
 import com.oracle.svm.shared.Uninterruptible;
 import com.oracle.svm.shared.feature.AutomaticallyRegisteredFeature;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.AllAccess;
@@ -227,7 +229,7 @@ public class SubstrateDiagnostics {
     }
 
     /**
-     * See {@link #printInformation(Log, Pointer, CodePointer, RegisterDumper.Context, boolean)}.
+     * See {@link #printInformation(Log, Pointer, CodePointer, RegisterContext, boolean)}.
      */
     public static void printInformation(Log log, Pointer sp, CodePointer ip) {
         printInformation(log, sp, ip, Word.nullPointer(), false);
@@ -240,7 +242,7 @@ public class SubstrateDiagnostics {
      * NOTE: Be aware that this method is not fully thread safe and that it may interfere with the
      * fatal error handling. So, don't use this method in production.
      */
-    public static void printInformation(Log log, Pointer sp, CodePointer ip, RegisterDumper.Context registerContext, boolean frameHasCalleeSavedRegisters) {
+    public static void printInformation(Log log, Pointer sp, CodePointer ip, RegisterContext registerContext, boolean frameHasCalleeSavedRegisters) {
         // Stack allocate an error context.
         ErrorContext errorContext = UnsafeStackValue.get(ErrorContext.class);
         errorContext.setStackPointer(sp);
@@ -260,7 +262,7 @@ public class SubstrateDiagnostics {
     }
 
     /**
-     * See {@link #printFatalError(Log, Pointer, CodePointer, RegisterDumper.Context, boolean)}.
+     * See {@link #printFatalError(Log, Pointer, CodePointer, RegisterContext, boolean)}.
      */
     public static boolean printFatalError(Log log, Pointer sp, CodePointer ip) {
         return printFatalError(log, sp, ip, Word.nullPointer(), false);
@@ -280,7 +282,7 @@ public class SubstrateDiagnostics {
      * of the diagnostic output (see {@link SubstrateOptions#DiagnosticDetails}) to get a reasonably
      * complete diagnostic output.
      */
-    public static boolean printFatalError(Log log, Pointer sp, CodePointer ip, RegisterDumper.Context registerContext, boolean frameHasCalleeSavedRegisters) {
+    public static boolean printFatalError(Log log, Pointer sp, CodePointer ip, RegisterContext registerContext, boolean frameHasCalleeSavedRegisters) {
         log.newline();
 
         /*
@@ -547,7 +549,7 @@ public class SubstrateDiagnostics {
         }
 
         @SuppressWarnings("hiding")
-        public boolean trySet(Log log, Pointer sp, CodePointer ip, RegisterDumper.Context registerContext, boolean frameHasCalleeSavedRegisters) {
+        public boolean trySet(Log log, Pointer sp, CodePointer ip, RegisterContext registerContext, boolean frameHasCalleeSavedRegisters) {
             if (diagnosticThread.compareAndSet(Word.nullPointer(), CurrentIsolate.getCurrentThread())) {
                 assert diagnosticThunkIndex == -1;
                 assert invocationCount == 0;
@@ -757,7 +759,7 @@ public class SubstrateDiagnostics {
                         }
                     }
                     log.string(", stack(").zhex(VMThreads.StackEnd.get(thread)).string(",").zhex(VMThreads.StackBase.get(thread)).string(")");
-                    log.string(", OS thread ").signed(VMThreads.OSThreadIdTL.get(thread)).string(" (").zhex(VMThreads.OSThreadHandleTL.get(thread)).string(")");
+                    log.string(", OS thread ").signed(OSThreadLocals.OSThreadIdTL.get(thread)).string(" (").zhex(OSThreadLocals.OSThreadHandleTL.get(thread)).string(")");
                     log.newline();
                     printed++;
                 }
@@ -1261,10 +1263,10 @@ public class SubstrateDiagnostics {
         void setInstructionPointer(CodePointer value);
 
         @RawField
-        RegisterDumper.Context getRegisterContext();
+        RegisterContext getRegisterContext();
 
         @RawField
-        void setRegisterContext(RegisterDumper.Context value);
+        void setRegisterContext(RegisterContext value);
 
         @RawField
         boolean getFrameHasCalleeSavedRegisters();

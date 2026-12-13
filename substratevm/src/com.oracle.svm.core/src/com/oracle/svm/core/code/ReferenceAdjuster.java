@@ -34,7 +34,7 @@ import com.oracle.svm.core.c.NonmovableArrays;
 import com.oracle.svm.guest.staging.core.c.NonmovableObjectArray;
 import com.oracle.svm.shared.config.ObjectLayout;
 import com.oracle.svm.core.heap.ReferenceAccess;
-import com.oracle.svm.core.nmt.NmtCategory;
+import com.oracle.svm.guest.staging.core.nmt.NmtCategory;
 import com.oracle.svm.shared.Uninterruptible;
 
 import jdk.graal.compiler.api.replacements.Fold;

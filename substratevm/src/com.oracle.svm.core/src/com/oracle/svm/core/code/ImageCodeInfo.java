@@ -40,7 +40,7 @@ import com.oracle.svm.core.c.NonmovableArrays;
 import com.oracle.svm.guest.staging.core.c.NonmovableObjectArray;
 import com.oracle.svm.guest.staging.core.heap.UnknownObjectField;
 import com.oracle.svm.guest.staging.core.heap.UnknownPrimitiveField;
-import com.oracle.svm.core.nmt.NmtCategory;
+import com.oracle.svm.guest.staging.core.nmt.NmtCategory;
 import com.oracle.svm.guest.staging.core.code.CodeInfo;
 import com.oracle.svm.shared.BuildPhaseProvider.AfterCompilation;
 import com.oracle.svm.shared.Uninterruptible;

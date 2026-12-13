@@ -24,16 +24,16 @@
  */
 package com.oracle.svm.core.log;
 
-import com.oracle.svm.guest.staging.log.Log;
-
 import static com.oracle.svm.shared.Uninterruptible.CALLED_FROM_UNINTERRUPTIBLE_CODE;
 
-import org.graalvm.nativeimage.ImageSingletons;
 import org.graalvm.nativeimage.c.type.CCharPointer;
 import org.graalvm.word.PointerBase;
 import org.graalvm.word.UnsignedWord;
 import org.graalvm.word.WordBase;
 
+import com.oracle.svm.guest.staging.core.log.StdErrWriter;
+
+import com.oracle.svm.guest.staging.log.Log;
 import com.oracle.svm.shared.NeverInline;
 import com.oracle.svm.shared.Uninterruptible;
 import com.oracle.svm.shared.util.VMError;
@@ -381,7 +381,7 @@ public class DebugLog extends AbstractLog {
     @NeverInline("Logging is always slow-path code")
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE)
     public DebugLog flush() {
-        ImageSingletons.lookup(StdErrWriter.class).flush();
+        StdErrWriter.singleton().flush();
         return this;
     }
 
@@ -389,7 +389,7 @@ public class DebugLog extends AbstractLog {
     @NeverInline("Logging is always slow-path code")
     @Uninterruptible(reason = "Some implementations are interruptible.", calleeMustBe = false)
     protected void writeBytes0(CCharPointer bytes, UnsignedWord length) {
-        ImageSingletons.lookup(StdErrWriter.class).log(bytes, length);
+        StdErrWriter.singleton().log(bytes, length);
     }
 
     @Override

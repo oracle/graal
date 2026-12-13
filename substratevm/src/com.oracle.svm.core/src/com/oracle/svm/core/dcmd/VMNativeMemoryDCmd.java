@@ -29,7 +29,7 @@ package com.oracle.svm.core.dcmd;
 import org.graalvm.nativeimage.Platform;
 import org.graalvm.nativeimage.Platforms;
 
-import com.oracle.svm.core.nmt.NativeMemoryTracking;
+import com.oracle.svm.guest.staging.core.nmt.NativeMemoryTracking;
 import com.oracle.svm.shared.util.BasedOnJDKFile;
 
 public class VMNativeMemoryDCmd extends AbstractDCmd {

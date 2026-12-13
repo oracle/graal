@@ -40,8 +40,8 @@ import org.graalvm.word.UnsignedWord;
 
 import com.oracle.svm.shared.AlwaysInline;
 import com.oracle.svm.shared.Uninterruptible;
-import com.oracle.svm.core.memory.NullableNativeMemory;
-import com.oracle.svm.core.nmt.NmtCategory;
+import com.oracle.svm.guest.staging.core.memory.NullableNativeMemory;
+import com.oracle.svm.guest.staging.core.nmt.NmtCategory;
 import com.oracle.svm.guest.staging.core.UnmanagedMemoryUtil;
 import com.oracle.svm.guest.staging.core.stack.StackOverflowCheck;
 import com.oracle.svm.shared.util.VMError;

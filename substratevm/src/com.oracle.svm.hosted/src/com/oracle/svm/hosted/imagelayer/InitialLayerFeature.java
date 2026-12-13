@@ -145,7 +145,7 @@ public class InitialLayerFeature implements InternalFeature {
         metaAccess.lookupJavaType(ReflectionUtil.lookupClass("com.oracle.svm.guest.staging.core.hub.DynamicHub$ClassRedefinedCountAccessors")).registerAsReachable("Core type");
         metaAccess.lookupJavaType(ReflectionUtil.lookupClass("com.oracle.svm.guest.staging.core.hub.DynamicHub$EnumConstantsSupplier")).registerAsReachable("Core type");
         if (Platform.includedIn(Platform.LINUX.class) || Platform.includedIn(Platform.DARWIN.class)) {
-            metaAccess.lookupJavaType(ReflectionUtil.lookupClass("com.oracle.svm.core.posix.headers.Pthread$pthread_t")).registerAsReachable("Core type");
+            metaAccess.lookupJavaType(ReflectionUtil.lookupClass("com.oracle.svm.guest.staging.core.posix.headers.Pthread$pthread_t")).registerAsReachable("Core type");
         }
         metaAccess.lookupJavaType(ByteArrayReader.class).registerAsReachable("Core type");
         metaAccess.lookupJavaType(ReferenceMapEncoder.class).registerAsReachable("Core type");

@@ -35,7 +35,7 @@ import com.oracle.svm.shared.Uninterruptible;
 import com.oracle.svm.guest.staging.core.c.NonmovableArray;
 import com.oracle.svm.core.c.NonmovableArrays;
 import com.oracle.svm.guest.staging.core.c.NonmovableObjectArray;
-import com.oracle.svm.core.nmt.NmtCategory;
+import com.oracle.svm.guest.staging.core.nmt.NmtCategory;
 import com.oracle.svm.core.util.ByteArrayReader;
 
 import jdk.graal.compiler.core.common.util.FrequencyEncoder;

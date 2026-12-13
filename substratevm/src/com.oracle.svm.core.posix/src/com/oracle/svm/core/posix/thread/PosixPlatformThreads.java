@@ -49,24 +49,20 @@ import com.oracle.svm.core.annotate.Inject;
 import com.oracle.svm.core.annotate.RecomputeFieldValue;
 import com.oracle.svm.core.annotate.TargetClass;
 import com.oracle.svm.guest.staging.core.graal.stackvalue.UnsafeStackValue;
-import com.oracle.svm.core.memory.NativeMemory;
-import com.oracle.svm.core.nmt.NmtCategory;
-import com.oracle.svm.core.posix.PosixUtils;
-import com.oracle.svm.core.posix.headers.Errno;
-import com.oracle.svm.core.posix.headers.Pthread;
-import com.oracle.svm.shared.c.libc.BionicLibC;
-import com.oracle.svm.shared.c.libc.GLibC;
-import com.oracle.svm.shared.c.libc.LibCBase;
-import com.oracle.svm.shared.c.libc.MuslLibC;
-import com.oracle.svm.core.posix.headers.Pthread.pthread_attr_t;
-import com.oracle.svm.core.posix.headers.Pthread.pthread_cond_t;
-import com.oracle.svm.core.posix.headers.Pthread.pthread_mutex_t;
-import com.oracle.svm.core.posix.headers.Sched;
-import com.oracle.svm.core.posix.headers.Time;
-import com.oracle.svm.core.posix.headers.Unistd;
-import com.oracle.svm.core.posix.headers.darwin.DarwinPthread;
-import com.oracle.svm.core.posix.headers.linux.LinuxPthread;
-import com.oracle.svm.core.posix.pthread.PthreadConditionUtils;
+import com.oracle.svm.guest.staging.core.memory.NativeMemory;
+import com.oracle.svm.guest.staging.core.nmt.NmtCategory;
+import com.oracle.svm.guest.staging.core.posix.PosixUtils;
+import com.oracle.svm.guest.staging.core.posix.headers.Errno;
+import com.oracle.svm.guest.staging.core.posix.headers.Pthread;
+import com.oracle.svm.guest.staging.core.posix.headers.Pthread.pthread_attr_t;
+import com.oracle.svm.guest.staging.core.posix.headers.Pthread.pthread_cond_t;
+import com.oracle.svm.guest.staging.core.posix.headers.Pthread.pthread_mutex_t;
+import com.oracle.svm.guest.staging.core.posix.headers.Sched;
+import com.oracle.svm.guest.staging.core.posix.headers.Time;
+import com.oracle.svm.guest.staging.core.posix.headers.Unistd;
+import com.oracle.svm.guest.staging.core.posix.headers.darwin.DarwinPthread;
+import com.oracle.svm.guest.staging.core.posix.headers.linux.LinuxPthread;
+import com.oracle.svm.guest.staging.core.posix.pthread.PthreadConditionUtils;
 import com.oracle.svm.guest.staging.core.stack.StackOverflowCheck;
 import com.oracle.svm.core.thread.Parker;
 import com.oracle.svm.core.thread.Parker.ParkerFactory;
@@ -135,7 +131,7 @@ public final class PosixPlatformThreads extends PlatformThreads {
 
         UnsignedWord result = Word.unsigned(stackSize);
         if (isJavaStackSize) {
-            UnsignedWord includedGuardSize = computeGuardSizeIncludedInStackSize(attributes);
+            UnsignedWord includedGuardSize = PosixUtils.computeGuardSizeIncludedInStackSize(attributes);
             if (includedGuardSize == UnsignedUtils.MAX_VALUE) {
                 return UnsignedUtils.MAX_VALUE;
             }
@@ -145,27 +141,6 @@ public final class PosixPlatformThreads extends PlatformThreads {
 
         /* Make sure the native stack size is a multiple of the system page size. */
         return UnsignedUtils.roundUp(result, Word.unsigned(Unistd.NoTransitions.getpagesize()));
-    }
-
-    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
-    public static UnsignedWord computeGuardSizeIncludedInStackSize(pthread_attr_t attr) {
-        if (Platform.includedIn(Platform.LINUX.class)) {
-            if (LibCBase.targetLibCIs(MuslLibC.class)) {
-                /* pthread_attr_getstack() already excludes the guard size correctly. */
-                return Word.zero();
-            } else if (LibCBase.targetLibCIs(GLibC.class) || LibCBase.targetLibCIs(BionicLibC.class)) {
-                /* pthread_attr_getstack() includes the guard size, so determine and subtract the guard size. */
-                WordPointer guardSizePtr = StackValue.get(WordPointer.class);
-                if (Pthread.pthread_attr_getguardsize(attr, guardSizePtr) != 0) {
-                    return UnsignedUtils.MAX_VALUE;
-                }
-                return guardSizePtr.read();
-            } else {
-                throw VMError.shouldNotReachHere("Unexpected libc implementation");
-            }
-        }
-        /* On other platforms, such as macOS, the guard size is excluded correctly. */
-        return Word.zero();
     }
 
     /** Starts a thread to the point so that it is executing. This method must not throw any exceptions. */

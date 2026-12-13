@@ -24,12 +24,12 @@
  */
 package com.oracle.svm.core.posix.darwin;
 
-import static com.oracle.svm.core.posix.headers.Mman.MAP_ANON;
-import static com.oracle.svm.core.posix.headers.Mman.MAP_FAILED;
-import static com.oracle.svm.core.posix.headers.Mman.MAP_PRIVATE;
-import static com.oracle.svm.core.posix.headers.Mman.PROT_READ;
-import static com.oracle.svm.core.posix.headers.Mman.PROT_WRITE;
-import static com.oracle.svm.core.posix.headers.Mman.NoTransitions.mmap;
+import static com.oracle.svm.guest.staging.core.posix.headers.Mman.MAP_ANON;
+import static com.oracle.svm.guest.staging.core.posix.headers.Mman.MAP_FAILED;
+import static com.oracle.svm.guest.staging.core.posix.headers.Mman.MAP_PRIVATE;
+import static com.oracle.svm.guest.staging.core.posix.headers.Mman.PROT_READ;
+import static com.oracle.svm.guest.staging.core.posix.headers.Mman.PROT_WRITE;
+import static com.oracle.svm.guest.staging.core.posix.headers.Mman.NoTransitions.mmap;
 
 import org.graalvm.nativeimage.StackValue;
 import org.graalvm.nativeimage.c.type.CIntPointer;
@@ -41,7 +41,7 @@ import com.oracle.svm.guest.staging.c.function.CEntryPointErrors;
 import com.oracle.svm.core.os.VirtualMemoryProvider;
 import com.oracle.svm.core.os.VirtualMemoryProvider.Access;
 import com.oracle.svm.core.pltgot.GOTHeapSupport;
-import com.oracle.svm.core.posix.headers.darwin.DarwinVirtualMemory;
+import com.oracle.svm.guest.staging.core.posix.headers.darwin.DarwinVirtualMemory;
 import com.oracle.svm.shared.Uninterruptible;
 import com.oracle.svm.guest.staging.c.CGlobalData;
 import com.oracle.svm.guest.staging.c.CGlobalDataFactory;

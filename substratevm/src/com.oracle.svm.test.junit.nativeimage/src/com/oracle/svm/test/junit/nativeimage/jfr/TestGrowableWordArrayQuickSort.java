@@ -33,7 +33,7 @@ import org.junit.Test;
 
 import com.oracle.svm.core.collections.GrowableWordArray;
 import com.oracle.svm.core.collections.GrowableWordArrayAccess;
-import com.oracle.svm.core.nmt.NmtCategory;
+import com.oracle.svm.guest.staging.core.nmt.NmtCategory;
 
 import java.util.Arrays;
 import java.util.Random;

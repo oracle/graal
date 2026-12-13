@@ -71,6 +71,8 @@ import com.oracle.svm.core.hub.registry.ClassRegistries;
 import com.oracle.svm.core.hub.crema.CremaSupport;
 import com.oracle.svm.core.hub.registry.AbstractRuntimeClassRegistry;
 import com.oracle.svm.core.imagelayer.DynamicImageLayerInfo;
+import com.oracle.svm.core.jfr.HasJfrSupport;
+import com.oracle.svm.core.jfr.JfrExecutionSamplerSupported;
 import com.oracle.svm.core.log.CoreLogSupport;
 import com.oracle.svm.core.log.FunctionPointerLogHandler;
 import com.oracle.svm.core.metadata.MetadataTracer;
@@ -229,6 +231,12 @@ final class GuestStagingDependencyBridgeImpl implements GuestStagingDependencyBr
     public boolean shouldParseRuntimeOptions(boolean isCompilationIsolate) {
         return SubstrateOptions.ParseRuntimeOptions.getValue() ||
                         RuntimeCompilation.isEnabled() && SubstrateOptions.SupportCompileInIsolates.getValue() && isCompilationIsolate;
+    }
+
+    @Override
+    @Platforms(Platform.HOSTED_ONLY.class)
+    public boolean isPosixLibMInConfiguration() {
+        return HasJfrSupport.get() || JfrExecutionSamplerSupported.isSupported();
     }
 
     @Override

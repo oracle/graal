@@ -24,7 +24,7 @@
  */
 package com.oracle.svm.truffle.nfi.posix;
 
-import static com.oracle.svm.core.posix.headers.Dlfcn.GNUExtensions.LM_ID_NEWLM;
+import static com.oracle.svm.guest.staging.core.posix.headers.Dlfcn.GNUExtensions.LM_ID_NEWLM;
 
 import org.graalvm.nativeimage.ImageSingletons;
 import org.graalvm.nativeimage.Platform;
@@ -37,10 +37,10 @@ import org.graalvm.word.impl.Word;
 import com.oracle.svm.core.feature.InternalFeature;
 import com.oracle.svm.guest.staging.core.graal.stackvalue.UnsafeStackValue;
 import com.oracle.svm.core.jdk.PlatformNativeLibrarySupport;
-import com.oracle.svm.core.posix.PosixUtils;
-import com.oracle.svm.core.posix.headers.Dlfcn;
-import com.oracle.svm.core.posix.headers.Dlfcn.GNUExtensions.Lmid_t;
-import com.oracle.svm.core.posix.headers.Dlfcn.GNUExtensions.Lmid_tPointer;
+import com.oracle.svm.guest.staging.core.posix.PosixUtils;
+import com.oracle.svm.guest.staging.core.posix.headers.Dlfcn;
+import com.oracle.svm.guest.staging.core.posix.headers.Dlfcn.GNUExtensions.Lmid_t;
+import com.oracle.svm.guest.staging.core.posix.headers.Dlfcn.GNUExtensions.Lmid_tPointer;
 import com.oracle.svm.guest.staging.core.posix.headers.PosixLibC;
 import com.oracle.svm.shared.c.libc.GLibC;
 import com.oracle.svm.shared.c.libc.LibCBase;

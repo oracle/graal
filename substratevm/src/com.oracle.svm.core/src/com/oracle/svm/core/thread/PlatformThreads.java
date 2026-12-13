@@ -214,7 +214,7 @@ public abstract class PlatformThreads {
     }
 
     public static long getThreadCpuTime(long javaThreadId, boolean includeSystemTime) {
-        if (!ImageSingletons.contains(ThreadCpuTimeSupport.class)) {
+        if (!ThreadCpuTimeSupport.isSupported()) {
             return -1;
         }
         // Accessing the value for the current thread is fast.

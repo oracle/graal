@@ -29,8 +29,8 @@ import java.nio.ByteBuffer;
 import org.graalvm.word.Pointer;
 
 import com.oracle.svm.core.jdk.DirectByteBufferUtil;
-import com.oracle.svm.core.memory.NativeMemory;
-import com.oracle.svm.core.nmt.NmtCategory;
+import com.oracle.svm.guest.staging.core.memory.NativeMemory;
+import com.oracle.svm.guest.staging.core.nmt.NmtCategory;
 import org.graalvm.word.impl.Word;
 
 /**

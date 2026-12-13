@@ -32,14 +32,15 @@ import org.graalvm.nativeimage.LogHandler;
 import org.graalvm.nativeimage.c.struct.SizeOf;
 import org.graalvm.word.impl.Word;
 
+import com.oracle.svm.guest.staging.core.posix.pthread.PthreadConditionUtils;
 import com.oracle.svm.shared.NeverInline;
 import com.oracle.svm.guest.staging.core.graal.stackvalue.UnsafeStackValue;
 import com.oracle.svm.guest.staging.core.heap.RestrictHeapAccess;
 import com.oracle.svm.core.locks.PlatformLockingSupport;
 import com.oracle.svm.guest.staging.log.Log;
-import com.oracle.svm.core.posix.headers.Errno;
-import com.oracle.svm.core.posix.headers.Pthread;
-import com.oracle.svm.core.posix.headers.Time;
+import com.oracle.svm.guest.staging.core.posix.headers.Errno;
+import com.oracle.svm.guest.staging.core.posix.headers.Pthread;
+import com.oracle.svm.guest.staging.core.posix.headers.Time;
 import com.oracle.svm.guest.staging.core.stack.StackOverflowCheck;
 import com.oracle.svm.core.thread.VMThreads.SafepointBehavior;
 import com.oracle.svm.shared.Uninterruptible;

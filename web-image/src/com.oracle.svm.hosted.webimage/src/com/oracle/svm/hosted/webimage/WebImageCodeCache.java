@@ -44,7 +44,7 @@ import com.oracle.svm.core.code.CodeInfoEncoder;
 import com.oracle.svm.core.code.CodeInfoTable;
 import com.oracle.svm.core.code.FrameInfoDecoder.ConstantAccess;
 import com.oracle.svm.core.code.ImageCodeInfo;
-import com.oracle.svm.core.nmt.NmtCategory;
+import com.oracle.svm.guest.staging.core.nmt.NmtCategory;
 import com.oracle.svm.core.reflect.RuntimeMetadataDecoderSupport;
 import com.oracle.svm.hosted.DeadlockWatchdog;
 import com.oracle.svm.hosted.image.NativeImage;

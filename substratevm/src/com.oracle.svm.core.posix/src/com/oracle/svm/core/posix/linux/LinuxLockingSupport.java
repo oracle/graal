@@ -30,7 +30,7 @@ import org.graalvm.nativeimage.c.struct.SizeOf;
 import org.graalvm.word.impl.Word;
 
 import com.oracle.svm.core.locks.PlatformLockingSupport;
-import com.oracle.svm.core.posix.headers.Semaphore;
+import com.oracle.svm.guest.staging.core.posix.headers.Semaphore;
 import com.oracle.svm.core.posix.pthread.PosixLockingSupport;
 import com.oracle.svm.shared.Uninterruptible;
 import com.oracle.svm.shared.singletons.AutomaticallyRegisteredImageSingleton;

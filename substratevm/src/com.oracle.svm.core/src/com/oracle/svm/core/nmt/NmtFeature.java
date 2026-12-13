@@ -26,13 +26,22 @@
 
 package com.oracle.svm.core.nmt;
 
-import org.graalvm.nativeimage.ImageSingletons;
-
+import com.oracle.svm.core.GuestImageSingletonSupport;
+import com.oracle.svm.core.SubstrateOptions;
 import com.oracle.svm.core.VMInspectionOptions;
 import com.oracle.svm.core.feature.InternalFeature;
 import com.oracle.svm.core.imagelayer.ImageLayerBuildingSupport;
+import com.oracle.svm.core.os.ImageHeapProvider;
+import com.oracle.svm.guest.staging.core.nmt.NativeMemoryTracking;
+import com.oracle.svm.guest.staging.core.nmt.NmtCategory;
 import com.oracle.svm.guest.staging.jdk.RuntimeSupport;
 import com.oracle.svm.shared.feature.AutomaticallyRegisteredFeature;
+import com.oracle.svm.util.GuestAccess;
+import com.oracle.svm.util.JVMCIReflectionUtil;
+
+import jdk.vm.ci.meta.JavaConstant;
+import jdk.vm.ci.meta.ResolvedJavaMethod;
+import jdk.vm.ci.meta.ResolvedJavaType;
 
 @AutomaticallyRegisteredFeature
 public class NmtFeature implements InternalFeature {
@@ -43,12 +52,31 @@ public class NmtFeature implements InternalFeature {
 
     @Override
     public void afterRegistration(AfterRegistrationAccess access) {
-        ImageSingletons.add(NativeMemoryTracking.class, new NativeMemoryTracking());
+        GuestAccess guest = GuestAccess.get();
+        ResolvedJavaType type = guest.lookupType(NativeMemoryTracking.class);
+        ResolvedJavaMethod constructor = JVMCIReflectionUtil.getDeclaredConstructor(type, guest.elements.primitiveBoolean);
+        GuestImageSingletonSupport.add(type, guest.invoke(constructor, null, JavaConstant.forBoolean(SubstrateOptions.ZapNativeMemory.getValue())));
     }
 
     @Override
     public void beforeAnalysis(BeforeAnalysisAccess access) {
-        RuntimeSupport.getRuntimeSupport().addInitializationHook(NativeMemoryTracking.initializationHook());
-        RuntimeSupport.getRuntimeSupport().addTearDownHook(NativeMemoryTracking.teardownHook());
+        NmtRuntimeHooks.register();
+    }
+}
+
+/** Keeps runtime hook bodies independent of the hosted feature class. */
+final class NmtRuntimeHooks {
+    /** Registers image heap accounting and shutdown reporting for the initial image. */
+    static void register() {
+        RuntimeSupport.getRuntimeSupport().addInitializationHook(_ -> {
+            NativeMemoryTracking.singleton().trackReserve(ImageHeapProvider.get().getImageHeapReservedBytes(), NmtCategory.ImageHeap);
+            NativeMemoryTracking.singleton().trackCommit(ImageHeapProvider.get().getImageHeapMappedBytes(), NmtCategory.ImageHeap);
+        });
+        RuntimeSupport.getRuntimeSupport().addTearDownHook(_ -> {
+            if (VMInspectionOptions.PrintNMTStatistics.getValue()) {
+                System.out.println();
+                System.out.println(NativeMemoryTracking.singleton().generateReportString());
+            }
+        });
     }
 }

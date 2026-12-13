@@ -26,7 +26,7 @@ package com.oracle.svm.core.jni;
 
 import org.graalvm.word.PointerBase;
 
-import com.oracle.svm.core.handles.PrimitiveArrayView;
+import com.oracle.svm.guest.staging.core.handles.PrimitiveArrayView;
 import com.oracle.svm.core.jni.headers.JNIMode;
 import com.oracle.svm.guest.staging.core.threadlocal.FastThreadLocalFactory;
 import com.oracle.svm.guest.staging.core.threadlocal.FastThreadLocalObject;

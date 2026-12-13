@@ -345,7 +345,7 @@ public class BFDNameProvider implements UniqueShortNameProvider {
          * Foreign pointer parameter types (which may be modeled as interfaces and enums) are encoded using the
          * class name encoding but without the prefix 'P'.
          *
-         * com.oracle.svm.core.posix.PosixUtils.dlsym(org.graalvm.word.PointerBase, java.lang.String)
+         * com.oracle.svm.guest.staging.core.posix.PosixUtils.dlsym(org.graalvm.word.PointerBase, java.lang.String)
          *   ->
          * <method-encoding>  28org.graalvm.word.PointerBaseP16java.lang.String
          *

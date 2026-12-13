@@ -24,8 +24,8 @@
  */
 package com.oracle.svm.core.posix;
 
-import static com.oracle.svm.core.posix.headers.Signal.SignalEnum.SIGKILL;
-import static com.oracle.svm.core.posix.headers.Signal.SignalEnum.SIGTERM;
+import static com.oracle.svm.guest.staging.core.posix.headers.Signal.SignalEnum.SIGKILL;
+import static com.oracle.svm.guest.staging.core.posix.headers.Signal.SignalEnum.SIGTERM;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -39,13 +39,14 @@ import org.graalvm.nativeimage.c.type.CTypeConversion.CCharPointerHolder;
 import org.graalvm.word.PointerBase;
 import org.graalvm.word.impl.Word;
 
+import com.oracle.svm.guest.staging.core.posix.PosixUtils;
 import com.oracle.svm.core.BaseProcessPropertiesSupport;
 import com.oracle.svm.guest.staging.core.graal.stackvalue.UnsafeStackValue;
 import com.oracle.svm.guest.staging.core.headers.LibC;
-import com.oracle.svm.core.posix.headers.Dlfcn;
-import com.oracle.svm.core.posix.headers.Signal;
-import com.oracle.svm.core.posix.headers.Stdlib;
-import com.oracle.svm.core.posix.headers.Unistd;
+import com.oracle.svm.guest.staging.core.posix.headers.Dlfcn;
+import com.oracle.svm.guest.staging.core.posix.headers.Signal;
+import com.oracle.svm.guest.staging.core.posix.headers.Stdlib;
+import com.oracle.svm.guest.staging.core.posix.headers.Unistd;
 
 public abstract class PosixProcessPropertiesSupport extends BaseProcessPropertiesSupport {
 

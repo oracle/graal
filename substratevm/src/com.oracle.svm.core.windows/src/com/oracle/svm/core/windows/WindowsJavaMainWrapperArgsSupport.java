@@ -24,16 +24,16 @@
  */
 package com.oracle.svm.core.windows;
 
-import static com.oracle.svm.core.windows.headers.StringAPISet.CP_ACP;
-import static com.oracle.svm.core.windows.headers.StringAPISet.MultiByteToWideChar;
+import static com.oracle.svm.guest.staging.core.windows.headers.StringAPISet.CP_ACP;
+import static com.oracle.svm.guest.staging.core.windows.headers.StringAPISet.MultiByteToWideChar;
 
 import org.graalvm.nativeimage.c.type.CCharPointer;
 import org.graalvm.word.impl.Word;
 
-import com.oracle.svm.core.handles.PrimitiveArrayView;
+import com.oracle.svm.guest.staging.core.handles.PrimitiveArrayView;
 import com.oracle.svm.core.log.StringBuilderLog;
 import com.oracle.svm.shared.util.UnsignedUtils;
-import com.oracle.svm.core.windows.headers.WinBase;
+import com.oracle.svm.guest.staging.core.windows.headers.WinBase;
 import com.oracle.svm.guest.staging.core.windows.headers.WindowsLibC;
 import com.oracle.svm.guest.staging.ArgsSupport;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.RuntimeAccessOnly;

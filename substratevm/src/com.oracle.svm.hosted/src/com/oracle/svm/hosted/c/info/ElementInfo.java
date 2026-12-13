@@ -93,8 +93,8 @@ public abstract class ElementInfo {
      * which actually refers to a different {@link EnumInfo} object, originating from different
      * annotated classes:
      * <ul>
-     * <li>{@code com.oracle.svm.core.posix.headers.Signal.LinuxSignalEnum}</li>
-     * <li>{@code com.oracle.svm.core.posix.headers.Signal.SignalEnum}</li>
+     * <li>{@code com.oracle.svm.guest.staging.core.posix.headers.Signal.LinuxSignalEnum}</li>
+     * <li>{@code com.oracle.svm.guest.staging.core.posix.headers.Signal.SignalEnum}</li>
      * </ul>
      */
     public final String getUniqueID() {

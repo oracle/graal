@@ -29,6 +29,7 @@ import static com.oracle.svm.core.RegisterDumper.dumpReg;
 import org.graalvm.word.PointerBase;
 
 import com.oracle.svm.core.RegisterDumper;
+import com.oracle.svm.guest.staging.core.RegisterContext;
 import com.oracle.svm.shared.Uninterruptible;
 import com.oracle.svm.shared.singletons.AutomaticallyRegisteredImageSingleton;
 import com.oracle.svm.core.graal.amd64.AMD64ReservedRegisters;
@@ -38,7 +39,7 @@ import com.oracle.svm.shared.singletons.traits.BuiltinTraits.SingleLayer;
 import com.oracle.svm.shared.singletons.traits.SingletonLayeredInstallationKind.InitialLayerOnly;
 import com.oracle.svm.shared.singletons.traits.SingletonTraits;
 import com.oracle.svm.shared.util.VMError;
-import com.oracle.svm.core.windows.headers.ErrHandlingAPI.CONTEXT;
+import com.oracle.svm.guest.staging.core.windows.headers.ErrHandlingAPI.CONTEXT;
 
 import jdk.vm.ci.amd64.AMD64;
 import org.graalvm.word.impl.Word;
@@ -52,7 +53,7 @@ class WindowsRegisterDumper implements RegisterDumper {
     }
 
     @Override
-    public void dumpRegisters(Log log, Context context, boolean printLocationInfo, boolean allowJavaHeapAccess, boolean allowUnsafeOperations) {
+    public void dumpRegisters(Log log, RegisterContext context, boolean printLocationInfo, boolean allowJavaHeapAccess, boolean allowUnsafeOperations) {
         dumpRegisters(log, (CONTEXT) context, printLocationInfo, allowJavaHeapAccess, allowUnsafeOperations);
     }
 
@@ -79,25 +80,25 @@ class WindowsRegisterDumper implements RegisterDumper {
 
     @Override
     @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
-    public PointerBase getHeapBase(Context context) {
+    public PointerBase getHeapBase(RegisterContext context) {
         return Word.pointer(((CONTEXT) context).R14());
     }
 
     @Override
     @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
-    public PointerBase getThreadPointer(Context context) {
+    public PointerBase getThreadPointer(RegisterContext context) {
         return Word.pointer(((CONTEXT) context).R15());
     }
 
     @Override
     @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
-    public PointerBase getSP(Context context) {
+    public PointerBase getSP(RegisterContext context) {
         return Word.pointer(((CONTEXT) context).Rsp());
     }
 
     @Override
     @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
-    public PointerBase getIP(Context context) {
+    public PointerBase getIP(RegisterContext context) {
         return Word.pointer(((CONTEXT) context).Rip());
     }
 }

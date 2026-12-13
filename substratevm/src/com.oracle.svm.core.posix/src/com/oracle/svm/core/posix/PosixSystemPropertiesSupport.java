@@ -28,10 +28,11 @@ import org.graalvm.nativeimage.c.type.CCharPointer;
 import org.graalvm.nativeimage.c.type.CTypeConversion;
 import org.graalvm.word.impl.Word;
 
+import com.oracle.svm.guest.staging.core.posix.PosixUtils;
 import com.oracle.svm.guest.staging.core.graal.stackvalue.UnsafeStackValue;
 import com.oracle.svm.core.jdk.SystemPropertiesSupport;
-import com.oracle.svm.core.posix.headers.Limits;
-import com.oracle.svm.core.posix.headers.Unistd;
+import com.oracle.svm.guest.staging.core.posix.headers.Limits;
+import com.oracle.svm.guest.staging.core.posix.headers.Unistd;
 
 public abstract class PosixSystemPropertiesSupport extends SystemPropertiesSupport {
 

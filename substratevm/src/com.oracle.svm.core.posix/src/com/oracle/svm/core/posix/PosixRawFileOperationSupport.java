@@ -35,6 +35,9 @@ import org.graalvm.word.Pointer;
 import org.graalvm.word.SignedWord;
 import org.graalvm.word.UnsignedWord;
 
+import com.oracle.svm.guest.staging.core.posix.PosixUtils;
+
+import com.oracle.svm.guest.staging.core.posix.PosixStat;
 import com.oracle.svm.shared.Uninterruptible;
 import com.oracle.svm.shared.feature.AutomaticallyRegisteredFeature;
 import com.oracle.svm.core.feature.InternalFeature;
@@ -44,8 +47,8 @@ import com.oracle.svm.guest.staging.core.memory.UntrackedNullableNativeMemory;
 import com.oracle.svm.core.os.AbstractRawFileOperationSupport;
 import com.oracle.svm.core.os.AbstractRawFileOperationSupport.RawFileOperationSupportHolder;
 import com.oracle.svm.core.os.RawFileOperationSupport;
-import com.oracle.svm.core.posix.headers.Fcntl;
-import com.oracle.svm.core.posix.headers.Unistd;
+import com.oracle.svm.guest.staging.core.posix.headers.Fcntl;
+import com.oracle.svm.guest.staging.core.posix.headers.Unistd;
 import com.oracle.svm.shared.util.VMError;
 import org.graalvm.word.impl.Word;
 

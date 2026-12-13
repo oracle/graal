@@ -26,7 +26,7 @@ package com.oracle.svm.core.jfr;
 
 import com.oracle.svm.shared.Uninterruptible;
 import com.oracle.svm.shared.util.TimeUtils;
-import com.oracle.svm.core.util.PlatformTimeUtils;
+import com.oracle.svm.guest.staging.core.util.PlatformTimeUtils;
 
 /**
  * Utility class to manage ticks for event timestamps based on an initial start point when the

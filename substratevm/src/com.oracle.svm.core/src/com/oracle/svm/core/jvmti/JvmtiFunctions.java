@@ -109,8 +109,8 @@ import com.oracle.svm.core.jvmti.headers.JvmtiThreadInfo;
 import com.oracle.svm.core.jvmti.headers.JvmtiTimerInfo;
 import com.oracle.svm.core.jvmti.headers.JvmtiVersion;
 import com.oracle.svm.core.jvmti.headers.VoidPointerPointer;
-import com.oracle.svm.core.memory.NullableNativeMemory;
-import com.oracle.svm.core.nmt.NmtCategory;
+import com.oracle.svm.guest.staging.core.memory.NullableNativeMemory;
+import com.oracle.svm.guest.staging.core.nmt.NmtCategory;
 import org.graalvm.word.impl.Word;
 
 /**

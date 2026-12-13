@@ -340,6 +340,8 @@ public class NativeImageGeneratorRunner {
             // GR-73131 will make this non-Espresso specific.
             List<String> addExports = NativeImageClassLoaderOptions.AddExports.getValue(options).values();
             addExports.add("java.base/jdk.internal.access=org.graalvm.nativeimage.guest.staging");
+            // Constructing the guest NMT counters initializes UninterruptibleUtils.AtomicLong.
+            addExports.add("java.base/jdk.internal.misc=org.graalvm.nativeimage.guest.staging");
             addExports.add("java.base/jdk.internal.module=org.graalvm.nativeimage.shared");
             builder.vmOption("java.AddExports=" + String.join(File.pathSeparator, addExports));
 

@@ -85,6 +85,15 @@ import jdk.vm.ci.meta.ResolvedJavaType;
 @Platforms(Platform.HOSTED_ONLY.class)
 public abstract sealed class GuestElements permits GuestAccess.GuestElementsImpl {
 
+    public final ResolvedJavaType primitiveBoolean = lookupType(boolean.class);
+    public final ResolvedJavaType primitiveByte = lookupType(byte.class);
+    public final ResolvedJavaType primitiveShort = lookupType(short.class);
+    public final ResolvedJavaType primitiveChar = lookupType(char.class);
+    public final ResolvedJavaType primitiveInt = lookupType(int.class);
+    public final ResolvedJavaType primitiveLong = lookupType(long.class);
+    public final ResolvedJavaType primitiveFloat = lookupType(float.class);
+    public final ResolvedJavaType primitiveDouble = lookupType(double.class);
+
     // Checkstyle: stop field name check
     public final ResolvedJavaType java_lang_AutoCloseable = lookupType(AutoCloseable.class);
 
@@ -209,7 +218,7 @@ public abstract sealed class GuestElements permits GuestAccess.GuestElementsImpl
     public final ResolvedJavaMethod java_lang_Throwable_getCause = lookupMethod(java_lang_Throwable, "getCause");
     public final ResolvedJavaMethod java_lang_Throwable_getMessage = lookupMethod(java_lang_Throwable, "getMessage");
     public final ResolvedJavaMethod java_lang_Throwable_init_String_Throwable_boolean_boolean = JVMCIReflectionUtil.getDeclaredConstructor(java_lang_Throwable,
-                    java_lang_String, java_lang_Throwable, lookupType(boolean.class), lookupType(boolean.class));
+                    java_lang_String, java_lang_Throwable, primitiveBoolean, primitiveBoolean);
 
     public final ResolvedJavaType java_lang_ref_Reference = lookupType(Reference.class);
     public final ResolvedJavaMethod java_lang_ref_Reference_refersTo = lookupMethod(java_lang_ref_Reference, "refersTo", Object.class);
@@ -348,19 +357,17 @@ public abstract sealed class GuestElements permits GuestAccess.GuestElementsImpl
     protected abstract ResolvedJavaMethod lookupMethod(ResolvedJavaType type, String name, Class<?>... parameterTypes);
 
     private Set<ResolvedJavaMethod> computeAbstractMemorySegmentGetSetMethods() {
-        ResolvedJavaType longType = lookupType(long.class);
-
         Set<ResolvedJavaMethod> roots = new HashSet<>();
         for (JavaKind kind : JavaKind.values()) {
             if (kind.isPrimitive() && kind != JavaKind.Void) {
                 ResolvedJavaType valueLayoutType = lookupType("java.lang.foreign.ValueLayout$Of" + kind.name());
-                addGetSetMethods(roots, jdk_internal_foreign_AbstractMemorySegmentImpl, valueLayoutType, longType, lookupType(kind.toJavaClass()));
+                addGetSetMethods(roots, jdk_internal_foreign_AbstractMemorySegmentImpl, valueLayoutType, primitiveLong, lookupType(kind.toJavaClass()));
             }
         }
 
         ResolvedJavaType addressLayoutType = lookupType("java.lang.foreign.AddressLayout");
         ResolvedJavaType memorySegmentType = lookupType("java.lang.foreign.MemorySegment");
-        addGetSetMethods(roots, jdk_internal_foreign_AbstractMemorySegmentImpl, addressLayoutType, longType, memorySegmentType);
+        addGetSetMethods(roots, jdk_internal_foreign_AbstractMemorySegmentImpl, addressLayoutType, primitiveLong, memorySegmentType);
         return Collections.unmodifiableSet(roots);
     }
 

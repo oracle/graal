@@ -61,6 +61,7 @@ import org.graalvm.word.Pointer;
 import org.graalvm.word.impl.Word;
 
 import com.oracle.svm.core.ForeignSupport;
+import com.oracle.svm.core.GuestImageSingletonSupport;
 import com.oracle.svm.core.GuestLibCSupport;
 import com.oracle.svm.guest.staging.c.function.FunctionPointerHolder;
 import com.oracle.svm.core.MissingRegistrationUtils;
@@ -74,7 +75,8 @@ import com.oracle.svm.core.foreign.phases.SubstrateOptimizeSharedArenaAccessPhas
 import com.oracle.svm.core.graal.code.PreparedSignature;
 import com.oracle.svm.core.graal.code.PreparedSignature.ArgumentAdaptation;
 import com.oracle.svm.core.graal.code.SubstrateBackendWithAssembler;
-import com.oracle.svm.core.headers.WindowsAPIs;
+import com.oracle.svm.guest.staging.core.headers.WindowsAPIs;
+import com.oracle.svm.guest.staging.core.headers.WindowsAPIsSupport;
 import com.oracle.svm.core.image.DisallowedImageHeapObjects.DisallowedObjectReporter;
 import com.oracle.svm.core.imagelayer.LayeredFoldResolver;
 import com.oracle.svm.core.interpreter.InterpreterForeignFunctionsSupport;
@@ -170,7 +172,7 @@ public class ForeignFunctionsRuntime implements ForeignSupport, OptimizeSharedAr
     @Fold(resolver = LayeredFoldResolver.InitialLayer.class)
     public static boolean isWindowsApiSupported() {
         VMError.guarantee(BuildPhaseProvider.isSetupFinished());
-        return WindowsAPIs.isSupported();
+        return GuestImageSingletonSupport.contains(WindowsAPIsSupport.class);
     }
 
     @Fold

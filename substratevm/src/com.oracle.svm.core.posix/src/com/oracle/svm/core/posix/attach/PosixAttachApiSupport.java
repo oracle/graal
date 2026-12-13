@@ -26,6 +26,8 @@
 
 package com.oracle.svm.core.posix.attach;
 
+import com.oracle.svm.guest.staging.core.posix.attach.AttachHelper;
+
 import java.nio.file.Paths;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantLock;

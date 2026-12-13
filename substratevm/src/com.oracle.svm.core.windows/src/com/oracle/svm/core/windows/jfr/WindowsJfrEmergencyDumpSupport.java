@@ -26,7 +26,7 @@
 
 package com.oracle.svm.core.windows.jfr;
 
-import static com.oracle.svm.core.windows.headers.WinBase.INVALID_HANDLE_VALUE;
+import static com.oracle.svm.guest.staging.core.windows.headers.WinBase.INVALID_HANDLE_VALUE;
 
 import org.graalvm.nativeimage.ImageSingletons;
 import org.graalvm.nativeimage.Platform;
@@ -43,13 +43,13 @@ import com.oracle.svm.core.jfr.AbstractJfrEmergencyDumpSupport;
 import com.oracle.svm.core.jfr.JfrEmergencyDumpSupport;
 import com.oracle.svm.core.os.RawFileOperationSupport.RawFileDescriptor;
 import com.oracle.svm.shared.util.UnsignedUtils;
-import com.oracle.svm.core.windows.headers.FileAPI;
-import com.oracle.svm.core.windows.headers.FileAPI.BY_HANDLE_FILE_INFORMATION;
-import com.oracle.svm.core.windows.headers.FileAPI.WIN32_FIND_DATAW;
-import com.oracle.svm.core.windows.headers.SysinfoAPI;
-import com.oracle.svm.core.windows.headers.SysinfoAPI.SYSTEMTIME;
-import com.oracle.svm.core.windows.headers.WinBase;
-import com.oracle.svm.core.windows.headers.WinBase.HANDLE;
+import com.oracle.svm.guest.staging.core.windows.headers.FileAPI;
+import com.oracle.svm.guest.staging.core.windows.headers.FileAPI.BY_HANDLE_FILE_INFORMATION;
+import com.oracle.svm.guest.staging.core.windows.headers.FileAPI.WIN32_FIND_DATAW;
+import com.oracle.svm.guest.staging.core.windows.headers.SysinfoAPI;
+import com.oracle.svm.guest.staging.core.windows.headers.SysinfoAPI.SYSTEMTIME;
+import com.oracle.svm.guest.staging.core.windows.headers.WinBase;
+import com.oracle.svm.guest.staging.core.windows.headers.WinBase.HANDLE;
 import com.oracle.svm.guest.staging.core.windows.headers.WindowsLibC;
 import com.oracle.svm.guest.staging.core.windows.headers.WindowsLibC.WCharPointer;
 import com.oracle.svm.shared.feature.AutomaticallyRegisteredFeature;

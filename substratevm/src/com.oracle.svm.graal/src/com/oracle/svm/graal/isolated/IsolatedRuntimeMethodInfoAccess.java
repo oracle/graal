@@ -32,7 +32,7 @@ import com.oracle.svm.guest.staging.core.code.CodeInfo;
 import com.oracle.svm.core.code.InstalledCodeObserverSupport;
 import com.oracle.svm.core.code.RuntimeCodeInfoAccess;
 import com.oracle.svm.core.code.RuntimeCodeInfoMemory;
-import com.oracle.svm.core.nmt.NativeMemoryTracking;
+import com.oracle.svm.guest.staging.core.nmt.NativeMemoryTracking;
 
 final class IsolatedRuntimeMethodInfoAccess {
 

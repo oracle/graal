@@ -34,9 +34,11 @@ import org.graalvm.word.impl.Word;
 import org.junit.Test;
 
 import com.oracle.svm.core.SubstrateOptions;
-import com.oracle.svm.core.memory.NativeMemory;
-import com.oracle.svm.core.nmt.NativeMemoryTracking;
-import com.oracle.svm.core.nmt.NmtCategory;
+import com.oracle.svm.core.VMInspectionOptions;
+import com.oracle.svm.guest.staging.core.memory.NativeMemory;
+import com.oracle.svm.guest.staging.core.memory.NullableNativeMemory;
+import com.oracle.svm.guest.staging.core.nmt.NativeMemoryTracking;
+import com.oracle.svm.guest.staging.core.nmt.NmtCategory;
 
 public class NativeMemoryTrackingTests {
     private static final int K = 1024;
@@ -53,6 +55,31 @@ public class NativeMemoryTrackingTests {
         NativeMemory.free(ptr);
 
         assertEquals(0, getUsedMemory());
+    }
+
+    /** Both allocator entry points must agree about the header, counters, and pointer to free. */
+    @Test
+    public void testAllocatorInteroperability() {
+        boolean tracking = VMInspectionOptions.hasNativeMemoryTrackingSupport();
+        assertEquals("Tracker availability must match the NMT configuration", tracking, NativeMemoryTracking.isSupported());
+        assertEquals("The allocator must use the configured zapping policy", SubstrateOptions.ZapNativeMemory.getValue(), NativeMemoryTracking.shouldZapNativeMemory());
+        NmtCategory category = NmtCategory.HeapDump;
+        long before = tracking ? NativeMemoryTracking.singleton().getMallocMemory(category) : 0;
+        Pointer ptr = NullableNativeMemory.malloc(64, category);
+        assertTrue("The nullable allocator must return a buffer for this test", ptr.isNonNull());
+        try {
+            if (tracking) {
+                assertEquals("The allocation must charge 64 bytes to HeapDump", before + 64, NativeMemoryTracking.singleton().getMallocMemory(category));
+            }
+            if (SubstrateOptions.ZapNativeMemory.getValue()) {
+                assertEquals("Zapping must fill the new buffer with the uninitialized-memory byte", NullableNativeMemory.UNINITIALIZED_NATIVE_MEMORY, ptr.readByte(0));
+            }
+        } finally {
+            NativeMemory.free(ptr);
+        }
+        if (tracking) {
+            assertEquals("Freeing through NativeMemory must restore the original HeapDump byte count", before, NativeMemoryTracking.singleton().getMallocMemory(category));
+        }
     }
 
     @Test

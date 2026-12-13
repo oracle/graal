@@ -55,7 +55,7 @@ public class BuildTimeOptionValidationFeature implements InternalFeature {
 
         GuestAccess guestAccess = GuestAccess.get();
         var validateWriteBarrierOutlining = JVMCIReflectionUtil.getUniqueDeclaredMethod(guestAccess.lookupType(SubstrateGCOptions.class), "validateWriteBarrierOutlining",
-                        guestAccess.lookupType(boolean.class));
+                        guestAccess.elements.primitiveBoolean);
         guestAccess.invoke(validateWriteBarrierOutlining, null, JavaConstant.forBoolean(SubstrateOptions.useG1GC()));
     }
 
