@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023, 2023, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2023, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -83,6 +83,7 @@ import org.graalvm.collections.EconomicSet;
 @BasedOnJDKClass(className = "java.lang.invoke.DirectMethodHandle", innerClass = "Interface")
 @BasedOnJDKClass(className = "java.lang.invoke.DelegatingMethodHandle")
 @BasedOnJDKClass(className = "java.lang.invoke.MethodHandleImpl", innerClass = "IntrinsicMethodHandle")
+@BasedOnJDKClass(className = "java.lang.StringConcatHelper", innerClass = "StringConcatBase")
 @SingletonTraits(access = BuildtimeAccessOnly.class, layeredCallbacks = NoLayeredCallbacks.class, other = PartiallyLayerAware.class)
 public class MethodHandleInvokerRenamingSubstitutionProcessor extends SubstitutionProcessor {
     private static final Class<?> CLASS_SPECIALIZER_CLASS = ReflectionUtil.lookupClass(false, "java.lang.invoke.ClassSpecializer");
@@ -131,6 +132,8 @@ public class MethodHandleInvokerRenamingSubstitutionProcessor extends Substituti
     private static final Field INTERFACE_METHOD_HANDLE_REFC_FIELD = ReflectionUtil.lookupField(INTERFACE_METHOD_HANDLE_CLASS, "refc");
     private static final Class<?> DELEGATING_METHOD_HANDLE_CLASS = ReflectionUtil.lookupClass(false, "java.lang.invoke.DelegatingMethodHandle");
     private static final Method DELEGATING_METHOD_HANDLE_GET_TARGET_METHOD = ReflectionUtil.lookupMethod(DELEGATING_METHOD_HANDLE_CLASS, "getTarget");
+    private static final Class<?> STRING_CONCAT_BASE_CLASS = ReflectionUtil.lookupClass("java.lang.StringConcatHelper$StringConcatBase");
+    private static final Field STRING_CONCAT_CONSTANTS_FIELD = ReflectionUtil.lookupField(STRING_CONCAT_BASE_CLASS, "constants");
 
     private static final String DMH_CLASS_NAME_SUBSTRING = "LambdaForm$DMH";
     private static final String DMH_STABLE_NAME_TEMPLATE = "Ljava/lang/invoke/LambdaForm$DMH.s";
@@ -419,6 +422,8 @@ public class MethodHandleInvokerRenamingSubstitutionProcessor extends Substituti
             appendString(key, value.getClass().getName(), String.valueOf(value));
         } else if (value instanceof Class<?> clazz) {
             appendString(key, "Class", descriptor(clazz, state));
+        } else if (STRING_CONCAT_BASE_CLASS.isInstance(value)) {
+            appendStringConcat(key, value);
         } else if (value instanceof MethodType methodType) {
             appendString(key, "MethodType", methodDescriptor(methodType, state));
         } else if (value instanceof MethodHandle methodHandle) {
@@ -441,6 +446,15 @@ public class MethodHandleInvokerRenamingSubstitutionProcessor extends Substituti
             if (value.getClass().isArray()) {
                 key.append("length:").append(Array.getLength(value)).append('\n');
             }
+        }
+    }
+
+    private static void appendStringConcat(StringBuilder key, Object stringConcat) throws IllegalAccessException {
+        // The JDK binds a generated receiver whose recipe constants determine its state.
+        String[] constants = (String[]) STRING_CONCAT_CONSTANTS_FIELD.get(stringConcat);
+        key.append("StringConcat:").append(constants.length).append('\n');
+        for (String constant : constants) {
+            appendString(key, "constant", constant);
         }
     }
 
@@ -575,12 +589,21 @@ public class MethodHandleInvokerRenamingSubstitutionProcessor extends Substituti
         return true;
     }
 
-    /** Hidden classes have no name that survives between builds, so they make the key opaque. */
+    /** Hidden classes generally have no name that survives between builds. */
     private static String descriptor(Class<?> type, KeyState state) {
         if (type.isArray()) {
             return "[" + descriptor(type.getComponentType(), state);
         }
         if (type.isHidden()) {
+            String name = type.getName();
+            if (STRING_CONCAT_BASE_CLASS.isAssignableFrom(type)) {
+                // The generated concat class name ends with a process-specific suffix.
+                return "L" + name.substring(0, name.indexOf('/')).replace('.', '/') + ";";
+            }
+            if (name.startsWith("java.lang.String$$StringConcat/")) {
+                // Static concat classes embed the recipe constants in their bytecode.
+                throw VMError.shouldNotReachHere("Cannot derive a stable method handle name for static string concat class %s", type);
+            }
             state.opaque = true;
             return "<hidden>";
         }
