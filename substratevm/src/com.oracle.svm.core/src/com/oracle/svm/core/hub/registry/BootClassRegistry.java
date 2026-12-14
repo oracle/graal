@@ -27,10 +27,8 @@ package com.oracle.svm.core.hub.registry;
 import static com.oracle.svm.core.jdk.JRTSupport.Options.AllowJRTFileSystem;
 
 import java.io.IOException;
-import java.net.URI;
 import java.nio.file.FileSystem;
 import java.nio.file.FileSystemNotFoundException;
-import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.ProviderNotFoundException;
@@ -46,6 +44,7 @@ import com.oracle.svm.core.hub.crema.CremaSupport;
 import com.oracle.svm.core.jdk.BootLoaderClassPathSupport;
 import com.oracle.svm.core.jdk.BootLoaderClassPathSupport.ClassFileBytes;
 import com.oracle.svm.core.jdk.BootLoaderPackageAccess;
+import com.oracle.svm.core.jdk.JRTSupport;
 import com.oracle.svm.core.jdk.RuntimeBootModuleLayerSupport;
 import com.oracle.svm.core.jdk.RuntimeBootModuleLayerSupport.PatchedModuleClass;
 import com.oracle.svm.espresso.classfile.descriptors.Symbol;
@@ -102,14 +101,14 @@ public final class BootClassRegistry extends AbstractRuntimeClassRegistry {
         if (maybeFs == null) {
             synchronized (this) {
                 if ((maybeFs = jrtFS) == null) {
-                    if (System.getProperty("java.home") == null) {
+                    if (JRTSupport.getBootJavaHome() == null) {
                         if (Options.WarnOnUnavailableBootClassLoader.getValue()) {
                             LogUtils.warning(JAVA_HOME_UNAVAILABLE_MESSAGE);
                         }
                         jrtFS = NO_JRT_FS;
                     } else {
                         try {
-                            jrtFS = maybeFs = FileSystems.getFileSystem(URI.create("jrt:/"));
+                            jrtFS = maybeFs = JRTSupport.getBootstrapFileSystem();
                         } catch (ProviderNotFoundException | FileSystemNotFoundException e) {
                             if (AllowJRTFileSystem.getValue()) {
                                 LogUtils.warning("Failed to open JRT FS with java.home set and AllowJRTFileSystem enabled: " + e);
