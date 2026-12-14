@@ -162,7 +162,7 @@ public class ParameterStampCacheClassLoadingTest extends GraalCompilerTest {
         ResolvedJavaMethod callee = getResolvedJavaMethod(fixtures, calleeName);
         EncodedGraph encodedCaller = encode(caller);
         EncodedGraph encodedCallee = encode(callee);
-        OptionValues options = new OptionValues(getInitialOptions(), Options.BenchmarkPEReuseParameterStamps, true);
+        OptionValues options = new OptionValues(getInitialOptions(), Options.PEReuseParameterStamps, true);
         StructuredGraph graph = builder(caller, AllowAssumptions.YES, options).build();
         InlineInvokePlugin inlineCallee = new InlineInvokePlugin() {
             @Override

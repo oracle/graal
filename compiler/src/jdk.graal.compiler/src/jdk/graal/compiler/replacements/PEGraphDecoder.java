@@ -182,7 +182,7 @@ public abstract class PEGraphDecoder extends SimplifyingGraphDecoder {
 
     public static class Options {
         @Option(help = "Reuse parameter stamps for a callee within a single PE decode.", type = OptionType.Debug)//
-        public static final OptionKey<Boolean> BenchmarkPEReuseParameterStamps = new OptionKey<>(true);
+        public static final OptionKey<Boolean> PEReuseParameterStamps = new OptionKey<>(true);
 
         @Option(help = "Maximum inlining depth during partial evaluation before reporting an infinite recursion")//
         public static final OptionKey<Integer> InliningDepthError = new OptionKey<>(1000);
@@ -975,7 +975,7 @@ public abstract class PEGraphDecoder extends SimplifyingGraphDecoder {
 
     @SuppressWarnings("try")
     public void decode(ResolvedJavaMethod method) {
-        if (Options.BenchmarkPEReuseParameterStamps.getValue(graph.getOptions())) {
+        if (Options.PEReuseParameterStamps.getValue(graph.getOptions())) {
             parameterStampCache = EconomicMap.create();
         }
         try (DebugContext.Scope scope = debug.scope("PEGraphDecode", graph)) {
