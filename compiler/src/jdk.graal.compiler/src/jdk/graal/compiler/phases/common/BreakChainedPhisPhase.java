@@ -112,33 +112,27 @@ public class BreakChainedPhisPhase extends Phase {
 
     @Override
     public void run(StructuredGraph graph) {
-        NodeMap<HIRBlock> nodeToBlockMap = null;
-        BlockMap<List<Node>> blockToNodesMap = null;
+        StructuredGraph.ScheduleResult schedule = graph.getLastSchedule();
+        if (schedule == null || !graph.isLastScheduleValid()) {
+            if (!hasChainedPhiCandidate(graph)) {
+                return;
+            }
+            // Scheduling can delete unused phis. Iterate over the surviving phis below.
+            runSchedulePhase(graph);
+            schedule = graph.getLastSchedule();
+        }
+        NodeMap<HIRBlock> nodeToBlockMap = schedule.getNodeToBlockMap();
+        BlockMap<List<Node>> blockToNodesMap = schedule.getBlockToNodesMap();
 
         for (LoopBeginNode loopBeginNode : graph.getNodes(LoopBeginNode.TYPE)) {
             int forwardEndCount = loopBeginNode.forwardEndCount();
-            // Computing the schedule can delete unused phis.
-            for (ValuePhiNode phi : loopBeginNode.valuePhis().snapshot()) {
-                if (!phi.isAlive()) {
-                    continue;
-                }
+            for (ValuePhiNode phi : loopBeginNode.valuePhis()) {
                 for (int i = forwardEndCount; i < phi.valueCount(); i++) {
-                    if (!(phi.valueAt(i) instanceof ValuePhiNode inputPhi) || inputPhi == phi || inputPhi.merge() != loopBeginNode) {
+                    ValuePhiNode inputPhi = chainedPhiInput(loopBeginNode, phi, i);
+                    if (inputPhi == null) {
                         continue;
                     }
                     AbstractEndNode endNode = loopBeginNode.phiPredecessorAt(i);
-                    // Looks like we have a chained phi here.
-                    if (nodeToBlockMap == null) {
-                        if (graph.getLastSchedule() == null || !graph.isLastScheduleValid()) {
-                            runSchedulePhase(graph);
-                        }
-                        StructuredGraph.ScheduleResult result = graph.getLastSchedule();
-                        nodeToBlockMap = result.getNodeToBlockMap();
-                        blockToNodesMap = result.getBlockToNodesMap();
-                        if (!phi.isAlive()) {
-                            break;
-                        }
-                    }
                     if (nodeToBlockMap.isNew(endNode)) {
                         continue;
                     }
@@ -166,6 +160,28 @@ public class BreakChainedPhisPhase extends Phase {
                 }
             }
         }
+    }
+
+    private static boolean hasChainedPhiCandidate(StructuredGraph graph) {
+        for (LoopBeginNode loopBeginNode : graph.getNodes(LoopBeginNode.TYPE)) {
+            int forwardEndCount = loopBeginNode.forwardEndCount();
+            for (ValuePhiNode phi : loopBeginNode.valuePhis()) {
+                for (int i = forwardEndCount; i < phi.valueCount(); i++) {
+                    if (chainedPhiInput(loopBeginNode, phi, i) != null) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    private static ValuePhiNode chainedPhiInput(LoopBeginNode loopBeginNode, ValuePhiNode phi, int index) {
+        ValueNode value = phi.valueAt(index);
+        if (value instanceof ValuePhiNode inputPhi && inputPhi != phi && inputPhi.merge() == loopBeginNode) {
+            return inputPhi;
+        }
+        return null;
     }
 
     private static boolean mightKillAllRegisters(List<Node> nodes) {
