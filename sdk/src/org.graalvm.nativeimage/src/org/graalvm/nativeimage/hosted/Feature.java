@@ -226,6 +226,12 @@ public interface Feature {
          * The function checks if an object should be replaced. In such a case, the function creates
          * the new object and returns it. The function must return the original object if the object
          * should not be replaced.
+         * <p>
+         * With {@code --future-defaults=predictable-build-time-initialization}, Native Image may
+         * also invoke the function on objects reachable through static fields of build-time
+         * initialized classes even when those objects will not be included in the image heap.
+         * The function must be side-effect-free and thread-safe because verification may invoke
+         * it concurrently on multiple worker threads.
          *
          * @since 19.0
          */
@@ -268,12 +274,39 @@ public interface Feature {
     }
 
     /**
+     * Interface that encapsulates registration of field value transformers. Under
+     * {@code --future-defaults=predictable-build-time-initialization}, registration of transformers
+     * will only be possible before analysis starts or in a
+     * {@link BeforeAnalysisAccess#registerBeforeFieldValueAccessHandler(BiConsumer, Class) before-field-value-access handler},
+     * which is triggered before the first field of the selected class is accessed.
+     *
+     * @since 25.7
+     */
+    @Platforms(Platform.HOSTED_ONLY.class)
+    interface BeforeFieldValueAccess {
+        /**
+         * Registers a field value transformer for the provided field.
+         * Under {@code --future-defaults=predictable-build-time-initialization}, registration of
+         * transformers will only be possible before analysis starts or in a
+         * {@link BeforeAnalysisAccess#registerBeforeFieldValueAccessHandler(BiConsumer, Class) before-field-value-access handler}.
+         *
+         * <p>
+         * See the JavaDoc of
+         * {@link FieldValueTransformer} for details.
+         * </p>
+         *
+         * @since 22.3
+         */
+        void registerFieldValueTransformer(Field field, FieldValueTransformer transformer);
+    }
+
+    /**
      * Access methods available for {@link Feature#beforeAnalysis}.
      *
      * @since 19.0
      */
     @Platforms(Platform.HOSTED_ONLY.class)
-    interface BeforeAnalysisAccess extends FeatureAccess {
+    interface BeforeAnalysisAccess extends FeatureAccess, BeforeFieldValueAccess {
 
         /**
          * Registers the provided type a used, i.e., metadata for the type is put into the native
@@ -380,12 +413,21 @@ public interface Feature {
         void registerClassInitializerReachabilityHandler(Consumer<DuringAnalysisAccess> callback, Class<?> clazz);
 
         /**
-         * Registers a field value transformer for the provided field. See the JavaDoc of
-         * {@link FieldValueTransformer} for details.
-         * 
-         * @since 22.3
+         * Registers a callback that allows registration of field value transformers on demand. The
+         * callback is triggered for every subclass of {@code baseClass}, including
+         * {@code baseClass} itself, before the first field value of the class is accessed. The class
+         * is passed as the callback's second parameter.
+         *
+         * <p>
+         * Under {@code --future-defaults=predictable-build-time-initialization}, field value
+         * transformers can no longer be registered in type or subtype reachability handlers. This
+         * method replaces that registration pattern. Handlers must be registered in a
+         * {@link Feature#beforeAnalysis beforeAnalysis} callback.
+         * </p>
+         *
+         * @since 25.7
          */
-        void registerFieldValueTransformer(Field field, FieldValueTransformer transformer);
+        void registerBeforeFieldValueAccessHandler(BiConsumer<BeforeFieldValueAccess, Class<?>> callback, Class<?> baseClass);
     }
 
     /**
