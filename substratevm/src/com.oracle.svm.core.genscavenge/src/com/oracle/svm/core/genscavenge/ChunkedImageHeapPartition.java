@@ -83,21 +83,22 @@ final class ChunkedImageHeapPartition implements ImageHeapPartition {
             return;
         }
 
+        control.poll();
+
         objectSorter.sort(this, objects);
         if (unalignedChunks) {
-            layoutInUnalignedChunks(allocator, control);
+            layoutInUnalignedChunks(allocator);
         } else {
             layoutInAlignedChunks(allocator, control);
         }
     }
 
-    private void layoutInUnalignedChunks(ChunkedImageHeapAllocator allocator, ImageHeapLayouterControl control) {
+    private void layoutInUnalignedChunks(ChunkedImageHeapAllocator allocator) {
         allocator.finishAlignedChunk();
         startOffset = allocator.getPosition();
 
         for (ImageHeapObject info : objects) {
             setOffsetOfAllocatedObject(info, allocator.allocateUnalignedChunkForObject(info, isWritable()));
-            control.poll();
         }
         firstObject = objects.getFirst().getWrapped();
         lastObject = objects.getLast().getWrapped();

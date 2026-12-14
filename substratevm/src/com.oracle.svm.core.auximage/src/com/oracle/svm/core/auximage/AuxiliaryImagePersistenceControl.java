@@ -31,7 +31,7 @@ import org.graalvm.word.impl.Word;
 import com.oracle.svm.shared.util.VMError;
 
 final class AuxiliaryImagePersistenceControl {
-    private static final int POLLING_FREQUENCY = 64;
+    private static final int MAYBEPOLL_INTERVAL_BITMASK = 16384 - 1;
 
     private final AuxiliaryImagePersistenceCallback callback;
     private int count;
@@ -46,24 +46,29 @@ final class AuxiliaryImagePersistenceControl {
     }
 
     public void poll() throws AuxiliaryImagePersistenceCancelledException {
-        boolean cancel;
-        try {
-            cancel = callback.shouldCancel();
-        } catch (Throwable t) {
-            throw VMError.shouldNotReachHere("AuxiliaryImagePersistenceCallback must never throw", t);
-        }
-        if (cancel) {
+        count = 0;
+        if (shouldCancel()) {
             throw new AuxiliaryImagePersistenceCancelledException();
         }
     }
 
-    /*
-     * Used to avoid high-frequency polling.
-     */
+    /** Polls on every n-th invocation of this method. */
     public void maybePoll() throws AuxiliaryImagePersistenceCancelledException {
         count++;
-        if (count == POLLING_FREQUENCY) {
+        if ((count & MAYBEPOLL_INTERVAL_BITMASK) == 0) {
             poll();
+        }
+    }
+
+    boolean shouldCancelHeapLayout() {
+        return shouldCancel();
+    }
+
+    private boolean shouldCancel() {
+        try {
+            return callback.shouldCancel();
+        } catch (Throwable t) {
+            throw VMError.shouldNotReachHere("AuxiliaryImagePersistenceCallback must never throw", t);
         }
     }
 }
