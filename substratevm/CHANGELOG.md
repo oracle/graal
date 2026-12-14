@@ -10,6 +10,7 @@ This changelog summarizes major changes to GraalVM Native Image.
   Added the AMD64 targets `icelake-server`, `diamondrapids`, `znver3`, and `znver4`.
 * (GR-76026) Native Image now supports runtime feature checks for `POPCNT` on AMD64.
   This allows executables to use the instruction when available while preserving compatibility with older CPUs.
+* (GR-80236) Crema now supports parallel runtime class loading for the bootstrap class loader and parallel-capable Java class loaders.
 * (GR-82155) Added vectorized code generation for memory copies, fills, and array initialization on supported targets.
 * (GR-50683) Introduced `--future-defaults=run-time-initialize-xml` that initializes most of the `java.xml` and `java.xml.crypto` modules at run time.
   When the JDK built-in XML catalog is reachable, Native Image parses it at build time with the builder’s catalog settings and XML parser limits.
