@@ -26,6 +26,8 @@ package com.oracle.svm.hosted;
 
 import java.util.concurrent.ConcurrentHashMap;
 
+import org.graalvm.nativeimage.impl.FieldValueTransformerRequiresUniverse;
+
 import com.oracle.graal.pointsto.ObjectScanner.OtherReason;
 import com.oracle.graal.pointsto.ObjectScanner.ScanReason;
 import com.oracle.graal.pointsto.heap.ImageHeapConstant;
@@ -242,7 +244,7 @@ public class ClassLoaderFeature implements InternalFeature {
         }
     }
 
-    static class ExtensionLayerPackageMapTransformer implements JVMCIFieldValueTransformer {
+    static class ExtensionLayerPackageMapTransformer implements JVMCIFieldValueTransformer, FieldValueTransformerRequiresUniverse {
 
         @Override
         public JavaConstant transform(JavaConstant receiver, JavaConstant originalValue) {
