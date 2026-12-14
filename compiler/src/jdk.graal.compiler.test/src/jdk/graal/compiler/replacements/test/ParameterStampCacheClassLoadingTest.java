@@ -24,6 +24,8 @@
  */
 package jdk.graal.compiler.replacements.test;
 
+import java.io.IOException;
+import java.io.InputStream;
 import java.util.concurrent.ConcurrentHashMap;
 
 import org.junit.Assert;
@@ -54,39 +56,41 @@ import jdk.vm.ci.meta.ResolvedJavaMethod;
 
 public class ParameterStampCacheClassLoadingTest extends GraalCompilerTest {
 
-    public static class LeafCandidate {
-    }
+    public static final class Fixtures {
+        public static class LeafCandidate {
+        }
 
-    public static final class LateSubclass extends LeafCandidate {
-    }
+        public static final class LateSubclass extends LeafCandidate {
+        }
 
-    public abstract static class EmptyBase {
-    }
+        public abstract static class EmptyBase {
+        }
 
-    public static final class FirstConcrete extends EmptyBase {
-    }
+        public static final class FirstConcrete extends EmptyBase {
+        }
 
-    @BytecodeParserNeverInline
-    public static int leafCallee(LeafCandidate value) {
-        return value == null ? 13 : 29;
-    }
+        @BytecodeParserNeverInline
+        public static int leafCallee(LeafCandidate value) {
+            return value == null ? 13 : 29;
+        }
 
-    public static int leafCaller(LeafCandidate first, LeafCandidate second) {
-        return leafCallee(first) + leafCallee(second);
-    }
+        public static int leafCaller(LeafCandidate first, LeafCandidate second) {
+            return leafCallee(first) + leafCallee(second);
+        }
 
-    @BytecodeParserNeverInline
-    public static int abstractCallee(EmptyBase value) {
-        return value == null ? 13 : 29;
-    }
+        @BytecodeParserNeverInline
+        public static int abstractCallee(EmptyBase value) {
+            return value == null ? 13 : 29;
+        }
 
-    public static int abstractCaller(EmptyBase first, EmptyBase second) {
-        return abstractCallee(first) + abstractCallee(second);
+        public static int abstractCaller(EmptyBase first, EmptyBase second) {
+            return abstractCallee(first) + abstractCallee(second);
+        }
     }
 
     @Test
     public void invalidatedLeafDependencyRejectsInstallation() {
-        StructuredGraph graph = decodeAcrossClassLoad("leafCaller", "leafCallee", "LateSubclass", true);
+        StructuredGraph graph = decodeAcrossClassLoad(new FixtureLoader(), "leafCaller", "leafCallee", "LateSubclass", true);
         Assert.assertFalse(graph.getAssumptions().isEmpty());
         ResolvedJavaMethod method = graph.method();
         CompilationResult result = compile(method, graph);
@@ -96,22 +100,55 @@ public class ParameterStampCacheClassLoadingTest extends GraalCompilerTest {
 
     @Test
     public void newConcreteSubtypeAllowsInstallation() throws Exception {
-        StructuredGraph graph = decodeAcrossClassLoad("abstractCaller", "abstractCallee", "FirstConcrete", false);
+        FixtureLoader loader = new FixtureLoader();
+        StructuredGraph graph = decodeAcrossClassLoad(loader, "abstractCaller", "abstractCallee", "FirstConcrete", false);
         Assert.assertTrue(graph.getAssumptions().isEmpty());
         ResolvedJavaMethod method = graph.method();
         CompilationResult result = compile(method, graph);
         InstalledCode code = getBackend().createDefaultInstalledCode(graph.getDebug(), method, result);
         Assert.assertTrue(code.isValid());
-        Object receiver = load("FirstConcrete").getDeclaredConstructor().newInstance();
+        Object receiver = loader.loadFixture("$FirstConcrete").getDeclaredConstructor().newInstance();
         Assert.assertEquals(42, code.executeVarargs(receiver, null));
     }
 
-    private static Class<?> load(String nestedClass) {
-        // A symbolic reference to the fixture could resolve it before the decode.
-        try {
-            return Class.forName(ParameterStampCacheClassLoadingTest.class.getName() + "$" + nestedClass);
-        } catch (ClassNotFoundException e) {
-            throw new AssertionError(e);
+    private static final class FixtureLoader extends ClassLoader {
+        private static final String FIXTURES = ParameterStampCacheClassLoadingTest.class.getName() + "$Fixtures";
+
+        FixtureLoader() {
+            super(ParameterStampCacheClassLoadingTest.class.getClassLoader());
+        }
+
+        Class<?> loadFixture(String suffix) {
+            try {
+                return loadClass(FIXTURES + suffix);
+            } catch (ClassNotFoundException e) {
+                throw new AssertionError(e);
+            }
+        }
+
+        @Override
+        protected synchronized Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+            // Each invocation needs its own copy of the methods and their parameter types.
+            if (!name.equals(FIXTURES) && !name.startsWith(FIXTURES + "$")) {
+                return super.loadClass(name, resolve);
+            }
+            Class<?> loaded = findLoadedClass(name);
+            if (loaded == null) {
+                String resource = name.replace('.', '/') + ".class";
+                try (InputStream stream = getParent().getResourceAsStream(resource)) {
+                    if (stream == null) {
+                        throw new ClassNotFoundException(name);
+                    }
+                    byte[] bytes = stream.readAllBytes();
+                    loaded = defineClass(name, bytes, 0, bytes.length);
+                } catch (IOException e) {
+                    throw new ClassNotFoundException(name, e);
+                }
+            }
+            if (resolve) {
+                resolveClass(loaded);
+            }
+            return loaded;
         }
     }
 
@@ -119,9 +156,10 @@ public class ParameterStampCacheClassLoadingTest extends GraalCompilerTest {
         return (ObjectStamp) StampFactory.createParameterStamps(new Assumptions(), callee)[0];
     }
 
-    private StructuredGraph decodeAcrossClassLoad(String callerName, String calleeName, String lateClass, boolean initiallyExact) {
-        ResolvedJavaMethod caller = getResolvedJavaMethod(callerName);
-        ResolvedJavaMethod callee = getResolvedJavaMethod(calleeName);
+    private StructuredGraph decodeAcrossClassLoad(FixtureLoader loader, String callerName, String calleeName, String lateClass, boolean initiallyExact) {
+        Class<?> fixtures = loader.loadFixture("");
+        ResolvedJavaMethod caller = getResolvedJavaMethod(fixtures, callerName);
+        ResolvedJavaMethod callee = getResolvedJavaMethod(fixtures, calleeName);
         EncodedGraph encodedCaller = encode(caller);
         EncodedGraph encodedCallee = encode(callee);
         OptionValues options = new OptionValues(getInitialOptions(), Options.BenchmarkPEReuseParameterStamps, true);
@@ -154,7 +192,7 @@ public class ParameterStampCacheClassLoadingTest extends GraalCompilerTest {
                 Assert.assertNotNull(inlined);
                 inlinedStamps[inlineCount++] = (ObjectStamp) arguments[0].stamp(NodeView.DEFAULT);
                 if (inlineCount == 1) {
-                    load(lateClass);
+                    loader.loadFixture("$" + lateClass);
                 }
                 return inlined;
             }
