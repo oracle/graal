@@ -36,7 +36,6 @@ import java.security.NoSuchAlgorithmException;
 import java.security.NoSuchProviderException;
 import java.security.SecureRandom;
 import java.security.Signature;
-import java.util.Arrays;
 import java.util.Random;
 
 import javax.crypto.Cipher;
@@ -474,6 +473,7 @@ public class HotSpotCryptoSubstitutionTest extends HotSpotGraalCompilerTest {
             ResolvedJavaMethod method = getResolvedJavaMethod(testSnippetName);
             Object receiver = method.isStatic() ? null : this;
             GraalCompilerTest.Result expect = executeExpected(method, receiver, args);
+            Assert.assertNull(expect.exception);
             code = compileAndInstallSubstitution(intrinsicMethod);
             assertTrue("Failed to install " + intrinsicMethod.getName(), code != null);
             testAgainstExpected(method, expect, receiver, args);
@@ -593,11 +593,14 @@ public class HotSpotCryptoSubstitutionTest extends HotSpotGraalCompilerTest {
         byte[] result = sig.sign();
 
         sig.initVerify(kp.getPublic());
-        boolean verifyResult = sig.verify(result);
+        sig.update(input);
+        Assert.assertTrue("Signature must verify for the signed message", sig.verify(result));
 
-        byte[] newResult = Arrays.copyOf(result, result.length + 1);
-        newResult[result.length] = (byte) (verifyResult ? 1 : 0);
-        return newResult;
+        byte[] tampered = input.clone();
+        tampered[0] ^= 1;
+        sig.update(tampered);
+        Assert.assertFalse("Signature must fail for the tampered message", sig.verify(result));
+        return result;
     }
 
     @Test
