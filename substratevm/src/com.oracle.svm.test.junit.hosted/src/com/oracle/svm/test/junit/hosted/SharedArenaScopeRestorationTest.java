@@ -75,7 +75,7 @@ public class SharedArenaScopeRestorationTest extends GraalCompilerTest {
                         ControlFlowGraph.class, MidTierContext.class, EconomicSet.class);
         enumerate.setAccessible(true);
         try {
-            Assert.assertNull(enumerate.invoke(null, (OptimizeSharedArenaConfig) method -> true, cfg, getDefaultMidTierContext(), EconomicSet.create()));
+            Assert.assertNull(enumerate.invoke(null, (OptimizeSharedArenaConfig) _ -> true, cfg, getDefaultMidTierContext(), EconomicSet.create()));
         } catch (InvocationTargetException exception) {
             throw exception.getCause();
         }
