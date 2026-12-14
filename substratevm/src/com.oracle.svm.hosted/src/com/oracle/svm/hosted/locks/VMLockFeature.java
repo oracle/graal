@@ -37,6 +37,7 @@ import com.oracle.svm.hosted.FeatureImpl.DuringSetupAccessImpl;
 import com.oracle.svm.shared.feature.AutomaticallyRegisteredFeature;
 import com.oracle.svm.shared.util.VMError;
 import com.oracle.svm.util.GuestAccess;
+import com.oracle.svm.util.HeapObjectConstantReplacer;
 import com.oracle.svm.util.JVMCIReflectionUtil;
 
 import jdk.vm.ci.meta.JavaConstant;
@@ -62,6 +63,9 @@ final class VMLockFeature implements InternalFeature {
     private ResolvedJavaMethod createRuntimeMutex;
     private ResolvedJavaMethod createRuntimeCondition;
     private ResolvedJavaMethod createRuntimeSemaphore;
+    private ResolvedJavaMethod registerRuntimeMutex;
+    private ResolvedJavaMethod registerRuntimeCondition;
+    private ResolvedJavaMethod registerRuntimeSemaphore;
 
     @Override
     public void duringSetup(DuringSetupAccess access) {
@@ -84,14 +88,25 @@ final class VMLockFeature implements InternalFeature {
             createRuntimeCondition = JVMCIReflectionUtil.getUniqueDeclaredMethod(metaAccess, lockSupportType, "createRuntimeCondition", VMCondition.class, VMMutex.class);
             createRuntimeSemaphore = JVMCIReflectionUtil.getUniqueDeclaredMethod(metaAccess, lockSupportType, "createRuntimeSemaphore", VMSemaphore.class);
 
+            registerRuntimeMutex = JVMCIReflectionUtil.getUniqueDeclaredMethod(metaAccess, lockSupportType, "registerRuntimeMutex", VMMutex.class);
+            registerRuntimeCondition = JVMCIReflectionUtil.getUniqueDeclaredMethod(metaAccess, lockSupportType, "registerRuntimeCondition", VMCondition.class);
+            registerRuntimeSemaphore = JVMCIReflectionUtil.getUniqueDeclaredMethod(metaAccess, lockSupportType, "registerRuntimeSemaphore", VMSemaphore.class);
+
             /* Replace build-time with run-time objects. */
-            mutexReplacer = new ClassInstanceReplacer(mutexType, this::createMutexReplacement);
-            conditionReplacer = new ClassInstanceReplacer(conditionType, this::createConditionReplacement);
-            semaphoreReplacer = new ClassInstanceReplacer(semaphoreType, this::createSemaphoreReplacement);
+            mutexReplacer = new ClassInstanceReplacer(mutexType, this::createMutexReplacement,
+                            mutex -> guest.invoke(registerRuntimeMutex, lockSupport, mutex));
+            conditionReplacer = new ClassInstanceReplacer(conditionType, this::createConditionReplacement, this::onConditionReachable);
+            semaphoreReplacer = new ClassInstanceReplacer(semaphoreType, this::createSemaphoreReplacement,
+                            semaphore -> guest.invoke(registerRuntimeSemaphore, lockSupport, semaphore));
 
             /* Install one builder callback to dispatch exact guest placeholder types to their factories. */
             var hostVM = accessImpl.getHostVM();
-            accessImpl.registerJVMCIObjectReplacer(source -> hostVM.isRelocatedPointer(source) ? source : replaceObject(source));
+            accessImpl.registerJVMCIObjectReplacer(new HeapObjectConstantReplacer() {
+                @Override
+                public JavaConstant replaceConstant(JavaConstant source, boolean reachable) {
+                    return hostVM.isRelocatedPointer(source) ? source : replaceObject(source, reachable);
+                }
+            });
         } else {
             /* Extension layers must not add any extra VMLockingPrimitives. */
             ImageHeapScanner imageHeapScanner = accessImpl.getBigBang().getUniverse().getHeapScanner();
@@ -100,34 +115,40 @@ final class VMLockFeature implements InternalFeature {
     }
 
     /** Replaces an exact placeholder instance while leaving unrelated guest objects unchanged. */
-    private JavaConstant replaceObject(JavaConstant source) {
+    private JavaConstant replaceObject(JavaConstant source, boolean reachable) {
         ResolvedJavaType sourceType = metaAccess.lookupJavaType(source);
         if (mutexReplacer.matches(sourceType)) {
-            return mutexReplacer.replace(source);
+            return mutexReplacer.replace(source, reachable);
         } else if (conditionReplacer.matches(sourceType)) {
-            return conditionReplacer.replace(source);
+            return conditionReplacer.replace(source, reachable);
         } else if (semaphoreReplacer.matches(sourceType)) {
-            return semaphoreReplacer.replace(source);
+            return semaphoreReplacer.replace(source, reachable);
         }
         return source;
     }
 
-    /** Creates and records the runtime counterpart of a guest-owned mutex placeholder. */
+    /** Creates the runtime counterpart of a guest-owned mutex placeholder. */
     private JavaConstant createMutexReplacement(JavaConstant source) {
-        return GuestAccess.get().invoke(createRuntimeMutex, lockSupport, source);
+        return GuestAccess.get().invoke(createRuntimeMutex, null, source);
     }
 
-    /** Creates and records the runtime counterpart of a guest-owned condition placeholder. */
+    /** Creates the runtime counterpart of a guest-owned condition placeholder. */
     private JavaConstant createConditionReplacement(JavaConstant source) {
         GuestAccess access = GuestAccess.get();
         JavaConstant mutex = access.invoke(conditionMutex, source);
-        JavaConstant runtimeMutex = mutexReplacer.replace(mutex);
-        return access.invoke(createRuntimeCondition, lockSupport, source, runtimeMutex);
+        JavaConstant runtimeMutex = mutexReplacer.getOrCreateReplacement(mutex);
+        return access.invoke(createRuntimeCondition, null, source, runtimeMutex);
     }
 
-    /** Creates and records the runtime counterpart of a guest-owned semaphore placeholder. */
+    /** Creates the runtime counterpart of a guest-owned semaphore placeholder. */
     private JavaConstant createSemaphoreReplacement(JavaConstant source) {
-        return GuestAccess.get().invoke(createRuntimeSemaphore, lockSupport, source);
+        return GuestAccess.get().invoke(createRuntimeSemaphore, null, source);
+    }
+
+    private void onConditionReachable(JavaConstant condition) {
+        GuestAccess guest = GuestAccess.get();
+        guest.invoke(registerRuntimeCondition, lockSupport, condition);
+        mutexReplacer.onObjectReachable(guest.invoke(conditionMutex, condition));
     }
 
     /** Rejects VM locking primitives newly introduced by an extension image layer. */
