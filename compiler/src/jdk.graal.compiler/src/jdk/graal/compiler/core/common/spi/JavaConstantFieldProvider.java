@@ -143,18 +143,14 @@ public abstract class JavaConstantFieldProvider implements ConstantFieldProvider
     }
 
     protected boolean isPrimitiveBoxingCacheField(ResolvedJavaField field) {
-        if (isArray(field) && field.isFinal() && field.getName().equals("cache")) {
-            ResolvedJavaType type = field.getDeclaringClass();
-            String typeName = type.getName();
-            if (typeName.equals("Ljava/lang/Character$CharacterCache;") ||
-                            typeName.equals("Ljava/lang/Byte$ByteCache;") ||
-                            typeName.equals("Ljava/lang/Short$ShortCache;") ||
-                            typeName.equals("Ljava/lang/Integer$IntegerCache;") ||
-                            typeName.equals("Ljava/lang/Long$LongCache;")) {
-                return true;
-            }
+        if (!isArray(field) || !field.isFinal()) {
+            return false;
         }
-        return false;
+        return switch (field.getDeclaringClass().getName()) {
+            case "Ljava/lang/Character$CharacterCache;", "Ljava/lang/Byte$ByteCache;", "Ljava/lang/Short$ShortCache;",
+                            "Ljava/lang/Integer$IntegerCache;", "Ljava/lang/Long$LongCache;" -> field.getName().equals("cache");
+            default -> false;
+        };
     }
 
     protected boolean isDefaultStableField(ResolvedJavaField field, ConstantFieldTool<?> tool) {

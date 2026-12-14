@@ -45,6 +45,10 @@ public class JavaConstantFieldProviderTest extends GraalCompilerTest {
         boolean isImplicitStable(ResolvedJavaField field) {
             return isWellKnownImplicitStableField(field);
         }
+
+        boolean isBoxingCache(ResolvedJavaField field) {
+            return isPrimitiveBoxingCacheField(field);
+        }
     }
 
     private static final class UnrelatedHolder {
@@ -62,12 +66,15 @@ public class JavaConstantFieldProviderTest extends GraalCompilerTest {
                             default -> method.invoke(field, args);
                         });
         Assert.assertFalse(provider.isImplicitStable(withoutName));
+        Assert.assertFalse(provider.isBoxingCache(withoutName));
     }
 
     @Test
     public void testWellKnownFields() throws ReflectiveOperationException {
         TestProvider provider = new TestProvider(getMetaAccess());
         Assert.assertTrue(provider.isImplicitStable(getMetaAccess().lookupJavaField(String.class.getDeclaredField("value"))));
+        Class<?> integerCache = Class.forName("java.lang.Integer$IntegerCache");
+        Assert.assertTrue(provider.isBoxingCache(getMetaAccess().lookupJavaField(integerCache.getDeclaredField("cache"))));
         Assert.assertTrue(provider.isImplicitStable(vectorField("VectorOperators$ImplCache", "cache")));
         Assert.assertTrue(provider.isImplicitStable(vectorField("AbstractSpecies", "dummyVector")));
         Assert.assertTrue(provider.isImplicitStable(vectorField("LaneType", "asIntegral")));
