@@ -117,6 +117,7 @@ import com.oracle.svm.util.GuestAccess;
 import com.oracle.svm.util.GuestAnnotationAccess;
 import com.oracle.svm.util.GuestInvoked;
 import com.oracle.svm.util.GuestType;
+import com.oracle.svm.util.HeapObjectReplacer;
 import com.oracle.svm.util.JVMCIFieldValueTransformer;
 import com.oracle.svm.util.OriginalClassProvider;
 import com.oracle.svm.util.OriginalFieldProvider;
@@ -566,7 +567,11 @@ public class FeatureImpl {
         @Override
         public void registerObjectReplacer(Function<Object, Object> replacer) {
             // GR-78997: migrate builder-side clients to JVMCI or guest features.
-            getUniverse().registerObjectReplacer(new LegacyObjectReplacerAdapter(replacer, getUniverse().getHostedValuesProvider()));
+            if (replacer instanceof HeapObjectReplacer heapObjectReplacer) {
+                getUniverse().registerObjectReplacer(new HeapObjectReplacerAdapter(heapObjectReplacer, getUniverse().getHostedValuesProvider()));
+            } else {
+                getUniverse().registerObjectReplacer(new LegacyObjectReplacerAdapter(replacer, getUniverse().getHostedValuesProvider()));
+            }
         }
 
         /**

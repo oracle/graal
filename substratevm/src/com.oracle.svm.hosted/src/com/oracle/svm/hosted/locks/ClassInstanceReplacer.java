@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2015, 2017, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2015, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -26,25 +26,27 @@ package com.oracle.svm.hosted.locks;
 
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
 import java.util.function.Function;
 
 import jdk.vm.ci.meta.JavaConstant;
 import jdk.vm.ci.meta.ResolvedJavaType;
 
 /**
- * Replaces guest objects of one exact class during image building. After the builder matches the
- * source type, it uses the guest object constant as the cache key so repeated references receive
- * the same replacement. The factory creates and registers the replacement on the first lookup.
+ * Caches one replacement per guest object of an exact type. Each replacement is registered once
+ * when it becomes reachable in the image heap.
  */
 final class ClassInstanceReplacer {
     private final ResolvedJavaType sourceClass;
     private final Function<JavaConstant, JavaConstant> createReplacement;
+    private final Consumer<JavaConstant> registerReplacement;
     private final Map<JavaConstant, JavaConstant> replacements = new ConcurrentHashMap<>();
+    private final Map<JavaConstant, Boolean> reachableReplacements = new ConcurrentHashMap<>();
 
-    /** Associates an exact guest type with its replacement factory and a separate cache. */
-    ClassInstanceReplacer(ResolvedJavaType sourceClass, Function<JavaConstant, JavaConstant> createReplacement) {
+    ClassInstanceReplacer(ResolvedJavaType sourceClass, Function<JavaConstant, JavaConstant> createReplacement, Consumer<JavaConstant> registerReplacement) {
         this.sourceClass = sourceClass;
         this.createReplacement = createReplacement;
+        this.registerReplacement = registerReplacement;
     }
 
     /** Tests the exact type so that runtime implementations are not replaced again. */
@@ -52,8 +54,22 @@ final class ClassInstanceReplacer {
         return sourceClass.equals(type);
     }
 
-    /** Returns the unique replacement for a source constant of the matched type. */
-    JavaConstant replace(JavaConstant source) {
+    JavaConstant replace(JavaConstant source, boolean reachable) {
+        JavaConstant replacement = getOrCreateReplacement(source);
+        if (reachable) {
+            onObjectReachable(replacement);
+        }
+        return replacement;
+    }
+
+    JavaConstant getOrCreateReplacement(JavaConstant source) {
         return replacements.computeIfAbsent(source, createReplacement);
+    }
+
+    void onObjectReachable(JavaConstant replacement) {
+        reachableReplacements.computeIfAbsent(replacement, constant -> {
+            registerReplacement.accept(constant);
+            return true;
+        });
     }
 }

@@ -72,31 +72,43 @@ public final class VMLockSupport {
         return ImageSingletons.lookup(VMLockSupport.class);
     }
 
-    /** Creates and registers the runtime mutex that replaces {@code source}. */
+    /** Creates the runtime mutex that replaces {@code source}. */
     @BuilderInvoked
     @Platforms(Platform.HOSTED_ONLY.class)
-    public VMMutex createRuntimeMutex(VMMutex source) {
-        VMMutex mutex = new RuntimeVMMutex(source.getName());
+    public static VMMutex createRuntimeMutex(VMMutex source) {
+        return new RuntimeVMMutex(source.getName());
+    }
+
+    /** Creates the replacement for {@code source} using {@code runtimeMutex}. */
+    @BuilderInvoked
+    @Platforms(Platform.HOSTED_ONLY.class)
+    public static VMCondition createRuntimeCondition(VMCondition source, VMMutex runtimeMutex) {
+        return new RuntimeVMCondition((RuntimeVMMutex) runtimeMutex, source.getName());
+    }
+
+    /** Creates the runtime semaphore that replaces {@code source}. */
+    @BuilderInvoked
+    @Platforms(Platform.HOSTED_ONLY.class)
+    public static VMSemaphore createRuntimeSemaphore(VMSemaphore source) {
+        return new RuntimeVMSemaphore(source.getName());
+    }
+
+    @BuilderInvoked
+    @Platforms(Platform.HOSTED_ONLY.class)
+    public void registerRuntimeMutex(VMMutex mutex) {
         mutexes.add(mutex);
-        return mutex;
     }
 
-    /** Creates and registers the replacement for {@code source} using {@code runtimeMutex}. */
     @BuilderInvoked
     @Platforms(Platform.HOSTED_ONLY.class)
-    public VMCondition createRuntimeCondition(VMCondition source, VMMutex runtimeMutex) {
-        VMCondition condition = new RuntimeVMCondition((RuntimeVMMutex) runtimeMutex, source.getName());
+    public void registerRuntimeCondition(VMCondition condition) {
         conditions.add(condition);
-        return condition;
     }
 
-    /** Creates and registers the runtime semaphore that replaces {@code source}. */
     @BuilderInvoked
     @Platforms(Platform.HOSTED_ONLY.class)
-    public VMSemaphore createRuntimeSemaphore(VMSemaphore source) {
-        VMSemaphore semaphore = new RuntimeVMSemaphore(source.getName());
+    public void registerRuntimeSemaphore(VMSemaphore semaphore) {
         semaphores.add(semaphore);
-        return semaphore;
     }
 
     /**

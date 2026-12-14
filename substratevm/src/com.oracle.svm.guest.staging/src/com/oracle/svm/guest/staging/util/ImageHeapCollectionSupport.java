@@ -65,9 +65,12 @@ public final class ImageHeapCollectionSupport {
      * a collection that was never captured is treated as an invariant violation.
      */
     @BuilderInvoked
-    public Object replaceHostedWithRuntime(Object obj) {
+    public Object replaceHostedWithRuntime(Object obj, boolean reachable) {
         if (obj instanceof HostedImageHeapMap) {
             HostedImageHeapMap<?, ?> hostedImageHeapMap = (HostedImageHeapMap<?, ?>) obj;
+            if (!reachable) {
+                return hostedImageHeapMap.getHostedMap();
+            }
             if (BuildPhaseProvider.isAnalysisFinished()) {
                 VMError.guarantee(allMaps.contains(hostedImageHeapMap), "ImageHeapMap reachable after analysis that was not seen during analysis");
             } else {
@@ -78,6 +81,9 @@ public final class ImageHeapCollectionSupport {
             }
             return hostedImageHeapMap.getRuntimeMap();
         } else if (obj instanceof HostedImageHeapList<?> hostedImageHeapList) {
+            if (!reachable) {
+                return hostedImageHeapList.getHostedList();
+            }
             if (BuildPhaseProvider.isAnalysisFinished()) {
                 VMError.guarantee(allLists.contains(hostedImageHeapList), "ImageHeapList reachable after analysis that was not seen during analysis");
             } else {

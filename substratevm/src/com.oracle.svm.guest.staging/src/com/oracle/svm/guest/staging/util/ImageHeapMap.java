@@ -162,6 +162,11 @@ public final class ImageHeapMap {
             return runtimeMap;
         }
 
+        /** Returns a copy of the map containing all hosted entries. */
+        public EconomicMap<K, V> getHostedMap() {
+            return EconomicMap.create(currentLayerMap.getEquivalenceStrategy(), this);
+        }
+
         public static <K, V> HostedImageHeapMap<K, V> create(Equivalence strategy, String key, boolean isLayeredMap) {
             Map<K, V> hostedMap = (strategy == Equivalence.IDENTITY) ? new ConcurrentIdentityHashMap<>() : new ConcurrentHashMap<>();
             EconomicMap<Object, Object> currentLayerMap = EconomicMap.create(strategy);
