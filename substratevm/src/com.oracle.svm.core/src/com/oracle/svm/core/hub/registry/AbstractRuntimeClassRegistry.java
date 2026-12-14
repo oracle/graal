@@ -149,6 +149,7 @@ public abstract sealed class AbstractRuntimeClassRegistry extends AbstractClassR
 
                         // Wait for the active load or pending supertype resolutions to make progress, then recheck.
                         if (placeholder.loadingThread != null || !placeholder.superLoads.isEmpty()) {
+                            RuntimeClassLoading.guaranteeClassLoadingAllowed(name);
                             try {
                                 loadingLock.wait();
                             } catch (InterruptedException ignored) {
