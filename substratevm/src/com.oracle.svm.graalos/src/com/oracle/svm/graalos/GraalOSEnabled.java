@@ -24,13 +24,18 @@
  */
 package com.oracle.svm.graalos;
 
+import java.util.function.BooleanSupplier;
+
+import org.graalvm.nativeimage.ImageSingletons;
+
 /**
- * Checks whether <code>-H:+GraalOS</code> is applied or <code>forceGraalOSSubst<code> system
- * property is set (used in tests).
+ * When {@code -H:+GraalOS} is enabled, the builder registers an instance of this class under its own
+ * key in the guest singleton registry. Its presence enables the GraalOS substitutions. The test-only
+ * {@code forceGraalOSSubst} property can also enable them without installing the marker.
  */
-class GraalOSEnabled extends com.oracle.svm.core.graalos.GraalOSEnabled {
+class GraalOSEnabled implements BooleanSupplier {
     @Override
     public boolean getAsBoolean() {
-        return super.getAsBoolean() || Boolean.parseBoolean(System.getProperty("forceGraalOSSubst"));
+        return ImageSingletons.contains(GraalOSEnabled.class) || Boolean.getBoolean("forceGraalOSSubst");
     }
 }
