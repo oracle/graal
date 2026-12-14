@@ -38,12 +38,14 @@ import jdk.graal.compiler.duplication.phases.simulation.FixedDuplicationSimulati
 import jdk.graal.compiler.duplication.phases.simulation.HighTierDuplicationSimulationPhase;
 import jdk.graal.compiler.duplication.phases.simulation.SimulationEndInfo;
 import jdk.graal.compiler.graph.Node;
+import jdk.graal.compiler.nodes.ConstantNode;
 import jdk.graal.compiler.nodes.MergeNode;
 import jdk.graal.compiler.nodes.NodeView;
 import jdk.graal.compiler.nodes.ReturnNode;
 import jdk.graal.compiler.nodes.SnippetAnchorNode;
 import jdk.graal.compiler.nodes.StructuredGraph;
 import jdk.graal.compiler.nodes.StructuredGraph.AllowAssumptions;
+import jdk.graal.compiler.nodes.ValueNode;
 import jdk.graal.compiler.nodes.ValuePhiNode;
 import jdk.graal.compiler.nodes.VirtualState;
 import jdk.graal.compiler.nodes.spi.CanonicalizerTool;
@@ -99,8 +101,18 @@ public class DuplicationSimulationUsageDetectionTest extends GraalCompilerTest {
     public void testOriginalMergePhiUsageCount() {
         OptionValues options = getInitialOptions();
         StructuredGraph graph = new StructuredGraph.Builder(options, getDebugContext(options), AllowAssumptions.NO).build();
+        assertOriginalMergePhiUsageCount(graph, graph.add(new SnippetAnchorNode()));
+    }
+
+    @Test
+    public void testOriginalMergePhiUsageCountSingleType() {
+        OptionValues options = getInitialOptions();
+        StructuredGraph graph = new StructuredGraph.Builder(options, getDebugContext(options), AllowAssumptions.NO).build();
+        assertOriginalMergePhiUsageCount(graph, ConstantNode.forInt(1, graph));
+    }
+
+    private static void assertOriginalMergePhiUsageCount(StructuredGraph graph, ValueNode duplicated) {
         MergeNode originalMerge = graph.add(new MergeNode());
-        SnippetAnchorNode duplicated = graph.add(new SnippetAnchorNode());
         EconomicSet<Node> region = EconomicSet.create();
         region.add(duplicated);
         graph.addWithoutUnique(new ValuePhiNode(duplicated.stamp(NodeView.DEFAULT), originalMerge, duplicated, duplicated));

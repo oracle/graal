@@ -309,7 +309,7 @@ public class DuplicationSimulationUtil {
             }
         } else {
             for (Node usage : duplicated.usages()) {
-                if (!inRegionNodes.contains(usage)) {
+                if (!inRegionNodes.contains(usage) && !merge.isPhiAtMerge(usage)) {
                     /*
                      * we found one usage outside, we will create one phi for it
                      */
