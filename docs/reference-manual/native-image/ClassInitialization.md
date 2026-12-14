@@ -18,6 +18,9 @@ To reduce the negative impact of class initialization, Native Image supports cla
 All the static state from initialized classes is stored in the executable.
 Access to a class's static fields that were initialized at build time is transparent to the application and works as if the class was initialized at runtime.
 
+> Note: Native Image removes the stack trace from a `Throwable` stored in the image heap, including frames assigned with `Throwable.setStackTrace()` at build time.
+> If your application needs those frames, call `setStackTrace()` at run time, for example, by initializing the class that holds the `Throwable` at run time.
+
 However, Java class initialization semantics impose several constraints that complicate class initialization policies, such as:
 
 * When a class is initialized, all its superclasses and superinterfaces with default methods must also be initialized.
