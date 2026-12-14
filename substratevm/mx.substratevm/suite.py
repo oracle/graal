@@ -1201,6 +1201,7 @@ suite = {
                 "SVM",
                 "SVM_DRIVER",
                 "SVM_CONFIGURE",
+                "SVM_FOREIGN",
                 "compiler:GRAAL_TEST",
             ],
             "requiresConcealed" : {
@@ -3170,6 +3171,7 @@ suite = {
             "SVM",
             "SVM_DRIVER",
             "SVM_CONFIGURE",
+            "SVM_FOREIGN",
             "SVM_TEST_API",
             "compiler:GRAAL_TEST",
           ],
