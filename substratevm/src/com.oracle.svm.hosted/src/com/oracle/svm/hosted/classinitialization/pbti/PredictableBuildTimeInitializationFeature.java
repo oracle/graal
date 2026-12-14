@@ -39,10 +39,12 @@ import com.oracle.graal.pointsto.heap.value.ValueSupplier;
 import com.oracle.graal.pointsto.meta.AnalysisField;
 import com.oracle.graal.pointsto.meta.AnalysisType;
 import com.oracle.graal.pointsto.meta.AnalysisUniverse;
+import com.oracle.graal.pointsto.reports.ReportUtils;
 import com.oracle.graal.pointsto.util.CompletionExecutor;
 import com.oracle.svm.util.InterceptedField;
 import com.oracle.svm.util.InterceptedFieldType;
 import com.oracle.svm.core.FutureDefaultsOptions;
+import com.oracle.svm.core.SubstrateOptions;
 import com.oracle.svm.core.feature.InternalFeature;
 import com.oracle.svm.core.fieldvaluetransformer.FieldValueTransformerWithAvailability;
 import com.oracle.svm.core.image.DisallowedImageHeapObjects;
@@ -58,6 +60,7 @@ import com.oracle.svm.hosted.substitute.RenamedTypeUtils;
 import com.oracle.svm.shared.BuildPhaseProvider;
 import com.oracle.svm.shared.collections.ConcurrentIdentityHashMap;
 import com.oracle.svm.shared.feature.AutomaticallyRegisteredFeature;
+import com.oracle.svm.shared.option.HostedOptionKey;
 import com.oracle.svm.shared.option.SubstrateOptionsParser;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits;
 import com.oracle.svm.shared.singletons.traits.SingletonTraits;
@@ -68,11 +71,19 @@ import com.oracle.svm.util.OriginalClassProvider;
 
 import jdk.graal.compiler.core.common.type.CompressibleConstant;
 import jdk.graal.compiler.debug.DebugContext;
+import jdk.graal.compiler.options.Option;
+import jdk.graal.compiler.options.OptionStability;
 import jdk.graal.compiler.util.EconomicHashMap;
+import jdk.graal.compiler.util.EconomicHashSet;
+import jdk.graal.compiler.util.json.JsonBuilder;
+import jdk.graal.compiler.util.json.JsonPrettyWriter;
+import jdk.graal.compiler.util.json.JsonWriter;
 import jdk.vm.ci.meta.JavaConstant;
 import jdk.vm.ci.meta.MetaAccessProvider;
 import jdk.vm.ci.meta.ResolvedJavaType;
 
+import java.io.IOException;
+import java.io.PrintWriter;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -81,8 +92,11 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Queue;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.function.Consumer;
 import java.util.function.Function;
 
 /**
@@ -113,6 +127,30 @@ import java.util.function.Function;
 @SingletonTraits(access = BuiltinTraits.BuildtimeAccessOnly.class, layeredCallbacks = BuiltinTraits.NoLayeredCallbacks.class)
 @SuppressWarnings("unused")
 public class PredictableBuildTimeInitializationFeature implements InternalFeature {
+    public static class Options {
+        // @formatter:off
+        /**
+         * Full reports for failures discovered before analysis are generated and reported immediately.
+         * Failures discovered after analysis are retained and included in the final report before image writing.
+         */
+        @Option(help = "Create a full report of predictable build-time initialization failures, including all reconstructed paths", stability = OptionStability.EXPERIMENTAL)
+        public static final HostedOptionKey<Boolean> PBTIFullReport = new HostedOptionKey<>(false);
+
+        /**
+         * It is better to limit this number as the number of explored branches can be quite substantial in some cases.
+         * For {@link PredictableBuildTimeInitializationFeature pbti} purposes,
+         * one path per one root is enough to make decisions about class initialization configuration.
+         */
+        @Option(help = "Maximum number of alternate path branches explored per offending type and root when reconstructing a full PBTI report. Use -1 for no limit.", stability = OptionStability.EXPERIMENTAL)
+        public static final HostedOptionKey<Integer> PBTIMaximumPathBranches = new HostedOptionKey<>(100, optionKey -> {
+            int value = optionKey.getValue();
+            if (value < -1) {
+                throw UserError.invalidOptionValue(optionKey, value, "The value must be -1 or greater.");
+            }
+        });
+        // @formatter:on
+    }
+
     private static final int FIELD_BATCH_SIZE = 32;
 
     protected ClassInitializationSupport classInitializationSupport;
@@ -138,6 +176,11 @@ public class PredictableBuildTimeInitializationFeature implements InternalFeatur
      * Set of processed objects read from fields to prevent cyclic dependency between objects.
      */
     protected final Set<JavaConstant> processedConstants = Collections.newSetFromMap(new ConcurrentHashMap<>());
+
+    /**
+     * Extra paths that have encountered the same constant. Used for path reconstruction.
+     */
+    private final Map<JavaConstant, Queue<LinkedPath>> extraPathsToConstant = new ConcurrentHashMap<>();
 
     /**
      * Map of run-time initialized types found at paths accessed from roots.
@@ -177,6 +220,8 @@ public class PredictableBuildTimeInitializationFeature implements InternalFeatur
      * Values of renamed types deferred so PBTI cannot consume names before analysis does.
      */
     private List<Pair<LinkedPath, JavaConstant>> analysisDeferredValues = Collections.synchronizedList(new ArrayList<>());
+
+    private static final int JSON_OUTPUT_VERSION = 1;
 
     @Override
     public boolean isInConfiguration(IsInConfigurationAccess access) {
@@ -238,7 +283,9 @@ public class PredictableBuildTimeInitializationFeature implements InternalFeatur
         processBuildTimeRoots();
 
         runExecutor();
-        throwIfFailure();
+        if (!Options.PBTIFullReport.getValue()) {
+            throwIfFailure();
+        }
     }
 
     /**
@@ -468,10 +515,15 @@ public class PredictableBuildTimeInitializationFeature implements InternalFeatur
             return null;
         }
 
+        /* For path reconstruction, the constant needs to be noted. */
         path.member.setConstant(replacement, type);
 
         JavaConstant constantIdentity = getConstantIdentity(replacement);
         if (!processedConstants.add(constantIdentity)) {
+            if (Options.PBTIFullReport.getValue()) {
+                /* Skip extra processing, only take note of the path, if full report is done. */
+                extraPathsToConstant.computeIfAbsent(constantIdentity, _ -> new ConcurrentLinkedQueue<>()).add(path);
+            }
             return null;
         }
 
@@ -825,9 +877,17 @@ public class PredictableBuildTimeInitializationFeature implements InternalFeatur
             return;
         }
 
-        throw new PredictableBuildTimeInitializationError(
-                        sortFailureMap(materializeFailureMap(buildTimeFailures)),
-                        sortDisallowedObjectFailureMap(disallowedObjectFailures));
+        if (!Options.PBTIFullReport.getValue()) {
+            throw new PredictableBuildTimeInitializationError(
+                            sortFailureMap(materializeFailureMap(this.buildTimeFailures)),
+                            sortDisallowedObjectFailureMap(disallowedObjectFailures));
+        }
+
+        var sortedBuildTimeFailures = reconstructAllFailurePaths();
+        var sortedDisallowedObjectFailures = sortDisallowedObjectFailureMap(this.disallowedObjectFailures);
+        Path reportPath = printStructuredFailures(sortedBuildTimeFailures, sortedDisallowedObjectFailures);
+
+        throw new PredictableBuildTimeInitializationError(sortedBuildTimeFailures, sortedDisallowedObjectFailures, reportPath);
     }
 
     private boolean hasFailures() {
@@ -841,6 +901,198 @@ public class PredictableBuildTimeInitializationFeature implements InternalFeatur
         ResolvedJavaType interceptorType = origMetaAccess.lookupJavaType(interceptor.getClass());
 
         return String.format(" - Field '%s' uses interceptor '%s'", path, JVMCIReflectionUtil.getTypeName(interceptorType));
+    }
+
+    /**
+     * Write a versioned, machine-readable report. Run-time initialization failures are grouped by
+     * type and contain all paths to that type. Disallowed object failures have one entry per object.
+     *
+     * <pre>{@code
+     * {
+     *   "version": 1,
+     *   "failures": [
+     *     {
+     *       "kind": "run-time-initialized-type",
+     *       "type": "example.RunTimeType",
+     *       "runTimeInitializationReason": "classes are initialized at run time by default",
+     *       "paths": [
+     *         {
+     *           "buildTimeRootType": "example.BuildTimeRoot",
+     *           "objectHolderType": "example.Holder",
+     *           "path": "example.BuildTimeRoot.value"
+     *         }
+     *       ],
+     *       "recommendedActions": [
+     *         {
+     *           "action": "initialize-type-at-build-time",
+     *           "command": "--initialize-at-build-time=example.RunTimeType"
+     *         },
+     *         {
+     *           "action": "initialize-roots-at-run-time",
+     *           "command": "--initialize-at-run-time=example.BuildTimeRoot"
+     *         }
+     *       ]
+     *     },
+     *     {
+     *       "kind": "disallowed-image-heap-object",
+     *       "type": "java.util.Random",
+     *       "message": "Reason the object is disallowed.",
+     *       "initializerAction": "Suggested action.",
+     *       "paths": [
+     *         {
+     *           "buildTimeRootType": "example.BuildTimeRoot",
+     *           "objectHolderType": "example.BuildTimeRoot",
+     *           "path": "example.BuildTimeRoot.random"
+     *         }
+     *       ],
+     *       "recommendedActions": [
+     *         {
+     *           "action": "initialize-roots-at-run-time",
+     *           "command": "--initialize-at-run-time=example.BuildTimeRoot"
+     *         }
+     *       ]
+     *     }
+     *   ]
+     * }
+     * }</pre>
+     */
+    private static Path printStructuredFailures(
+                    Map<InterceptedFieldType, List<MaterializedPath>> buildTimeFailures,
+                    Map<Object, List<DisallowedObjectException>> disallowedObjectFailures) {
+        Consumer<PrintWriter> consumer = writer -> {
+            try (JsonWriter out = new JsonPrettyWriter(writer); JsonBuilder.ObjectBuilder report = out.objectBuilder()) {
+                report.append("version", JSON_OUTPUT_VERSION);
+                try (JsonBuilder.ArrayBuilder failures = report.append("failures").array()) {
+                    for (var entry : buildTimeFailures.entrySet()) {
+                        List<MaterializedPath> paths = entry.getValue();
+                        List<String> rootTypeNames = paths.stream().map(path -> path.getRootType().toJavaName()).distinct().toList();
+                        try (JsonBuilder.ObjectBuilder failure = failures.nextEntry().object()) {
+                            var initializationReason = ClassInitializationSupport.singleton().reasonForClass(entry.getKey());
+
+                            failure.append("kind", "run-time-initialized-type");
+                            failure.append("type", entry.getKey().toJavaName());
+                            failure.append("runTimeInitializationReason", initializationReason);
+                            try (JsonBuilder.ArrayBuilder jsonPaths = failure.append("paths").array()) {
+                                for (MaterializedPath path : paths) {
+                                    try (JsonBuilder.ObjectBuilder jsonPath = jsonPaths.nextEntry().object()) {
+                                        jsonPath.append("buildTimeRootType", path.getRootType().toJavaName());
+                                        jsonPath.append("objectHolderType", path.getHolderType().toJavaName());
+                                        jsonPath.append("path", path.getPathString());
+                                    }
+                                }
+                            }
+
+                            try (JsonBuilder.ArrayBuilder recommendedActions = failure.append("recommendedActions").array()) {
+                                try (JsonBuilder.ObjectBuilder action = recommendedActions.nextEntry().object()) {
+                                    action.append("action", "initialize-type-at-build-time");
+                                    action.append("command", SubstrateOptionsParser.commandArgument(ClassInitializationOptions.ClassInitialization,
+                                                    entry.getKey().toJavaName(), "initialize-at-build-time"));
+                                }
+                                try (JsonBuilder.ObjectBuilder action = recommendedActions.nextEntry().object()) {
+                                    action.append("action", "initialize-roots-at-run-time");
+                                    action.append("command", SubstrateOptionsParser.commandArgument(ClassInitializationOptions.ClassInitialization,
+                                                    String.join(",", rootTypeNames), "initialize-at-run-time"));
+                                }
+                            }
+                        }
+                    }
+                    for (List<DisallowedObjectException> objectFailures : disallowedObjectFailures.values()) {
+                        DisallowedObjectException disallowed = objectFailures.getFirst();
+                        List<String> rootTypeNames = objectFailures.stream().map(objectFailure -> objectFailure.path.getRootType().toJavaName()).distinct().toList();
+                        try (JsonBuilder.ObjectBuilder failure = failures.nextEntry().object()) {
+                            failure.append("kind", "disallowed-image-heap-object");
+                            failure.append("type", disallowed.type.toJavaName());
+                            failure.append("message", disallowed.getOriginalMessage());
+                            failure.append("initializerAction", disallowed.getInitializerAction());
+                            try (JsonBuilder.ArrayBuilder jsonPaths = failure.append("paths").array()) {
+                                for (DisallowedObjectException objectFailure : objectFailures) {
+                                    try (JsonBuilder.ObjectBuilder jsonPath = jsonPaths.nextEntry().object()) {
+                                        jsonPath.append("buildTimeRootType", objectFailure.path.getRootType().toJavaName());
+                                        jsonPath.append("objectHolderType", objectFailure.path.getHolderType().toJavaName());
+                                        jsonPath.append("path", objectFailure.getPathString());
+                                    }
+                                }
+                            }
+                            try (JsonBuilder.ArrayBuilder recommendedActions = failure.append("recommendedActions").array();
+                                            JsonBuilder.ObjectBuilder action = recommendedActions.nextEntry().object()) {
+                                action.append("action", "initialize-roots-at-run-time");
+                                action.append("command", SubstrateOptionsParser.commandArgument(ClassInitializationOptions.ClassInitialization,
+                                                String.join(",", rootTypeNames), "initialize-at-run-time"));
+                            }
+                        }
+                    }
+                }
+            } catch (IOException e) {
+                throw new RuntimeException(e);
+            }
+        };
+
+        return ReportUtils.report("predictable build-time initialization failures", SubstrateOptions.reportsPath(),
+                        "predictable_build_time_initialization_failures", "json", consumer, false);
+    }
+
+    /**
+     * Reconstruct paths from the {@link LinkedPath} that have shared the same constant, via
+     * {@link #extraPathsToConstant}. Retain the shortest path from each root to an offending type,
+     * and sort the resulting paths so the shortest path is first.
+     */
+    private Map<InterceptedFieldType, List<MaterializedPath>> reconstructAllFailurePaths() {
+        Map<InterceptedFieldType, Map<InterceptedFieldType, MaterializedPath>> pathsByRoot = new EconomicHashMap<>();
+        Map<BranchCounterKey, Integer> branchCounters = new EconomicHashMap<>();
+        Queue<PathWorklistEntry> worklist = new ArrayDeque<>();
+        for (var failure : buildTimeFailures.entrySet()) {
+            for (var path : failure.getValue()) {
+                worklist.add(new PathWorklistEntry(path, failure.getKey()));
+            }
+        }
+
+        while (!worklist.isEmpty()) {
+            var entry = worklist.poll();
+
+            if (!entry.hasNext()) {
+                InterceptedFieldType root = entry.getRoot();
+                MaterializedPath reconstructedPath = entry.toResult();
+                pathsByRoot.computeIfAbsent(entry.offendingType, _ -> new EconomicHashMap<>())
+                                .merge(root, reconstructedPath, (current, candidate) -> candidate.compareTo(current) < 0 ? candidate : current);
+                continue;
+            }
+
+            var extraPaths = extraPathsToConstant.get(getConstantIdentity(entry.path.member.getConstant()));
+            if (extraPaths != null) {
+                for (var branch : extraPaths) {
+                    BranchCounterKey counterKey = new BranchCounterKey(entry.offendingType, branch.getRootType());
+                    if (!canExerciseBranch(branchCounters, counterKey)) {
+                        continue;
+                    }
+                    var branchEntry = new PathWorklistEntry(entry, branch);
+                    if (branchEntry.next()) {
+                        worklist.add(branchEntry);
+                    }
+                }
+            }
+
+            if (entry.next()) {
+                worklist.add(entry);
+            }
+        }
+
+        Map<InterceptedFieldType, List<MaterializedPath>> result = new EconomicHashMap<>();
+        pathsByRoot.forEach((type, rootPaths) -> result.put(type, new ArrayList<>(rootPaths.values())));
+        return sortFailureMap(result);
+    }
+
+    private static boolean canExerciseBranch(Map<BranchCounterKey, Integer> branchCounters, BranchCounterKey counterKey) {
+        if (Options.PBTIMaximumPathBranches.getValue() < 0) {
+            return true;
+        }
+
+        int branchCount = branchCounters.getOrDefault(counterKey, 0);
+        if (branchCount >= Options.PBTIMaximumPathBranches.getValue()) {
+            return false;
+        }
+
+        branchCounters.put(counterKey, branchCount + 1);
+        return true;
     }
 
     private Map<InterceptedFieldType, List<MaterializedPath>> materializeFailureMap(Map<InterceptedFieldType, List<LinkedPath>> failures) {
@@ -1333,6 +1585,56 @@ public class PredictableBuildTimeInitializationFeature implements InternalFeatur
             return result.toString();
         }
 
+        /**
+         * Show the path in more detail, with types and array sizes.
+         *
+         * <p>
+         * The path {@code Root.field[1]} is shown as follows:
+         * <pre>{@code
+         * Root
+         *   - field: Object[2]
+         *     - [1]: RuntimeInitialized
+         * }</pre>
+         *
+         * Where, {@code Root} is the build-time initialized root, {@code Object[2]} is the type of the array that
+         * was read from {@code field} field of {@code Root}.
+         * </p>
+         *
+         * @param indentation Prefix for each line of the formatted path
+         * @return Formatted path
+         */
+        String getDetailedObjectPathString(String indentation) {
+            StringBuilder message = new StringBuilder();
+            for (int i = members.size() - 1; i >= 0; i--) {
+                PathMember member = members.get(i);
+                message.append(indentation).repeat("  ", members.size() - (i + 1));
+
+                switch (member) {
+                    case Root root -> message.append(root.type.toJavaName());
+                    case Field field -> message.append("- ").append(field.field.getName()).append(": ").append(getConstantTypeName(field));
+                    case Index index -> message.append("- [").append(index.value).append("]: ").append(getConstantTypeName(index));
+                    default -> {
+                    }
+                }
+
+                message.append(System.lineSeparator());
+            }
+
+            return message.toString();
+        }
+
+        private String getConstantTypeName(PathMember member) {
+            InterceptedFieldType constantType = member.getConstantType();
+            String typeName = constantType.toJavaName();
+            if (!constantType.isArray()) {
+                return typeName;
+            }
+
+            int firstArrayDimension = typeName.indexOf("[]");
+            assert firstArrayDimension >= 0 : typeName;
+            return typeName.substring(0, firstArrayDimension) + '[' + readArrayLength(member.getConstant()) + ']' + typeName.substring(firstArrayDimension + 2);
+        }
+
         @Override
         public int compareTo(MaterializedPath other) {
             int result = Integer.compare(members.size(), other.members.size());
@@ -1348,6 +1650,63 @@ public class PredictableBuildTimeInitializationFeature implements InternalFeatur
                 }
             }
             return 0;
+        }
+    }
+
+    private record BranchCounterKey(InterceptedFieldType offendingType, InterceptedFieldType rootType) {
+    }
+
+    /** Entry for path reconstruction from {@link #extraPathsToConstant}. */
+    private class PathWorklistEntry {
+        private InterceptedFieldType holderType;
+        private final List<PathMember> members;
+        private final Set<JavaConstant> visitedConstants;
+        private final InterceptedFieldType offendingType;
+        private LinkedPath path;
+
+        PathWorklistEntry(LinkedPath path, InterceptedFieldType offendingType) {
+            this.members = new ArrayList<>();
+            this.visitedConstants = new EconomicHashSet<>();
+            this.path = path;
+            this.offendingType = offendingType;
+        }
+
+        PathWorklistEntry(PathWorklistEntry previous, LinkedPath path) {
+            this.holderType = previous.holderType;
+            this.members = new ArrayList<>(previous.members);
+            this.visitedConstants = new EconomicHashSet<>(previous.visitedConstants);
+            this.path = path;
+            this.offendingType = previous.offendingType;
+        }
+
+        private InterceptedFieldType getRoot() {
+            return path.getRootType();
+        }
+
+        private boolean hasNext() {
+            return path.prev != null;
+        }
+
+        private boolean next() {
+            if (!visitedConstants.add(getConstantIdentity(path.member.getConstant()))) {
+                return false;
+            }
+
+            if (holderType == null && path.member instanceof Field field) {
+                holderType = field.type;
+            }
+
+            members.add(path.member);
+            path = path.prev;
+            return true;
+        }
+
+        private MaterializedPath toResult() {
+            assert holderType != null;
+
+            members.add(path.member);
+            path = null;
+            return new MaterializedPath(holderType, members);
         }
     }
 

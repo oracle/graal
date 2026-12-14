@@ -24,6 +24,7 @@
  */
 package com.oracle.svm.hosted.classinitialization.pbti;
 
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 
@@ -33,6 +34,7 @@ import com.oracle.svm.hosted.classinitialization.ClassInitializationOptions;
 import com.oracle.svm.hosted.classinitialization.ClassInitializationSupport;
 import com.oracle.svm.hosted.classinitialization.pbti.PredictableBuildTimeInitializationFeature.DisallowedObjectException;
 import com.oracle.svm.hosted.classinitialization.pbti.PredictableBuildTimeInitializationFeature.MaterializedPath;
+import com.oracle.svm.hosted.classinitialization.pbti.PredictableBuildTimeInitializationFeature.Options;
 import com.oracle.svm.shared.option.SubstrateOptionsParser;
 import com.oracle.svm.util.InterceptedFieldType;
 
@@ -48,7 +50,14 @@ public class PredictableBuildTimeInitializationError extends UserError.UserExcep
     PredictableBuildTimeInitializationError(
                     Map<InterceptedFieldType, List<MaterializedPath>> buildTimeFailures,
                     Map<Object, List<DisallowedObjectException>> disallowedObjectExceptions) {
-        super(createMessage(buildTimeFailures, disallowedObjectExceptions));
+        this(buildTimeFailures, disallowedObjectExceptions, null);
+    }
+
+    PredictableBuildTimeInitializationError(
+                    Map<InterceptedFieldType, List<MaterializedPath>> buildTimeFailures,
+                    Map<Object, List<DisallowedObjectException>> disallowedObjectExceptions,
+                    Path reportPath) {
+        super(createMessage(buildTimeFailures, disallowedObjectExceptions, reportPath));
         this.buildTimeFailures = buildTimeFailures;
         this.disallowedObjectFailures = disallowedObjectExceptions;
     }
@@ -62,7 +71,7 @@ public class PredictableBuildTimeInitializationError extends UserError.UserExcep
     }
 
     private static String createMessage(Map<InterceptedFieldType, List<MaterializedPath>> buildTimeFailures,
-                    Map<Object, List<DisallowedObjectException>> disallowedObjectFailures) {
+                    Map<Object, List<DisallowedObjectException>> disallowedObjectFailures, Path reportPath) {
         StringBuilder message = new StringBuilder(
                         "Objects were found accessible from static fields of build-time initialized classes, " +
                                         "but cannot be persisted safely in the image heap.")
@@ -196,33 +205,65 @@ public class PredictableBuildTimeInitializationError extends UserError.UserExcep
             }
         }
 
+        if (reportPath == null) {
+            appendFullReportOptionMessage(message);
+        } else {
+            message
+                            .append("JSON file report can be found at: ")
+                            .append(reportPath.toAbsolutePath().normalize());
+        }
+
         return message.toString();
     }
 
     private static void appendPathDetails(StringBuilder message, MaterializedPath path, int offset, boolean typeInstantiationTraced) {
         String indentation = " ".repeat(offset);
-        message
-                        .append(indentation)
-                        .append("Found from the build-time initialized class '")
-                        .append(path.getRootType().toJavaName())
-                        .append("' through the path:")
-                        .append(System.lineSeparator()).append(System.lineSeparator())
-                        .append(indentation)
-                        .append('\'').append(path.getUnqualifiedPathString()).append('\'')
-                        .append(System.lineSeparator());
+        if (Options.PBTIFullReport.getValue()) {
+            appendDetailedObjectPath(message, path, indentation);
+        } else {
+            message
+                            .append(indentation)
+                            .append("Found from the build-time initialized class '")
+                            .append(path.getRootType().toJavaName())
+                            .append("' through the path:")
+                            .append(System.lineSeparator()).append(System.lineSeparator())
+                            .append(indentation)
+                            .append('\'').append(path.getUnqualifiedPathString()).append('\'')
+                            .append(System.lineSeparator());
 
-        if (path.isRootDifferentFromHolder()) {
+            if (path.isRootDifferentFromHolder()) {
+                message
+                                .append(System.lineSeparator())
+                                .append(indentation).append("Held by class '")
+                                .append(path.getHolderType().toJavaName()).append("'.")
+                                .append(System.lineSeparator());
+            }
+        }
+
+        if (Options.PBTIFullReport.getValue()) {
+            InterceptedFieldType rootType = path.getRootType();
             message
                             .append(System.lineSeparator())
-                            .append(indentation).append("Held by class '")
-                            .append(path.getHolderType().toJavaName()).append("'.")
-                            .append(System.lineSeparator());
+                            .append(indentation).append("The class '")
+                            .append(rootType.toJavaName())
+                            .append("' is marked for initialization at image build time for the following reason: ")
+                            .append(ClassInitializationSupport.singleton().reasonForClass(rootType))
+                            .append('.').append(System.lineSeparator());
         }
 
         if (typeInstantiationTraced && path.hasInstantiationTrace()) {
             message.append(System.lineSeparator());
             appendObjectInstantiationTrace(message, indentation, path.getInstantiationTrace());
         }
+    }
+
+    private static void appendDetailedObjectPath(StringBuilder message, MaterializedPath path, String indentation) {
+        message
+                        .append(indentation)
+                        .append("The violating object was found from a build-time initialized class with the following path:")
+                        .append(System.lineSeparator());
+
+        message.append(path.getDetailedObjectPathString(indentation + "  "));
     }
 
     private static void appendTraceInstantiationSuggestion(StringBuilder message, int offset, String type) {
@@ -240,6 +281,14 @@ public class PredictableBuildTimeInitializationError extends UserError.UserExcep
                         .append(linePrefix)
                         .append("Tracing showed that the offending object was instantiated with the following trace:")
                         .append(System.lineSeparator()).append(trace);
+    }
+
+    private static void appendFullReportOptionMessage(StringBuilder message) {
+        message
+                        .append("To show violations in more detail, re-run with:")
+                        .append(System.lineSeparator()).append(System.lineSeparator())
+                        .append(SubstrateOptionsParser.commandArgument(Options.PBTIFullReport, "+", true, false))
+                        .append(System.lineSeparator()).append(System.lineSeparator());
     }
 
     private static boolean isTypeInitializationTraced(InterceptedFieldType type) {
