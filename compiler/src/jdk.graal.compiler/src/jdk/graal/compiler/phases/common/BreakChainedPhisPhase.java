@@ -37,7 +37,6 @@ import jdk.graal.compiler.nodes.ChainedPhiValueSplitNode;
 import jdk.graal.compiler.nodes.GraphState;
 import jdk.graal.compiler.nodes.Invoke;
 import jdk.graal.compiler.nodes.LoopBeginNode;
-import jdk.graal.compiler.nodes.LoopEndNode;
 import jdk.graal.compiler.nodes.StructuredGraph;
 import jdk.graal.compiler.nodes.ValueNode;
 import jdk.graal.compiler.nodes.ValuePhiNode;
@@ -117,21 +116,17 @@ public class BreakChainedPhisPhase extends Phase {
         BlockMap<List<Node>> blockToNodesMap = null;
 
         for (LoopBeginNode loopBeginNode : graph.getNodes(LoopBeginNode.TYPE)) {
+            int forwardEndCount = loopBeginNode.forwardEndCount();
             // Computing the schedule can delete unused phis.
             for (ValuePhiNode phi : loopBeginNode.valuePhis().snapshot()) {
                 if (!phi.isAlive()) {
                     continue;
                 }
-                for (int i = 1; i < phi.valueCount(); i++) {
+                for (int i = forwardEndCount; i < phi.valueCount(); i++) {
+                    if (!(phi.valueAt(i) instanceof ValuePhiNode inputPhi) || inputPhi == phi || inputPhi.merge() != loopBeginNode) {
+                        continue;
+                    }
                     AbstractEndNode endNode = loopBeginNode.phiPredecessorAt(i);
-                    ValueNode value = phi.valueAt(i);
-                    if (value == phi || !(value instanceof ValuePhiNode) || !(endNode instanceof LoopEndNode)) {
-                        continue;
-                    }
-                    ValuePhiNode inputPhi = (ValuePhiNode) value;
-                    if (inputPhi.merge() != loopBeginNode) {
-                        continue;
-                    }
                     // Looks like we have a chained phi here.
                     if (nodeToBlockMap == null) {
                         if (graph.getLastSchedule() == null || !graph.isLastScheduleValid()) {
