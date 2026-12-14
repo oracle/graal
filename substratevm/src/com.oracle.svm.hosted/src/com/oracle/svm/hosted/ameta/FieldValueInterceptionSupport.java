@@ -71,6 +71,7 @@ import com.oracle.svm.hosted.imagelayer.LayeredFieldValueTransformerSupport;
 import com.oracle.svm.hosted.substitute.AnnotationSubstitutionProcessor;
 import com.oracle.svm.hosted.substitute.AutomaticUnsafeTransformationSupport;
 import com.oracle.svm.hosted.substitute.FieldValueTransformation;
+import com.oracle.svm.hosted.substitute.ValueNeverAvailableFieldValueTransformer;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.BuildtimeAccessOnly;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.NoLayeredCallbacks;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.PartiallyLayerAware;
@@ -389,6 +390,32 @@ public final class FieldValueInterceptionSupport {
         }
 
         return interceptor instanceof FieldValueTransformerRequiresUniverse;
+    }
+
+    /**
+     * Check if a field value is intentionally never available
+     * when {@link ValueNeverAvailableFieldValueTransformer} is used.
+     */
+    public boolean isValueNeverAvailable(InterceptedField field) {
+        Object interceptor = lookupFieldValueInterceptor(field);
+        if (interceptor instanceof FieldValueTransformation transformation) {
+            interceptor = transformation.getFieldValueTransformer();
+        }
+        return interceptor instanceof ValueNeverAvailableFieldValueTransformer;
+    }
+
+    /**
+     * Returns whether the field uses a layered field value transformer.
+     */
+    public boolean isLayeredFieldValue(InterceptedField field) {
+        Object interceptor = lookupFieldValueInterceptor(field);
+        if (interceptor instanceof FieldValueTransformation transformation) {
+            interceptor = transformation.getFieldValueTransformer();
+        }
+        if (interceptor instanceof WrappedFieldValueTransformer wrappedFieldValueTransformer) {
+            interceptor = wrappedFieldValueTransformer.getFieldValueTransformer();
+        }
+        return interceptor instanceof LayeredFieldValueTransformerImpl;
     }
 
     /**

@@ -51,7 +51,7 @@ import jdk.vm.ci.meta.ResolvedJavaField;
 import jdk.vm.ci.meta.ResolvedJavaType;
 
 /**
- * Lookup layer used by {@code PredictableBuildTimeInitializationFeature} to access substituted
+ * Lookup layer used by {@link PredictableBuildTimeInitializationFeature} to access substituted
  * fields and types without touching the analysis. The pbti feature can find new types, that
  * the analysis has not yet seen, but accessing them via the {@link com.oracle.graal.pointsto.meta.AnalysisUniverse}
  * can result in an exception being thrown, after the universe is sealed.
