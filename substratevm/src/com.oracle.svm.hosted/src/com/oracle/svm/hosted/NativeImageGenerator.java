@@ -962,6 +962,7 @@ public class NativeImageGenerator {
                 bb.getHostVM().checkWellKnownStableFieldsBeforeAnalysis(bb);
                 ServiceCatalogSupport.singleton().seal();
                 bb.getHostVM().getClassInitializationSupport().sealConfiguration();
+                FieldValueInterceptionSupport.singleton().sealHandlerRegistration();
                 if (ImageLayerBuildingSupport.buildingImageLayer()) {
                     ImageSingletons.lookup(AccessImageSingletonFeature.class).processRegisteredSingletons(aUniverse);
                     if (ImageLayerBuildingSupport.buildingSharedLayer()) {

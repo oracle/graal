@@ -33,20 +33,25 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.BiConsumer;
 
 import org.graalvm.nativeimage.ImageSingletons;
 import org.graalvm.nativeimage.hosted.Feature.BeforeAnalysisAccess;
+import org.graalvm.nativeimage.hosted.Feature.BeforeFieldValueAccess;
 import org.graalvm.nativeimage.hosted.FieldValueTransformer;
 import org.graalvm.word.impl.Word;
 
 import com.oracle.graal.pointsto.heap.ImageHeapConstant;
 import com.oracle.graal.pointsto.meta.AnalysisField;
 import com.oracle.graal.pointsto.meta.AnalysisType;
+import com.oracle.graal.pointsto.util.AnalysisFuture;
 import com.oracle.svm.core.SubstrateTarget;
 import com.oracle.svm.core.annotate.Alias;
 import com.oracle.svm.core.annotate.InjectAccessors;
 import com.oracle.svm.core.annotate.RecomputeFieldValue;
+import com.oracle.svm.core.feature.JVMCIFeatureAccess;
 import com.oracle.svm.core.fieldvaluetransformer.FieldValueTransformerWithAvailability;
 import com.oracle.svm.core.fieldvaluetransformer.JVMCIFieldValueTransformerWithAvailability;
 import com.oracle.svm.core.fieldvaluetransformer.JVMCIFieldValueTransformerWithReceiverBasedAvailability;
@@ -72,6 +77,7 @@ import com.oracle.svm.shared.util.ClassUtil;
 import com.oracle.svm.shared.util.VMError;
 import com.oracle.svm.util.GuestAccess;
 import com.oracle.svm.util.GuestAnnotationAccess;
+import com.oracle.svm.util.GuestInvoked;
 import com.oracle.svm.util.JVMCIFieldValueTransformer;
 import com.oracle.svm.util.OriginalClassProvider;
 import com.oracle.svm.util.OriginalFieldProvider;
@@ -108,12 +114,34 @@ public final class FieldValueInterceptionSupport {
     private final Map<ResolvedJavaField, Object> fieldValueInterceptors = new ConcurrentHashMap<>();
     private final LayeredFieldValueTransformerSupport layeredSupport = HostedImageLayerBuildingSupport.buildingImageLayer() ? LayeredFieldValueTransformerSupport.singleton() : null;
 
+    /**
+     * Callbacks for types before their field is read.
+     * This is used for on-demand field value transformer registration.
+     */
+    private final Map<ResolvedJavaType, List<BiConsumer<JVMCIFeatureAccess.BeforeFieldValueAccess, ResolvedJavaType>>> notifications = new ConcurrentHashMap<>();
+    private boolean handlerRegistrationSealed;
+
+    /**
+     * Map of original types that were already accessed, the future represents
+     * operations that have to happen before a field is accessed.
+     */
+    private final Map<ResolvedJavaType, AnalysisFuture<Void>> accessed = new ConcurrentHashMap<>();
+    private final JVMCIFeatureAccess.BeforeFieldValueAccess access = new BeforeFieldValueAccessImpl();
+
     public static FieldValueInterceptionSupport singleton() {
         return ImageSingletons.lookup(FieldValueInterceptionSupport.class);
     }
 
     public FieldValueInterceptionSupport(AnnotationSubstitutionProcessor annotationSubstitutions) {
         this.annotationSubstitutions = annotationSubstitutions;
+    }
+
+    /**
+     * Registration of before-field-value-access handlers must be done in a {@code beforeAnalysis} callback
+     * at the latest. Otherwise, an exception will be thrown.
+     */
+    public void sealHandlerRegistration() {
+        handlerRegistrationSealed = true;
     }
 
     /**
@@ -262,6 +290,7 @@ public final class FieldValueInterceptionSupport {
          * transformer exists.
          */
         field.beforeFieldValueAccess();
+        beforeFieldValueAccess(field);
 
         ResolvedJavaField oField = OriginalFieldProvider.getOriginalField(field);
         Object result = null;
@@ -576,5 +605,81 @@ public final class FieldValueInterceptionSupport {
             annotationTypes.add(fieldType);
         }
         return annotationTypes;
+    }
+
+    private final class BeforeFieldValueAccessImpl implements BeforeFieldValueAccess, JVMCIFeatureAccess.BeforeFieldValueAccess {
+        FieldValueInterceptionSupport support = FieldValueInterceptionSupport.this;
+
+        @Override
+        public void registerFieldValueTransformer(Field field, FieldValueTransformer transformer) {
+            support.registerLegacyFieldValueTransformer(field, transformer);
+        }
+
+        /**
+         * Guest-invoked method for on-demand field value transformer registration.
+         *
+         * @param field a JVMCI field representing the guest {@link Field} to transform
+         * @param transformer a {@link JavaConstant} representing the guest {@link FieldValueTransformer}
+         * @see BeforeFieldValueAccess#registerFieldValueTransformer(Field, FieldValueTransformer)
+         */
+        @GuestInvoked
+        public void registerFieldValueTransformer(ResolvedJavaField field, JavaConstant transformer) {
+            registerFieldValueTransformer(field, WrappedFieldValueTransformer.create(transformer));
+        }
+
+        @Override
+        public void registerFieldValueTransformer(ResolvedJavaField field, JVMCIFieldValueTransformer transformer) {
+            ResolvedJavaField originalField = OriginalFieldProvider.getOriginalField(field);
+            VMError.guarantee(originalField != null, "Cannot register a field value transformer for synthetic field %s", field);
+            support.registerFieldValueTransformer(originalField, transformer);
+        }
+    }
+
+    /**
+     * Register a before field value access handler to allow on-demand registration
+     * of field value transformers. If a subtype was already accessed before, then
+     * the callback is called for it.
+     *
+     * @param callback Callback for field value transformer on-demand registration
+     * @param baseType Base type for which the callback is called for
+     */
+    public void registerBeforeFieldValueAccessHandler(BiConsumer<JVMCIFeatureAccess.BeforeFieldValueAccess, ResolvedJavaType> callback, ResolvedJavaType baseType) {
+        ResolvedJavaType originalBaseType = OriginalClassProvider.getOriginalType(baseType);
+
+        UserError.guarantee(!handlerRegistrationSealed, "Handlers for beforeFieldValueAccess must be registered before analysis.");
+        /*
+         * Handler registration and field access are synchronous during beforeAnalysis callbacks.
+         * Registration is sealed before parallel field access begins, so analysis workers only
+         * read these lists.
+         */
+        notifications.computeIfAbsent(originalBaseType, _ -> new ArrayList<>()).add(callback);
+
+        /* Run the callback for already seen types */
+        accessed.forEach((originalType, _) -> {
+            if (originalBaseType.isAssignableFrom(originalType)) {
+                callback.accept(access, originalType);
+            }
+        });
+    }
+
+    private void beforeFieldValueAccess(AnalysisField field) {
+        var type = field.getDeclaringClass();
+        ResolvedJavaType originalType = OriginalClassProvider.getOriginalType(type);
+
+        Callable<Void> task = () -> {
+            notifications.forEach((baseType, typeNotifications) -> {
+                if (!baseType.isAssignableFrom(originalType)) {
+                    return;
+                }
+
+                typeNotifications.forEach(callback -> {
+                    callback.accept(access, originalType);
+                });
+            });
+
+            return null;
+        };
+
+        accessed.computeIfAbsent(originalType, _ -> new AnalysisFuture<>(task)).ensureDone();
     }
 }
