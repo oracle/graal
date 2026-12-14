@@ -24,8 +24,6 @@
  */
 package com.oracle.svm.core;
 
-import java.lang.annotation.Retention;
-import java.lang.annotation.RetentionPolicy;
 import java.lang.invoke.MethodType;
 
 import org.graalvm.nativeimage.ImageSingletons;
@@ -61,14 +59,4 @@ public interface ForeignSupport {
 
     /** A helper that calls {@code jdk.internal.foreign.abi.NativeEntryPoint#type()}. */
     MethodType getMethodTypeFromNativeEntryPoint(Object nativeEntryPoint);
-
-    /**
-     * This annotation is used to mark substitution methods that substitute an
-     * {@code jdk.internal.misc.ScopedMemoryAccess.Scoped}-annotated method. This will signal the
-     * bytecode parser that special instrumentation support is required. Such substitution methods
-     * are expected to already have a certain structure.
-     */
-    @Retention(RetentionPolicy.RUNTIME)
-    @interface Scoped {
-    }
 }

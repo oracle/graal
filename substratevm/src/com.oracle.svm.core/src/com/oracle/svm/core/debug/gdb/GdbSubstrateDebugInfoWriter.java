@@ -39,7 +39,6 @@ import com.oracle.objectfile.ObjectFile;
 import com.oracle.objectfile.SectionName;
 import com.oracle.svm.guest.staging.core.c.NonmovableArray;
 import com.oracle.svm.core.c.NonmovableArrays;
-import com.oracle.svm.core.code.InstalledCodeObserver;
 import com.oracle.svm.core.code.InstalledCodeObserverSupport;
 import com.oracle.svm.core.debug.SubstrateDebugInfoInstaller;
 import com.oracle.svm.core.debug.SubstrateDebugInfoProvider;
@@ -52,6 +51,7 @@ import com.oracle.svm.core.os.VirtualMemoryProvider;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.BuildtimeAccessOnly;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.NoLayeredCallbacks;
 import com.oracle.svm.shared.singletons.traits.SingletonTraits;
+import com.oracle.svm.guest.staging.core.code.InstalledCodeObserverHandle;
 
 import jdk.graal.compiler.core.common.NumUtil;
 import jdk.graal.compiler.debug.DebugContext;
@@ -68,7 +68,7 @@ public class GdbSubstrateDebugInfoWriter implements SubstrateDebugInfoWriter {
      * @return a code observer handle wrapping an in-memory debug info object file
      */
     @Override
-    public InstalledCodeObserver.InstalledCodeObserverHandle writeDebugInfo(DebugContext debug, SubstrateDebugInfoProvider debugInfoProvider) {
+    public InstalledCodeObserverHandle writeDebugInfo(DebugContext debug, SubstrateDebugInfoProvider debugInfoProvider) {
         // Set up the debug info object file.
         int pageSize = NumUtil.safeToInt(ImageSingletons.lookup(VirtualMemoryProvider.class).getGranularity().rawValue());
         ObjectFile objectFile = ObjectFile.createRuntimeDebugInfo(pageSize);

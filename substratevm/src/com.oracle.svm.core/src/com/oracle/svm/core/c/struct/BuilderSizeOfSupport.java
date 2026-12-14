@@ -22,18 +22,30 @@
  * or visit www.oracle.com if you need additional information or have any
  * questions.
  */
-package com.oracle.svm.core;
+package com.oracle.svm.core.c.struct;
 
-import java.lang.annotation.ElementType;
-import java.lang.annotation.Retention;
-import java.lang.annotation.RetentionPolicy;
-import java.lang.annotation.Target;
+import org.graalvm.nativeimage.ImageSingletons;
+import org.graalvm.nativeimage.Platform;
+import org.graalvm.nativeimage.Platforms;
+import org.graalvm.nativeimage.impl.SizeOfSupport;
+
+import jdk.vm.ci.meta.ResolvedJavaType;
 
 /**
- * Annotates methods that <b>must never</b> apply constant folding based on the type flow analysis.
- * results.
+ * Builder counterpart to {@link SizeOfSupport} that looks up a C interface type's size without
+ * requiring a host class mirror.
  */
-@Retention(RetentionPolicy.RUNTIME)
-@Target({ElementType.METHOD, ElementType.CONSTRUCTOR})
-public @interface NeverStrengthenGraphWithConstants {
+@Platforms(Platform.HOSTED_ONLY.class)
+public interface BuilderSizeOfSupport {
+    static BuilderSizeOfSupport singleton() {
+        return ImageSingletons.lookup(BuilderSizeOfSupport.class);
+    }
+
+    /**
+     * @param type the pointer interface resolved in the image's guest VM, not a same-named type
+     *            resolved in the builder VM. Its target must have a known layout in this build's
+     *            C interface metadata.
+     * @return the target's size in bytes, not the size of the pointer
+     */
+    int sizeof(ResolvedJavaType type);
 }

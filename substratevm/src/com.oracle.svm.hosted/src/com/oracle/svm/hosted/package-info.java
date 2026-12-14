@@ -25,10 +25,15 @@
 
 @Platforms(Platform.HOSTED_ONLY.class)
 @GenerateAnnotationWrapper({
+                CBitfield.class,
+                CConstant.class,
                 CContext.class,
                 CEntryPointBuiltinImplementation.class,
                 CEnum.class,
                 CEnumConstant.class,
+                CField.class,
+                CFieldAddress.class,
+                CFieldOffset.class,
                 CFunctionOptions.class,
                 CHeader.class,
                 CLibrary.class,
@@ -58,9 +63,14 @@ import org.graalvm.nativeimage.Platform;
 import org.graalvm.nativeimage.Platforms;
 import org.graalvm.nativeimage.c.CContext;
 import org.graalvm.nativeimage.c.CHeader;
+import org.graalvm.nativeimage.c.constant.CConstant;
 import org.graalvm.nativeimage.c.constant.CEnum;
 import org.graalvm.nativeimage.c.constant.CEnumConstant;
 import org.graalvm.nativeimage.c.function.CLibrary;
+import org.graalvm.nativeimage.c.struct.CBitfield;
+import org.graalvm.nativeimage.c.struct.CField;
+import org.graalvm.nativeimage.c.struct.CFieldAddress;
+import org.graalvm.nativeimage.c.struct.CFieldOffset;
 import org.graalvm.nativeimage.c.struct.CPointerTo;
 import org.graalvm.nativeimage.c.struct.CStruct;
 import org.graalvm.nativeimage.c.struct.RawPointerTo;

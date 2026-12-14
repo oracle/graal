@@ -129,6 +129,7 @@ import com.oracle.svm.guest.staging.util.LazyFinalReference;
 import com.oracle.svm.shared.AlwaysInline;
 import com.oracle.svm.shared.BuildPhaseProvider.AfterHeapLayout;
 import com.oracle.svm.shared.BuildPhaseProvider.AfterHostedUniverse;
+import com.oracle.svm.shared.BuilderInvoked;
 import com.oracle.svm.shared.NeverInline;
 import com.oracle.svm.shared.SharedIntrinsics;
 import com.oracle.svm.shared.SuppressFBWarnings;
@@ -153,6 +154,11 @@ import sun.reflect.generics.repository.ClassRepository;
 
 /**
  * Information on a single type.
+ * <p>
+ * During image generation, {@code SVMHost.createHub} constructs the hub in the guest.
+ * {@code DynamicHubInitializer.initializeMetaData} fills in metadata during analysis, and
+ * {@code UniverseBuilder.buildHubs} installs layout and type-check data. Hubs created at run time
+ * use {@link #allocate} instead.
  * <p>
  * Instances of this class that use relocations (for the vtable) reside in a special partition of
  * the image heap in read-only memory. That partition incurs extra initialization and memory
@@ -481,7 +487,7 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
 
     @Platforms(Platform.HOSTED_ONLY.class)
     public DynamicHub(Class<?> hostedJavaClass, String name, byte hubType, ReferenceType referenceType, DynamicHub superType,
-                    DynamicHub componentHub, boolean isArray, String sourceFileName, int modifiers, short flags, ClassLoader classLoader,
+                    DynamicHub componentHub, boolean isArray, String sourceFileName, int modifiers, short flags, ClassLoader classLoader, boolean isPredefined,
                     Class<?> nestHost, String simpleBinaryName, Object declaringClass, String signature, int layerId) {
         this.hostedJavaClass = hostedJavaClass;
         /* Class names must be interned strings according to the Java specification. */
@@ -507,8 +513,7 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
 
         this.flags = flags;
 
-        GuestStagingDependencyBridge bridge = GuestStagingDependencyBridge.singleton();
-        Object loader = bridge.isPredefinedClass(hostedJavaClass) ? NO_CLASS_LOADER : classLoader;
+        Object loader = isPredefined ? NO_CLASS_LOADER : classLoader;
         Object classData = SharedSecrets.getJavaLangAccess().classData(hostedJavaClass);
         this.companion = DynamicHubCompanion.createHosted(hostedJavaClass.getModule(), superType, sourceFileName,
                         modifiers, loader, nestHost, simpleBinaryName, declaringClass, signature, classData, this);
@@ -1182,6 +1187,7 @@ public final class DynamicHub implements AnnotatedElement, java.lang.reflect.Typ
     }
 
     @Platforms(Platform.HOSTED_ONLY.class)
+    @BuilderInvoked
     public void setCanUnsafeAllocate() {
         companion.canUnsafeAllocate = RuntimeDynamicAccessMetadata.alwaysAvailable(false);
     }

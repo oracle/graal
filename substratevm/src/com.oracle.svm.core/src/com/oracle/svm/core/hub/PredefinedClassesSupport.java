@@ -110,7 +110,7 @@ public final class PredefinedClassesSupport {
     }
 
     @Platforms(Platform.HOSTED_ONLY.class) //
-    private final EconomicSet<Class<?>> predefinedClasses = EconomicSet.create();
+    private final EconomicSet<ResolvedJavaType> predefinedClasses = EconomicSet.create();
 
     private final ReentrantLock lock = new ReentrantLock();
 
@@ -143,7 +143,7 @@ public final class PredefinedClassesSupport {
             if (LambdaUtils.isLambdaClass(clazz)) {
                 registerLambdaForReflection(clazz);
             }
-            singleton().predefinedClasses.add(clazz);
+            singleton().predefinedClasses.add(GuestAccess.get().lookupType(clazz));
         }
     }
 
@@ -201,17 +201,17 @@ public final class PredefinedClassesSupport {
         if (singleton().validator != null) {
             singleton().validator.accept(clazz);
         }
-        singleton().predefinedClasses.add(clazz);
+        singleton().predefinedClasses.add(GuestAccess.get().lookupType(clazz));
     }
 
     @Platforms(Platform.HOSTED_ONLY.class)
     public static boolean isPredefined(Class<?> clazz) {
-        return singleton().predefinedClasses.contains(clazz);
+        return isPredefined(GuestAccess.get().lookupType(clazz));
     }
 
     @Platforms(Platform.HOSTED_ONLY.class)
     public static boolean isPredefined(ResolvedJavaType type) {
-        return isPredefined(OriginalClassProvider.getJavaClass(type));
+        return singleton().predefinedClasses.contains(OriginalClassProvider.getOriginalType(type));
     }
 
     public static Class<?> knownClass(byte[] data, int offset, int length) {

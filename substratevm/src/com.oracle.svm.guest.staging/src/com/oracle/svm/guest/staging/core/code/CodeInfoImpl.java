@@ -22,7 +22,7 @@
  * or visit www.oracle.com if you need additional information or have any
  * questions.
  */
-package com.oracle.svm.core.code;
+package com.oracle.svm.guest.staging.core.code;
 
 import org.graalvm.nativeimage.c.function.CodePointer;
 import org.graalvm.nativeimage.c.struct.RawField;
@@ -33,20 +33,18 @@ import org.graalvm.word.impl.Word;
 
 import com.oracle.svm.guest.staging.core.c.NonmovableArray;
 import com.oracle.svm.guest.staging.core.c.NonmovableObjectArray;
-import com.oracle.svm.core.code.InstalledCodeObserver.InstalledCodeObserverHandle;
-import com.oracle.svm.core.deopt.SubstrateInstalledCode;
 import com.oracle.svm.guest.staging.core.heap.RuntimeCodeInfoGCSupport;
-import com.oracle.svm.guest.staging.core.code.CodeInfo;
-import com.oracle.svm.guest.staging.core.code.UntetheredCodeInfo;
 import com.oracle.svm.shared.util.DuplicatedInNativeCode;
 import com.oracle.svm.shared.util.VMError;
 
-import jdk.vm.ci.code.InstalledCode;
-
 /**
- * The internal state of a {@link CodeInfo} object. This separate interface is used to hide all the
- * interface methods from potential users as only the methods on {@link CodeInfoAccess} and
- * {@link UntetheredCodeInfoAccess} should be used for accessing {@link CodeInfo} data.
+ * The internal state of a {@link CodeInfo} object. This separate interface groups the internal
+ * fields of a code info. Only the methods on {@code CodeInfoAccess} and
+ * {@code UntetheredCodeInfoAccess} should be used for accessing {@link CodeInfo} data.
+ * <p>
+ * The interface is public while it still has callers outside this package. Once those callers
+ * move into this guest package or stop referring to this interface directly, make it package-private
+ * again.
  * <p>
  * As {@link CodeInfo} objects have a complicated life-cycle that also involves the GC, it is
  * crucial that all places that access or use this data observe the following rules:
@@ -58,11 +56,11 @@ import jdk.vm.ci.code.InstalledCode;
  * overwrite, null-out, or free that memory (only the GC is allowed to do that during code unloading
  * at a safepoint).</li>
  * <li><b>NEVER</b> do a direct cast from {@link UntetheredCodeInfo} or {@link CodeInfo} to
- * {@link CodeInfoImpl}. For more details, refer to the {@link CodeInfoAccess} documentation.</li>
+ * {@link CodeInfoImpl}. For more details, refer to the {@code CodeInfoAccess} documentation.</li>
  * </ul>
  */
 @RawStructure
-interface CodeInfoImpl extends CodeInfo {
+public interface CodeInfoImpl extends CodeInfo {
     int FIRST_STRONGLY_REFERENCED_OBJFIELD = 0;
 
     /**
@@ -76,7 +74,7 @@ interface CodeInfoImpl extends CodeInfo {
 
     /**
      * Index of element of type {@link String} in {@link #getObjectFields}: the
-     * {@linkplain InstalledCode#getName() name of the InstalledCode}. Stored here so it remains
+     * name of the {@code InstalledCode}. Stored here so it remains
      * available even after the code is no longer available. Note that the String is not pinned, so
      * this field must not be accessed during garbage collection.
      */
@@ -87,7 +85,7 @@ interface CodeInfoImpl extends CodeInfo {
     int FIRST_WEAKLY_REFERENCED_OBJFIELD = NAME_OBJFIELD + 1;
 
     /**
-     * Index of element of type {@link SubstrateInstalledCode} in {@link #getObjectFields}: The
+     * Index of element of type {@code SubstrateInstalledCode} in {@link #getObjectFields}: The
      * handle to the compiled code for the outside world. We only have a weak reference to it, to
      * avoid keeping code alive. Note that both the InstalledCode and the weak reference are not
      * pinned, so this field must not be accessed during garbage collection.
@@ -172,9 +170,9 @@ interface CodeInfoImpl extends CodeInfo {
     void setCodeAndDataMemorySize(UnsignedWord codeAndDataMemorySize);
 
     /**
-     * The sizes that {@link RuntimeCodeInfoMemory} currently includes in its counters for this
+     * The sizes that {@code RuntimeCodeInfoMemory} currently includes in its counters for this
      * code info. The sizes of a runtime-compiled code info are only known after it was added to
-     * {@link RuntimeCodeInfoMemory}, so the counters must subtract exactly what they added.
+     * {@code RuntimeCodeInfoMemory}, so the counters must subtract exactly what they added.
      */
     @RawField
     UnsignedWord getAccountedCodeSize();
@@ -271,8 +269,7 @@ interface CodeInfoImpl extends CodeInfo {
     /**
      * Encoded information on methods. Entries are referenced by index from this structure and its
      * associated data, or globally by derived {@linkplain #getMethodTableFirstId() method ids}.
-     *
-     * @see CodeInfoEncoder.Encoders#encodeMethodTable
+     * The table is written by {@code CodeInfoEncoder.Encoders.encodeMethodTable}.
      */
     @RawField
     NonmovableArray<Byte> getMethodTable();

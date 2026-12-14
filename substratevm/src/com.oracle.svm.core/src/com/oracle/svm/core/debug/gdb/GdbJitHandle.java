@@ -29,7 +29,7 @@ import org.graalvm.nativeimage.c.struct.RawField;
 import org.graalvm.nativeimage.c.struct.RawStructure;
 
 import com.oracle.svm.guest.staging.core.c.NonmovableArray;
-import com.oracle.svm.core.code.InstalledCodeObserver;
+import com.oracle.svm.guest.staging.core.code.InstalledCodeObserverHandle;
 
 /**
  * A code observer handle for wrapping a {@link GdbJitInterface.JITCodeEntry} and the corresponding
@@ -38,7 +38,7 @@ import com.oracle.svm.core.code.InstalledCodeObserver;
  * This should only be accessed via {@link GdbJitHandleAccessor}.
  */
 @RawStructure
-interface GdbJitHandle extends InstalledCodeObserver.InstalledCodeObserverHandle {
+interface GdbJitHandle extends InstalledCodeObserverHandle {
     int INITIALIZED = 0;
     int REGISTERED = 1;
     int UNREGISTERED = 2;

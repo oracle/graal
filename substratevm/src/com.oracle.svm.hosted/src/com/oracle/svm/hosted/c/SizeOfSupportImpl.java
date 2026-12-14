@@ -28,6 +28,7 @@ import org.graalvm.nativeimage.c.struct.SizeOf;
 import org.graalvm.nativeimage.impl.SizeOfSupport;
 import org.graalvm.word.PointerBase;
 
+import com.oracle.svm.core.c.struct.BuilderSizeOfSupport;
 import com.oracle.svm.core.util.UserError;
 import com.oracle.svm.hosted.c.info.ElementInfo;
 import com.oracle.svm.hosted.c.info.SizableInfo;
@@ -35,11 +36,12 @@ import com.oracle.svm.hosted.c.info.StructInfo;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.BuildtimeAccessOnly;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.NoLayeredCallbacks;
 import com.oracle.svm.shared.singletons.traits.SingletonTraits;
+import com.oracle.svm.util.GuestInvoked;
 
 import jdk.vm.ci.meta.ResolvedJavaType;
 
 @SingletonTraits(access = BuildtimeAccessOnly.class, layeredCallbacks = NoLayeredCallbacks.class)
-public final class SizeOfSupportImpl implements SizeOfSupport {
+public final class SizeOfSupportImpl implements BuilderSizeOfSupport, SizeOfSupport {
     private final NativeLibraries nativeLibraries;
 
     public SizeOfSupportImpl(NativeLibraries nativeLibraries) {
@@ -48,7 +50,13 @@ public final class SizeOfSupportImpl implements SizeOfSupport {
 
     @Override
     public int sizeof(Class<? extends PointerBase> clazz) {
-        ResolvedJavaType type = nativeLibraries.getMetaAccess().lookupJavaType(clazz);
+        return sizeof(nativeLibraries.getMetaAccess().lookupJavaType(clazz));
+    }
+
+    /** Host proxy target for {@link SizeOfSupport#sizeof(Class)}. */
+    @Override
+    @GuestInvoked
+    public int sizeof(ResolvedJavaType type) {
         ElementInfo typeInfo = nativeLibraries.findElementInfo(type);
         if (typeInfo instanceof StructInfo && ((StructInfo) typeInfo).isIncomplete()) {
             throw UserError.abort("Class parameter %s of call to %s is an incomplete structure, so no size is available", type.toJavaName(true), SizeOf.class.getSimpleName());

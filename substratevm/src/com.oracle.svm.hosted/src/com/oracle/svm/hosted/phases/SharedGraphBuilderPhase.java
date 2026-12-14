@@ -52,7 +52,6 @@ import com.oracle.graal.pointsto.meta.AnalysisMetaAccess;
 import com.oracle.graal.pointsto.meta.AnalysisMethod;
 import com.oracle.graal.pointsto.meta.AnalysisType;
 import com.oracle.svm.common.meta.MethodVariant;
-import com.oracle.svm.core.ForeignSupport;
 import com.oracle.svm.core.bootstrap.BootstrapMethodInfo;
 import com.oracle.svm.core.bootstrap.BootstrapMethodInfo.ExceptionWrapper;
 import com.oracle.svm.core.bootstrap.BootstrapMethodInfoCache;
@@ -79,6 +78,7 @@ import com.oracle.svm.hosted.code.FactoryMethodSupport;
 import com.oracle.svm.hosted.code.SubstrateCompilationDirectives;
 import com.oracle.svm.hosted.nodes.DeoptProxyNode;
 import com.oracle.svm.hosted.substitute.SubstitutionType;
+import com.oracle.svm.shared.ScopedMemoryAccessSubstitution;
 import com.oracle.svm.shared.util.ReflectionUtil;
 import com.oracle.svm.shared.util.VMError;
 import com.oracle.svm.util.GuestAnnotationAccess;
@@ -274,7 +274,7 @@ public abstract class SharedGraphBuilderPhase extends GraphBuilderPhase.Instance
                 }
             }
 
-            if (!isMethodDeoptTarget() && graph.method() != null) {
+            if (!isMethodDeoptTarget() && graph.method() != null && SharedArenaSupport.isAvailable()) {
                 /*
                  * A note on deoptimization, runtime compilation and shared arena support on svm: We
                  * instrument the runtime compiled versions of methods correctly. But instrumenting
@@ -291,10 +291,10 @@ public abstract class SharedGraphBuilderPhase extends GraphBuilderPhase.Instance
                  */
                 try {
                     graph.getDebug().dump(DebugContext.VERY_DETAILED_LEVEL, graph, "Before instrumenting @Scoped method");
-                    if (GuestAnnotationAccess.isAnnotationPresent(method, ForeignSupport.Scoped.class) && SharedArenaSupport.isAvailable()) {
+                    if (GuestAnnotationAccess.isAnnotationPresent(method, ScopedMemoryAccessSubstitution.class)) {
                         // substituted, only add the scoped node
                         introduceScopeNodes();
-                    } else if (GuestAnnotationAccess.isAnnotationPresent(method, SharedArenaSupport.SCOPED_ANNOTATION) && SharedArenaSupport.isAvailable()) {
+                    } else if (GuestAnnotationAccess.isAnnotationPresent(method, SharedArenaSupport.SCOPED_ANNOTATION)) {
                         // not substituted, also instrument
                         instrumentScopedMethod();
                     }

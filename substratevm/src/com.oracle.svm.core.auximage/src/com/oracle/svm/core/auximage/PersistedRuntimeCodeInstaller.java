@@ -38,6 +38,7 @@ import com.oracle.svm.core.AssertionsSupport;
 import com.oracle.svm.guest.staging.core.c.NonmovableArray;
 import com.oracle.svm.core.code.AbstractRuntimeCodeInstaller;
 import com.oracle.svm.guest.staging.core.code.CodeInfo;
+import com.oracle.svm.guest.staging.core.code.InstalledCodeObserverHandle;
 import com.oracle.svm.core.code.CodeInfoAccess;
 import com.oracle.svm.core.code.InstalledCodeObserver;
 import com.oracle.svm.core.code.InstalledCodeObserverSupport;
@@ -117,7 +118,7 @@ final class PersistedRuntimeCodeInstaller extends AbstractRuntimeCodeInstaller {
             buffer.position(persisted.dataOffset);
             buffer.put(persisted.dataBytes);
 
-            NonmovableArray<InstalledCodeObserver.InstalledCodeObserverHandle> observerHandles;
+            NonmovableArray<InstalledCodeObserverHandle> observerHandles;
             try (Indent _ = debug.logAndIndent("Registering code observers while installing persisted method %s", persisted.name)) {
                 InstalledCodeObserver[] observers = ImageSingletons.lookup(InstalledCodeObserverSupport.class).createObservers(debug, persisted.method, null, codeAndData, codeSize);
                 observerHandles = InstalledCodeObserverSupport.installObservers(observers);

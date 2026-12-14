@@ -327,14 +327,6 @@ public interface GuestStagingDependencyBridge {
     void traceReflectionMethodLookup(Class<?> receiverClass, String methodName, Class<?>[] parameterTypes, Executable executable, boolean publicOnly, boolean negative);
 
     /**
-     * Checks predefined-class membership during builder-context hub construction.
-     * This same-context build-time operation is removed when membership is directly accessible
-     * from the moved hub at that execution layer.
-     */
-    @Platforms(Platform.HOSTED_ONLY.class)
-    boolean isPredefinedClass(Class<?> hostedJavaClass);
-
-    /**
      * Computes the compressed offset for a reference map during hosted initialization.
      * Remove when the reference-map encoder is directly accessible to guest code.
      */

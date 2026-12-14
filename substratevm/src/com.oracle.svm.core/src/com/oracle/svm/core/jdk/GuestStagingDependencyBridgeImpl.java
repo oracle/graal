@@ -399,12 +399,6 @@ final class GuestStagingDependencyBridgeImpl implements GuestStagingDependencyBr
 
     @Override
     @Platforms(Platform.HOSTED_ONLY.class)
-    public boolean isPredefinedClass(Class<?> hostedJavaClass) {
-        return PredefinedClassesSupport.isPredefined(hostedJavaClass);
-    }
-
-    @Override
-    @Platforms(Platform.HOSTED_ONLY.class)
     public int computeReferenceMapCompressedOffset(long currentLayerRefMapDataStart, int referenceMapIndex) {
         return InstanceReferenceMapEncoder.computeReferenceMapCompressedOffset(currentLayerRefMapDataStart, referenceMapIndex);
     }
