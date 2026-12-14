@@ -26,6 +26,7 @@ package com.oracle.svm.core.hub.registry;
 
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -190,20 +191,18 @@ public abstract sealed class AbstractRuntimeClassRegistry extends AbstractClassR
     /// The check also handles longer cycles, such as `A -> B -> C` and `C -> D -> A`,
     /// because each recursive load can follow the next pending supertype in the chain.
     ///
-    /// Read the pending supertype under `loadingLock` and release the lock before loading it,
-    /// since that load can call Java loader code.
+    /// If competing definitions are resolving different supertypes of the same name, prefer
+    /// the dependency that leads back to the current thread. Look at pending edges under
+    /// `loadingLock`, then repeat the selected resolution outside it. The actual load still
+    /// decides whether the dependency is circular, since it can call Java loader code.
     private void checkForClassCircularityBeforeWaiting(Symbol<Type> name) {
         Symbol<Type> next = null;
         synchronized (loadingLock) {
             Object entry = runtimeClasses.get(name);
-            if (loadedClassOrNull(entry) == null && entry instanceof Placeholder state) {
-                // Does the unpublished placeholder for name have superLoads
-                var superLoads = state.superLoads;
-                if (!superLoads.isEmpty()) {
-                    // If both A -> B and A -> C are pending, following A -> C can miss
-                    // the A -> B -> A cycle and leave two threads deadlocked on loader locks.
-                    // HotSpot can hit the same deadlock by following only the last recorded supertype.
-                    next = superLoads.values().iterator().next();
+            if (loadedClassOrNull(entry) == null && entry instanceof Placeholder state && !state.superLoads.isEmpty()) {
+                next = state.superLoads.values().iterator().next();
+                if (state.superLoads.size() > 1) {
+                    next = selectPendingSupertype(state, next);
                 }
             }
         }
@@ -211,6 +210,32 @@ public abstract sealed class AbstractRuntimeClassRegistry extends AbstractClassR
             RuntimeClassLoading.guaranteeClassLoadingAllowed(name);
             loadSuperType(name, next);
         }
+    }
+
+    private Symbol<Type> selectPendingSupertype(Placeholder state, Symbol<Type> fallback) {
+        assert Thread.holdsLock(loadingLock);
+        Thread current = Thread.currentThread();
+        if (state.superLoads.containsKey(current)) {
+            return fallback;
+        }
+        var visited = new IdentityHashMap<Symbol<Type>, Boolean>();
+        var pending = new ArrayDeque<Symbol<Type>>();
+        for (Symbol<Type> candidate : state.superLoads.values()) {
+            pending.add(candidate);
+            while (!pending.isEmpty()) {
+                Symbol<Type> dependency = pending.removeLast();
+                if (visited.put(dependency, Boolean.TRUE) == null && findAOTLoadedClass(dependency) == null) {
+                    Object entry = runtimeClasses.get(dependency);
+                    if (entry instanceof Placeholder other && other.loadedClass == null) {
+                        if (other.superLoads.containsKey(current)) {
+                            return candidate;
+                        }
+                        pending.addAll(other.superLoads.values());
+                    }
+                }
+            }
+        }
+        return fallback;
     }
 
     protected boolean isParallelClassLoader() {
