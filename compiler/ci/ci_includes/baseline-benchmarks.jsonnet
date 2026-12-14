@@ -23,6 +23,12 @@
     (if suite.suite == "dacapo" then {timelimit: "0:30:00"} else {})
   for jdk in cc.product_jdks
   for suite in [bench.dacapo, bench.scala_dacapo]
+  ] + [
+    c.weekly + hw.x52 + jdk + cc.hotspot_interpreter + bench.barista + bench.barista_interpreter_workload() + {
+      // Include three latency windows per workload.
+      timelimit: "3:00:00",
+    }
+  for jdk in cc.product_jdks
   ],
 
   local hotspot_profiling_builds = std.flattenArrays([

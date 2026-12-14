@@ -69,6 +69,7 @@
       self.plain_benchmark_cmd + ["file-size:*", "--"] + self.extra_vm_args,
     ] + self._maybe_bench_upload()),
 
+    crema_pgo_training_args:: [],
     job_prefix:: "bench-compiler",
     tags+: {opt_post_merge+: ["bench-compiler"]},
     python_version : "3",
@@ -125,7 +126,7 @@
     setup+: [
       ["cd", "./" + config.compiler.compiler_suite],
     ]
-    + if self.should_mx_build then collect_libgraal_profile + collect_crema_profiles + [
+    + if self.should_mx_build then collect_libgraal_profile + [cmd + self.crema_pgo_training_args for cmd in collect_crema_profiles] + [
       ["mx", "hsdis", "||", "true"],
       ["mx"] + use_libgraal_profile + use_crema_profile + ["build"],
     ] + measure_libgraal_size else [],
