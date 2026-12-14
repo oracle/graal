@@ -246,20 +246,23 @@ local evaluate_late(key, object) = task_spec(run_spec.evaluate_late({key:object}
     }),
   },
 
+  // The Espresso smoke test runs the x86-64-v3 standalone. The e5_2650v2 workers lack AVX2.
+  local espresso_linux_amd64_daily = daily + capabilities('!e5_2650v2'),
+
   local deploy_vm_espresso_task_dict = {
     #
     # Deploy the GraalVM Espresso standalones
     #
     "vm-espresso": mx_env + deploy_graalvm_espresso(25) + espresso_java_home(25) + default_os_arch_jdk_mixin + platform_spec(no_jobs) + (
     if vm.deploy_espress_standalone then platform_spec({
-      "linux:amd64:jdk-latest": daily,
+      "linux:amd64:jdk-latest": espresso_linux_amd64_daily,
       "linux:aarch64:jdk-latest": weekly,
       "darwin:aarch64:jdk-latest": weekly + capabilities('darwin_sonoma'),
       "windows:amd64:jdk-latest": weekly,
     }) else {}),
     "vm-espresso-g1": mx_env + deploy_graalvm_espresso(25, with_g1=true) + espresso_java_home(25) + default_os_arch_jdk_mixin + platform_spec(no_jobs) + (
     if vm.deploy_espress_standalone && vm.edition == 'ee' then platform_spec({
-      "linux:amd64:jdk-latest": daily,
+      "linux:amd64:jdk-latest": espresso_linux_amd64_daily,
       "linux:aarch64:jdk-latest": weekly,
     }) else {}),
   },
