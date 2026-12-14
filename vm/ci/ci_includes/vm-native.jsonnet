@@ -120,11 +120,14 @@ local graal_common = import '../../../ci/ci_common/common.jsonnet';
     for mode in truffle_isolate_modes
     for platform in truffle_isolate_platforms
   ],
+  // The e5_2650v2 workers lack AVX2, which the x86-64-v3 Truffle native libraries require.
+  local truffle_native_unsupported_workers = ['!e5_2650v2'],
   local truffle_isolate_oracle_jdk_versions = ['25'],
   local truffle_isolate_oraclejdk_unittest_jobs = [
     (
       local timelimit = '1:00:00';
       vm.vm_java_Latest + vm_common.vm_base('linux', 'amd64', 'daily') + self.truffleisolate_oraclejdk_gate(jdk_version, timelimit) + {
+        capabilities+: truffle_native_unsupported_workers,
         name: 'daily-vm-truffleisolate-internal-oraclejdk' + jdk_version + '-fallback-linux-amd64',
       }
     )
@@ -137,6 +140,7 @@ local graal_common = import '../../../ci/ci_common/common.jsonnet';
       local timelimit = '4:00:00';
       local jdk_hint = if platform.os == 'windows' then 'Latest' else null;
       vm.vm_java_Latest + vm_common.vm_base(platform.os, platform.arch, explicit_target, jdk_hint=jdk_hint)  + self.truffle_unchained_isolate(mode, platform.os, timelimit) + explicit_capabilities + {
+        capabilities+: if platform.os == 'linux' && platform.arch == 'amd64' then truffle_native_unsupported_workers else [],
         name: explicit_target + '-vm-ce-truffle-maven-isolate-' + mode + '-latest-' + platform.os + '-' + platform.arch,
       }
     )
