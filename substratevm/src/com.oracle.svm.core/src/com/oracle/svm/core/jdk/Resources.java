@@ -146,6 +146,14 @@ public final class Resources {
      * com.oracle.svm.hosted.ModuleLayerFeature}.
      */
     private final EconomicMap<ModuleResourceKey, ConditionalRuntimeValue<ResourceStorageEntryBase>> resources = ImageHeapMap.createNonLayeredMap();
+    /* Guarded by resources; indexes all loader variants for module/name metadata updates. */
+    @Platforms(Platform.HOSTED_ONLY.class) //
+    private final Map<ResourceMetadataKey, List<ModuleResourceKey>> resourceMetadataIndex = new HashMap<>();
+
+    @Platforms(Platform.HOSTED_ONLY.class)
+    private record ResourceMetadataKey(String moduleName, String resourceName) {
+    }
+
     /** Regexp patterns used to match names of resources to be included in the image. */
     private final EconomicMap<RequestedPattern, RuntimeDynamicAccessMetadata> requestedPatterns = ImageHeapMap.createNonLayeredMap();
 
@@ -368,13 +376,21 @@ public final class Resources {
     @Platforms(Platform.HOSTED_ONLY.class)
     public void addResourceMetadata(Module module, String resourceName, RuntimeDynamicAccessMetadata dynamicAccessMetadata) {
         synchronized (resources) {
-            MapCursor<ModuleResourceKey, ConditionalRuntimeValue<ResourceStorageEntryBase>> cursor = resources.getEntries();
-            while (cursor.advance()) {
-                ModuleResourceKey key = cursor.getKey();
-                if (resourceName.equals(key.resource()) && Objects.equals(moduleName(module), key.getModuleName())) {
-                    cursor.setValue(mergeResourceMetadata(cursor.getValue(), dynamicAccessMetadata));
+            List<ModuleResourceKey> keys = resourceMetadataIndex.get(new ResourceMetadataKey(moduleName(module), resourceName));
+            if (keys != null) {
+                for (ModuleResourceKey key : keys) {
+                    putResource(key, mergeResourceMetadata(resources.get(key), dynamicAccessMetadata));
                 }
             }
+        }
+    }
+
+    @Platforms(Platform.HOSTED_ONLY.class)
+    private void putResource(ModuleResourceKey key, ConditionalRuntimeValue<ResourceStorageEntryBase> entry) {
+        assert Thread.holdsLock(resources) : "Resource storage and metadata index must be updated under the same lock";
+        if (resources.put(key, entry) == null) {
+            ResourceMetadataKey metadataKey = new ResourceMetadataKey(key.getModuleName(), key.resource());
+            resourceMetadataIndex.computeIfAbsent(metadataKey, _ -> new ArrayList<>(1)).add(key);
         }
     }
 
@@ -463,7 +479,7 @@ public final class Resources {
         Boolean previousLayerData = ImageLayerBuildingSupport.buildingImageLayer() ? previousLayerResources.get(key.toString()) : null;
         /* GR-66387: The runtime condition should be combined across layers. */
         if (previousLayerData == null || (!previousLayerData && entry.getValueUnconditionally() != NEGATIVE_QUERY_MARKER)) {
-            resources.put(key, entry);
+            putResource(key, entry);
         }
     }
 
@@ -485,7 +501,7 @@ public final class Resources {
                 if (entry == null) {
                     addResource(key, new ConditionalRuntimeValue<>(dynamicAccessMetadata, NEGATIVE_QUERY_MARKER));
                 } else {
-                    resources.put(key, mergeResourceMetadata(entry, dynamicAccessMetadata));
+                    putResource(key, mergeResourceMetadata(entry, dynamicAccessMetadata));
                 }
                 return;
             }
@@ -521,7 +537,7 @@ public final class Resources {
              * variants. Keep the first storage entry, but merge dynamic access metadata so duplicate
              * conditional registrations remain available when any of their conditions is satisfied.
              */
-            resources.put(key, mergeResourceMetadata(entry, dynamicAccessMetadata));
+            putResource(key, mergeResourceMetadata(entry, dynamicAccessMetadata));
             return;
         }
         resourceEntry.addData(data, rootId);
