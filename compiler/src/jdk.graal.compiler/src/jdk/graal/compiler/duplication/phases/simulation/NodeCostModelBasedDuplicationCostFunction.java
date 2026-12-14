@@ -329,8 +329,10 @@ public class NodeCostModelBasedDuplicationCostFunction implements DuplicationCos
         }
         for (int i = fixedNodes.size() - 1; i >= 0; i--) {
             FixedNode f = fixedNodes.get(i);
-            visited.clearAllAndGrow();
-            DuplicationSimulationUtil.inRegion(inRegion, processed, visited, merge, f, true, EMPTY_CONSUMER);
+            if (!processed.isMarked(f)) {
+                visited.clearAllAndGrow();
+                DuplicationSimulationUtil.inRegion(inRegion, processed, visited, merge, f, true, EMPTY_CONSUMER);
+            }
         }
         EconomicSet<Node> worklist = EconomicSet.create(Equivalence.IDENTITY);
         if (merge.stateAfter() != null) {
