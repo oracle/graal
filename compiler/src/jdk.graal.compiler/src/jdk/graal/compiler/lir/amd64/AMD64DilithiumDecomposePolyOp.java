@@ -91,7 +91,6 @@ import jdk.graal.compiler.asm.amd64.AMD64Assembler.AMD64SIMDInstructionEncoding;
 import jdk.graal.compiler.asm.amd64.AMD64Assembler.ConditionFlag;
 import jdk.graal.compiler.asm.amd64.AMD64MacroAssembler;
 import jdk.graal.compiler.asm.amd64.AVXKind.AVXSize;
-import jdk.graal.compiler.core.common.GraalOptions;
 import jdk.graal.compiler.debug.GraalError;
 import jdk.graal.compiler.lir.LIRInstructionClass;
 import jdk.graal.compiler.lir.SyncPort;
@@ -287,8 +286,7 @@ public final class AMD64DilithiumDecomposePolyOp extends AMD64LIRInstruction {
 
         masm.movl(len, 1024);
 
-        masm.align(GraalOptions.LoopHeaderAlignment.getValue(crb.getOptions()));
-        masm.bind(loop);
+        helpers.bindLoopHeader(crb, loop);
 
         helpers.loadXmms(rPlus, input, 0);
 

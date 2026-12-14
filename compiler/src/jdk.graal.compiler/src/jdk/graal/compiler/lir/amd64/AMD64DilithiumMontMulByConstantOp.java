@@ -61,7 +61,6 @@ import jdk.graal.compiler.asm.amd64.AMD64Assembler.AMD64SIMDInstructionEncoding;
 import jdk.graal.compiler.asm.amd64.AMD64Assembler.ConditionFlag;
 import jdk.graal.compiler.asm.amd64.AMD64MacroAssembler;
 import jdk.graal.compiler.asm.amd64.AVXKind.AVXSize;
-import jdk.graal.compiler.core.common.GraalOptions;
 import jdk.graal.compiler.debug.GraalError;
 import jdk.graal.compiler.lir.LIRInstructionClass;
 import jdk.graal.compiler.lir.SyncPort;
@@ -199,8 +198,7 @@ public final class AMD64DilithiumMontMulByConstantOp extends AMD64LIRInstruction
 
         masm.movl(len, loopCnt);
 
-        masm.align(GraalOptions.LoopHeaderAlignment.getValue(crb.getOptions()));
-        masm.bind(loop);
+        helpers.bindLoopHeader(crb, loop);
 
         helpers.loadXmms(coeffs1, coeffs, 0);
         helpers.loadXmms(coeffs2, coeffs, memStep);

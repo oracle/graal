@@ -56,13 +56,16 @@ import static jdk.vm.ci.amd64.AMD64.k2;
 import static jdk.vm.ci.amd64.AMD64.xmm30;
 import static jdk.vm.ci.amd64.AMD64.xmm31;
 
+import jdk.graal.compiler.asm.Label;
 import jdk.graal.compiler.asm.amd64.AMD64Address;
 import jdk.graal.compiler.asm.amd64.AMD64Assembler.AMD64SIMDInstructionEncoding;
 import jdk.graal.compiler.asm.amd64.AMD64Assembler.VexRVMOp;
 import jdk.graal.compiler.asm.amd64.AMD64MacroAssembler;
 import jdk.graal.compiler.asm.amd64.AVXKind.AVXSize;
+import jdk.graal.compiler.core.common.GraalOptions;
 import jdk.graal.compiler.debug.GraalError;
 import jdk.graal.compiler.lir.asm.ArrayDataPointerConstant;
+import jdk.graal.compiler.lir.asm.CompilationResultBuilder;
 import jdk.vm.ci.code.Register;
 
 final class AMD64DilithiumSupport {
@@ -93,6 +96,14 @@ final class AMD64DilithiumSupport {
         this.encoding = size == ZMM ? AMD64SIMDInstructionEncoding.EVEX : AMD64SIMDInstructionEncoding.VEX;
         this.size = size;
         this.regCnt = size == ZMM ? 4 : 2;
+    }
+
+    void bindLoopHeader(CompilationResultBuilder crb, Label loop) {
+        int alignment = GraalOptions.LoopHeaderAlignment.getValue(crb.getOptions());
+        if (alignment != 0) {
+            masm.align(alignment);
+        }
+        masm.bind(loop);
     }
 
     void loadXmms(Register[] regs, Register base, int offset) {
