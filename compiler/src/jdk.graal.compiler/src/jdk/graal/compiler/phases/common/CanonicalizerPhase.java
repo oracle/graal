@@ -46,6 +46,7 @@ import jdk.graal.compiler.debug.CounterKey;
 import jdk.graal.compiler.debug.DebugCloseable;
 import jdk.graal.compiler.debug.DebugContext;
 import jdk.graal.compiler.debug.GraalError;
+import jdk.graal.compiler.debug.TimerKey;
 import jdk.graal.compiler.graph.GraalGraphError;
 import jdk.graal.compiler.graph.Graph;
 import jdk.graal.compiler.graph.Graph.Mark;
@@ -99,6 +100,13 @@ import jdk.vm.ci.meta.Assumptions;
 import jdk.vm.ci.meta.Constant;
 
 public class CanonicalizerPhase extends BasePhase<CoreProviders> {
+
+    private static final TimerKey deadLoopPhiCycleDetection = DebugContext.timer("DeadLoopPhiCycleDetection");
+
+    /**
+     * Counts loop phis whose direct usages make a dead-cycle search unnecessary.
+     */
+    public static final CounterKey DeadPhiSearchesSkipped = DebugContext.counter("DeadPhiSearchesSkipped");
 
     public static class Options {
         // @formatter:off
@@ -403,23 +411,38 @@ public class CanonicalizerPhase extends BasePhase<CoreProviders> {
             processGuardPiPairs(piSameGuardCombination);
         }
 
+        if (features.contains(DEAD_PHI_CYCLE_DETECTION) && tool.allUsagesAvailable() && graph.hasLoops()) {
+            try (DebugCloseable timer = deadLoopPhiCycleDetection.start(graph.getDebug())) {
+                removeDeadLoopPhiCycles(graph);
+            }
+        }
+        return sum;
+    }
+
+    /**
+     * Finds dead loop phi cycles and removes the floating nodes they keep alive.
+     */
+    private static void removeDeadLoopPhiCycles(StructuredGraph graph) {
         EconomicSet<PhiNode> phiPostProcessingWorkList = null;
-        if (features.contains(DEAD_PHI_CYCLE_DETECTION) && graph.hasLoops()) {
-            for (LoopBeginNode lb : graph.getNodes(LoopBeginNode.TYPE)) {
-                for (PhiNode n : lb.phis()) {
-                    if (tool.allUsagesAvailable() && n.isAlive()) {
-                        if (phiPostProcessingWorkList == null) {
-                            phiPostProcessingWorkList = EconomicSet.create();
-                        }
-                        phiPostProcessingWorkList.add(n);
+        for (LoopBeginNode lb : graph.getNodes(LoopBeginNode.TYPE)) {
+            for (PhiNode phi : lb.phis()) {
+                if (phi.isAlive()) {
+                    if (phiPostProcessingWorkList == null) {
+                        phiPostProcessingWorkList = EconomicSet.create();
                     }
+                    phiPostProcessingWorkList.add(phi);
                 }
             }
         }
 
-        if (tool.allUsagesAvailable() && phiPostProcessingWorkList != null) {
+        if (phiPostProcessingWorkList != null) {
             for (PhiNode phi : phiPostProcessingWorkList) {
                 if (!phi.isAlive()) {
+                    continue;
+                }
+                // Check if the phi is kept alive by direct usages before allocating a node flood.
+                if (phiKeptAliveByDirectUsage(phi)) {
+                    DeadPhiSearchesSkipped.increment(graph.getDebug());
                     continue;
                 }
                 NodeFlood nf = graph.createNodeFlood();
@@ -454,8 +477,6 @@ public class CanonicalizerPhase extends BasePhase<CoreProviders> {
                 }
             }
         }
-        return sum;
-
     }
 
     /**
@@ -556,17 +577,7 @@ public class CanonicalizerPhase extends BasePhase<CoreProviders> {
                 return false;
             }
             for (Node usage : flooded.usages()) {
-                if (usage instanceof GuardNode) {
-                    // guards are the only floating nodes that are not removed if their usages drop
-                    // to 0
-                    return false;
-                }
-                if (!GraphUtil.isFloatingNode(usage)) {
-                    // Fixed node usage: can never have a dead cycle
-                    return false;
-                }
-                if (usage instanceof VirtualState) {
-                    // usages that still require the (potential) dead cycle to be alive
+                if (keepsPhiCycleAlive(usage)) {
                     return false;
                 }
                 if (!nf.isMarked(usage)) {
@@ -576,6 +587,26 @@ public class CanonicalizerPhase extends BasePhase<CoreProviders> {
         }
         // we managed to find a dead cycle
         return true;
+    }
+
+    /**
+     * Checks that a phi has a direct usage that keeps it alive during dead phi cycle detection.
+     */
+    private static boolean phiKeptAliveByDirectUsage(PhiNode phi) {
+        for (Node usage : phi.usages()) {
+            if (keepsPhiCycleAlive(usage)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Identifies usages that the dead phi search must preserve. Guards can remain live without
+     * usages, and virtual states may still need the value for deoptimization.
+     */
+    private static boolean keepsPhiCycleAlive(Node usage) {
+        return usage instanceof GuardNode || !GraphUtil.isFloatingNode(usage) || usage instanceof VirtualState;
     }
 
     /**

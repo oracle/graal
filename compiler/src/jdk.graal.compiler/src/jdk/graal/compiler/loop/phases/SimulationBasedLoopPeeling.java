@@ -31,6 +31,7 @@ import static jdk.graal.compiler.options.OptionType.Debug;
 import static org.graalvm.word.LocationIdentity.any;
 
 import java.util.List;
+import java.util.function.IntSupplier;
 
 import org.graalvm.collections.EconomicMap;
 import org.graalvm.collections.EconomicSet;
@@ -221,6 +222,11 @@ import jdk.vm.ci.meta.TriState;
 public class SimulationBasedLoopPeeling {
 
     public static final CounterKey PeelingsIgnored = DebugContext.counter("SimulationBasedPeeling_Ignored");
+    /**
+     * Counts candidates that reach peeling simulation.
+     */
+    public static final CounterKey PeelingSimulations = DebugContext.counter("SimulationBasedPeeling_Simulations");
+
     public static final CounterKey PossiblePeelings = DebugContext.counter("SimulationBasedPeeling_Possible");
     public static final CounterKey VectorizablePeelingsIgnored = DebugContext.counter("SimulationBasedPeeling_NotPeeledVectorizable");
 
@@ -292,8 +298,6 @@ public class SimulationBasedLoopPeeling {
         }
     }
 
-    private static final TimerKey graphSizeCheck = DebugContext.timer("Time_Peeling_GraphSizeCheck");
-
     private static int computeDominatedInvariantConditionsAfterPeeling(ControlFlowGraph cfg, Loop loop) {
         int dominatedLoopInvariantConditions = 0;
         LoopBeginNode lb = loop.loopBegin();
@@ -319,8 +323,7 @@ public class SimulationBasedLoopPeeling {
         return dominatedLoopInvariantConditions;
     }
 
-    @SuppressWarnings("try")
-    private static boolean loopQualifiesForPeeling(Loop loop, StructuredGraph graph, ControlFlowGraph cfg) {
+    private static boolean loopQualifiesForPeeling(Loop loop, StructuredGraph graph, ControlFlowGraph cfg, IntSupplier graphSize) {
         if (!loop.canDuplicateLoop()) {
             return false;
         }
@@ -346,11 +349,9 @@ public class SimulationBasedLoopPeeling {
                 return false;
             }
         }
-        try (DebugCloseable dc = graphSizeCheck.start(graph.getDebug())) {
-            if (NodeCostUtil.computeGraphSize(graph) > DuplicationOptions.MaxGraphSizeNodeCost.getValue(graph.getOptions())) {
-                PeelingsIgnored.increment(graph.getDebug());
-                return false;
-            }
+        if (graphSize.getAsInt() > DuplicationOptions.MaxGraphSizeNodeCost.getValue(graph.getOptions())) {
+            PeelingsIgnored.increment(graph.getDebug());
+            return false;
         }
         return true;
     }
@@ -600,12 +601,12 @@ public class SimulationBasedLoopPeeling {
     }
 
     @SuppressWarnings("try")
-    public static boolean shouldPeel(LoopPeelingFactors factors, Loop loop, ControlFlowGraph cfg, CoreProviders providers, int peelingIteration) {
+    public static boolean shouldPeel(LoopPeelingFactors factors, Loop loop, ControlFlowGraph cfg, CoreProviders providers, int peelingIteration, IntSupplier graphSize) {
         LoopBeginNode lb = loop.loopBegin();
         StructuredGraph graph = lb.graph();
 
         // Determine if the loop is eligible for peeling based on frequency info and graph sizes
-        if (!loopQualifiesForPeeling(loop, graph, cfg)) {
+        if (!loopQualifiesForPeeling(loop, graph, cfg, graphSize)) {
             return false;
         }
 
@@ -621,6 +622,7 @@ public class SimulationBasedLoopPeeling {
 
         // compute the benefit of peeling based on simulating a peeling and optimizing the
         // simulation result
+        PeelingSimulations.increment(graph.getDebug());
         final PeelingBenefit simulationBenefit = computePeelingBenefit(loop, cfg, providers, factors);
         // compute static benefit factors for peeling
         final double benefit = computeBenefit(loop, simulationBenefit, cfg, providers);
