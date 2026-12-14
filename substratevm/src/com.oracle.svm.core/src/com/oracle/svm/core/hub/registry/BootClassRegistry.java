@@ -161,10 +161,9 @@ public final class BootClassRegistry extends AbstractRuntimeClassRegistry {
             if (bytes == null) {
                 return null;
             }
-            Class<?> loaded = defineClass(type, bytes, 0, bytes.length, classDefinitionInfo);
-            if (classFileBytes != null) {
-                recordBootAppendPackageLocation(TypeSymbols.typeToName(type).toString(), classFileBytes.packageLocation());
-            } else {
+            String bootAppendLocation = classFileBytes == null ? null : classFileBytes.packageLocation();
+            Class<?> loaded = defineClass(type, bytes, 0, bytes.length, classDefinitionInfo, bootAppendLocation);
+            if (classFileBytes == null) {
                 Module module = ModuleLayer.boot().findModule(moduleName).orElseThrow();
                 BootLoaderPackageAccess.ensureNamedPackageExists(internalPackageName, module);
             }
@@ -209,11 +208,12 @@ public final class BootClassRegistry extends AbstractRuntimeClassRegistry {
         return loadedBootAppendPackageLocations.get(internalPackageName);
     }
 
-    /// Records the package source for `internalClassName` after a boot-append class has loaded.
-    private static void recordBootAppendPackageLocation(String internalClassName, String location) {
-        int lastSlash = internalClassName.lastIndexOf('/');
-        if (lastSlash != -1 && location != null) {
-            loadedBootAppendPackageLocations.putIfAbsent(internalClassName.substring(0, lastSlash), location);
+    /// Records the package source before a boot-append class becomes visible to registry readers.
+    @Override
+    void recordPackageLocation(Symbol<Type> type, String location) {
+        String packageName = packageFromType(type);
+        if (packageName != null) {
+            loadedBootAppendPackageLocations.putIfAbsent(packageName, location);
         }
     }
 

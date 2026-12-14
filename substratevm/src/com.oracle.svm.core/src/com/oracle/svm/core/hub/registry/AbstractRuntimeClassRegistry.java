@@ -122,7 +122,7 @@ public abstract sealed class AbstractRuntimeClassRegistry extends AbstractClassR
         RuntimeClassLoading.guaranteeClassLoadingAllowed(name);
         Class<?> result = doLoadClass(name);
         if (result != null) {
-            registerClass(result, name);
+            registerClass(result, name, null);
         }
         return result;
     }
@@ -256,16 +256,20 @@ public abstract sealed class AbstractRuntimeClassRegistry extends AbstractClassR
     protected abstract boolean loaderIsBootOrPlatform();
 
     public final Class<?> defineClass(Symbol<Type> typeOrNull, byte[] b, int off, int len, ClassDefinitionInfo info) {
+        return defineClass(typeOrNull, b, off, len, info, null);
+    }
+
+    final Class<?> defineClass(Symbol<Type> typeOrNull, byte[] b, int off, int len, ClassDefinitionInfo info, String packageLocation) {
         RuntimeClassLoading.guaranteeClassLoadingAllowed(typeOrNull);
         if (getClassLoader() != null && !isParallelClassLoader()) {
             synchronized (getClassLoader()) {
-                return defineClassInner(typeOrNull, b, off, len, info);
+                return defineClassInner(typeOrNull, b, off, len, info, packageLocation);
             }
         }
-        return defineClassInner(typeOrNull, b, off, len, info);
+        return defineClassInner(typeOrNull, b, off, len, info, packageLocation);
     }
 
-    private Class<?> defineClassInner(Symbol<Type> typeOrNull, byte[] b, int off, int len, ClassDefinitionInfo info) {
+    private Class<?> defineClassInner(Symbol<Type> typeOrNull, byte[] b, int off, int len, ClassDefinitionInfo info, String packageLocation) {
         ParserKlass parsed = parseClass(typeOrNull, info, b, off, len);
         Symbol<Type> type = typeOrNull == null ? parsed.getType() : typeOrNull;
         assert typeOrNull == null || type == parsed.getType() || info.isHidden() : typeOrNull + " vs. " + parsed.getType();
@@ -295,7 +299,7 @@ public abstract sealed class AbstractRuntimeClassRegistry extends AbstractClassR
                 throw new ClassFormatError(error.getMessage());
             }
             if (info.addedToRegistry()) {
-                registerClass(clazz, type);
+                registerClass(clazz, type, packageLocation);
             } else if (info.isStrongHidden()) {
                 registerStrongHiddenClass(clazz);
             }
@@ -501,7 +505,7 @@ public abstract sealed class AbstractRuntimeClassRegistry extends AbstractClassR
         }
     }
 
-    private void registerClass(Class<?> clazz, Symbol<Type> type) {
+    private void registerClass(Class<?> clazz, Symbol<Type> type, String packageLocation) {
         synchronized (loadingLock) {
             Object entry = runtimeClasses.get(type);
             Class<?> previous = loadedClassOrNull(entry);
@@ -509,12 +513,21 @@ public abstract sealed class AbstractRuntimeClassRegistry extends AbstractClassR
                 throw new LinkageError("Loader " + ClassRegistries.loaderNameAndId(getClassLoader()) + " initiated loading of different classes for " + type);
             }
             CremaSupport.singleton().recordLoadingConstraint(type, DynamicHub.fromClass(clazz), getClassLoader());
+            if (packageLocation != null) {
+                // Commit the package source in the same order as the definitions that supply it.
+                recordPackageLocation(type, packageLocation);
+            }
             if (entry instanceof Placeholder placeholder) {
                 placeholder.loadedClass = clazz;
             } else {
                 runtimeClasses.put(type, clazz);
             }
         }
+    }
+
+    /// Records a package source before publishing the class, while holding the registry lock.
+    void recordPackageLocation(Symbol<Type> type, String location) {
+        throw VMError.shouldNotReachHere("Unexpected package location " + location + " for class " + type);
     }
 
     private Placeholder getOrCreatePlaceholder(Symbol<Type> type) {
