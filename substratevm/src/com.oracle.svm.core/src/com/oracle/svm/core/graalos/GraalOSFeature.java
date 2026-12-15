@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025, 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2025, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -26,21 +26,37 @@ package com.oracle.svm.core.graalos;
 
 import org.graalvm.nativeimage.hosted.RuntimeSystemProperties;
 
+import com.oracle.svm.core.GuestImageSingletonSupport;
 import com.oracle.svm.core.SubstrateOptions;
 import com.oracle.svm.core.feature.InternalFeature;
 import com.oracle.svm.core.imagelayer.ImageLayerBuildingSupport;
 import com.oracle.svm.shared.feature.AutomaticallyRegisteredFeature;
+import com.oracle.svm.util.GuestAccess;
+import com.oracle.svm.util.JVMCIReflectionUtil;
+
+import jdk.vm.ci.meta.ResolvedJavaType;
 
 @AutomaticallyRegisteredFeature
 public class GraalOSFeature implements InternalFeature {
 
     @Override
     public boolean isInConfiguration(IsInConfigurationAccess access) {
-        return SubstrateOptions.GraalOS.getValue() && ImageLayerBuildingSupport.firstImageBuild();
+        return SubstrateOptions.GraalOS.getValue();
+    }
+
+    @Override
+    public void afterRegistration(AfterRegistrationAccess access) {
+        // Mark GraalOS as enabled in this build's guest registry if the substitution JAR is present.
+        ResolvedJavaType key = GuestAccess.get().lookupType("com.oracle.svm.graalos.GraalOSEnabled");
+        if (key != null) {
+            GuestImageSingletonSupport.add(key, JVMCIReflectionUtil.newInstance(key));
+        }
     }
 
     @Override
     public void beforeAnalysis(BeforeAnalysisAccess access) {
-        RuntimeSystemProperties.register("jdk.lang.Process.launchMechanism", "VFORK");
+        if (ImageLayerBuildingSupport.firstImageBuild()) {
+            RuntimeSystemProperties.register("jdk.lang.Process.launchMechanism", "VFORK");
+        }
     }
 }
