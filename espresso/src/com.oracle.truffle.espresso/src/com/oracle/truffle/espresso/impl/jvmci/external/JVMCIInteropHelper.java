@@ -62,6 +62,7 @@ import com.oracle.truffle.espresso.classfile.descriptors.Type;
 import com.oracle.truffle.espresso.classfile.descriptors.TypeSymbols;
 import com.oracle.truffle.espresso.classfile.descriptors.Validation;
 import com.oracle.truffle.espresso.constantpool.RuntimeConstantPool;
+import com.oracle.truffle.espresso.descriptors.EspressoSymbols.Names;
 import com.oracle.truffle.espresso.impl.ArrayKlass;
 import com.oracle.truffle.espresso.impl.ContextAccess;
 import com.oracle.truffle.espresso.impl.Field;
@@ -79,7 +80,6 @@ import com.oracle.truffle.espresso.runtime.staticobject.StaticObject;
 import com.oracle.truffle.espresso.substitutions.continuations.Target_org_graalvm_continuations_IdentityHashCodes;
 import com.oracle.truffle.espresso.vm.InterpreterToVM;
 import com.oracle.truffle.espresso.vm.UnsafeAccess;
-
 import sun.misc.Unsafe;
 
 /**
@@ -435,9 +435,22 @@ public final class JVMCIInteropHelper implements ContextAccess, TruffleObject {
                         @Cached @Shared InlinedBranchProfile arityError) throws ArityException, UnsupportedTypeException {
             assert receiver != null;
             ObjectKlass klass = getSingleKlassArgument(arguments, node, typeError, arityError);
-            Method[] methods = klass.getDeclaredMethods();
-            if (methods.length == 0) {
+            Method.MethodVersion[] allMethods = klass.getDeclaredMethodVersions();
+            int count = 0;
+            for (Method.MethodVersion m : allMethods) {
+                if (m.getName() != Names._init_ && m.getName() != Names._clinit_) {
+                    count++;
+                }
+            }
+            if (count == 0) {
                 return StaticObject.NULL;
+            }
+            Method[] methods = new Method[count];
+            int i = 0;
+            for (Method.MethodVersion m : allMethods) {
+                if (m.getName() != Names._init_ && m.getName() != Names._clinit_) {
+                    methods[i++] = m.getMethod();
+                }
             }
             return new KeysArray<>(methods);
         }
