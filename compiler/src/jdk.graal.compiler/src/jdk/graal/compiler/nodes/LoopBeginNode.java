@@ -79,9 +79,31 @@ public final class LoopBeginNode extends AbstractMergeNode implements IterableNo
         }
     }
 
+    /**
+     * Identifies the counted test that was selected when creating a pre, main, or post loop. Partial
+     * unrolling duplicates the body and its tests, then removes the test between the two bodies:
+     * <ul>
+     * <li>For a head-counted loop, unrolling removes the copied head test. The original head test
+     * controls the expanded body and has the original ID.</li>
+     * <li>For a tail-counted loop, unrolling removes the original tail test. The copied tail test
+     * controls the expanded body and must have the same ID so detection can recognize the copied
+     * test as the replacement for the selected test.</li>
+     * </ul>
+     * Whole-loop duplication copies the ID of both the header and the selected test. The ID then
+     * identifies tests with the same origin across multiple loops. Counted-loop detection obtains
+     * candidate tests from the head or backedge of the loop being analyzed.
+     *
+     * <p>This is node data so body duplication can replace the header with an ordinary begin
+     * without remapping a graph edge.
+     */
+    static final class PartialUnrollTestId {
+        private PartialUnrollTestId() {
+        }
+    }
+
     private InversionId inversionId;
     protected LoopType loopType;
-    protected boolean tailCountedPreMainPost;
+    private PartialUnrollTestId partialUnrollTestId;
     protected int unrollFactor;
     protected int countedDescendantCloneFactor;
     protected boolean osrLoop;
@@ -423,11 +445,19 @@ public final class LoopBeginNode extends AbstractMergeNode implements IterableNo
     }
 
     /**
-     * Records that this main or post loop was split from a tail-counted loop. The restriction is
-     * about preserving exit destinations, rather than preferring tail counting for optimization.
-     * For example, a loop can initially be counted by {@code ++trips < 400}, while its head test
-     * {@code (int) i < limit} narrows a {@code long} counter. After the pre loop, that narrowing can
-     * become lossless and expose a head-counted IV. The main/post control flow is then schematically:
+     * Records the counted test that was selected when creating this pre, main, or post loop. The
+     * selected exit of the pre loop leads to the main loop, and the selected exit of the main loop
+     * leads to the post loop. Other exits bypass the later loops.
+     *
+     * <p>All three loops may inherit a non-overflow proof for the selected counter through
+     * {@link #setCanNeverOverflow()}. Changing the counted test could incorrectly apply the proof to
+     * a different counter. This is a reason to restrict the counted test in all three loops.
+     *
+     * <p>For pre and main loops, the restriction also preserves exit destinations, rather than
+     * preferring head or tail counting for optimization. For example, a loop can initially be counted
+     * by {@code ++trips < 400}, while its head test {@code (int) i < limit} narrows a {@code long}
+     * counter. After the pre loop, that narrowing can become lossless and expose a head-counted IV.
+     * The main/post control flow is then schematically:
      *
      * <pre>{@code
      * mainAndPost: {
@@ -443,16 +473,28 @@ public final class LoopBeginNode extends AbstractMergeNode implements IterableNo
      *
      * <p>Partial unrolling adjusts the counted limit to leave iterations for the post loop. If it
      * switched to the newly countable head test and adjusted {@code limit}, that earlier exit would
-     * skip the post loop instead. Keep counting by the original tail exit; if it is no longer
-     * countable, do not fall back to the head exit of this split structure.
+     * skip the post loop instead. Likewise, a loop that was originally head-counted must continue
+     * being head-counted even if its tail becomes countable. If the selected test disappears or
+     * becomes uncountable, detection must reject other tests as counted tests for this loop.
      */
-    public void setTailCountedPreMainPost() {
-        assert isMainLoop() || isPostLoop();
-        tailCountedPreMainPost = true;
+    public void setCountedLoopTest(IfNode test) {
+        GraalError.guarantee(isPreLoop() || isMainLoop() || isPostLoop(), "Only pre, main, and post loops have a fixed counted test");
+        GraalError.guarantee(partialUnrollTestId == null, "The counted test is chosen once when splitting a loop");
+        partialUnrollTestId = new PartialUnrollTestId();
+        test.setCountedLoop(this);
     }
 
-    public boolean isTailCountedPreMainPost() {
-        return tailCountedPreMainPost;
+    PartialUnrollTestId getPartialUnrollTestId() {
+        return partialUnrollTestId;
+    }
+
+    /**
+     * Returns whether this header has no recorded partial unroll test ID or {@code test} has the
+     * same ID as this header. Counted-loop detection uses this check to reject other candidate
+     * tests for pre, main, and post loops.
+     */
+    public boolean isAllowedCountedLoopTest(IfNode test) {
+        return partialUnrollTestId == null || test.isCountedLoopTest(this);
     }
 
     public int getUnrollFactor() {
