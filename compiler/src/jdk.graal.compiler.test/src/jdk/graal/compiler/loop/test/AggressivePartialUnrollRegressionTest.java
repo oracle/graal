@@ -26,15 +26,12 @@ package jdk.graal.compiler.loop.test;
 
 import java.util.List;
 import java.util.Random;
+import java.util.function.Consumer;
 import java.util.function.IntSupplier;
 
 import org.graalvm.collections.EconomicMap;
 import org.junit.Assert;
 import org.junit.Test;
-
-import jdk.graal.compiler.loop.phases.AggressivePartialUnrollPhase;
-import jdk.graal.compiler.loop.phases.LoopInversionPhase;
-import jdk.graal.compiler.loop.phases.LoopRotationPhase;
 
 import jdk.graal.compiler.api.directives.GraalDirectives;
 import jdk.graal.compiler.core.GraalCompiler;
@@ -42,9 +39,12 @@ import jdk.graal.compiler.core.common.GraalOptions;
 import jdk.graal.compiler.core.test.GraalCompilerTest;
 import jdk.graal.compiler.core.test.TestPhase;
 import jdk.graal.compiler.duplication.phases.simulation.DuplicationOptions;
+import jdk.graal.compiler.loop.phases.AggressivePartialUnrollPhase;
+import jdk.graal.compiler.loop.phases.LoopInversionPhase;
+import jdk.graal.compiler.loop.phases.LoopRotationPhase;
 import jdk.graal.compiler.nodes.ControlSplitNode;
-import jdk.graal.compiler.nodes.LoopBeginNode;
 import jdk.graal.compiler.nodes.IfNode;
+import jdk.graal.compiler.nodes.LoopBeginNode;
 import jdk.graal.compiler.nodes.StructuredGraph;
 import jdk.graal.compiler.nodes.StructuredGraph.AllowAssumptions;
 import jdk.graal.compiler.nodes.ValueNode;
@@ -61,7 +61,6 @@ import jdk.graal.compiler.phases.tiers.Suites;
 import jdk.graal.compiler.virtual.phases.ea.FinalPartialEscapePhase;
 import jdk.vm.ci.meta.DeoptimizationAction;
 import jdk.vm.ci.meta.DeoptimizationReason;
-import jdk.vm.ci.meta.ResolvedJavaMethod;
 
 public class AggressivePartialUnrollRegressionTest extends GraalCompilerTest {
 
@@ -550,38 +549,69 @@ public class AggressivePartialUnrollRegressionTest extends GraalCompilerTest {
      */
     @Test
     public void testMainLoopDuplicationCost() {
+        int[] expectedUnrolledSize = new int[1];
+        checkDuplicationMainLoop("mainLoopDuplicationSnippet", true, main -> {
+            int size = LoopUtility.loopSize(main);
+            int growth = LoopUtility.estimatePartialUnrollSizeIncrease(main, size);
+            assertTrue("Expected the added segment to be smaller than the original loop", 0 < growth && growth < size);
+            expectedUnrolledSize[0] = size + growth;
+        });
+        checkDuplicationMainLoop("mainLoopDuplicationSnippet", false, main -> {
+            Assert.assertEquals("Estimated main-loop size after one doubling", expectedUnrolledSize[0], LoopUtility.loopSize(main));
+        });
+    }
+
+    public static void multiBackedgeDuplicationSnippet(int limit) {
+        int i = 0;
+        while (GraalDirectives.injectIterationCount(64, i < limit)) {
+            int iteration = i++;
+            if ((iteration & 1) == 0) {
+                GraalDirectives.sideEffect(iteration);
+                continue;
+            }
+            GraalDirectives.sideEffect(-iteration);
+        }
+    }
+
+    /**
+     * Checks that a main loop with two backedges receives a duplication size discount
+     * for the counted loop control.
+     */
+    @Test
+    public void testMultiBackedgeDuplicationCost() {
+        checkDuplicationMainLoop("multiBackedgeDuplicationSnippet", true, main -> {
+            Assert.assertEquals("Expected two backedges in the prepared main loop", 2, main.loopBegin().getLoopEndCount());
+            int size = LoopUtility.loopSize(main);
+            int growth = LoopUtility.estimatePartialUnrollSizeIncrease(main, size);
+            assertTrue("Expected a duplication size discount for the two-backedge main loop", growth < size);
+        });
+    }
+
+    /**
+     * Compiles the snippet and checks its counted main loop at the end of the high tier.
+     * The main loop is doubled once unless compilation stops at pre/main/post setup.
+     */
+    private void checkDuplicationMainLoop(String snippet, boolean setupOnly, Consumer<Loop> check) {
         OptionValues options = new OptionValues(getInitialOptions(), GraalOptions.LoopPeeling, false, GraalOptions.FullUnroll, false,
                         LoopInversionPhase.Options.LoopInversion, false, LoopRotationPhase.Options.LoopRotation, false,
                         AggressivePartialUnrollPhase.Options.AggressivePartialUnroll, true, AggressivePartialUnrollPhase.Options.ForceUnroll, true,
                         AggressivePartialUnrollPhase.Options.PartialUnrollMaxIterationsHighTier, 2,
-                        AggressivePartialUnrollPhase.Options.MidTierPartialUnrolling, false);
-        ResolvedJavaMethod method = getResolvedJavaMethod("mainLoopDuplicationSnippet");
-        int[] expectedUnrolledSize = new int[1];
-        for (int unrollFactor : new int[]{1, 2}) {
-            boolean setupOnly = unrollFactor == 1;
-            OptionValues runOptions = new OptionValues(options, AggressivePartialUnrollPhase.Options.InsertPreMainPostOnly, setupOnly);
-            StructuredGraph graph = parseForCompile(method, runOptions);
-            Suites suites = createSuites(runOptions);
-            suites.getHighTier().appendPhase(new TestPhase() {
-                @Override
-                protected void run(StructuredGraph highTierGraph) {
-                    LoopsData loops = getDefaultHighTierContext().getLoopsDataProvider().getLoopsData(highTierGraph);
-                    loops.detectCountedLoops();
-                    List<Loop> mainLoops = loops.countedLoops().stream().filter(loop -> loop.loopBegin().isMainLoop()).toList();
-                    Assert.assertEquals("Expected one counted main loop", 1, mainLoops.size());
-                    Loop main = mainLoops.getFirst();
-                    Assert.assertEquals("Unexpected main-loop unroll factor", unrollFactor, main.loopBegin().getUnrollFactor());
-                    int size = LoopUtility.loopSize(main);
-                    if (setupOnly) {
-                        int growth = LoopUtility.estimatePartialUnrollSizeIncrease(main, size);
-                        assertTrue("Expected the added segment to be smaller than the original loop", 0 < growth && growth < size);
-                        expectedUnrolledSize[0] = size + growth;
-                    } else {
-                        Assert.assertEquals("Estimated main-loop size after one doubling", expectedUnrolledSize[0], size);
-                    }
-                }
-            });
-            GraalCompiler.emitFrontEnd(getProviders(), getBackend(), graph, getDefaultGraphBuilderSuite(), getOptimisticOptimizations(), graph.getProfilingInfo(), suites);
-        }
+                        AggressivePartialUnrollPhase.Options.MidTierPartialUnrolling, false,
+                        AggressivePartialUnrollPhase.Options.InsertPreMainPostOnly, setupOnly);
+        StructuredGraph graph = parseForCompile(getResolvedJavaMethod(snippet), options);
+        Suites suites = createSuites(options);
+        suites.getHighTier().appendPhase(new TestPhase() {
+            @Override
+            protected void run(StructuredGraph highTierGraph) {
+                LoopsData loops = getDefaultHighTierContext().getLoopsDataProvider().getLoopsData(highTierGraph);
+                loops.detectCountedLoops();
+                List<Loop> mainLoops = loops.countedLoops().stream().filter(loop -> loop.loopBegin().isMainLoop()).toList();
+                Assert.assertEquals("Expected one counted main loop", 1, mainLoops.size());
+                Loop main = mainLoops.getFirst();
+                Assert.assertEquals("Unexpected main-loop unroll factor", setupOnly ? 1 : 2, main.loopBegin().getUnrollFactor());
+                check.accept(main);
+            }
+        });
+        GraalCompiler.emitFrontEnd(getProviders(), getBackend(), graph, getDefaultGraphBuilderSuite(), getOptimisticOptimizations(), graph.getProfilingInfo(), suites);
     }
 }

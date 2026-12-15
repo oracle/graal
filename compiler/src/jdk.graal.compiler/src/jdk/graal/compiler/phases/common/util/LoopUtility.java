@@ -36,19 +36,22 @@ import jdk.graal.compiler.core.common.NumUtil;
 import jdk.graal.compiler.core.common.cfg.CFGLoop;
 import jdk.graal.compiler.core.common.type.IntegerStamp;
 import jdk.graal.compiler.core.common.type.Stamp;
-import jdk.graal.compiler.debug.DebugCloseable;
 import jdk.graal.compiler.debug.CounterKey;
+import jdk.graal.compiler.debug.DebugCloseable;
 import jdk.graal.compiler.debug.DebugContext;
 import jdk.graal.compiler.debug.GraalError;
 import jdk.graal.compiler.debug.TimerKey;
-import jdk.graal.compiler.duplication.util.DuplicationUtil;
 import jdk.graal.compiler.duplication.phases.simulation.DuplicationOptions;
+import jdk.graal.compiler.duplication.util.DuplicationUtil;
 import jdk.graal.compiler.graph.Graph.Mark;
 import jdk.graal.compiler.graph.Graph.NodeEvent;
 import jdk.graal.compiler.graph.Graph.NodeEventScope;
 import jdk.graal.compiler.graph.Node;
 import jdk.graal.compiler.graph.NodeBitMap;
 import jdk.graal.compiler.graph.Position;
+import jdk.graal.compiler.loop.phases.AggressivePartialUnrollPhase;
+import jdk.graal.compiler.loop.phases.SimulationBasedLoopPeeling;
+import jdk.graal.compiler.nodeinfo.NodeSize;
 import jdk.graal.compiler.nodes.AbstractBeginNode;
 import jdk.graal.compiler.nodes.BeginNode;
 import jdk.graal.compiler.nodes.ConstantNode;
@@ -60,16 +63,16 @@ import jdk.graal.compiler.nodes.FixedWithNextNode;
 import jdk.graal.compiler.nodes.FrameState;
 import jdk.graal.compiler.nodes.GraphState.StageFlag;
 import jdk.graal.compiler.nodes.GuardProxyNode;
+import jdk.graal.compiler.nodes.IfNode;
 import jdk.graal.compiler.nodes.LoopBeginNode;
 import jdk.graal.compiler.nodes.LoopEndNode;
 import jdk.graal.compiler.nodes.LoopExitNode;
-import jdk.graal.compiler.nodes.IfNode;
 import jdk.graal.compiler.nodes.MemoryProxyNode;
 import jdk.graal.compiler.nodes.MergeNode;
 import jdk.graal.compiler.nodes.NodeView;
 import jdk.graal.compiler.nodes.PhiNode;
-import jdk.graal.compiler.nodes.ProfileData.ProfileSource;
 import jdk.graal.compiler.nodes.PiNode;
+import jdk.graal.compiler.nodes.ProfileData.ProfileSource;
 import jdk.graal.compiler.nodes.ProxyNode;
 import jdk.graal.compiler.nodes.StructuredGraph;
 import jdk.graal.compiler.nodes.ValueNode;
@@ -86,6 +89,9 @@ import jdk.graal.compiler.nodes.extended.CaptureStateBeginNode;
 import jdk.graal.compiler.nodes.extended.GuardingNode;
 import jdk.graal.compiler.nodes.extended.IntegerSwitchNode;
 import jdk.graal.compiler.nodes.extended.OpaqueValueNode;
+import jdk.graal.compiler.nodes.java.AccessMonitorNode;
+import jdk.graal.compiler.nodes.java.MonitorEnterNode;
+import jdk.graal.compiler.nodes.java.MonitorExitNode;
 import jdk.graal.compiler.nodes.loop.BasicInductionVariable;
 import jdk.graal.compiler.nodes.loop.CountedLoopInfo;
 import jdk.graal.compiler.nodes.loop.InductionVariable;
@@ -93,19 +99,13 @@ import jdk.graal.compiler.nodes.loop.Loop;
 import jdk.graal.compiler.nodes.loop.LoopExpandableNode;
 import jdk.graal.compiler.nodes.loop.LoopsData;
 import jdk.graal.compiler.nodes.memory.MemoryKill;
-import jdk.graal.compiler.nodes.java.AccessMonitorNode;
-import jdk.graal.compiler.nodes.java.MonitorEnterNode;
-import jdk.graal.compiler.nodes.java.MonitorExitNode;
 import jdk.graal.compiler.nodes.spi.CoreProviders;
 import jdk.graal.compiler.nodes.util.GraphUtil;
 import jdk.graal.compiler.nodes.virtual.VirtualObjectNode;
 import jdk.graal.compiler.phases.common.CanonicalizerPhase;
-import jdk.graal.compiler.phases.common.LockEliminationPhase;
 import jdk.graal.compiler.phases.common.LateLockEliminationPhase;
+import jdk.graal.compiler.phases.common.LockEliminationPhase;
 import jdk.graal.compiler.phases.contract.NodeCostUtil;
-import jdk.graal.compiler.loop.phases.AggressivePartialUnrollPhase;
-import jdk.graal.compiler.loop.phases.SimulationBasedLoopPeeling;
-import jdk.graal.compiler.nodeinfo.NodeSize;
 import jdk.graal.compiler.replacements.SnippetTemplate;
 import jdk.graal.compiler.vector.phases.LoopVectorizationAnalysis;
 import jdk.graal.compiler.vector.phases.RemoveEmptyLoopsPhase;
@@ -879,16 +879,20 @@ public class LoopUtility {
         LoopBeginNode loopBegin = loop.loopBegin();
         int duplicationSize = loopSize;
         /*
-         * Discount the reused limit test, its sole-use condition, the counted exit, and the
-         * backedge when stitching into a main loop with a single backedge. Loops with multiple
-         * backedges need a merge before stitching, so use the full loop size for the merge
-         * decision.
+         * Doubling a main loop reuses the limit test, its sole-use condition, and the
+         * counted exit.
          */
-        if (loopBegin.isMainLoop() && loopBegin.loopEnds().count() == 1) {
+        if (loopBegin.isMainLoop()) {
             IfNode limitTest = loop.counted().getLimitTest();
             assert limitTest.condition().hasExactlyOneUsage() : "Only loops with a single-use counted condition are eligible for partial unrolling";
             duplicationSize -= limitTest.estimatedNodeSize().value + limitTest.condition().estimatedNodeSize().value + loop.counted().getCountedExit().estimatedNodeSize().value;
-            duplicationSize -= loopBegin.getSingleLoopEnd().estimatedNodeSize().value;
+            /*
+             * Discount also the reused single loop end. Multiple ends require extra control flow,
+             * so apply no discount.
+             */
+            if (loopBegin.getLoopEndCount() == 1) {
+                duplicationSize -= loopBegin.getSingleLoopEnd().estimatedNodeSize().value;
+            }
             assert duplicationSize >= 0 : "Shared control exceeds loop size: " + duplicationSize;
         }
         return duplicationSize;
