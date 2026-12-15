@@ -978,13 +978,15 @@ final class PolyglotMarshallerConfig {
         @Override
         public void readUpdate(Isolate<?> isolate, BinaryInput in, ByteBuffer buffer) {
             int capacity = in.readInt();
-            assert capacity == buffer.capacity() : "Invalid buffer instance";
+            if (capacity != buffer.capacity()) {
+                throw new IllegalArgumentException("Invalid buffer capacity " + capacity + ", expected " + buffer.capacity());
+            }
             int limit = in.readInt();
             int position = in.readInt();
             if (!buffer.isReadOnly()) {
                 if (buffer.hasArray()) {
                     byte[] array = buffer.array();
-                    in.read(array, 0, capacity);
+                    in.read(array, buffer.arrayOffset(), capacity);
                 } else {
                     byte[] array = new byte[capacity];
                     in.read(array, 0, capacity);
@@ -1037,7 +1039,7 @@ final class PolyglotMarshallerConfig {
             out.writeInt(len);
             if (buffer.hasArray()) {
                 byte[] array = buffer.array();
-                out.write(array, pos, limit);
+                out.write(array, buffer.arrayOffset() + pos, len);
             } else {
                 byte[] array = new byte[len];
                 try {
@@ -1094,17 +1096,20 @@ final class PolyglotMarshallerConfig {
         public void writeUpdate(BinaryOutput out, ByteBuffer object) {
             int pos = object.position();
             out.writeInt(pos);
-            out.write(object.array(), 0, object.position());
+            out.write(object.array(), object.arrayOffset(), object.position());
         }
 
         @Override
         public void readUpdate(Isolate<?> isolate, BinaryInput in, ByteBuffer buffer) {
             int len = in.readInt();
+            if (len < 0 || len > buffer.remaining()) {
+                throw new IllegalArgumentException("Invalid update length " + len + ", remaining " + buffer.remaining());
+            }
             if (!buffer.isReadOnly()) {
                 if (buffer.hasArray()) {
                     int pos = buffer.position();
                     byte[] array = buffer.array();
-                    in.read(array, pos, len);
+                    in.read(array, buffer.arrayOffset() + pos, len);
                     buffer.position(pos + len);
                 } else {
                     byte[] array = new byte[len];
