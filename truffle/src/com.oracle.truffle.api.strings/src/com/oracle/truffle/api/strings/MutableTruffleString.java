@@ -96,6 +96,15 @@ public final class MutableTruffleString extends AbstractTruffleString {
             invalidateCodePointLength();
         }
         invalidateCodeRange();
+        invalidateContentDependentAttributes();
+    }
+
+    /**
+     * Invalidates the cached attributes which depend on the exact contents of the string, and so
+     * must be invalidated on every write, even if the code range and the code point length are
+     * known to be unaffected by it.
+     */
+    void invalidateContentDependentAttributes() {
         invalidateHashCode();
         if (data() instanceof NativePointer) {
             ((NativePointer) data()).invalidateCachedByteArray();
@@ -422,7 +431,8 @@ public final class MutableTruffleString extends AbstractTruffleString {
 
         @Specialization
         void writeByte(MutableTruffleString a, int byteIndex, byte value, Encoding expectedEncoding,
-                        @Cached InlinedConditionProfile managedProfileA) {
+                        @Cached InlinedConditionProfile managedProfileA,
+                        @Cached InlinedConditionProfile keepCodeRangeProfile) {
             a.checkEncoding(expectedEncoding);
             Object dataA = a.data();
             try {
@@ -441,7 +451,11 @@ public final class MutableTruffleString extends AbstractTruffleString {
                 int byteLength = lengthA << strideA;
                 TruffleString.boundsCheckI(byteIndex, byteLength);
                 TStringOps.writeS0(arrayA, offsetA, byteLength, byteIndex, value);
-                if (!(TSCodeRange.is7Bit(a.codeRange()) && value >= 0)) {
+                if (keepCodeRangeProfile.profile(this, strideA == 0 && TSCodeRange.is7Bit(a.codeRange()) && value >= 0)) {
+                    // The string remains 7-bit, so the code range and the code point length are
+                    // still valid, but all other cached attributes depend on the contents.
+                    a.invalidateContentDependentAttributes();
+                } else {
                     a.invalidateCachedAttributes();
                 }
             } finally {
