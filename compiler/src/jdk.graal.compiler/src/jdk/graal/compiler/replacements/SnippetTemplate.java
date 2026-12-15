@@ -1344,7 +1344,6 @@ public class SnippetTemplate {
             debug.dump(DebugContext.VERY_DETAILED_LEVEL, snippetCopy, "After adding memory anchor %s", anchor);
             if (anchor.hasNoUsages()) {
                 anchor.safeDelete();
-                this.memoryAnchor = null;
             } else {
                 /*
                  * Find out if all the return and unwind memory maps point to the anchor (i.e.,
@@ -1393,10 +1392,8 @@ public class SnippetTemplate {
                 }
                 if (needsAnchor) {
                     snippetCopy.addAfterFixed(snippetCopy.start(), anchor);
-                    this.memoryAnchor = anchor;
                 } else {
                     anchor.safeDelete();
-                    this.memoryAnchor = null;
                 }
             }
 
@@ -1456,6 +1453,9 @@ public class SnippetTemplate {
             }
             debug.dump(DebugContext.INFO_LEVEL, snippet, "After fixing returns");
             canonicalizer.apply(snippet, providers);
+
+            /* Canonicalization can remove the anchor when it has no remaining usages. */
+            this.memoryAnchor = anchor.isAlive() ? anchor : null;
 
             boolean needsMergeStateMap = !guardsStage.areFrameStatesAtDeopts();
 
