@@ -820,15 +820,7 @@ public class SVMImageLayerSnapshotUtil {
             } else {
                 throw VMError.shouldNotReachHere("Unsupported method reference target: " + method.getClass().getName());
             }
-            boolean permitsRewriteToPLT;
-            if (methodRef instanceof MethodPointer pointer) {
-                permitsRewriteToPLT = pointer.permitsRewriteToPLT();
-            } else if (methodRef instanceof MethodOffset offset) {
-                permitsRewriteToPLT = offset.permitsRewriteToPLT();
-            } else {
-                throw VMError.shouldNotReachHere("Unsupported method reference type: " + methodRef.getClass().getName());
-            }
-            stream.writeByteValue((byte) (permitsRewriteToPLT ? 1 : 0));
+            stream.writeByteValue((byte) (methodRef.permitsRewriteToPLT() ? 1 : 0));
         }
 
         @Override

@@ -52,8 +52,8 @@ public final class MethodOffset implements MethodRef {
         VMError.guarantee(permitsRewriteToPLT == DEFAULT_PERMIT_REWRITE_TO_PLT, "Not implemented: all calls to methods in PLT/GOT are currently redirected");
     }
 
+    @Override
     @Platforms(HOSTED_ONLY.class)
-    @SuppressWarnings("static-method")
     public boolean permitsRewriteToPLT() {
         return DEFAULT_PERMIT_REWRITE_TO_PLT;
     }

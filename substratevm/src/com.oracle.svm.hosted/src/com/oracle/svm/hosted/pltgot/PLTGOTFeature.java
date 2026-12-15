@@ -24,14 +24,10 @@
  */
 package com.oracle.svm.hosted.pltgot;
 
-import java.io.IOException;
-import java.io.PrintWriter;
 import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Set;
-import java.util.function.Consumer;
 
 import org.graalvm.collections.EconomicSet;
 import org.graalvm.nativeimage.ImageSingletons;
@@ -51,7 +47,7 @@ import com.oracle.svm.hosted.FeatureImpl.AfterAbstractImageCreationAccessImpl;
 import com.oracle.svm.hosted.FeatureImpl.AfterCompilationAccessImpl;
 import com.oracle.svm.hosted.FeatureImpl.BeforeAnalysisAccessImpl;
 import com.oracle.svm.hosted.FeatureImpl.BeforeCompilationAccessImpl;
-import com.oracle.svm.hosted.image.MethodPointerRelocationProvider;
+import com.oracle.svm.hosted.image.MethodRefTargetProvider;
 import com.oracle.svm.hosted.image.NativeImage;
 import com.oracle.svm.hosted.meta.HostedMetaAccess;
 import com.oracle.svm.hosted.meta.HostedMethod;
@@ -63,8 +59,6 @@ import com.oracle.svm.shared.singletons.traits.BuiltinTraits.DisallowLayered;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.NoLayeredCallbacks;
 import com.oracle.svm.shared.singletons.traits.SingletonTraits;
 import com.oracle.svm.shared.util.VMError;
-
-import jdk.graal.compiler.util.json.JsonWriter;
 
 /**
  * Introduces the PLT and GOT mechanism to native calls that allows resolving the target method's
@@ -181,12 +175,12 @@ public class PLTGOTFeature implements InternalFeature {
     public void afterCompilation(AfterCompilationAccess a) {
         AfterCompilationAccessImpl access = (AfterCompilationAccessImpl) a;
         HostedPLTGOTConfiguration configuration = HostedPLTGOTConfiguration.singleton();
-        MethodAddressResolutionSupport methodAddressResolutionSupport = configuration.getMethodAddressResolutionSupport();
 
+        MethodAddressResolutionSupport methodAddressResolutionSupport = configuration.getMethodAddressResolutionSupport();
         GOTEntryAllocator gotEntryAllocator = configuration.getGOTEntryAllocator();
         SharedMethod[] got = gotEntryAllocator.reserveAndLayout(access.getCompilations().keySet(), methodAddressResolutionSupport);
 
-        ImageSingletons.add(MethodPointerRelocationProvider.class, new PLTGOTPointerRelocationProvider(configuration.getPLTSupport(), Set.of(got)::contains));
+        ImageSingletons.add(MethodRefTargetProvider.class, new PLTGOTMethodRefTargetProvider(configuration.getPLTSupport(), Set.of(got)::contains));
 
         /*
          * Generate the PLT before GOT is initialized. Space for it in the code section is
@@ -195,13 +189,6 @@ public class PLTGOTFeature implements InternalFeature {
          */
         PLTSupport pltSupport = configuration.getPLTSupport();
         pltSupport.generatePLT(got, access.getRuntimeConfiguration().getBackendForNormalMethod());
-    }
-
-    @Override
-    public void beforeImageWrite(BeforeImageWriteAccess access) {
-        if (PLTGOTOptions.PrintPLTGOTCallsInfo.getValue()) {
-            reportPLTGOTCallSites();
-        }
     }
 
     @Override
@@ -253,7 +240,7 @@ public class PLTGOTFeature implements InternalFeature {
     }
 
     private static int getMethodCodeSectionOffset(SharedMethod method, HostedMetaAccess metaAccess) {
-        HostedMethod targetMethod = NativeImage.getMethodRefTargetMethod(metaAccess, (HostedMethod) method);
+        HostedMethod targetMethod = NativeImage.replaceMethodRefTargetIfNotCompiled(metaAccess, (HostedMethod) method);
         return targetMethod.getCodeAddressOffset();
     }
 
@@ -275,46 +262,5 @@ public class PLTGOTFeature implements InternalFeature {
                         .map(method -> method.format("%H.%n(%p)"))
                         .toList();
         assert methodsWithoutGOTEntry.isEmpty() : String.format("Trying to mark methods for build-time resolution that are not called via GOT table: %s", methodsWithoutGOTEntry);
-    }
-
-    private static void reportPLTGOTCallSites() {
-        CollectPLTGOTCallSitesResolutionSupport resolver = (CollectPLTGOTCallSitesResolutionSupport) HostedPLTGOTConfiguration.singleton().getMethodAddressResolutionSupport();
-        Consumer<PrintWriter> reportWriter = (pw) -> {
-            final String methodFormat = "%H.%n(%p)";
-            try (JsonWriter writer = new JsonWriter(pw)) {
-                writer.append('{').newline();
-                var calleesWithUnknownCaller = resolver.getCalleesWithUnknownCaller().stream().map(m -> m.format(methodFormat)).toList();
-                if (!calleesWithUnknownCaller.isEmpty()) {
-                    writer.quote("UNKNOWN_CALLER").append(":[").indent().newline();
-                    appendCallees(writer, calleesWithUnknownCaller.iterator());
-                    writer.newline().unindent().append("]");
-                }
-                for (var entry : resolver.getCallerCalleesMap().entrySet()) {
-                    writer.append(',').newline();
-                    var caller = entry.getKey();
-                    var calleesIter = entry.getValue().stream().map(m -> m.format(methodFormat))
-                                    .sorted().iterator();
-                    writer.quote(caller.format(methodFormat)).append(":[").indent().newline();
-                    appendCallees(writer, calleesIter);
-                    writer.unindent().newline().append(']');
-                }
-                writer.newline().append('}').newline();
-            } catch (IOException e) {
-                VMError.shouldNotReachHere(e);
-            }
-        };
-        ReportUtils.report("PLT/GOT call-sites info",
-                        SubstrateOptions.reportsPath(), "plt_got_call-sites_info", "json", reportWriter);
-    }
-
-    private static void appendCallees(JsonWriter writer, Iterator<String> callees) throws IOException {
-        while (callees.hasNext()) {
-            var callee = callees.next();
-            writer.quote(callee);
-            if (callees.hasNext()) {
-                writer.append(',');
-                writer.newline();
-            }
-        }
     }
 }

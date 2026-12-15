@@ -26,6 +26,9 @@ package com.oracle.svm.hosted.pltgot.amd64;
 
 import java.lang.reflect.Method;
 
+import org.graalvm.nativeimage.Platform;
+import org.graalvm.nativeimage.Platforms;
+
 import com.oracle.svm.core.pltgot.amd64.AMD64ExitMethodAddressResolutionOp;
 import com.oracle.svm.core.pltgot.amd64.AMD64MethodAddressResolutionDispatcher;
 import com.oracle.svm.hosted.pltgot.HostedPLTGOTConfiguration;
@@ -55,11 +58,13 @@ public final class AMD64HostedPLTGOTConfiguration extends HostedPLTGOTConfigurat
     }
 
     @Override
+    @Platforms(Platform.HOSTED_ONLY.class)
     public Register getExitMethodAddressResolutionRegister(RegisterConfig registerConfig) {
         return getGOTPassingRegister(registerConfig);
     }
 
     @Override
+    @Platforms(Platform.HOSTED_ONLY.class)
     public LIRInstruction createExitMethodAddressResolutionOp(RegisterValue exitThroughRegisterValue) {
         return new AMD64ExitMethodAddressResolutionOp(exitThroughRegisterValue);
     }

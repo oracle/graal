@@ -24,18 +24,21 @@
  */
 package com.oracle.svm.hosted.pltgot;
 
-import com.oracle.svm.core.ExplicitCallingConventionGuestValue;
 import java.lang.reflect.Method;
 
-import com.oracle.objectfile.ObjectFile;
 import org.graalvm.nativeimage.ImageSingletons;
+import org.graalvm.nativeimage.Platform;
+import org.graalvm.nativeimage.Platforms;
 import org.graalvm.nativeimage.c.function.CEntryPoint;
 import org.graalvm.nativeimage.c.function.CFunction;
 
+import com.oracle.svm.core.ExplicitCallingConventionGuestValue;
+import com.oracle.objectfile.ObjectFile;
 import com.oracle.objectfile.SectionName;
 import com.oracle.svm.core.graal.code.StubCallingConvention;
 import com.oracle.svm.jvmci.shared.code.SubstrateCallingConventionKind;
 import com.oracle.svm.jvmci.shared.meta.SharedMethod;
+import com.oracle.svm.core.pltgot.MethodAddressResolutionPolicy;
 import com.oracle.svm.core.pltgot.PLTGOTConfiguration;
 import com.oracle.svm.guest.staging.snippets.SubstrateForeignCallTarget;
 import com.oracle.svm.hosted.meta.HostedMetaAccess;
@@ -64,36 +67,62 @@ public abstract class HostedPLTGOTConfiguration extends PLTGOTConfiguration {
         return (HostedPLTGOTConfiguration) ImageSingletons.lookup(PLTGOTConfiguration.class);
     }
 
-    public static boolean canBeCalledViaPLTGOT(SharedMethod method) {
-        if (GuestAnnotationAccess.isAnnotationPresent(method, CEntryPoint.class)) {
-            return false;
-        }
-        if (GuestAnnotationAccess.isAnnotationPresent(method, CFunction.class)) {
-            return false;
-        }
-        if (GuestAnnotationAccess.isAnnotationPresent(method, StubCallingConvention.class)) {
-            return false;
-        }
-        if (GuestAnnotationAccess.isAnnotationPresent(method, GuestAccess.elements().Uninterruptible)) {
-            return false;
-        }
-        if (GuestAnnotationAccess.isAnnotationPresent(method, SubstrateForeignCallTarget.class)) {
-            return false;
-        }
-        if (GuestAnnotationAccess.isAnnotationPresent(method.getDeclaringClass(), GuestAccess.elements().InternalVMMethod)) {
-            return false;
-        }
+    /**
+     * Tests whether the target's calling convention conflicts with PLT/GOT resolution on AMD64.
+     * Methods which calling convention conflicts with PLT/GOT resolution can't be called through
+     * this mechanism.
+     */
+    public static boolean conflictsWithPLTGOTCallingConvention(SharedMethod method) {
         ExplicitCallingConventionGuestValue ecc = ExplicitCallingConventionGuestValue.get(method);
-        if (ecc != null && ecc.value().equals(SubstrateCallingConventionKind.ForwardReturnValue)) {
-            /*
-             * Methods that use ForwardReturnValue calling convention can't be resolved with PLT/GOT
-             * on AMD64 because AMD64MethodAddressResolutionDispatcher.resolveMethodAddress uses the
-             * same calling convention, and we can't save the callers value of the `rax` register on
-             * AMD64 without spilling it.
-             */
-            return false;
+        /*
+         * Methods that use ForwardReturnValue calling convention can't be resolved with PLT/GOT
+         * on AMD64 because AMD64MethodAddressResolutionDispatcher.resolveMethodAddress uses the
+         * same calling convention, and we can't save the callers value of the `rax` register on
+         * AMD64 without spilling it.
+         */
+        return Platform.includedIn(Platform.AMD64.class) && ecc != null && ecc.value().equals(SubstrateCallingConventionKind.ForwardReturnValue);
+    }
+
+    /**
+     * The PLT/GOT calls use image heap base register to read GOT table and because of that those calls must not
+     * and happen before image heap base register is initialized.
+     * <p>
+     * This method checks whether a {@code callee} is possibly called before image heap is initialized
+     * by checking whether it contains annotations that methods that are used in early isolate initialisation
+     * have, such as {@link com.oracle.svm.shared.Uninterruptible} or {@link SubstrateForeignCallTarget}.
+     * <p>
+     * A resolver can decide to redirect a callee containing such annotation through PLT/GOT for call-sites
+     * that happen after the image heap has been initialized if they don't {@link #conflictsWithPLTGOTCallingConvention(SharedMethod)}.
+    */
+    public static boolean calledBeforeHeapBaseIsInitialized(SharedMethod callee) {
+        // GR-74938 Refine this annotation heuristic using caller context and reachability analysis.
+        if (GuestAnnotationAccess.isAnnotationPresent(callee, CEntryPoint.class)) {
+            return true;
         }
-        return true;
+        if (GuestAnnotationAccess.isAnnotationPresent(callee, CFunction.class)) {
+            return true;
+        }
+        if (GuestAnnotationAccess.isAnnotationPresent(callee, StubCallingConvention.class)) {
+            return true;
+        }
+        if (GuestAnnotationAccess.isAnnotationPresent(callee, GuestAccess.elements().Uninterruptible)) {
+            return true;
+        }
+        if (GuestAnnotationAccess.isAnnotationPresent(callee, SubstrateForeignCallTarget.class)) {
+            return true;
+        }
+        if (GuestAnnotationAccess.isAnnotationPresent(callee.getDeclaringClass(), GuestAccess.elements().InternalVMMethod)) {
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * A general check of whether a target method {@code callee} can be called via PLT/GOT
+     * across all possible caller contexts.
+     */
+    public static boolean canCallViaPLTGOT(SharedMethod callee) {
+        return !conflictsWithPLTGOTCallingConvention(callee) && !calledBeforeHeapBaseIsInitialized(callee);
     }
 
     public abstract Method getArchSpecificResolverAsMethod();
@@ -107,16 +136,19 @@ public abstract class HostedPLTGOTConfiguration extends PLTGOTConfiguration {
         resolverHostedMethod = metaAccess.lookupJavaMethod(getArchSpecificResolverAsMethod());
     }
 
-    public MethodAddressResolutionSupport initializeMethodAddressResolutionSupport(MethodAddressResolutionSupport support) {
+    public void initializeMethodAddressResolutionSupport(MethodAddressResolutionSupport support) {
         assert methodAddressResolutionSupport == null : "The field methodAddressResolutionSupport can't be initialized twice.";
         methodAddressResolutionSupport = support;
-        if (PLTGOTOptions.PrintPLTGOTCallsInfo.getValue()) {
-            methodAddressResolutionSupport = new CollectPLTGOTCallSitesResolutionSupport(methodAddressResolutionSupport);
-        }
-        methodAddressResolver = getMethodAddressResolutionSupport().createMethodAddressResolver();
-        return methodAddressResolutionSupport;
+        methodAddressResolver = support.createMethodAddressResolver();
     }
 
+    @Override
+    @Platforms(Platform.HOSTED_ONLY.class)
+    public MethodAddressResolutionPolicy getMethodAddressResolutionPolicy() {
+        return getMethodAddressResolutionSupport();
+    }
+
+    @Platforms(Platform.HOSTED_ONLY.class)
     public MethodAddressResolutionSupport getMethodAddressResolutionSupport() {
         assert methodAddressResolutionSupport != null : "Must call initializeMethodAddressResolutionSupport before calling getMethodAddressResolutionSupport";
         return methodAddressResolutionSupport;
@@ -136,13 +168,9 @@ public abstract class HostedPLTGOTConfiguration extends PLTGOTConfiguration {
     }
 
     @Override
-    public boolean shouldCallViaPLTGOT(SharedMethod caller, SharedMethod callee) {
-        return methodAddressResolutionSupport.shouldCallViaPLTGOT(caller, callee);
-    }
-
-    @Override
-    public int getMethodGOTEntry(SharedMethod method) {
-        return gotEntryAllocator.getMethodGOTEntry(method);
+    @Platforms(Platform.HOSTED_ONLY.class)
+    public int getOrAddMethodGOTEntry(SharedMethod method) {
+        return gotEntryAllocator.getOrAddMethodGOTEntry(method);
     }
 
     record GOTSectionExtent(long endOffset, long bufferSize) {

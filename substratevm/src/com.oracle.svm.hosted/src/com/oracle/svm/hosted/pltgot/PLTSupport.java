@@ -49,12 +49,15 @@ public class PLTSupport {
     }
 
     private final PLTStubGenerator stubGenerator;
+    private final int codeAlignment;
 
     private PLTStubGenerator.GeneratedPLT generatedPLT;
     private int pltTextOffset = -1;
+    private int assumedPLTTextOffset = -1;
 
     public PLTSupport(PLTStubGenerator stubGenerator) {
         this.stubGenerator = stubGenerator;
+        this.codeAlignment = SubstrateOptions.buildTimeCodeAlignment();
     }
 
     void generatePLT(SharedMethod[] got, SubstrateBackend substrateBackend) {
@@ -66,13 +69,14 @@ public class PLTSupport {
         return generatedPLT.buffer().getBackingArray().length;
     }
 
-    public int reserveTextSectionSpace(int textSectionSize) {
+    public int reserveTextSectionSpace(int codeCacheSize) {
         assert pltTextOffset == -1;
         int pltCodeSize = getPLTCodeSize();
         if (pltCodeSize == 0) {
-            return textSectionSize;
+            return codeCacheSize;
         }
-        pltTextOffset = NumUtil.roundUp(textSectionSize, SubstrateOptions.buildTimeCodeAlignment());
+        pltTextOffset = computePLTTextOffset(codeCacheSize);
+        assert assumedPLTTextOffset < 0 || assumedPLTTextOffset == pltTextOffset;
         return pltTextOffset + pltCodeSize;
     }
 
@@ -105,20 +109,36 @@ public class PLTSupport {
     }
 
     /**
-     * Returns the offset of {@code method}'s PLT stub entry point in the image code section.
+     * Returns the offset of {@code method}'s PLT stub entry point from the start of the text section.
      * This entry point loads the method's current target from its GOT entry.
      *
      * @return the offset from the start of the image text section
      */
     public int getMethodPLTStubEntryOffset(SharedMethod method) {
         assert pltTextOffset >= 0;
+        return computeMethodPLTStubEntryOffset(method, pltTextOffset);
+    }
+
+    public int getMethodPLTStubEntryOffset(SharedMethod method, int codeCacheSize) {
+        int assumedOffset = computePLTTextOffset(codeCacheSize);
+        assert assumedPLTTextOffset < 0 || assumedPLTTextOffset == assumedOffset;
+        assumedPLTTextOffset = assumedOffset;
+        assert pltTextOffset < 0 || pltTextOffset == assumedOffset;
+        return computeMethodPLTStubEntryOffset(method, assumedOffset);
+    }
+
+    private int computeMethodPLTStubEntryOffset(SharedMethod method, int textOffset) {
         int stubOffset = generatedPLT.getStubStartOffset(method);
         assert stubOffset >= 0;
-        return Math.addExact(pltTextOffset, stubOffset);
+        return Math.addExact(textOffset, stubOffset);
+    }
+
+    private int computePLTTextOffset(int codeCacheSize) {
+        return NumUtil.roundUp(codeCacheSize, codeAlignment);
     }
 
     /**
-     * Returns the offset of {@code method}'s resolver entry point within its PLT stub.
+     * Returns the offset of {@code method}'s resolver entry point from the start of the text section.
      * An unresolved GOT entry initially targets this entry point.
      *
      * @return the offset from the start of the image text section

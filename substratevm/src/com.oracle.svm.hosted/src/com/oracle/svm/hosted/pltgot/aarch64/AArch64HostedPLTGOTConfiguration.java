@@ -26,6 +26,9 @@ package com.oracle.svm.hosted.pltgot.aarch64;
 
 import java.lang.reflect.Method;
 
+import org.graalvm.nativeimage.Platform;
+import org.graalvm.nativeimage.Platforms;
+
 import com.oracle.svm.core.aarch64.SubstrateAArch64MacroAssembler;
 import com.oracle.svm.core.pltgot.aarch64.AArch64ExitMethodAddressResolutionOp;
 import com.oracle.svm.core.pltgot.aarch64.AArch64MethodAddressResolutionDispatcher;
@@ -56,11 +59,13 @@ public final class AArch64HostedPLTGOTConfiguration extends HostedPLTGOTConfigur
     }
 
     @Override
+    @Platforms(Platform.HOSTED_ONLY.class)
     public Register getExitMethodAddressResolutionRegister(RegisterConfig registerConfig) {
         return SubstrateAArch64MacroAssembler.scratch2;
     }
 
     @Override
+    @Platforms(Platform.HOSTED_ONLY.class)
     public LIRInstruction createExitMethodAddressResolutionOp(RegisterValue exitThroughRegisterValue) {
         return new AArch64ExitMethodAddressResolutionOp(exitThroughRegisterValue);
     }

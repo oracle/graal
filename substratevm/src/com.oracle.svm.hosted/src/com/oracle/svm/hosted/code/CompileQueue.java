@@ -24,7 +24,6 @@
  */
 package com.oracle.svm.hosted.code;
 
-import com.oracle.svm.hosted.RestrictHeapAccessGuestValue;
 import static com.oracle.svm.hosted.code.SubstrateCompilationDirectives.DEOPT_TARGET_METHOD;
 
 import java.io.File;
@@ -46,6 +45,9 @@ import java.util.concurrent.ConcurrentMap;
 import org.graalvm.collections.EconomicMap;
 import org.graalvm.nativeimage.ImageSingletons;
 
+import com.oracle.svm.core.graal.code.MethodRefPLTOffsetCodeAnnotation;
+import com.oracle.svm.core.meta.SubstrateMethodRefConstant;
+import com.oracle.svm.hosted.RestrictHeapAccessGuestValue;
 import com.oracle.graal.pointsto.api.PointstoOptions;
 import com.oracle.graal.pointsto.flow.AnalysisParsedGraph;
 import com.oracle.graal.pointsto.meta.HostedProviders;
@@ -71,8 +73,6 @@ import com.oracle.svm.core.imagelayer.LayeredImageOptions;
 import com.oracle.svm.core.interpreter.InterpreterSupport;
 import com.oracle.svm.guest.staging.meta.MethodRef;
 import com.oracle.svm.core.meta.MethodRefSupport;
-import com.oracle.svm.core.meta.SubstrateMethodOffsetConstant;
-import com.oracle.svm.core.meta.SubstrateMethodPointerConstant;
 import com.oracle.svm.core.util.InterruptImageBuilding;
 import com.oracle.svm.hosted.FeatureHandler;
 import com.oracle.svm.hosted.HostedConfiguration;
@@ -180,7 +180,6 @@ import jdk.vm.ci.code.site.Infopoint;
 import jdk.vm.ci.meta.MetaAccessProvider;
 import jdk.vm.ci.meta.ResolvedJavaMethod;
 import jdk.vm.ci.meta.ResolvedJavaType;
-import jdk.vm.ci.meta.VMConstant;
 
 public class CompileQueue {
 
@@ -1811,19 +1810,21 @@ public class CompileQueue {
     protected final void ensureCompiledForMethodRefConstants(HostedMethod method, CompileReason reason, CompilationResult result) {
         for (DataPatch dataPatch : result.getDataPatches()) {
             if (dataPatch.reference instanceof ConstantReference constantRef) {
-                VMConstant constant = constantRef.getConstant();
-                MethodRef ref = null;
-                if (constant instanceof SubstrateMethodPointerConstant pointerConstant) {
-                    ref = pointerConstant.pointer();
-                } else if (constant instanceof SubstrateMethodOffsetConstant offsetConstant) {
-                    ref = offsetConstant.offset();
-                }
-                if (ref != null) {
-                    HostedMethod referencedMethod = (HostedMethod) MethodRefSupport.getMethod(ref);
-                    ensureCompiled(referencedMethod, new MethodRefConstantReason(method, referencedMethod, reason));
+                if (constantRef.getConstant() instanceof SubstrateMethodRefConstant constant) {
+                    ensureCompiledForMethodRefConstant(method, reason, constant.getMethodRef());
                 }
             }
         }
+        for (CompilationResult.CodeAnnotation annotation : result.getCodeAnnotations()) {
+            if (annotation instanceof MethodRefPLTOffsetCodeAnnotation methodRefAnnotation) {
+                ensureCompiledForMethodRefConstant(method, reason, methodRefAnnotation.getMethodRef());
+            }
+        }
+    }
+
+    private void ensureCompiledForMethodRefConstant(HostedMethod method, CompileReason reason, MethodRef ref) {
+        HostedMethod referencedMethod = (HostedMethod) MethodRefSupport.getMethod(ref);
+        ensureCompiled(referencedMethod, new MethodRefConstantReason(method, referencedMethod, reason));
     }
 
     public Map<HostedMethod, CompilationResult> getCompilationResults() {

@@ -32,18 +32,23 @@ import java.util.Map;
 import java.util.stream.Collectors;
 import java.util.stream.StreamSupport;
 
+import com.oracle.svm.core.code.DynamicMethodAddressResolutionHeapSupport;
 import org.graalvm.collections.Pair;
 
 import com.oracle.graal.pointsto.BigBang;
 import com.oracle.objectfile.ObjectFile;
 import com.oracle.svm.core.SubstrateOptions;
 import com.oracle.svm.core.SubstrateTarget;
+import com.oracle.svm.core.graal.code.MethodRefPLTOffsetCodeAnnotation;
 import com.oracle.svm.core.graal.code.SharedCompilationResult;
+import com.oracle.svm.core.meta.MethodRefSupport;
 import com.oracle.svm.hosted.DeadlockWatchdog;
 import com.oracle.svm.hosted.code.HostedDirectCallTrampolineSupport;
 import com.oracle.svm.hosted.code.HostedImageHeapConstantPatch;
 import com.oracle.svm.hosted.code.HostedPatcher;
 import com.oracle.svm.hosted.meta.HostedMethod;
+import com.oracle.svm.hosted.pltgot.HostedPLTGOTConfiguration;
+import com.oracle.svm.jvmci.shared.meta.SharedMethod;
 import com.oracle.svm.shared.util.VMError;
 
 import jdk.graal.compiler.code.CompilationResult;
@@ -343,20 +348,34 @@ public class LIRNativeImageCodeCache extends NativeImageCodeCache {
          * case, relocation records are generated instead.
          */
         DeadlockWatchdog watchdog = DeadlockWatchdog.singleton();
+        boolean dynamicMethodResolutionEnabled = DynamicMethodAddressResolutionHeapSupport.isEnabled();
         for (Pair<HostedMethod, CompilationResult> entry : methodCompilations) {
             watchdog.recordActivity();
             HostedMethod method = entry.getLeft();
             CompilationResult compilation = entry.getRight();
-            patchMethod(debug, codeBuffer, method, compilation);
+            patchMethod(debug, codeBuffer, method, compilation, dynamicMethodResolutionEnabled);
         }
     }
 
-    private void patchMethod(DebugContext debug, RelocatableBuffer relocs, HostedMethod method, CompilationResult compilation) {
+    private void patchMethod(DebugContext debug, RelocatableBuffer relocs, HostedMethod method, CompilationResult compilation, boolean dynamicMethodResolutionEnabled) {
         Map<Integer, HostedPatcher> patches = mapPatchingLocations(compilation);
         processImageHeapConstantsReferences(compilation, patches);
         processDirectCallSites(method, compilation, patches);
         processDataReferences(relocs, method, compilation, patches);
+        if (dynamicMethodResolutionEnabled) {
+            processPLTMethodRefs(compilation);
+        }
         verifyAllPatchesApplied(debug, method, compilation, patches);
+    }
+
+    private void processPLTMethodRefs(CompilationResult compilation) {
+        for (CodeAnnotation annotation : compilation.getCodeAnnotations()) {
+            if (annotation instanceof MethodRefPLTOffsetCodeAnnotation methodRefAnnotation) {
+                SharedMethod targetMethod = (SharedMethod) MethodRefSupport.getMethod(methodRefAnnotation.getMethodRef());
+                int pltOffset = HostedPLTGOTConfiguration.singleton().getPLTSupport().getMethodPLTStubEntryOffset(targetMethod, getCodeCacheSize());
+                methodRefAnnotation.patch(pltOffset, compilation.getTargetCode());
+            }
+        }
     }
 
     /**
@@ -457,11 +476,12 @@ public class LIRNativeImageCodeCache extends NativeImageCodeCache {
     protected void patchAndWriteCode(DebugContext debug, RelocatableBuffer buffer, List<Pair<HostedMethod, CompilationResult>> methodCompilations, boolean releaseCodeEmissionState) {
         ByteBuffer bufferBytes = buffer.getByteBuffer();
         int startPos = bufferBytes.position();
+        boolean dynamicMethodResolutionEnabled = DynamicMethodAddressResolutionHeapSupport.isEnabled();
         for (Pair<HostedMethod, CompilationResult> compilationPair : methodCompilations) {
             DeadlockWatchdog.singleton().recordActivity();
             HostedMethod method = compilationPair.getLeft();
             CompilationResult compilation = compilationPair.getRight();
-            patchMethod(debug, buffer, method, compilation);
+            patchMethod(debug, buffer, method, compilation, dynamicMethodResolutionEnabled);
             writeCompilationCode(bufferBytes, startPos, method, compilation);
             if (releaseCodeEmissionState) {
                 /* Final bytes and relocations now reside in the buffer; no late readers remain. */

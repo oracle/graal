@@ -149,12 +149,7 @@ class AMD64HostedPatcher extends CompilationResult.CodeAnnotation implements Hos
 
     @Override
     public void relocate(Reference ref, RelocatableBuffer codeBuffer, int compStart) {
-        /*
-         * The relocation site is some offset into the instruction, which is some offset into the
-         * method, which is some offset into the text section (a.k.a. code cache). The offset we get
-         * out of the RelocationSiteInfo accounts for the first two, since we pass it the whole
-         * method. We add the method start to get the section-relative offset.
-         */
+        // The relocation site is the operand's position within the text section.
         long siteOffset = compStart + annotation.operandPosition;
         if (ref instanceof DataSectionReference || ref instanceof CGlobalDataDirectReference) {
             /*
@@ -168,7 +163,7 @@ class AMD64HostedPatcher extends CompilationResult.CodeAnnotation implements Hos
         } else if (ref instanceof ConstantReference constantReference) {
             VMConstant constant = constantReference.getConstant();
             if (constant instanceof SubstrateMethodPointerConstant methodPointerConstant) {
-                MethodPointer pointer = methodPointerConstant.pointer();
+                MethodPointer pointer = methodPointerConstant.getMethodRef();
                 HostedMethod hMethod = (HostedMethod) methodPointerConstant.getMethod();
                 VMError.guarantee(!hMethod.isCompiledInPriorLayer(), "Method %s was compiled in a prior layer", hMethod);
                 VMError.guarantee(hMethod.isCompiled(), "Method %s is not compiled although there is a method pointer constant created for it.", hMethod);

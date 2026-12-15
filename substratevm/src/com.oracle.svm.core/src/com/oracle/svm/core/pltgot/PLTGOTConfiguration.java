@@ -24,8 +24,12 @@
  */
 package com.oracle.svm.core.pltgot;
 
-import com.oracle.svm.jvmci.shared.meta.SharedMethod;
 import org.graalvm.nativeimage.ImageSingletons;
+import org.graalvm.nativeimage.Platform;
+import org.graalvm.nativeimage.Platforms;
+
+import com.oracle.svm.jvmci.shared.meta.SharedMethod;
+import com.oracle.svm.shared.util.SubstrateUtil;
 
 import jdk.graal.compiler.api.replacements.Fold;
 import jdk.graal.compiler.lir.LIRInstruction;
@@ -33,7 +37,12 @@ import jdk.vm.ci.code.Register;
 import jdk.vm.ci.code.RegisterConfig;
 import jdk.vm.ci.code.RegisterValue;
 
+/**
+ * Provides PLT/GOT code generation support to compiler backends. This class gives the backends
+ * access to the hosted PLT/GOT configuration supplied by the image builder.
+ */
 public abstract class PLTGOTConfiguration {
+    @Platforms(Platform.HOSTED_ONLY.class) //
     protected MethodAddressResolver methodAddressResolver;
 
     @Fold
@@ -51,11 +60,19 @@ public abstract class PLTGOTConfiguration {
         return methodAddressResolver;
     }
 
+    @Platforms(Platform.HOSTED_ONLY.class)
     public abstract Register getExitMethodAddressResolutionRegister(RegisterConfig registerConfig);
 
+    @Platforms(Platform.HOSTED_ONLY.class)
     public abstract LIRInstruction createExitMethodAddressResolutionOp(RegisterValue exitThroughRegisterValue);
 
-    public abstract boolean shouldCallViaPLTGOT(SharedMethod caller, SharedMethod callee);
+    @Platforms(Platform.HOSTED_ONLY.class)
+    public abstract MethodAddressResolutionPolicy getMethodAddressResolutionPolicy();
 
-    public abstract int getMethodGOTEntry(SharedMethod method);
+    public boolean shouldCallViaPLTGOT(SharedMethod compilationRoot, SharedMethod callee) {
+        return SubstrateUtil.HOSTED && getMethodAddressResolutionPolicy().shouldCallViaPLTGOT(compilationRoot, callee);
+    }
+
+    @Platforms(Platform.HOSTED_ONLY.class)
+    public abstract int getOrAddMethodGOTEntry(SharedMethod method);
 }
