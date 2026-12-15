@@ -84,6 +84,65 @@ public class PeerTest {
     }
 
     @Test
+    public void testRegistryGrowthAndRemoval() {
+        NativeIsolate[] isolates = new NativeIsolate[32];
+        try {
+            for (int i = 0; i < isolates.length; i++) {
+                isolates[i] = createMockIsolate(false, new AtomicInteger());
+            }
+            for (int i = 0; i < isolates.length; i += 2) {
+                long id = isolates[i].getIsolateId();
+                Assert.assertTrue(isolates[i].shutdown());
+                isolates[i] = null;
+                Assert.assertThrows(IllegalStateException.class, () -> NativeIsolate.get(id));
+            }
+            for (int i = 1; i < isolates.length; i += 2) {
+                assertRegistered(isolates[i]);
+            }
+        } finally {
+            for (NativeIsolate isolate : isolates) {
+                if (isolate != null) {
+                    isolate.shutdown();
+                }
+            }
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unused")
+    public void testRegistryAddressReuse() {
+        long id = NEXT_ISOLATE_ID.getAndIncrement();
+        NativeIsolateConfig config = NativeIsolateConfig.newBuilder(Path.of("unused-peer-test-library")).build();
+        NativeIsolate[] replacement = new NativeIsolate[1];
+        LongBinaryOperator tearDown = (address, thread) -> {
+            // Reuse the address before the old isolate finishes unregistering itself.
+            replacement[0] = NativeIsolate.create(address, config, a -> ISOLATE_THREAD, t -> 0L, (a, t) -> 0L, (t, h) -> 0L);
+            return 0L;
+        };
+        NativeIsolate original = NativeIsolate.create(id, config, a -> ISOLATE_THREAD, t -> 0L, tearDown, (t, h) -> 0L);
+        try {
+            Assert.assertThrows(IllegalStateException.class, () -> NativeIsolate.create(id, config, a -> ISOLATE_THREAD, t -> 0L, tearDown, (t, h) -> 0L));
+            assertRegistered(original);
+            Assert.assertTrue(original.shutdown());
+            assertRegistered(replacement[0]);
+        } finally {
+            original.shutdown();
+            if (replacement[0] != null) {
+                replacement[0].shutdown();
+            }
+        }
+    }
+
+    private static void assertRegistered(NativeIsolate isolate) {
+        var thread = isolate.enter();
+        try {
+            Assert.assertSame(isolate, NativeIsolate.get(isolate.getIsolateId()));
+        } finally {
+            thread.leave();
+        }
+    }
+
+    @Test
     public void testOverlappingMarshallingBuffers() {
         PanamaNativeIsolate isolate = (PanamaNativeIsolate) createMockIsolate(true, new AtomicInteger());
         MarshallingBuffers cached;
