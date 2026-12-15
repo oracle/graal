@@ -947,6 +947,13 @@ public class Graph implements EventCounter {
     }
 
     /**
+     * Determines whether a node event listener is currently registered with this graph.
+     */
+    public boolean hasNodeEventListeners() {
+        return nodeEventListener != null;
+    }
+
+    /**
      * Looks for an existing, GVN equivalent node and returns it if found. Otherwise {@code node} is
      * added to this graph and returned.
      * <p>

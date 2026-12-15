@@ -133,9 +133,9 @@ public abstract class EffectsPhase<CoreProvidersT extends CoreProviders> extends
                             if (debug.isDumpEnabled(DebugContext.VERBOSE_LEVEL)) {
                                 debug.dump(DebugContext.VERBOSE_LEVEL, graph, "%s iteration", getName());
                             }
-
-                            new DeadCodeEliminationPhase(Required).apply(graph);
                         }
+                        // DCE only emits removal events, which this listener does not collect.
+                        new DeadCodeEliminationPhase(Required).apply(graph);
                         LoopUtility.removeObsoleteProxies(graph, context, canonicalizer);
                         Graph.Mark before = graph.getMark();
                         postIteration(graph, context, listener.getNodes());
