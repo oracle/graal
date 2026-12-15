@@ -214,6 +214,19 @@ public class HostInliningPhase extends AbstractInliningPhase {
                         isBytecodeInterpreterSwitch(context.env, callee);
     }
 
+    /**
+     * Determines whether a {@code @BytecodeInterpreterHandler} method called from a
+     * {@code @BytecodeInterpreterSwitch} method with a {@code @BytecodeInterpreterHandlerConfig}
+     * may be considered for inlining like any other call. Such handlers are not inlined by default
+     * because they are meant to be outlined into handler stubs. Candidates are still subject to the
+     * regular host inlining heuristics (frequency, {@code @InliningCutoff}, complexity, and budget)
+     * and are only inlined if their subtree has no fast-path invokes.
+     */
+    @SuppressWarnings("unused")
+    protected boolean isBytecodeHandlerInliningCandidate(CallTree caller, InliningPhaseContext context) {
+        return false;
+    }
+
     @Override
     protected boolean shouldVerifyForceInlinedInvokes(StructuredGraph graph) {
         /*
@@ -1004,9 +1017,13 @@ public class HostInliningPhase extends AbstractInliningPhase {
             return true;
         }
 
+        boolean bytecodeHandlerCandidate = false;
         if (isBytecodeInterpreterHandler(context.env, targetMethod) && context.hasBytecodeInterpreterHandlerConfig) {
-            call.reason = "No inlining of @BytecodeInterpreterHandler method into @BytecodeInterpreterSwitch methods.";
-            return false;
+            if (!isBytecodeHandlerInliningCandidate(call.parent, context)) {
+                call.reason = "No inlining of @BytecodeInterpreterHandler method into @BytecodeInterpreterSwitch methods.";
+                return false;
+            }
+            bytecodeHandlerCandidate = true;
         }
 
         if (call.deoptimized) {
@@ -1061,6 +1078,17 @@ public class HostInliningPhase extends AbstractInliningPhase {
          */
         if (call.subTreeFastPathInvokes >= context.maxSubtreeInvokes) {
             call.reason = "call has too many fast-path invokes - too complex, please optimize, see truffle/docs/HostCompilation.md";
+            return false;
+        }
+
+        if (bytecodeHandlerCandidate && call.subTreeFastPathInvokes > 0) {
+            /*
+             * A bytecode handler is only inlined into the switch if this removes all calls from
+             * its fast path. Otherwise, the handler still pays for calls, inlining it saves
+             * little, and the switch becomes larger and is invalidated by any deoptimization in
+             * the handler.
+             */
+            call.reason = "bytecode handler with fast-path invokes";
             return false;
         }
 

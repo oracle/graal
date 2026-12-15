@@ -51,7 +51,7 @@ public class TruffleHostLookupTypesTest {
             var metaAccess = jvmci.getHostJVMCIBackend().getMetaAccess();
             var accessingType = (HotSpotResolvedObjectType) metaAccess.lookupJavaType(runtime.getClass());
             // Use names rather than class literals so the test cannot load the annotations itself.
-            for (String descriptor : new String[]{"Lcom/oracle/truffle/api/CompilerDirectives$EarlyInline;", "Lcom/oracle/truffle/api/HostCompilerDirectives$InliningRoot;"}) {
+            for (String descriptor : new String[]{"Lcom/oracle/truffle/api/HostCompilerDirectives$BytecodeInterpreterHandler;", "Lcom/oracle/truffle/api/HostCompilerDirectives$InliningRoot;"}) {
                 Assert.assertTrue(descriptor, jvmci.lookupType(descriptor, accessingType, false) instanceof ResolvedJavaType);
             }
         }).run();
