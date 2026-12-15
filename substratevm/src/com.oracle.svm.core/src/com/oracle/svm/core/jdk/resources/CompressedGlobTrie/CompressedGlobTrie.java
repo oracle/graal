@@ -379,6 +379,36 @@ public class CompressedGlobTrie {
     }
 
     /**
+     * Returns {@code false} if no glob in the Trie can match any resource of the given module, and
+     * {@code true} if one might. Globs are stored under their module path ({@code java/base/...} for
+     * {@code java.base}, {@link GlobUtils#ALL_UNNAMED} for no module), so when the module's levels
+     * cannot be followed through literal children and no wildcard child is met on the way, the full
+     * {@link #match} cannot succeed. The check only looks up one child per module level, so callers
+     * can run it before the much more expensive {@link #match} on hot paths such as missing-resource
+     * lookups.
+     */
+    public static <C> boolean mayMatchModule(GlobTrieNode<C> root, String moduleName) {
+        String levels = moduleName == null || moduleName.isEmpty() ? GlobUtils.ALL_UNNAMED : moduleName;
+        GlobTrieNode<C> node = root;
+        int start = 0;
+        while (start <= levels.length()) {
+            if (node.hasWildcardChild()) {
+                return true;
+            }
+            int end = levels.indexOf('.', start);
+            if (end < 0) {
+                end = levels.length();
+            }
+            node = node.getChild(levels.substring(start, end));
+            if (node == null) {
+                return false;
+            }
+            start = end + 1;
+        }
+        return true;
+    }
+
+    /**
      * Returns whether given text can be matched with any glob pattern in the Trie or not.
      */
     public static <C> boolean match(GlobTrieNode<C> root, String text) {
