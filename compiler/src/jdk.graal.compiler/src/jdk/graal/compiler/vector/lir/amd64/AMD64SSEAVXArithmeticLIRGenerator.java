@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023, 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2023, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -137,9 +137,7 @@ import static jdk.graal.compiler.asm.amd64.AMD64Assembler.VexRVMOp.VSUBPD;
 import static jdk.graal.compiler.asm.amd64.AMD64Assembler.VexRVMOp.VSUBPS;
 import static jdk.graal.compiler.asm.amd64.AMD64Assembler.VexRVMOp.VXORPD;
 import static jdk.graal.compiler.asm.amd64.AMD64Assembler.VexRVMOp.VXORPS;
-import static jdk.graal.compiler.asm.amd64.AMD64Assembler.VexShiftOp.VPSLLD;
 import static jdk.graal.compiler.asm.amd64.AMD64Assembler.VexShiftOp.VPSLLQ;
-import static jdk.graal.compiler.asm.amd64.AMD64Assembler.VexShiftOp.VPSLLW;
 import static jdk.graal.compiler.asm.amd64.AMD64Assembler.VexShiftOp.VPSRAD;
 import static jdk.graal.compiler.asm.amd64.AMD64Assembler.VexShiftOp.VPSRAW;
 import static jdk.graal.compiler.asm.amd64.AMD64Assembler.VexShiftOp.VPSRLD;
@@ -406,12 +404,7 @@ public class AMD64SSEAVXArithmeticLIRGenerator extends AMD64VectorArithmeticLIRG
             };
         }
 
-        return switch (aKind.getScalar()) {
-            case WORD -> emitShift(VPSLLW, a, b);
-            case DWORD -> emitShift(VPSLLD, a, b);
-            case QWORD -> emitShift(VPSLLQ, a, b);
-            default -> throw GraalError.shouldNotReachHereUnexpectedValue(aKind.getScalar()); // ExcludeFromJacocoGeneratedReport
-        };
+        return emitVectorShlWithScalarCount(a, b);
     }
 
     @Override

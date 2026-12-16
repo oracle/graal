@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023, 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2023, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -210,15 +210,16 @@ public class VectorAPIBroadcastIntNode extends VectorAPIMacroNode implements Can
         }
         /*
          * Special case for byte shifts on backends without direct full-width byte shift support:
-         * first try widen->shift->narrow for the full vector, then fall back to doing the same
-         * transform on two half vectors and concatenating the result. AArch64 typically takes the
-         * direct path above because it has native byte shifts.
+         * for a left shift by one, use packed addition (VPADDB on AMD64) if supported. Otherwise,
+         * first try widen->shift->narrow for the full vector, then fall back to doing the same on
+         * two half vectors and concatenating the results. AArch64 typically takes the direct path
+         * above because it has native byte shifts.
          */
         if (PrimitiveStamp.getBits(elementStamp) != Byte.SIZE) {
             return false;
         }
         IntegerStamp byteStamp = (IntegerStamp) elementStamp;
-        if (canExpandByteShiftViaWidening(vectorArch, byteStamp, vectorLength)) {
+        if (canExpandByteLeftShiftViaAdd(vectorArch, byteStamp, vectorLength) || canExpandByteShiftViaWidening(vectorArch, byteStamp, vectorLength)) {
             return true;
         }
         return canExpandByteShiftViaLaneSplit(vectorArch, byteStamp, vectorLength);
@@ -245,6 +246,9 @@ public class VectorAPIBroadcastIntNode extends VectorAPIMacroNode implements Can
         }
         GraalError.guarantee(PrimitiveStamp.getBits(elementStamp) == Byte.SIZE, "unexpected stamp: %s", elementStamp);
         IntegerStamp byteStamp = (IntegerStamp) elementStamp;
+        if (canExpandByteLeftShiftViaAdd(vectorArch, byteStamp, vectorLength)) {
+            return BinaryArithmeticNode.add(value, value);
+        }
         if (canExpandByteShiftViaWidening(vectorArch, byteStamp, vectorLength)) {
             return emitByteShiftViaWidening(value, shiftAmount, byteStamp);
         }
@@ -252,6 +256,13 @@ public class VectorAPIBroadcastIntNode extends VectorAPIMacroNode implements Can
             return emitByteShiftViaLaneSplit(value, shiftAmount, byteStamp, vectorLength);
         }
         throw GraalError.shouldNotReachHere("byte vector shift cannot be expanded");
+    }
+
+    /** A byte left shift by one can use packed addition without widening the lanes. */
+    private boolean canExpandByteLeftShiftViaAdd(VectorArchitecture vectorArch, IntegerStamp byteStamp, int vectorLength) {
+        JavaConstant count = getArgument(SHIFT_ARG_INDEX).asJavaConstant();
+        return op instanceof ArithmeticOpTable.ShiftOp.Shl && count != null && count.asInt() == 1 &&
+                        vectorArch.getSupportedVectorArithmeticLength(byteStamp, vectorLength, byteStamp.getOps().getAdd()) == vectorLength;
     }
 
     private boolean canExpandByteShiftViaWidening(VectorArchitecture vectorArch, IntegerStamp byteStamp, int vectorLength) {
