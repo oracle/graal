@@ -108,9 +108,9 @@ public final class PanamaHostAccess {
     private static final int STACK_GUARD_SIZE = (3 + 8 + 10) * 4096;
 
     /**
-     * Whether {@link #prepareStackForUpcall()} probes the stack. Set in the isolate when the host
-     * access is created, from {@link #isUpcallStackProbeRequired()} evaluated in the host. An
-     * isolate has a single host access, so a static field has the right scope.
+     * Whether {@link #prepareStackForUpcall()} probes the stack. During isolate initialization,
+     * the host supplies the result of {@link #isUpcallStackProbeRequired()}. Each isolate has a
+     * single host access, so the value remains unchanged for the rest of the isolate's lifetime.
      */
     private static boolean upcallStackProbeRequired = true;
 
