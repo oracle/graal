@@ -87,6 +87,7 @@ abstract class AbstractSeq {
     protected final double alpha;
 
     protected AbstractSeq(double alpha) {
+        assert alpha >= 0.0 && alpha <= 1.0;
         this.alpha = alpha;
     }
 
@@ -100,6 +101,7 @@ abstract class AbstractSeq {
 
     /** Adds a new element to the sequence. */
     public void add(double val) {
+        assert Double.isFinite(val);
         if (num == 0) {
             // if the sequence is empty, the davg is the same as the value
             davg = val;

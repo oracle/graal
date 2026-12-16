@@ -461,11 +461,15 @@ class AdaptiveCollectionPolicy2 extends AdaptiveCollectionPolicy2Base {
         final double lookaheadSec = 10 * 60; // 10min
 
         double freeBytes = UnsignedUtils.toDouble(oldGenFreeBytes);
-        double promotionRate = promotionRateBytesPerSecEstimate();
+
+        if (promotionRateBytesPerSec.total() == 0) {
+            return Word.zero(); // no (valid) samples
+        }
+        double promotionRateBytesPerSecEstimate = promotionRateBytesPerSec.davg() + promotionRateBytesPerSec.dsd();
 
         double minFreeBytes = Math.max(
                         UnsignedUtils.toDouble(paddedAveragePromotedInBytes()),
-                        promotionRate * lookaheadSec);
+                        promotionRateBytesPerSecEstimate * lookaheadSec);
 
         UnsignedWord shrinkBytes = Word.zero();
         if (freeBytes > minFreeBytes) {
@@ -541,8 +545,20 @@ class AdaptiveCollectionPolicy2 extends AdaptiveCollectionPolicy2Base {
         avgPromoted.sample(promoted);
         promotedBytes.add(promoted);
 
-        double promotionRate = promoted / (gcDistanceSecondsSeq.last() + trimmedMinorGcTimeSeconds.last());
-        promotionRateBytesPerSec.add(promotionRate);
+        double elapsedSeconds = gcDistanceSecondsSeq.last() + trimmedMinorGcTimeSeconds.last();
+        if (elapsedSeconds > 0) {
+            double promotionRate = promoted / elapsedSeconds;
+            promotionRateBytesPerSec.add(promotionRate);
+        } else if (promoted == 0) {
+            /*
+             * We occasionally get 0ns durations from Windows clocks. This started with optimized
+             * image heap root scanning in minor collections (GR-80871), which points to very quick
+             * collections. Realistically, this should only be possible without promotions, when we
+             * would record a sample of 0 either way. In unlikely other cases, we discard the sample
+             * and keep the current promotion rate.
+             */
+            promotionRateBytesPerSec.add(0.0);
+        }
     }
 }
 
@@ -710,6 +726,16 @@ abstract class AdaptiveCollectionPolicy2Base extends AbstractCollectionPolicy im
     double gcTimePercent() {
         long totalTime = gcSamples.trimmedWindowDurationNanos();
         long gcTime = gcSamples.durationSumNanos();
+        if (totalTime == 0) {
+            /*
+             * We occasionally get 0ns durations for quick collections from Windows clocks. This can
+             * affect the total window duration (from the start of the first collection until now).
+             * Realistically, this should only occur with a single collection. We assume 0% GC time
+             * to avoid expanding spaces for throughput before we have better data.
+             */
+            assert gcTime == 0;
+            return 0.0;
+        }
         double gcPercent = (double) gcTime / totalTime;
         assert gcPercent <= 1.0;
         assert gcPercent >= 0;
@@ -758,10 +784,6 @@ abstract class AdaptiveCollectionPolicy2Base extends AbstractCollectionPolicy im
 
     double promotedBytesEstimate() {
         return promotedBytes.davg() + promotedBytes.dsd();
-    }
-
-    double promotionRateBytesPerSecEstimate() {
-        return promotionRateBytesPerSec.davg() + promotionRateBytesPerSec.dsd();
     }
 
     /** Conservative estimate to minimize promotion to old-gen. */
