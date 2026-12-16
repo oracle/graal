@@ -87,7 +87,11 @@ import com.oracle.truffle.polyglot.PolyglotGeneratedProxy.DefaultMethodFallbackE
  *     public final int apply(int value) throws IOException {
  *         try {
  *             CallTarget target = targets[0];
- *             return apply$exact(target, languageContext, receiver, value);
+ *             try {
+ *                 return apply$exact(target, languageContext, receiver, value);
+ *             } catch (Throwable t) {
+ *                 throw translateException(t, languageContext);
+ *             }
  *         } catch (RuntimeException | Error failure) {
  *             throw failure;
  *         } catch (IOException failure) {
@@ -110,7 +114,11 @@ import com.oracle.truffle.polyglot.PolyglotGeneratedProxy.DefaultMethodFallbackE
  *                 return;
  *             }
  *             try {
- *                 reset$exact(target, languageContext, receiver, reason);
+ *                 try {
+ *                     reset$exact(target, languageContext, receiver, reason);
+ *                 } catch (Throwable t) {
+ *                     throw translateException(t, languageContext);
+ *                 }
  *             } catch (DefaultMethodFallbackException | UnsupportedOperationException original) {
  *                 try {
  *                     Sample.super.reset(reason);
@@ -314,6 +322,13 @@ final class PolyglotProxyGenerator {
      * {@link #emitDispatchReturn} emits the return, including any cast, unboxing, or discarded result.
      */
     private void emitTargetCall(InstructionAdapter method, int index, Type[] argumentTypes, String exactDescriptor) {
+        // Protect the invocation, not the boxed body: Native Image can replace the exact entry.
+        Label start = new Label();
+        Label end = new Label();
+        Label failure = new Label();
+        Label done = new Label();
+        method.visitTryCatchBlock(start, end, failure, Type.getInternalName(Throwable.class));
+        method.mark(start);
         if (exactDescriptor != null) {
             method.load(0, classType);
             method.getfield(GENERATED_PROXY_NAME, "languageContext", OBJECT_TYPE.getDescriptor());
@@ -325,6 +340,14 @@ final class PolyglotProxyGenerator {
             emitTargetArgumentArray(method, argumentTypes, 1, false);
             method.invokeinterface(CALL_TARGET_NAME, "call", Type.getMethodDescriptor(OBJECT_TYPE, Type.getType(Object[].class)));
         }
+        method.mark(end);
+        method.goTo(done);
+        method.mark(failure);
+        method.load(0, classType);
+        method.getfield(GENERATED_PROXY_NAME, "languageContext", OBJECT_TYPE.getDescriptor());
+        method.invokestatic(GENERATED_PROXY_NAME, "translateException", Type.getMethodDescriptor(Type.getType(RuntimeException.class), Type.getType(Throwable.class), OBJECT_TYPE), false);
+        method.athrow();
+        method.mark(done);
     }
 
     private static void emitDispatchReturn(InstructionAdapter method, Type returnType, boolean exact) {
@@ -368,12 +391,13 @@ final class PolyglotProxyGenerator {
         Label targetStart = new Label();
         Label targetEnd = new Label();
         Label defaultFallback = new Label();
-        method.visitTryCatchBlock(targetStart, targetEnd, defaultFallback, DEFAULT_METHOD_FALLBACK_EXCEPTION_NAME);
-        method.visitTryCatchBlock(targetStart, targetEnd, defaultFallback, UNSUPPORTED_OPERATION_EXCEPTION_NAME);
         method.mark(targetStart);
         method.load(targetLocal, CALL_TARGET_TYPE);
         emitTargetCall(method, index, argumentTypes, exactDescriptor);
         method.mark(targetEnd);
+        // Register fallback after translation so an arbitrary exit action cannot trigger it.
+        method.visitTryCatchBlock(targetStart, targetEnd, defaultFallback, DEFAULT_METHOD_FALLBACK_EXCEPTION_NAME);
+        method.visitTryCatchBlock(targetStart, targetEnd, defaultFallback, UNSUPPORTED_OPERATION_EXCEPTION_NAME);
         emitDispatchReturn(method, returnType, exactDescriptor != null);
 
         method.mark(defaultFallback);

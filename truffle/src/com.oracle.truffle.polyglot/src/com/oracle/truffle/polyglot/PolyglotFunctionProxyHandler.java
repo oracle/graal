@@ -166,7 +166,7 @@ final class PolyglotFunctionProxyHandler implements InvocationHandler, PolyglotW
         Object[] resolvedArguments = arguments == null ? PolyglotObjectProxyHandler.EMPTY : arguments;
         if (Modifier.isAbstract(method.getModifiers()) && !isObjectMethodOverride(method)) {
             Object[] functionArguments = functionMethod.isVarArgs() ? spreadVarArgsArray(resolvedArguments, 0) : resolvedArguments;
-            return target.call(null, languageContext, functionObj, functionArguments);
+            return HostToGuestRootNode.call(target, languageContext, functionObj, functionArguments);
         } else {
             return invokeDefault(this, proxy, method, resolvedArguments);
         }

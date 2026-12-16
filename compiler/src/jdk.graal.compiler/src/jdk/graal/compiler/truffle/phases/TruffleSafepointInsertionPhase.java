@@ -35,6 +35,7 @@ import jdk.graal.compiler.nodes.LoopEndNode;
 import jdk.graal.compiler.nodes.NodeView;
 import jdk.graal.compiler.nodes.ReturnNode;
 import jdk.graal.compiler.nodes.StructuredGraph;
+import jdk.graal.compiler.nodes.UnwindNode;
 import jdk.graal.compiler.nodes.ValueNode;
 import jdk.graal.compiler.nodes.spi.NodeWithState;
 import jdk.graal.compiler.phases.Phase;
@@ -49,10 +50,10 @@ import jdk.vm.ci.meta.ResolvedJavaMethod;
 import jdk.vm.ci.meta.ResolvedJavaType;
 
 /**
- * Adds Truffle safepoints to loops and methods ends.
+ * Adds Truffle safepoints to loops and normal and exceptional compilation-root exits.
  *
  * Invocations of TruffleSafepoint.poll are removed during PE. This phase ensures that they are
- * efficiently added again at method and loop ends.
+ * efficiently added again at compilation-root exits and loop ends.
  */
 public final class TruffleSafepointInsertionPhase extends Phase {
 
@@ -103,6 +104,11 @@ public final class TruffleSafepointInsertionPhase extends Phase {
                 insertSafepoint(graph, returnNode);
             }
         }
+        for (UnwindNode unwindNode : graph.getNodes(UnwindNode.TYPE)) {
+            try (DebugCloseable s = unwindNode.withNodeSourcePosition()) {
+                insertSafepoint(graph, unwindNode);
+            }
+        }
         for (LoopBeginNode loopBeginNode : graph.getNodes(LoopBeginNode.TYPE)) {
             if (loopBeginNode.getGuestLoopBeginSafepointState().canSafepoint()) {
                 try (DebugCloseable s = loopBeginNode.withNodeSourcePosition()) {
@@ -118,15 +124,14 @@ public final class TruffleSafepointInsertionPhase extends Phase {
                 }
             }
         }
-
     }
 
     private void insertSafepointAtLoopBegin(StructuredGraph graph, LoopBeginNode loopBeginNode) {
         graph.addAfterFixed(loopBeginNode, graph.add(new TruffleSafepointNode(createSafepointLocation(graph, loopBeginNode))));
     }
 
-    private void insertSafepoint(StructuredGraph graph, FixedNode returnNode) {
-        graph.addBeforeFixed(returnNode, graph.add(new TruffleSafepointNode(createSafepointLocation(graph, returnNode))));
+    private void insertSafepoint(StructuredGraph graph, FixedNode insertionPoint) {
+        graph.addBeforeFixed(insertionPoint, graph.add(new TruffleSafepointNode(createSafepointLocation(graph, insertionPoint))));
     }
 
     private ConstantNode createSafepointLocation(StructuredGraph graph, Node insertionPoint) {

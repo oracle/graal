@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2015, 2024, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2015, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -122,26 +122,26 @@ class PolyglotMap<K, V> extends AbstractMap<K, V> implements PolyglotWrapper {
 
     @Override
     public boolean containsKey(Object key) {
-        return (boolean) cache.containsKey.call(null, languageContext, guestObject, key);
+        return (boolean) HostToGuestRootNode.call(cache.containsKey, languageContext, guestObject, key);
     }
 
     @SuppressWarnings("unchecked")
     @Override
     public Set<Entry<K, V>> entrySet() {
-        return (Set<Entry<K, V>>) cache.entrySet.call(null, languageContext, guestObject, this);
+        return (Set<Entry<K, V>>) HostToGuestRootNode.call(cache.entrySet, languageContext, guestObject, this);
     }
 
     @SuppressWarnings("unchecked")
     @Override
     public V get(Object key) {
-        return (V) cache.get.call(null, languageContext, guestObject, key);
+        return (V) HostToGuestRootNode.call(cache.get, languageContext, guestObject, key);
     }
 
     @SuppressWarnings("unchecked")
     @Override
     public V put(K key, V value) {
         V prev = get(key);
-        cache.put.call(null, languageContext, guestObject, key, value);
+        HostToGuestRootNode.call(cache.put, languageContext, guestObject, key, value);
         return prev;
     }
 
@@ -149,7 +149,7 @@ class PolyglotMap<K, V> extends AbstractMap<K, V> implements PolyglotWrapper {
     @Override
     public V remove(Object key) {
         V prev = get(key);
-        cache.remove.call(null, languageContext, guestObject, key);
+        HostToGuestRootNode.call(cache.remove, languageContext, guestObject, key);
         return prev;
     }
 
@@ -189,7 +189,7 @@ class PolyglotMap<K, V> extends AbstractMap<K, V> implements PolyglotWrapper {
         public boolean remove(Object o) {
             if (o instanceof Entry) {
                 Entry<Object, Object> e = (Entry<Object, Object>) o;
-                return (boolean) cache.removeBoolean.call(null, languageContext, guestObject, e.getKey(), e.getValue());
+                return (boolean) HostToGuestRootNode.call(cache.removeBoolean, languageContext, guestObject, e.getKey(), e.getValue());
             } else {
                 return false;
             }
@@ -299,7 +299,7 @@ class PolyglotMap<K, V> extends AbstractMap<K, V> implements PolyglotWrapper {
             @Override
             public void remove() {
                 if (hasCurrentEntry) {
-                    cache.removeBoolean.call(null, languageContext, guestObject, cache.keyClass.cast(index - 1));
+                    HostToGuestRootNode.call(cache.removeBoolean, languageContext, guestObject, cache.keyClass.cast(index - 1));
                     hasCurrentEntry = false;
                 } else {
                     throw new IllegalStateException("No current entry.");
@@ -345,12 +345,12 @@ class PolyglotMap<K, V> extends AbstractMap<K, V> implements PolyglotWrapper {
         @Override
         @SuppressWarnings("unchecked")
         public Iterator<Entry<K, V>> iterator() {
-            return (Iterator<Entry<K, V>>) cache.hashEntriesIterator.call(null, languageContext, guestObject);
+            return (Iterator<Entry<K, V>>) HostToGuestRootNode.call(cache.hashEntriesIterator, languageContext, guestObject);
         }
 
         @Override
         public int size() {
-            long size = (long) cache.hashSize.call(null, languageContext, guestObject);
+            long size = (long) HostToGuestRootNode.call(cache.hashSize, languageContext, guestObject);
             return size > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) size;
         }
     }
@@ -571,7 +571,7 @@ class PolyglotMap<K, V> extends AbstractMap<K, V> implements PolyglotWrapper {
             protected Object doCached(PolyglotLanguageContext languageContext, Object receiver, Object[] args,
                             @Bind Node node,
                             @CachedLibrary("receiver") InteropLibrary interop,
-                            @Cached PolyglotToHostNode toHost,
+                            @CachedLibrary(limit = "LIMIT") InteropLibrary keysInterop,
                             @Cached InlinedBranchProfile error) {
                 PolyglotMap<Object, Object> originalMap = (PolyglotMap<Object, Object>) args[ARGUMENT_OFFSET];
 
@@ -592,7 +592,13 @@ class PolyglotMap<K, V> extends AbstractMap<K, V> implements PolyglotWrapper {
                         return Collections.emptySet();
                     }
                     keys = PolyglotList.create(languageContext, truffleKeys, false, String.class, null);
-                    keysSize = keys.size();
+                    // Calling keys.size() would cross a second host boundary and translate failures twice.
+                    try {
+                        keysSize = (int) keysInterop.getArraySize(truffleKeys);
+                    } catch (UnsupportedMessageException e) {
+                        error.enter(node);
+                        keysSize = 0;
+                    }
                 } else if (cache.numberKey && interop.hasArrayElements(receiver)) {
                     try {
                         elemSize = interop.getArraySize(receiver);

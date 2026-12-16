@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023, 2024, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2023, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -122,22 +122,22 @@ final class PolyglotByteSequence implements ByteSequence, PolyglotWrapper {
 
     @Override
     public int length() {
-        return (Integer) cache.length.call(null, languageContext, guestObject, start, length);
+        return (Integer) HostToGuestRootNode.call(cache.length, languageContext, guestObject, start, length);
     }
 
     @Override
     public byte byteAt(int index) {
-        return (byte) cache.byteAt.call(null, languageContext, guestObject, start, length, index);
+        return (byte) HostToGuestRootNode.call(cache.byteAt, languageContext, guestObject, start, length, index);
     }
 
     @Override
     public byte[] toByteArray() {
-        return (byte[]) cache.toByteArray.call(null, languageContext, guestObject, start, length);
+        return (byte[]) HostToGuestRootNode.call(cache.toByteArray, languageContext, guestObject, start, length);
     }
 
     @Override
     public ByteSequence subSequence(int startIndex, int endIndex) {
-        return (ByteSequence) cache.subSequence.call(null, languageContext, guestObject, start, length, startIndex, endIndex);
+        return (ByteSequence) HostToGuestRootNode.call(cache.subSequence, languageContext, guestObject, start, length, startIndex, endIndex);
     }
 
     @Override

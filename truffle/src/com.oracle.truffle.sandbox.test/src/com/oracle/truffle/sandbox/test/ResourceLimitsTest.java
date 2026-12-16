@@ -144,13 +144,13 @@ public class ResourceLimitsTest extends AbstractPolyglotTest {
         String expectedMessage = "Maximum statement limit of " + limit + " exceeded. Statements executed " + (limit + 1) + ".";
         assertTrue(e.isResourceExhausted());
         assertEquals(expectedMessage, e.getMessage());
-        assertEquals("STATEMENT", e.getSourceLocation().getCharacters());
+        // A later poll during unwind need not report the statement that exceeded the limit.
         try {
             c.eval(InstrumentationTestLanguage.ID, "EXPRESSION");
             fail();
         } catch (PolyglotException ex) {
-            assertTrue(e.isCancelled());
-            assertEquals(expectedMessage, e.getMessage());
+            assertTrue(ex.isCancelled());
+            assertEquals(expectedMessage, ex.getMessage());
         }
     }
 

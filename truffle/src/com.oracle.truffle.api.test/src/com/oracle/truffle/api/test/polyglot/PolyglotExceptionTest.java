@@ -95,6 +95,7 @@ import com.oracle.truffle.api.dsl.NodeChild;
 import com.oracle.truffle.api.dsl.Specialization;
 import com.oracle.truffle.api.exception.AbstractTruffleException;
 import com.oracle.truffle.api.frame.VirtualFrame;
+import com.oracle.truffle.api.interop.InteropException;
 import com.oracle.truffle.api.interop.InteropLibrary;
 import com.oracle.truffle.api.interop.TruffleObject;
 import com.oracle.truffle.api.interop.UnknownIdentifierException;
@@ -860,7 +861,7 @@ public class PolyglotExceptionTest extends AbstractPolyglotTest {
     }
 
     @TruffleLanguage.Registration
-    static class InternalErrorNotMaskedLanguage extends AbstractExecutableTestLanguage {
+    static class InternalErrorDuringCancelLanguage extends AbstractExecutableTestLanguage {
 
         @Override
         protected String getRootName(ParsingRequest request, Env env, Object[] contextArguments) throws Exception {
@@ -873,24 +874,19 @@ public class PolyglotExceptionTest extends AbstractPolyglotTest {
             return null;
         }
 
-        @SuppressWarnings("SynchronizationOnLocalVariableOrMethodParameter")
         @TruffleBoundary
         private void waitForever(Object[] contextArguments) {
-            Object detectWaitingStartedExecutable = contextArguments[0];
-            final Object waitObject = new Object();
             try {
-                interop.execute(detectWaitingStartedExecutable);
-            } catch (Exception e) {
-                throw new AssertionError(e);
-            }
-            synchronized (waitObject) {
+                throw new AssertionError("internal error during cancellation");
+            } finally {
+                // Signal the host only once the assertion is already unwinding.
                 try {
-                    waitObject.wait();
-                } catch (InterruptedException ie) {
-                    /*
-                     * This is the internal error.
-                     */
-                    Assert.fail();
+                    interop.execute(contextArguments[0]);
+                    new CountDownLatch(1).await();
+                } catch (InterruptedException expected) {
+                    // close(true) interrupted the wait. Resume the exceptional exit.
+                } catch (InteropException e) {
+                    throw new AssertionError(e);
                 }
             }
         }
@@ -902,17 +898,22 @@ public class PolyglotExceptionTest extends AbstractPolyglotTest {
     }
 
     @Test
-    public void testCancelDoesNotMaskInternalError() throws InterruptedException, ExecutionException {
+    public void testInternalErrorDuringCancel() throws InterruptedException, ExecutionException {
         DetectWaitingStartedExecutable detectWaitingStartedExecutable = new DetectWaitingStartedExecutable();
         try (Context c = Context.newBuilder().allowHostAccess(HostAccess.ALL).build()) {
             ExecutorService executorService = Executors.newSingleThreadExecutor();
             Future<?> future = executorService.submit(() -> {
-                assertFails(() -> evalTestLanguage(c, InternalErrorNotMaskedLanguage.class, "", detectWaitingStartedExecutable),
+                assertFails(() -> evalTestLanguage(c, InternalErrorDuringCancelLanguage.class, "", detectWaitingStartedExecutable),
                                 PolyglotException.class, (e) -> {
-                                    assertTrue(e.isInternalError());
                                     assertTrue(e.isGuestException());
                                     assertFalse(e.isHostException());
-                                    assertFalse(e.isCancelled());
+                                    if (e.isCancelled()) {
+                                        // An asynchronous cancellation may replace the internal error during unwind.
+                                        assertFalse(e.isInternalError());
+                                        return;
+                                    }
+                                    assertTrue(e.isInternalError());
+                                    assertTrue(e.getMessage(), e.getMessage().contains("internal error during cancellation"));
                                     Iterator<StackFrame> iterator = e.getPolyglotStackTrace().iterator();
                                     boolean foundGuestFrame = false;
                                     boolean foundHostFrame = false;

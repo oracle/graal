@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2015, 2024, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2015, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -109,23 +109,23 @@ class PolyglotList<T> extends AbstractList<T> implements PolyglotWrapper {
     @SuppressWarnings("unchecked")
     @Override
     public T get(int index) {
-        return (T) cache.get.call(null, languageContext, guestObject, index);
+        return (T) HostToGuestRootNode.call(cache.get, languageContext, guestObject, index);
     }
 
     @Override
     public boolean add(T element) {
-        return (boolean) cache.add.call(null, languageContext, guestObject, element);
+        return (boolean) HostToGuestRootNode.call(cache.add, languageContext, guestObject, element);
     }
 
     @Override
     public void add(int index, T element) {
-        cache.addAtIndex.call(null, languageContext, guestObject, index, element);
+        HostToGuestRootNode.call(cache.addAtIndex, languageContext, guestObject, index, element);
     }
 
     @Override
     public T set(int index, T element) {
         T prev = get(index);
-        cache.set.call(null, languageContext, guestObject, index, element);
+        HostToGuestRootNode.call(cache.set, languageContext, guestObject, index, element);
         return prev;
     }
 
@@ -133,13 +133,13 @@ class PolyglotList<T> extends AbstractList<T> implements PolyglotWrapper {
     @Override
     public T remove(int index) {
         T prev = get(index);
-        cache.remove.call(null, languageContext, guestObject, index);
+        HostToGuestRootNode.call(cache.remove, languageContext, guestObject, index);
         return prev;
     }
 
     @Override
     public int size() {
-        return (Integer) cache.size.call(null, languageContext, guestObject);
+        return (Integer) HostToGuestRootNode.call(cache.size, languageContext, guestObject);
     }
 
     @Override

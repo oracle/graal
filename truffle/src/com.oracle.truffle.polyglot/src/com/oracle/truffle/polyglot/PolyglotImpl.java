@@ -1209,8 +1209,34 @@ public final class PolyglotImpl extends AbstractPolyglotImpl {
      */
     @TruffleBoundary
     static <T extends Throwable> RuntimeException guestToHostException(PolyglotContextImpl context, PolyglotLanguageContext languageContext, T e, boolean entered) {
-        assert languageContext == null || !languageContext.getAPIAccess().isPolyglotException(e) : "polyglot exceptions must not be thrown to the host: " + e;
         PolyglotEngineException.rethrow(e);
+        PolyglotException exception = translateGuestException(context, languageContext, e, entered);
+        return invokeCustomExceptionHandler(context.engine, exception);
+    }
+
+    @TruffleBoundary
+    static RuntimeException guestToHostExceptionInsideRoot(PolyglotLanguageContext languageContext, Throwable t, boolean entered) {
+        if (t instanceof PolyglotEngineException expected) {
+            return expected;
+        }
+        PolyglotException exception = translateGuestException(languageContext.context, languageContext, t, entered);
+        try {
+            return invokeCustomExceptionHandler(languageContext.getEngine(), exception);
+        } catch (Throwable replacement) {
+            // A handler may throw even a checked exception. Preserve it across the exit poll.
+            throw new ExceptionHandlerFailure(replacement);
+        }
+    }
+
+    @SuppressWarnings("serial")
+    private static final class ExceptionHandlerFailure extends RuntimeException {
+        ExceptionHandlerFailure(Throwable cause) {
+            super(null, cause, false, false);
+        }
+    }
+
+    private static PolyglotException translateGuestException(PolyglotContextImpl context, PolyglotLanguageContext languageContext, Throwable e, boolean entered) {
+        assert languageContext == null || !languageContext.getAPIAccess().isPolyglotException(e) : "polyglot exceptions must not be thrown to the host: " + e;
 
         if (languageContext == null) {
             throw new AssertionError(e);
@@ -1255,8 +1281,23 @@ public final class PolyglotImpl extends AbstractPolyglotImpl {
         if (suppressedImpl != null) {
             polyglotException.addSuppressed(createPolyglotException(polyglot, suppressedImpl, contextAPI));
         }
-        invokeCustomExceptionHandler(engine, polyglotException);
         return polyglotException;
+    }
+
+    /**
+     * Ordinary guest exceptions were already translated while the host-to-guest root had its
+     * context entered. An exit safepoint can throw after the root has left the context, even
+     * replacing its pending exception. Translate that failure without re-entering the context.
+     */
+    @TruffleBoundary
+    @SuppressWarnings("unchecked")
+    static <T extends Throwable> RuntimeException guestToHostExceptionExternal(PolyglotEngineImpl engine, Throwable t) throws T {
+        if (engine.getAPIAccess().isPolyglotException(t)) {
+            return (RuntimeException) t;
+        } else if (t instanceof ExceptionHandlerFailure replacement) {
+            throw (T) replacement.getCause();
+        }
+        return guestToHostException(engine, t);
     }
 
     static <T extends Throwable> RuntimeException guestToHostException(PolyglotEngineImpl engine, T e) {

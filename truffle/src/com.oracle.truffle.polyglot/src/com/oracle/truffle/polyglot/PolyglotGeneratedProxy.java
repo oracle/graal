@@ -152,9 +152,14 @@ public abstract class PolyglotGeneratedProxy implements Serializable {
         return PolyglotWrapper.toString(languageContext, receiver);
     }
 
+    /** Translates failures from a generated method's generic or exact call target invocation. */
+    protected static RuntimeException translateException(Throwable t, Object languageContext) {
+        return PolyglotImpl.guestToHostExceptionExternal(((PolyglotLanguageContext) languageContext).getEngine(), t);
+    }
+
     private static Object invoke(CallTarget target, Object... arguments) {
         try {
-            return target.call(null, arguments);
+            return HostToGuestRootNode.call(target, arguments);
         } catch (RuntimeException | Error e) {
             throw e;
         } catch (Throwable t) {

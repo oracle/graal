@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2018, 2021, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2018, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -70,7 +70,7 @@ final class PolyglotFunction<T, R> implements Function<T, R>, PolyglotWrapper {
 
     @SuppressWarnings("unchecked")
     public R apply(T t) {
-        return (R) apply.call(null, languageContext, guestObject, t);
+        return (R) HostToGuestRootNode.call(apply, languageContext, guestObject, t);
     }
 
     @Override

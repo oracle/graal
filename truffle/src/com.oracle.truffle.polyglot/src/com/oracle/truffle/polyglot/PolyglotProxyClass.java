@@ -64,11 +64,9 @@ import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.TruffleOptions;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Specialization;
-import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.impl.asm.Type;
 import com.oracle.truffle.api.nodes.ExecutionSignature;
 import com.oracle.truffle.api.nodes.Node;
-import com.oracle.truffle.api.nodes.RootNode;
 import com.oracle.truffle.polyglot.PolyglotLanguageContext.ToGuestValuesNode;
 import com.oracle.truffle.polyglot.PolyglotObjectProxyHandler.MemberInvokeNode;
 import com.oracle.truffle.polyglot.PolyglotProxyClassFactory.ObjectMethodNodeGen;
@@ -378,14 +376,12 @@ final class PolyglotProxyClass {
     private record ObjectMethodKey(Class<?> receiverClass) {
     }
 
-    /* The guest child handles context entry; Java fallbacks do not go through this root. */
-    static final class ObjectMethodRootNode extends RootNode {
+    private static final class ObjectMethodRootNode extends HostToGuestRootNode {
         final String name;
         @Child private ObjectMethodNode guest;
 
         ObjectMethodRootNode(PolyglotLanguageContext languageContext, Class<?> receiverClass, String name, Class<?> returnClass) {
-            super(null);
-            EngineAccessor.NODES.setSharingLayer(this, languageContext.getLanguageInstance().sharing);
+            super(languageContext.getLanguageInstance());
             this.name = name;
             this.guest = ObjectMethodNodeGen.create(receiverClass, name, returnClass);
         }
@@ -396,8 +392,14 @@ final class PolyglotProxyClass {
         }
 
         @Override
-        public Object execute(VirtualFrame frame) {
-            return guest.invoke(frame.getArguments());
+        protected Class<?> getReceiverType() {
+            return guest.receiverClass;
+        }
+
+        @Override
+        @TruffleBoundary
+        protected Object executeImpl(PolyglotLanguageContext languageContext, Object receiver, Object[] arguments) {
+            return guest.execute(languageContext, receiver, arguments);
         }
     }
 
@@ -410,19 +412,6 @@ final class PolyglotProxyClass {
             this.receiverClass = receiverClass;
             this.name = name;
             this.returnClass = returnClass;
-        }
-
-        @TruffleBoundary
-        final Object invoke(Object[] arguments) {
-            PolyglotLanguageContext languageContext = (PolyglotLanguageContext) arguments[0];
-            Object previous = PolyglotValueDispatch.hostEnter(languageContext);
-            try {
-                return execute(languageContext, receiverClass.cast(arguments[1]), arguments);
-            } catch (Throwable failure) {
-                throw PolyglotImpl.guestToHostException(languageContext, failure, true);
-            } finally {
-                PolyglotValueDispatch.hostLeave(languageContext, previous);
-            }
         }
 
         abstract Object execute(PolyglotLanguageContext languageContext, Object receiver, Object[] arguments);
