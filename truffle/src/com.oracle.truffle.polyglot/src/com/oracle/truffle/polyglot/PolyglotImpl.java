@@ -279,7 +279,7 @@ public final class PolyglotImpl extends AbstractPolyglotImpl {
                 Engine localEngine = buildLocalEngine(EMPTY_LANGUAGES, sandboxPolicy, out, err, in, PolyglotEngineOptions.filterHostOptions(engineOptionDescriptors, useOptions),
                                 PolyglotEngineOptions.filterHostOptions(engineOptionDescriptors, systemPropertiesOptions), useSystemProperties,
                                 allowExperimentalOptions, boundEngine, true, messageInterceptor,
-                                logHandler, hostLanguage, true, false, null, exceptionHandler, null);
+                                logHandler, hostLanguage, true, false, null, exceptionHandler, null, true);
                 String isolateLibrary = parseOption(PolyglotEngineOptions.IsolateLibrary, "engine.IsolateLibrary", useOptions, systemPropertiesOptions, useSystemProperties);
                 String isolateLauncher = parseOption(PolyglotEngineOptions.IsolateLauncher, "engine.IsolateLauncher", useOptions, systemPropertiesOptions, useSystemProperties);
                 long stackHeadRoom = parseOption(PolyglotEngineOptions.HostCallStackHeadRoom, "engine.HostCallStackHeadRoom", useOptions, systemPropertiesOptions, useSystemProperties);
@@ -326,7 +326,7 @@ public final class PolyglotImpl extends AbstractPolyglotImpl {
         try {
             return buildLocalEngine(permittedLanguages, sandboxPolicy, out, err, in, useOptions, systemPropertiesOptions, useSystemProperties,
                             allowExperimentalOptions, boundEngine, Boolean.TRUE.equals(useIsolatedEngine), messageInterceptor, logHandler, hostLanguage,
-                            hostLanguageOnly, registerInActiveEngines, polyglotHostService, exceptionHandler, engine);
+                            hostLanguageOnly, registerInActiveEngines, polyglotHostService, exceptionHandler, engine, engine == null);
         } finally {
             Reference.reachabilityFence(temporaryEngine);
         }
@@ -341,21 +341,21 @@ public final class PolyglotImpl extends AbstractPolyglotImpl {
             throw new IllegalStateException(
                             "Preinitialized engine state must be created during native-image generation. Initialize the holder class at build time using --initialize-at-build-time=<holder-class>.");
         }
-        if (Boolean.TRUE.equals(useIsolatedEngine)) {
+        Map<String, String> useOptions = applyPresetOptions(options, systemPropertiesOptions, useSystemProperties, false);
+        if (Boolean.TRUE.equals(useIsolatedEngine) || sandboxPolicy.isStricterOrEqual(SandboxPolicy.ISOLATED) ||
+                        parseOption(PolyglotEngineOptions.SpawnIsolate, "engine.SpawnIsolate", useOptions, systemPropertiesOptions, useSystemProperties) != null) {
             throw new IllegalArgumentException("Preinitialized engines do not support polyglot isolates.");
         }
         if (messageInterceptor != null) {
             throw new IllegalArgumentException("Preinitialized engines do not support server transports.");
         }
 
-        Engine temporaryEngine = buildEngine(permittedLanguages, sandboxPolicy, out, err, in, options, systemPropertiesOptions, useSystemProperties,
-                        allowExperimentalOptions, false, useIsolatedEngine, messageInterceptor, logHandler, hostLanguage, false, false, null, exceptionHandler, null);
+        // Preparation must start from a fresh local engine, not a persisted or isolated engine.
+        Engine temporaryEngine = buildLocalEngine(permittedLanguages, sandboxPolicy, out, err, in, useOptions == options ? new HashMap<>(options) : useOptions,
+                        systemPropertiesOptions, useSystemProperties, allowExperimentalOptions, false, false, null, logHandler, hostLanguage, false, false, null, exceptionHandler, null, false);
         PolyglotEngineImpl engine = (PolyglotEngineImpl) getAPIAccess().getEngineReceiver(temporaryEngine);
         try {
-            if (engine.isStoreEngine()) {
-                throw new IllegalArgumentException("Engine cache storage options cannot be combined with explicit engine preinitialization.");
-            }
-            engine.inExplicitPreinitialization = true;
+            engine.preinitialization = PolyglotEngineImpl.Preinitialization.CALLBACK;
             initializer.accept(temporaryEngine);
             try {
                 engine.prepareHostLanguageForPreinitialization(createHostLanguage(createHostAccess()));
@@ -369,7 +369,7 @@ public final class PolyglotImpl extends AbstractPolyglotImpl {
             engine.exceptionHandler = null;
             return temporaryEngine;
         } catch (Throwable failure) {
-            engine.inExplicitPreinitialization = false;
+            engine.preinitialization = PolyglotEngineImpl.Preinitialization.NONE;
             try {
                 engine.ensureClosed(true, false);
             } catch (Throwable cleanupFailure) {
@@ -386,7 +386,7 @@ public final class PolyglotImpl extends AbstractPolyglotImpl {
                     Map<String, String> options, Map<String, String> systemPropertiesOptions, boolean useSystemProperties,
                     boolean allowExperimentalOptions, boolean boundEngine, boolean spawnIsolate, MessageTransport messageInterceptor, Object logHandler,
                     Object hostLanguage, boolean hostLanguageOnly, boolean registerInActiveEngines, Object polyglotHostService, Consumer<PolyglotException> exceptionHandler,
-                    PolyglotEngineImpl preinitializedEngine) {
+                    PolyglotEngineImpl preinitializedEngine, boolean allowEngineCache) {
         PolyglotEngineImpl impl = null;
         try {
             OutputStream resolvedOut = out == null ? System.out : out;
@@ -425,11 +425,14 @@ public final class PolyglotImpl extends AbstractPolyglotImpl {
                 usePolyglotHostService = new DefaultPolyglotHostService(this);
             }
 
+            if (!allowEngineCache && EngineAccessor.RUNTIME.isStoreEnabled(engineOptions)) {
+                throw new IllegalArgumentException("Engine cache storage options cannot be combined with explicit engine preinitialization.");
+            }
             if (preinitializedEngine != null) {
                 preinitializedEngine.validatePreinitializedConfiguration(sandboxPolicy, spawnIsolate, messageInterceptor);
                 preinitializedEngine.validatePreinitializedOptions(engineOptions, options, systemPropertiesOptions, useSystemProperties, allowExperimentalOptions);
                 impl = preinitializedEngine;
-            } else {
+            } else if (allowEngineCache) {
                 impl = (PolyglotEngineImpl) EngineAccessor.RUNTIME.tryLoadCachedEngine(engineOptions, loggerProvider);
                 if (impl == null && boundEngine && !hostLanguageOnly && !EngineAccessor.RUNTIME.isStoreEnabled(engineOptions)) {
                     impl = preInitializedEngineRef.getAndSet(null);

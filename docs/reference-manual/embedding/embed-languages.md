@@ -783,9 +783,12 @@ mvn -Pnative package
 ### Preinitialize an Explicit Engine
 
 You can run guest code while building a native executable and retain initialized language state and cached code for use at run time.
-Preparation can parse or evaluate arbitrary sources, such as importing a Python package.
+Preparation can parse or evaluate sources, such as importing a pure Python package.
+Do not initialize native extensions or the Python C API during preparation.
 The resulting runtime contexts start with fresh application state, not the globals or bindings created by the preparation code.
-Preparation can read files, but you must not retain live file handles from the callback contexts.
+Close all callback contexts and finish any guest work before the callback returns.
+Do not retain the temporary engine, contexts, guest values or live file handles.
+Runtime contexts use their own streams, working directory and permissions.
 Sources can retain their contents and relocate paths within language homes or internal resources at run time.
 
 Store the prepared engine state in a static field and initialize its holder class at image build time:

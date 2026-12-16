@@ -81,7 +81,7 @@ final class PolyglotSourceCache {
         CallTarget target;
         if (source.isCached()) {
             Cache strong = this.strongCache;
-            boolean useStrong = context.getEngine().storeEngine || context.getEngine().inExplicitPreinitialization || context.getEngine().inEnginePreInitialization;
+            boolean useStrong = context.getEngine().storeEngine || context.getEngine().isPreinitializing();
             if (useStrong || !strong.isEmpty()) {
                 target = strong.lookup(origin, context, source, argumentNames, useStrong);
                 if (target != null) {
@@ -334,8 +334,7 @@ final class PolyglotSourceCache {
         @Override
         void listSources(PolyglotImpl polyglot, Collection<Object> sources) {
             for (SourceKey key : sourceCache.keySet()) {
-                Source source = (Source) key.key;
-                sources.add(PolyglotImpl.getOrCreatePolyglotSource(polyglot, source));
+                sources.add(PolyglotImpl.getOrCreatePolyglotSource(polyglot, (Source) key.key));
             }
         }
 

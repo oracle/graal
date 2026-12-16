@@ -245,9 +245,27 @@ final class PolyglotEngineImpl implements com.oracle.truffle.polyglot.PolyglotIm
     @CompilationFinal PolyglotLanguage hostLanguage;    // effectively final after engine patching
     @CompilationFinal AbstractHostLanguageService host; // effectively final after engine patching
 
-    boolean inEnginePreInitialization; // effectively final after engine pre-initialization
-    boolean inExplicitPreinitialization;
-    boolean explicitlyPreinitialized;
+    enum Preinitialization {
+        NONE,
+        IMPLICIT,
+        CALLBACK,
+        POOL,
+        PREPARED
+    }
+
+    Preinitialization preinitialization = Preinitialization.NONE;
+
+    boolean isPreinitializingContext() {
+        return preinitialization == Preinitialization.IMPLICIT || preinitialization == Preinitialization.POOL;
+    }
+
+    boolean isPreparingExplicitEngine() {
+        return preinitialization == Preinitialization.CALLBACK || preinitialization == Preinitialization.POOL;
+    }
+
+    boolean isPreinitializing() {
+        return preinitialization == Preinitialization.IMPLICIT || isPreparingExplicitEngine();
+    }
 
     final boolean hostLanguageOnly;
 
@@ -1701,17 +1719,14 @@ final class PolyglotEngineImpl implements com.oracle.truffle.polyglot.PolyglotIm
             if (probeAssertionsEnabled != initAssertProbes(newEngineOptions)) {
                 throw PolyglotEngineException.illegalArgument("Option engine.AssertProbes must match the preinitialized engine configuration.");
             }
-            for (PolyglotSharingLayer layer : sharedLayers) {
-                Map<PolyglotLanguage, OptionValuesImpl> newLanguageOptions = new HashMap<>();
-                for (PolyglotLanguage language : layer.getInitializedLanguages()) {
-                    OptionValuesImpl optionValues = new OptionValuesImpl(language.getOptionsInternal(), sandboxPolicy, false);
-                    Map<String, String> optionStrings = languageOptionStrings.get(language);
-                    if (optionStrings != null) {
-                        parseAllOptions(optionValues, optionStrings, newAllowExperimentalOptions, new ArrayList<>());
-                    }
-                    newLanguageOptions.put(language, optionValues);
+            PolyglotSharingLayer layer = sharedLayers.get(0);
+            for (PolyglotLanguage language : layer.getInitializedLanguages()) {
+                OptionValuesImpl optionValues = new OptionValuesImpl(language.getOptionsInternal(), sandboxPolicy, false);
+                Map<String, String> optionStrings = languageOptionStrings.get(language);
+                if (optionStrings != null) {
+                    parseAllOptions(optionValues, optionStrings, newAllowExperimentalOptions, new ArrayList<>());
                 }
-                if (!layer.arePreinitializedEngineLanguageOptionsCompatible(newLanguageOptions)) {
+                if (!layer.arePreinitializedEngineLanguageOptionsCompatible(language, optionValues)) {
                     throw PolyglotEngineException.illegalArgument(
                                     "The language options must be compatible with the preinitialized engine configuration.");
                 }
@@ -1770,16 +1785,11 @@ final class PolyglotEngineImpl implements com.oracle.truffle.polyglot.PolyglotIm
                 throw PolyglotEngineException.illegalState(
                                 "Preinitialization requires languages that support context-independent code using ContextPolicy.SHARED.");
             }
-            inEnginePreInitialization = true;
-            try {
-                layer.preInitialize(contextCount);
-                preInitializeInstruments();
-                layer.invalidateSourcesAfterPreinitialization();
-                explicitlyPreinitialized = true;
-            } finally {
-                inEnginePreInitialization = false;
-                inExplicitPreinitialization = false;
-            }
+            preinitialization = Preinitialization.POOL;
+            layer.preInitialize(contextCount);
+            preInitializeInstruments();
+            layer.invalidateSourcesAfterPreinitialization();
+            preinitialization = Preinitialization.PREPARED;
         }
     }
 
@@ -1817,14 +1827,11 @@ final class PolyglotEngineImpl implements com.oracle.truffle.polyglot.PolyglotIm
 
     void preInitialize() {
         synchronized (this.lock) {
-            inEnginePreInitialization = true;
+            preinitialization = Preinitialization.IMPLICIT;
             try {
                 if (isSharingEnabled(null)) {
                     for (PolyglotSharingLayer layer : sharedLayers) {
-                        if (!layer.isClaimed()) {
-                            continue;
-                        }
-                        layer.preInitialize();
+                        layer.preInitialize(1);
                     }
                 } else {
                     final String oldOption = engineOptionValues.get(PolyglotEngineOptions.PreinitializeContexts);
@@ -1854,7 +1861,7 @@ final class PolyglotEngineImpl implements com.oracle.truffle.polyglot.PolyglotIm
                 }
                 preInitializeInstruments();
             } finally {
-                inEnginePreInitialization = false;
+                preinitialization = Preinitialization.NONE;
             }
         }
     }
@@ -2177,7 +2184,7 @@ final class PolyglotEngineImpl implements com.oracle.truffle.polyglot.PolyglotIm
                 throw PolyglotEngineException.illegalArgument(error);
             }
             final FileSystem customFileSystem = getImpl().getIO().getFileSystem(ioAccess);
-            if ((inExplicitPreinitialization || explicitlyPreinitialized) && customFileSystem != null) {
+            if (customFileSystem != null && (isPreparingExplicitEngine() || preinitialization == Preinitialization.PREPARED)) {
                 throw PolyglotEngineException.illegalArgument("Custom file systems are not supported by explicitly preinitialized engines.");
             }
             if (!ALLOW_IO && getImpl().getIO().hasHostFileAccess(ioAccess)) {

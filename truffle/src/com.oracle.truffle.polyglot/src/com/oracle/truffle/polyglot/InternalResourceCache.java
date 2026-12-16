@@ -167,18 +167,12 @@ final class InternalResourceCache {
     }
 
     Path getPath(PolyglotEngineImpl polyglotEngine) throws IOException {
-        return getPathImpl(polyglotEngine);
-    }
-
-    Path getPathForImageHeap() throws IOException {
-        // A retained Source can be queried before the prepared engine has been consumed.
-        InternalResourceRoots.getInstance();
-        return getPathImpl(null);
-    }
-
-    private Path getPathImpl(PolyglotEngineImpl polyglotEngine) throws IOException {
         if (usesInternalResources()) {
-            boolean preinitializingContext = polyglotEngine != null && polyglotEngine.inEnginePreInitialization;
+            if (polyglotEngine == null) {
+                // A retained Source can be queried before its engine has been consumed.
+                InternalResourceRoots.getInstance();
+            }
+            boolean preinitializingContext = polyglotEngine != null && polyglotEngine.isPreinitializingContext();
             Path result = path;
             if (result == null) {
                 synchronized (this) {
@@ -192,9 +186,12 @@ final class InternalResourceCache {
             }
             // Explicit preparation callbacks use ordinary contexts, but their resources may
             // still be needed by the prepared engine.
-            if (polyglotEngine != null && (preinitializingContext || polyglotEngine.inExplicitPreinitialization)) {
+            if (polyglotEngine != null && polyglotEngine.isPreinitializing()) {
                 requiresEagerUnpack = true;
-                resourcesRequiringEagerUnpack.add(new ResourceKey(id, resourceId));
+                if (ImageInfo.inImageBuildtimeCode()) {
+                    // Early preparation can precede registration of the image's resource caches.
+                    resourcesRequiringEagerUnpack.add(new ResourceKey(id, resourceId));
+                }
             }
             return result;
         } else {
@@ -252,7 +249,7 @@ final class InternalResourceCache {
      * engine patching.
      */
     boolean requiresEagerUnpack() {
-        return requiresEagerUnpack || resourcesRequiringEagerUnpack.contains(new ResourceKey(id, resourceId));
+        return requiresEagerUnpack || (TruffleOptions.AOT && resourcesRequiringEagerUnpack.contains(new ResourceKey(id, resourceId)));
     }
 
     private record ResourceKey(String componentId, String resourceId) {

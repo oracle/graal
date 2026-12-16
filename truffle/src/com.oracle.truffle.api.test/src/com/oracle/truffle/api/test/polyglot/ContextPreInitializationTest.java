@@ -425,6 +425,13 @@ public class ContextPreInitializationTest {
     }
 
     @Test
+    public void testExplicitEnginePreinitializationRejectsIsolatesBeforeCallback() {
+        AbstractPolyglotTest.assertFails(() -> Engine.newBuilder(SHARED).spawnIsolate(true).preinitialize(0, engine -> fail()), IllegalArgumentException.class);
+        AbstractPolyglotTest.assertFails(() -> Engine.newBuilder(SHARED).allowExperimentalOptions(true).option("engine.SpawnIsolate", "true").preinitialize(0, engine -> fail()),
+                        IllegalArgumentException.class);
+    }
+
+    @Test
     public void testFailedExplicitEnginePreinitializationResetsThreadState() {
         RuntimeException failure = new RuntimeException("Expected failure");
         try {

@@ -102,7 +102,7 @@ final class FileSystems {
         Object owner = EngineAccessor.LANGUAGE.getFileSystemEngineObject(EngineAccessor.LANGUAGE.getFileSystemContext(file));
         if (owner instanceof PolyglotLanguageContext languageContext) {
             PolyglotEngineImpl engine = languageContext.getEngine();
-            if (engine.inExplicitPreinitialization || engine.inEnginePreInitialization) {
+            if (engine.isPreinitializing()) {
                 // Capture only the resource or language identity and its relative path. The file,
                 // its file system and the callback context must not be reachable from the source.
                 Path path = toHostPath(EngineAccessor.LANGUAGE.getPath(file));
@@ -860,7 +860,7 @@ final class FileSystems {
                 Path resourcePath = cache.getPathOrNull();
                 if (resourcePath == null) {
                     try {
-                        resourcePath = cache.getPathForImageHeap();
+                        resourcePath = cache.getPath(null);
                     } catch (IOException ioe) {
                         throw new IllegalStateException(ioe);
                     }

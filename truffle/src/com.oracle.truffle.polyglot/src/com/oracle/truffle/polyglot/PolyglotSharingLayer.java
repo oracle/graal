@@ -160,7 +160,7 @@ final class PolyglotSharingLayer {
         assert Thread.holdsLock(engine.lock);
         assert !isClaimed() : "already claimed";
         assert sharableLayer == null || (sharableLayer.isClaimed() && sharableLayer.getContextPolicy() != ContextPolicy.EXCLUSIVE);
-        assert hostLanguage != null || engine.inEnginePreInitialization;
+        assert hostLanguage != null || engine.isPreinitializingContext();
 
         Shared s = sharableLayer != null ? sharableLayer.shared : null;
 
@@ -285,10 +285,6 @@ final class PolyglotSharingLayer {
         return (s == null || s.contextPolicy == ContextPolicy.EXCLUSIVE) && !engine.isStoreEngine();
     }
 
-    public void preInitialize() {
-        preInitialize(1);
-    }
-
     public void preInitialize(int contextCount) {
         assert Thread.holdsLock(engine.lock);
         assert engine.isSharingEnabled(null);
@@ -356,18 +352,10 @@ final class PolyglotSharingLayer {
         return languages;
     }
 
-    boolean arePreinitializedEngineLanguageOptionsCompatible(Map<PolyglotLanguage, OptionValuesImpl> newLanguageOptions) {
+    boolean arePreinitializedEngineLanguageOptionsCompatible(PolyglotLanguage language, OptionValuesImpl newOptions) {
         assert Thread.holdsLock(engine.lock);
-        Shared s = shared;
-        assert s != null;
-        for (var entry : newLanguageOptions.entrySet()) {
-            PolyglotLanguage language = entry.getKey();
-            // Context-specific options are checked when claiming a sharing layer, not the engine.
-            if (!areOptionsCompatible(s, language, language.getOptionValues(), entry.getValue())) {
-                return false;
-            }
-        }
-        return true;
+        // Context-specific options are checked when claiming a sharing layer, not the engine.
+        return areOptionsCompatible(shared, language, language.getOptionValues(), newOptions);
     }
 
     void drainPreinitializedContexts(List<PolyglotContextImpl> target) {

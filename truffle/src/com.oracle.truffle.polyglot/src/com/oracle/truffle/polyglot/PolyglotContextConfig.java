@@ -311,7 +311,7 @@ final class PolyglotContextConfig {
             addConfiguredLanguage(engine, languages, engine.idToLanguage.get(id));
         }
         List<OptionDescriptor> deprecatedOptions = null;
-        OptionValuesImpl contextOptionValues = engine.getEngineOptionValues().copy();
+        OptionValuesImpl contextOptionValues = engine.getEngineOptionValues();
 
         for (String optionKey : options.keySet()) {
             final String group = PolyglotEngineImpl.parseOptionGroup(optionKey);
@@ -319,35 +319,37 @@ final class PolyglotContextConfig {
                 logLevels.put(PolyglotEngineImpl.parseLoggerName(optionKey), Level.parse(options.get(optionKey)));
                 continue;
             }
-            OptionValuesImpl targetOptions;
             if (PolyglotContextOptions.DESCRIPTORS.get(optionKey) != null) {
-                targetOptions = contextOptionValues;
+                if (contextOptionValues == engine.getEngineOptionValues()) {
+                    contextOptionValues = contextOptionValues.copy();
+                }
+                contextOptionValues.put(optionKey, options.get(optionKey), allowExperimentalOptions, engine::getAllOptions);
+                continue;
+            }
+            VMObject object = findObjectForContextOption(engine, optionKey, group);
+            String id;
+            OptionValuesImpl engineOptionValues;
+            if (object instanceof PolyglotLanguage) {
+                PolyglotLanguage language = (PolyglotLanguage) object;
+                id = language.getId();
+                engineOptionValues = language.getOptionValues();
+                addConfiguredLanguage(engine, languages, language);
+            } else if (object instanceof PolyglotInstrument) {
+                PolyglotInstrument instrument = (PolyglotInstrument) object;
+                id = instrument.getId();
+                engineOptionValues = instrument.getEngineOptionValues();
+                if (instruments == null) {
+                    instruments = new ArrayList<>();
+                }
+                instruments.add(instrument);
             } else {
-                VMObject object = findObjectForContextOption(engine, optionKey, group);
-                String id;
-                OptionValuesImpl engineOptionValues;
-                if (object instanceof PolyglotLanguage) {
-                    PolyglotLanguage language = (PolyglotLanguage) object;
-                    id = language.getId();
-                    engineOptionValues = language.getOptionValues();
-                    addConfiguredLanguage(engine, languages, language);
-                } else if (object instanceof PolyglotInstrument) {
-                    PolyglotInstrument instrument = (PolyglotInstrument) object;
-                    id = instrument.getId();
-                    engineOptionValues = instrument.getEngineOptionValues();
-                    if (instruments == null) {
-                        instruments = new ArrayList<>();
-                    }
-                    instruments.add(instrument);
-                } else {
-                    throw new AssertionError("invalid vm object");
-                }
+                throw new AssertionError("invalid vm object");
+            }
 
-                targetOptions = optionsById.get(id);
-                if (targetOptions == null) {
-                    targetOptions = engineOptionValues.copy();
-                    optionsById.put(id, targetOptions);
-                }
+            OptionValuesImpl targetOptions = optionsById.get(id);
+            if (targetOptions == null) {
+                targetOptions = engineOptionValues.copy();
+                optionsById.put(id, targetOptions);
             }
 
             OptionDescriptor d = targetOptions.put(optionKey, options.get(optionKey), allowExperimentalOptions, engine::getAllOptions);

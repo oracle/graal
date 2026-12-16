@@ -801,7 +801,7 @@ final class EngineAccessor extends Accessor {
         public boolean inContextPreInitialization(Object polyglotObject) {
             if (polyglotObject instanceof PolyglotLanguageContext languageContext) {
                 PolyglotContextImpl polyglotContext = languageContext.context;
-                return polyglotContext.getEngine().inEnginePreInitialization && polyglotContext.parent == null;
+                return polyglotContext.getEngine().isPreinitializingContext() && polyglotContext.parent == null;
             } else if (polyglotObject instanceof EmbedderFileSystemContext) {
                 return false;
             }
@@ -2445,7 +2445,7 @@ final class EngineAccessor extends Accessor {
                 return resourceCache.canonicalizeForNativeImage();
             } else if (object instanceof TruffleFile file && !(LANGUAGE.getFileSystem(file) instanceof FileSystems.PreInitializeContextFileSystem)) {
                 Object owner = LANGUAGE.getFileSystemEngineObject(LANGUAGE.getFileSystemContext(file));
-                if (owner instanceof PolyglotLanguageContext languageContext && languageContext.getEngine().explicitlyPreinitialized) {
+                if (owner instanceof PolyglotLanguageContext languageContext && languageContext.getEngine().preinitialization == PolyglotEngineImpl.Preinitialization.PREPARED) {
                     throw new IllegalStateException("A TruffleFile from an engine preparation callback cannot be retained in a native executable. Retain the Source instead.");
                 }
             }

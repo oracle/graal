@@ -1091,12 +1091,14 @@ public final class Engine implements AutoCloseable {
          * may be retained after the callback returns. All guest execution and background work
          * started by the callback must have finished by then. Preparation calls must not overlap
          * or be nested. After the callback, {@code contextCount} clean contexts are preinitialized
-         * for later use by an engine built with
-         * {@link Engine#newBuilder(Preinitialized)}.
+         * for later use by an engine built with {@link Engine#newBuilder(Preinitialized)}.
+         * Each prepared context is used at most once. Once the pool is exhausted, new contexts
+         * are created normally.
          * <p>
          * Preparation requires exactly one sharing layer containing only languages that support
          * context-independent code with {@code ContextPolicy.SHARED}. All callback contexts must
-         * therefore use compatible language options. Custom file systems are not supported by
+         * therefore use compatible language options. Engine persistence, polyglot isolates and
+         * custom server transports are not supported. Custom file systems are not supported by
          * callback contexts or contexts using the resulting engine. Callback code may read files
          * and create sources, but must not retain live file handles from callback contexts. Sources
          * retain their contents, and source paths within language homes or internal resources are
