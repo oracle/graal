@@ -293,13 +293,11 @@ public class ContextPreInitializationTest {
         setPatchable(SHARED);
         for (int contextCount : new int[]{0, 2}) {
             emittedContexts.clear();
-            AtomicReference<TruffleFile> retainedFile = new AtomicReference<>();
             AtomicReference<com.oracle.truffle.api.source.Source> retainedSource = new AtomicReference<>();
             BaseLanguage.registerAction(ContextPreInitializationTestSharedLanguage.class, ActionKind.ON_INITIALIZE_CONTEXT, env -> {
-                if (!env.isPreInitialization() && retainedFile.get() == null) {
+                if (!env.isPreInitialization() && retainedSource.get() == null) {
                     try {
                         TruffleFile file = env.getInternalResource(ContextPreInitializationResource.class).resolve(ContextPreInitializationResource.FILE_NAME);
-                        retainedFile.set(file);
                         com.oracle.truffle.api.source.Source source = com.oracle.truffle.api.source.Source.newBuilder(SHARED, file).build();
                         env.parseInternal(source);
                         retainedSource.set(source);
@@ -315,7 +313,6 @@ public class ContextPreInitializationTest {
                         context.initialize(SHARED);
                     }
                 });
-                assertFalse(retainedFile.get().isAbsolute());
             }
             Path runtimeRoot = Files.createTempDirectory("explicit-preinit-resources").toRealPath();
             try (prepared) {
@@ -323,7 +320,6 @@ public class ContextPreInitializationTest {
                 try (TemporaryResourceCacheRoot executionRoot = new TemporaryResourceCacheRoot(runtimeRoot, true);
                                 Engine engine = Engine.newBuilder(prepared).build()) {
                     // Reading shared source metadata must work before any context is consumed.
-                    AbstractPolyglotTest.assertFails(retainedFile.get()::readAllBytes, UnsupportedOperationException.class);
                     assertTrue(retainedSource.get().getPath().startsWith(runtimeRoot.toString()));
                     assertEquals(ContextPreInitializationResource.FILE_CONTENT, retainedSource.get().getCharacters().toString());
                     for (int i = 0; i < Math.max(1, contextCount); i++) {
@@ -380,10 +376,10 @@ public class ContextPreInitializationTest {
 
     @Test
     @SuppressWarnings("try")
-    public void testExplicitEnginePreinitializationCallbackFilesCannotBeReused() throws IOException {
+    public void testExplicitEnginePreinitializationCallbackFileAccess() throws IOException {
         Path file = Files.createTempFile("explicit-preinit-permissions", ".txt");
         Files.writeString(file, "content");
-        List<TruffleFile> retainedFiles = new ArrayList<>();
+        AtomicBoolean read = new AtomicBoolean();
         BaseLanguage.registerAction(ContextPreInitializationTestSharedLanguage.class, ActionKind.ON_INITIALIZE_CONTEXT, env -> {
             TruffleFile publicFile = env.getPublicTruffleFile(file.getFileName().toString());
             TruffleFile internalFile = env.getInternalTruffleFile(file.toString());
@@ -393,18 +389,14 @@ public class ContextPreInitializationTest {
             } catch (IOException e) {
                 throw new AssertionError(e);
             }
-            retainedFiles.add(publicFile);
-            retainedFiles.add(internalFile);
+            read.set(true);
         });
         try (Engine.Preinitialized prepared = Engine.newBuilder(SHARED).preinitialize(0, engine -> {
             try (Context context = Context.newBuilder(SHARED).engine(engine).allowIO(IOAccess.ALL).currentWorkingDirectory(file.getParent()).build()) {
                 context.initialize(SHARED);
             }
         }); Engine engine = Engine.newBuilder(prepared).build()) {
-            assertEquals(2, retainedFiles.size());
-            for (TruffleFile retainedFile : retainedFiles) {
-                AbstractPolyglotTest.assertFails(retainedFile::readAllBytes, UnsupportedOperationException.class);
-            }
+            assertTrue(read.get());
         } finally {
             Files.delete(file);
         }

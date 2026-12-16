@@ -1143,10 +1143,11 @@ public abstract class Source {
              */
             relativePathInLanguageHome = SourceAccessor.ACCESSOR.engineSupport().getRelativePathInResourceRoot(useTruffleFile);
             if (relativePathInLanguageHome != null) {
-                if (SourceAccessor.ACCESSOR.engineSupport().inContextPreInitialization(useTruffleFile)) {
+                var filePath = SourceAccessor.ENGINE.getPreinitializedSourcePath(useTruffleFile);
+                if (filePath != null) {
                     reinitializePath = reinitializePath || usePath.equals(useTruffleFile.getPath());
                     reinitializeURI = reinitializeURI || useUri.equals(useTruffleFile.toUri());
-                    SourceImpl.Key key = new SourceImpl.ReinitializableKey(SourceAccessor.LANGUAGE.getPath(useTruffleFile), useContent, useMimeType, language,
+                    SourceImpl.Key key = new SourceImpl.ReinitializableKey(filePath, useContent, useMimeType, language,
                                     useUrl, useUri, useName, usePath, internal, interactive, cached,
                                     relativePathInLanguageHome, embedderSource, useOptions, reinitializeURI, reinitializeURL, reinitializePath);
                     return SOURCES.intern(key);

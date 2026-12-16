@@ -51,7 +51,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.function.BiConsumer;
 
 import org.graalvm.collections.Pair;
 import org.graalvm.nativeimage.ImageInfo;
@@ -192,21 +191,6 @@ final class InternalResourceRoots {
             }
         }
         return null;
-    }
-
-    void forEachUsedResource(BiConsumer<InternalResourceCache, Path> action) {
-        List<Root> currentRoots = roots;
-        if (currentRoots == null) {
-            return;
-        }
-        for (Root root : currentRoots) {
-            for (InternalResourceCache cache : root.resources) {
-                Path path = cache.getPathOrNull();
-                if (path != null) {
-                    action.accept(cache, path);
-                }
-            }
-        }
     }
 
     /**

@@ -42,6 +42,8 @@ package com.oracle.truffle.polyglot;
 
 import java.io.File;
 import java.io.IOException;
+import java.lang.ref.Reference;
+import java.lang.ref.WeakReference;
 import java.net.URI;
 import java.nio.channels.SeekableByteChannel;
 import java.nio.file.AccessMode;
@@ -96,13 +98,18 @@ final class FileSystems {
         throw new IllegalStateException("No instance allowed");
     }
 
-    static Object prepareForNativeImage(Object object) {
-        if (object instanceof PreInitializeContextFileSystem.PreInitializePath path) {
-            path.prepareForNativeImage();
-        } else if (object instanceof TruffleFile file && EngineAccessor.LANGUAGE.getFileSystem(file) instanceof PreInitializeContextFileSystem fileSystem && !fileSystem.patchable) {
-            throw new IllegalStateException("A TruffleFile from an engine preparation callback cannot be retained in a native executable. Retain the Source instead.");
+    static Supplier<Path> getPreinitializedSourcePath(TruffleFile file) {
+        Object owner = EngineAccessor.LANGUAGE.getFileSystemEngineObject(EngineAccessor.LANGUAGE.getFileSystemContext(file));
+        if (owner instanceof PolyglotLanguageContext languageContext) {
+            PolyglotEngineImpl engine = languageContext.getEngine();
+            if (engine.inExplicitPreinitialization || engine.inEnginePreInitialization) {
+                // Capture only the resource or language identity and its relative path. The file,
+                // its file system and the callback context must not be reachable from the source.
+                Path path = toHostPath(EngineAccessor.LANGUAGE.getPath(file));
+                return PreInitializeContextFileSystem.ImageHeapPath.create(path, engine.internalResourceRoots, engine.languageHomes());
+            }
         }
-        return object;
+        return null;
     }
 
     static FileSystem newDefaultFileSystem(String hostTmpDirPath) {
@@ -181,46 +188,41 @@ final class FileSystems {
     static String getRelativePathInResourceRoot(TruffleFile file) {
         Object engineObject = EngineAccessor.LANGUAGE.getFileSystemEngineObject(EngineAccessor.LANGUAGE.getFileSystemContext(file));
         if (engineObject instanceof PolyglotLanguageContext languageContext) {
-            return getRelativePathInResourceRoot(file, languageContext.getEngine(), languageContext.language,
-                            languageContext.getAccessibleLanguages(true));
+            Path path = EngineAccessor.LANGUAGE.getPath(file);
+            if (InternalResourceCache.usesInternalResources()) {
+                Path hostPath = toHostPath(path);
+                InternalResourceCache cache = languageContext.context.engine.internalResourceRoots.findInternalResource(hostPath);
+                if (cache != null) {
+                    return cache.getPathOrNull().relativize(hostPath).toString();
+                }
+            }
+            FileSystem fs = EngineAccessor.LANGUAGE.getFileSystem(file);
+            String result = relativizeToLanguageHome(fs, path, languageContext.language);
+            if (result != null) {
+                return result;
+            }
+            Map<String, LanguageInfo> accessibleLanguages = languageContext.getAccessibleLanguages(true);
+            /*
+             * The accessibleLanguages is null for a closed context. The
+             * getRelativePathInResourceRoot may be called even for closed context by the compiler
+             * thread.
+             */
+            if (accessibleLanguages != null) {
+                for (LanguageInfo language : accessibleLanguages.values()) {
+                    PolyglotLanguage lang = languageContext.context.engine.idToLanguage.get(language.getId());
+                    result = relativizeToLanguageHome(fs, path, lang);
+                    if (result != null) {
+                        return result;
+                    }
+                }
+            }
+            return null;
         } else if (engineObject instanceof EmbedderFileSystemContext) {
             // embedding sources are never relative to language homes
             return null;
         } else {
             throw new AssertionError();
         }
-    }
-
-    private static String getRelativePathInResourceRoot(TruffleFile file, PolyglotEngineImpl engine, PolyglotLanguage owningLanguage,
-                    Map<String, LanguageInfo> accessibleLanguages) {
-        Path path = EngineAccessor.LANGUAGE.getPath(file);
-        if (InternalResourceCache.usesInternalResources()) {
-            Path hostPath = toHostPath(path);
-            InternalResourceCache cache = engine.internalResourceRoots.findInternalResource(hostPath);
-            if (cache != null) {
-                return cache.getPathOrNull().relativize(hostPath).toString();
-            }
-        }
-        FileSystem fs = EngineAccessor.LANGUAGE.getFileSystem(file);
-        String result = relativizeToLanguageHome(fs, path, owningLanguage);
-        if (result != null) {
-            return result;
-        }
-        /*
-         * The accessibleLanguages is null for a closed context. The
-         * getRelativePathInResourceRoot may be called even for closed context by the compiler
-         * thread.
-         */
-        if (accessibleLanguages != null) {
-            for (LanguageInfo language : accessibleLanguages.values()) {
-                PolyglotLanguage lang = engine.idToLanguage.get(language.getId());
-                result = relativizeToLanguageHome(fs, path, lang);
-                if (result != null) {
-                    return result;
-                }
-            }
-        }
-        return null;
     }
 
     private static Path toHostPath(Path path) {
@@ -462,56 +464,32 @@ final class FileSystems {
         }
     }
 
-    interface ResetablePath extends Path {
-
-        String getReinitializedPath();
-
-        URI getReinitializedURI();
-    }
-
     static final class PreInitializeContextFileSystem implements PolyglotFileSystem {
 
         private FileSystem delegate; // effectively final after patch context
-        private ImageHeapPathConverter converter = new ImageHeapPathConverter();
-
-        private final boolean patchable;
-        private volatile Path tempDirectory;
+        private Function<Path, PreInitializePath> factory;
 
         PreInitializeContextFileSystem() {
             this.delegate = newDefaultFileSystem(null);
-            this.patchable = true;
-        }
-
-        PreInitializeContextFileSystem(FileSystem delegate) {
-            this.delegate = delegate;
-            this.patchable = false;
+            this.factory = new ImageBuildTimeFactory();
         }
 
         void onPreInitializeContextEnd(InternalResourceRoots internalResourceRoots, Map<String, Path> languageHomes) {
-            if (converter == null) {
+            if (factory == null) {
                 throw new IllegalStateException("Context pre-initialization already finished.");
             }
-            converter.initialize(internalResourceRoots, languageHomes);
-            converter = null;
-            tempDirectory = null;
+            ((ImageBuildTimeFactory) factory).onPreInitializeContextEnd(internalResourceRoots, languageHomes);
+            factory = null;
             delegate = INVALID_FILESYSTEM;
-        }
-
-        boolean isUnpatched() {
-            return delegate == INVALID_FILESYSTEM;
         }
 
         void onLoadPreinitializedContext(FileSystem newDelegate) {
             Objects.requireNonNull(newDelegate, "NewDelegate must be non null.");
-            assert patchable;
-            if (!isUnpatched()) {
+            if (factory != null) {
                 throw new IllegalStateException("Pre-initialized context already loaded.");
             }
             this.delegate = newDelegate;
-        }
-
-        private PreInitializePath wrap(Path path) {
-            return path == null ? null : new PreInitializePath(path, converter);
+            this.factory = new ImageExecutionTimeFactory();
         }
 
         private static void verifyImageState() {
@@ -537,12 +515,12 @@ final class FileSystems {
 
         @Override
         public Path parsePath(URI path) {
-            return wrap(delegate.parsePath(path));
+            return factory.apply(delegate.parsePath(path));
         }
 
         @Override
         public Path parsePath(String path) {
-            return wrap(delegate.parsePath(path));
+            return factory.apply(delegate.parsePath(path));
         }
 
         @Override
@@ -571,7 +549,7 @@ final class FileSystems {
             return new DirectoryStream<>() {
                 @Override
                 public Iterator<Path> iterator() {
-                    return new ForwardingPath.ForwardingPathIterator<>(delegateStream.iterator(), PreInitializeContextFileSystem.this::wrap);
+                    return new ForwardingPath.ForwardingPathIterator<>(delegateStream.iterator(), factory);
                 }
 
                 @Override
@@ -583,12 +561,12 @@ final class FileSystems {
 
         @Override
         public Path toAbsolutePath(Path path) {
-            return wrap(delegate.toAbsolutePath(PreInitializePath.unwrap(path)));
+            return factory.apply(delegate.toAbsolutePath(PreInitializePath.unwrap(path)));
         }
 
         @Override
         public Path toRealPath(Path path, LinkOption... linkOptions) throws IOException {
-            return wrap(delegate.toRealPath(PreInitializePath.unwrap(path), linkOptions));
+            return factory.apply(delegate.toRealPath(PreInitializePath.unwrap(path), linkOptions));
         }
 
         @Override
@@ -623,7 +601,7 @@ final class FileSystems {
 
         @Override
         public Path readSymbolicLink(Path link) throws IOException {
-            return wrap(delegate.readSymbolicLink(PreInitializePath.unwrap(link)));
+            return factory.apply(delegate.readSymbolicLink(PreInitializePath.unwrap(link)));
         }
 
         @Override
@@ -648,20 +626,8 @@ final class FileSystems {
 
         @Override
         public Path getTempDirectory() {
-            if (converter != null && patchable) {
-                Path result = tempDirectory;
-                if (result == null) {
-                    // Preinitialization need not have access to host temporary storage.
-                    String tmpDir = System.getProperty("java.io.tmpdir");
-                    if (tmpDir == null) {
-                        throw new UnsupportedOperationException("Temporary directories not supported");
-                    }
-                    result = delegate.parsePath(tmpDir);
-                    tempDirectory = result;
-                }
-                return wrap(result);
-            }
-            return wrap(delegate.getTempDirectory());
+            Path tempDirectory = factory instanceof ImageBuildTimeFactory ? ((ImageBuildTimeFactory) factory).getTempDirectory() : delegate.getTempDirectory();
+            return factory.apply(tempDirectory);
         }
 
         @Override
@@ -710,19 +676,65 @@ final class FileSystems {
             return delegate.equals(((PreInitializeContextFileSystem) other).delegate);
         }
 
-        private final class PreInitializePath extends ForwardingPath<PreInitializePath> implements ResetablePath {
+        private class ImageExecutionTimeFactory implements Function<Path, PreInitializePath> {
+
+            @Override
+            public PreInitializePath apply(Path path) {
+                return path == null ? null : new PreInitializePath(path);
+            }
+        }
+
+        private final class ImageBuildTimeFactory extends ImageExecutionTimeFactory {
+
+            private final Collection<Reference<PreInitializePath>> emittedPaths = new ArrayList<>();
+            private volatile Path tempDirectory;
+
+            Path getTempDirectory() {
+                Path result = tempDirectory;
+                if (result == null) {
+                    // Preinitialization need not have access to host temporary storage.
+                    String tmpDir = System.getProperty("java.io.tmpdir");
+                    if (tmpDir == null) {
+                        throw new UnsupportedOperationException("Temporary directories not supported");
+                    }
+                    result = delegate.parsePath(tmpDir);
+                    tempDirectory = result;
+                }
+                return result;
+            }
+
+            @Override
+            public PreInitializePath apply(Path path) {
+                if (path == null) {
+                    return null;
+                } else {
+                    PreInitializePath preInitPath = super.apply(path);
+                    emittedPaths.add(new WeakReference<>(preInitPath));
+                    return preInitPath;
+                }
+            }
+
+            void onPreInitializeContextEnd(InternalResourceRoots internalResourceRoots, Map<String, Path> languageHomes) {
+                for (Reference<PreInitializePath> pathRef : emittedPaths) {
+                    PreInitializePath path = pathRef.get();
+                    if (path != null) {
+                        path.onPreInitializeContextEnd(internalResourceRoots, languageHomes);
+                    }
+                }
+            }
+        }
+
+        private final class PreInitializePath extends ForwardingPath<PreInitializePath> {
 
             private volatile Object delegatePath;
-            private volatile ImageHeapPathConverter converter;
 
-            PreInitializePath(Path delegatePath, ImageHeapPathConverter converter) {
+            PreInitializePath(Path delegatePath) {
                 this.delegatePath = delegatePath;
-                this.converter = converter;
             }
 
             @Override
             PreInitializePath wrap(Path path) {
-                return PreInitializeContextFileSystem.this.wrap(path);
+                return factory.apply(path);
             }
 
             @Override
@@ -733,7 +745,6 @@ final class FileSystems {
             }
 
             private Path resolve(FileSystem fs) {
-                ensureImageHeapPath(false);
                 Object current = delegatePath;
                 if (current instanceof Path) {
                     return (Path) current;
@@ -744,32 +755,8 @@ final class FileSystems {
                 }
             }
 
-            void prepareForNativeImage() {
-                ensureImageHeapPath(true);
-            }
-
-            private void ensureImageHeapPath(boolean required) {
-                ImageHeapPathConverter currentConverter = converter;
-                if (currentConverter == null) {
-                    return;
-                }
-                if (ImageInfo.inImageRuntimeCode()) {
-                    throw CompilerDirectives.shouldNotReachHere("Pre-initialized path was not normalized during image generation.");
-                }
-                synchronized (this) {
-                    currentConverter = converter;
-                    if (currentConverter == null) {
-                        return;
-                    }
-                    if (!currentConverter.isInitialized()) {
-                        if (required) {
-                            throw new IllegalStateException("Cannot retain a path before context pre-initialization has finished.");
-                        }
-                        return;
-                    }
-                    delegatePath = currentConverter.convert((Path) delegatePath);
-                    converter = null;
-                }
+            void onPreInitializeContextEnd(InternalResourceRoots resourceRoots, Map<String, Path> languageHomes) {
+                delegatePath = ImageHeapPath.create((Path) delegatePath, resourceRoots, languageHomes);
             }
 
             @Override
@@ -778,7 +765,6 @@ final class FileSystems {
                 // form. These methods are used by the TruffleBaseFeature to report the absolute
                 // TruffleFiles created during context pre-initialization.
                 if (delegate == INVALID_FILESYSTEM) {
-                    ensureImageHeapPath(false);
                     return ((ImageHeapPath) delegatePath).absolute;
                 } else {
                     return super.isAbsolute();
@@ -791,7 +777,6 @@ final class FileSystems {
                 // form. These methods are used by the TruffleBaseFeature to report the absolute
                 // TruffleFiles created during context pre-initialization.
                 if (delegate == INVALID_FILESYSTEM) {
-                    ensureImageHeapPath(false);
                     ImageHeapPath imageHeapPath = (ImageHeapPath) delegatePath;
                     assert imageHeapPath instanceof PathImageHeapPath : "ToString can be called only for non internal resource files located outside of language homes.";
                     return imageHeapPath.path;
@@ -800,75 +785,37 @@ final class FileSystems {
                 }
             }
 
-            @Override
-            public String getReinitializedPath() {
-                ensureImageHeapPath(false);
-                if (delegate != INVALID_FILESYSTEM) {
-                    return toString();
-                }
-                verifyImageState();
-                return resolve(newDefaultFileSystem(null)).toString();
-            }
-
-            @Override
-            public URI getReinitializedURI() {
-                ensureImageHeapPath(false);
-                if (delegate != INVALID_FILESYSTEM) {
-                    return toUri();
-                }
-                verifyImageState();
-                Path resolved = resolve(newDefaultFileSystem(null));
-                if (!resolved.isAbsolute()) {
-                    throw new IllegalArgumentException("Path must be absolute.");
-                }
-                return resolved.toUri();
-            }
         }
 
-        private static final class ImageHeapPathConverter {
+        private abstract static class ImageHeapPath implements Supplier<Path> {
 
-            private volatile List<InternalResourcePath> internalResources;
-            private Map<String, Path> languageHomes;
-
-            synchronized void initialize(InternalResourceRoots resourceRoots, Map<String, Path> newLanguageHomes) {
-                if (internalResources != null) {
-                    throw new IllegalStateException("Image heap path converter already initialized.");
+            static ImageHeapPath create(Path internalPath, InternalResourceRoots resourceRoots, Map<String, Path> languageHomes) {
+                ImageHeapPath result = null;
+                InternalResourceCache owner = resourceRoots.findInternalResource(internalPath);
+                if (owner != null) {
+                    String relativePath = owner.getPathOrNull().relativize(internalPath).toString();
+                    result = new InternalResourceImageHeapPath(owner, relativePath);
                 }
-                List<InternalResourcePath> resources = new ArrayList<>();
-                resourceRoots.forEachUsedResource((cache, path) -> resources.add(new InternalResourcePath(cache, path)));
-                languageHomes = newLanguageHomes;
-                internalResources = resources;
-            }
-
-            boolean isInitialized() {
-                return internalResources != null;
-            }
-
-            ImageHeapPath convert(Path path) {
-                List<InternalResourcePath> resources = internalResources;
-                if (resources == null) {
-                    throw new IllegalStateException("Image heap path converter is not initialized.");
-                }
-                for (InternalResourcePath resource : resources) {
-                    if (path.startsWith(resource.path)) {
-                        String relativePath = resource.path.relativize(path).toString();
-                        return new InternalResourceImageHeapPath(resource.cache, relativePath);
+                if (result == null) {
+                    for (Map.Entry<String, Path> e : languageHomes.entrySet()) {
+                        if (internalPath.startsWith(e.getValue())) {
+                            String languageId = e.getKey();
+                            String relativePath = e.getValue().relativize(internalPath).toString();
+                            result = new LanguageHomeImageHeapPath(languageId, relativePath);
+                        }
                     }
                 }
-                for (Map.Entry<String, Path> entry : languageHomes.entrySet()) {
-                    if (path.startsWith(entry.getValue())) {
-                        String relativePath = entry.getValue().relativize(path).toString();
-                        return new LanguageHomeImageHeapPath(entry.getKey(), relativePath);
-                    }
+                if (result == null) {
+                    result = new PathImageHeapPath(internalPath.toString(), internalPath.isAbsolute());
                 }
-                return new PathImageHeapPath(path.toString(), path.isAbsolute());
+                return result;
             }
 
-            private record InternalResourcePath(InternalResourceCache cache, Path path) {
+            @Override
+            public Path get() {
+                verifyImageState();
+                return resolve(newDefaultFileSystem(null));
             }
-        }
-
-        private abstract static class ImageHeapPath {
 
             final String path;
             final boolean absolute;

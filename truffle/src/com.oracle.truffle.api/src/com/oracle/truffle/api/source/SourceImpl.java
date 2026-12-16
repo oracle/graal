@@ -46,6 +46,7 @@ import java.net.URL;
 import java.nio.file.Path;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.Supplier;
 
 import org.graalvm.nativeimage.ImageInfo;
 import org.graalvm.polyglot.io.ByteSequence;
@@ -377,20 +378,20 @@ final class SourceImpl extends Source {
 
         private static final Object INVALID = new Object();
 
-        private final Path filePath;
+        private final Supplier<Path> filePath;
         private final boolean reinitializeURI;
         private final boolean reinitializeURL;
         private final boolean reinitializePath;
-        private volatile Object uri;
-        private volatile Object url;
-        private volatile Object path;
+        private Object uri;
+        private Object url;
+        private Object path;
 
         /**
          * Creates an {@link ReinitializableKey} for a file under the language home. The hash code
          * is based on the relative path in language home and does not include {@code url} nor
          * {@code uri} as they contain absolute paths.
          */
-        ReinitializableKey(Path filePath, Object content, String mimeType, String languageId, URL url, URI uri, String name, String path, boolean internal, boolean interactive,
+        ReinitializableKey(Supplier<Path> filePath, Object content, String mimeType, String languageId, URL url, URI uri, String name, String path, boolean internal, boolean interactive,
                         boolean cached, String relativePathInLanguageHome, boolean embedderSource, Map<String, String> options, boolean reinitializeURI, boolean reinitializeURL,
                         boolean reinitializePath) {
             super(content, mimeType, languageId, name, internal, interactive, cached, embedderSource, options);
@@ -404,7 +405,7 @@ final class SourceImpl extends Source {
             this.cachedHashCode = hashCodeImpl(content, mimeType, language, null, null, name, relativePathInLanguageHome, internal, interactive, cached, embedderSource, options);
         }
 
-        private boolean hasInvalidMetadata() {
+        private synchronized boolean hasInvalidMetadata() {
             return path == INVALID || uri == INVALID || url == INVALID;
         }
 
@@ -432,51 +433,27 @@ final class SourceImpl extends Source {
 
         @Override
         @CompilerDirectives.TruffleBoundary
-        String getPath() {
-            Object currentPath = path;
-            if (currentPath == INVALID) {
-                return reinitializePath();
-            }
-            return (String) currentPath;
-        }
-
-        private synchronized String reinitializePath() {
+        synchronized String getPath() {
             if (path == INVALID) {
-                path = SourceAccessor.ENGINE.getReinitializedPath(filePath);
+                path = filePath.get().toString();
             }
             return (String) path;
         }
 
         @Override
         @CompilerDirectives.TruffleBoundary
-        URI getURI() {
-            Object currentURI = uri;
-            if (currentURI == INVALID) {
-                return reinitializeURI();
-            }
-            return (URI) currentURI;
-        }
-
-        private synchronized URI reinitializeURI() {
+        synchronized URI getURI() {
             if (uri == INVALID) {
-                uri = SourceAccessor.ENGINE.getReinitializedURI(filePath);
+                uri = filePath.get().toUri();
             }
             return (URI) uri;
         }
 
         @Override
         @CompilerDirectives.TruffleBoundary
-        URL getURL() {
-            Object currentURL = url;
-            if (currentURL == INVALID) {
-                return reinitializeURL();
-            }
-            return (URL) currentURL;
-        }
-
-        private synchronized URL reinitializeURL() {
+        synchronized URL getURL() {
             if (url == INVALID) {
-                url = createReinitializedURL(SourceAccessor.ENGINE.getReinitializedURI(filePath));
+                url = createReinitializedURL(filePath.get().toUri());
             }
             return (URL) url;
         }

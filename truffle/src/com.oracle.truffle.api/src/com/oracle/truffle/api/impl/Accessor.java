@@ -470,7 +470,7 @@ public abstract class Accessor {
 
         public abstract boolean inContextPreInitialization(Object polyglotObject);
 
-        public abstract boolean inContextPreInitialization(TruffleFile file);
+        public abstract Supplier<Path> getPreinitializedSourcePath(TruffleFile file);
 
         public abstract TruffleContext createInternalContext(Object sourcePolyglotLanguageContext, OutputStream out, OutputStream err, InputStream in,
                         ZoneId timeZone, String[] permittedLanguages, Map<String, Object> config, Map<String, String> options, Map<String, String[]> arguments,
@@ -635,10 +635,6 @@ public abstract class Accessor {
         public abstract String getRelativePathInResourceRoot(TruffleFile truffleFile);
 
         public abstract void registerOnDispose(Object engineObject, Closeable closeable);
-
-        public abstract String getReinitializedPath(Path path);
-
-        public abstract URI getReinitializedURI(Path path);
 
         public abstract LanguageInfo getLanguageInfo(Object vmObject, Class<? extends TruffleLanguage<?>> languageClass);
 

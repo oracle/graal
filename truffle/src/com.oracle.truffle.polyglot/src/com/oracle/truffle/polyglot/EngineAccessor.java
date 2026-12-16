@@ -132,7 +132,6 @@ import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.nodes.RootNode;
 import com.oracle.truffle.api.source.Source;
 import com.oracle.truffle.api.source.SourceSection;
-import com.oracle.truffle.polyglot.FileSystems.ResetablePath;
 import com.oracle.truffle.polyglot.PolyglotContextConfig.FileSystemConfig;
 import com.oracle.truffle.polyglot.PolyglotEngineImpl.FinalizationResult;
 import com.oracle.truffle.polyglot.PolyglotEngineImpl.LogConfig;
@@ -800,9 +799,7 @@ final class EngineAccessor extends Accessor {
 
         @Override
         public boolean inContextPreInitialization(Object polyglotObject) {
-            if (polyglotObject instanceof TruffleFile truffleFile) {
-                return inContextPreInitialization(truffleFile);
-            } else if (polyglotObject instanceof PolyglotLanguageContext languageContext) {
+            if (polyglotObject instanceof PolyglotLanguageContext languageContext) {
                 PolyglotContextImpl polyglotContext = languageContext.context;
                 return polyglotContext.getEngine().inEnginePreInitialization && polyglotContext.parent == null;
             } else if (polyglotObject instanceof EmbedderFileSystemContext) {
@@ -812,22 +809,8 @@ final class EngineAccessor extends Accessor {
         }
 
         @Override
-        public boolean inContextPreInitialization(TruffleFile truffleFile) {
-            Object fileSystemContext = LANGUAGE.getFileSystemContext(truffleFile);
-            Object engineObject = LANGUAGE.getFileSystemEngineObject(fileSystemContext);
-            PolyglotEngineImpl engine;
-            if (engineObject instanceof PolyglotLanguageContext languageContext) {
-                PolyglotContextImpl polyglotContext = languageContext.context;
-                if (polyglotContext.parent != null) {
-                    return false;
-                }
-                engine = polyglotContext.getEngine();
-            } else if (engineObject instanceof EmbedderFileSystemContext) {
-                return false;
-            } else {
-                throw shouldNotReachHere();
-            }
-            return (engine.inEnginePreInitialization || engine.inExplicitPreinitialization) && LANGUAGE.getPath(truffleFile) instanceof ResetablePath;
+        public Supplier<Path> getPreinitializedSourcePath(TruffleFile file) {
+            return FileSystems.getPreinitializedSourcePath(file);
         }
 
         @Override
@@ -1697,16 +1680,6 @@ final class EngineAccessor extends Accessor {
         }
 
         @Override
-        public String getReinitializedPath(Path path) {
-            return ((ResetablePath) path).getReinitializedPath();
-        }
-
-        @Override
-        public URI getReinitializedURI(Path path) {
-            return ((ResetablePath) path).getReinitializedURI();
-        }
-
-        @Override
         public boolean initializeLanguage(Object polyglotLanguageContext, LanguageInfo targetLanguage) {
             PolyglotLanguage targetPolyglotLanguage = ((PolyglotLanguageContext) polyglotLanguageContext).context.engine.findLanguage(targetLanguage);
             PolyglotLanguageContext targetLanguageContext = ((PolyglotLanguageContext) polyglotLanguageContext).context.getContext(targetPolyglotLanguage);
@@ -2468,11 +2441,15 @@ final class EngineAccessor extends Accessor {
 
         @Override
         public Object prepareForNativeImage(Object object) {
-            Object normalized = FileSystems.prepareForNativeImage(object);
-            if (normalized instanceof InternalResourceCache resourceCache) {
+            if (object instanceof InternalResourceCache resourceCache) {
                 return resourceCache.canonicalizeForNativeImage();
+            } else if (object instanceof TruffleFile file && !(LANGUAGE.getFileSystem(file) instanceof FileSystems.PreInitializeContextFileSystem)) {
+                Object owner = LANGUAGE.getFileSystemEngineObject(LANGUAGE.getFileSystemContext(file));
+                if (owner instanceof PolyglotLanguageContext languageContext && languageContext.getEngine().explicitlyPreinitialized) {
+                    throw new IllegalStateException("A TruffleFile from an engine preparation callback cannot be retained in a native executable. Retain the Source instead.");
+                }
             }
-            return normalized;
+            return object;
         }
 
         @Override

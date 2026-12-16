@@ -137,7 +137,6 @@ import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.nodes.RootNode;
 import com.oracle.truffle.api.source.Source;
 import com.oracle.truffle.api.source.SourceSection;
-import com.oracle.truffle.polyglot.FileSystems.PreInitializeContextFileSystem;
 import com.oracle.truffle.polyglot.PolyglotContextConfig.FileSystemConfig;
 import com.oracle.truffle.polyglot.PolyglotContextConfig.PreinitConfig;
 import com.oracle.truffle.polyglot.PolyglotLimits.EngineLimits;
@@ -248,8 +247,7 @@ final class PolyglotEngineImpl implements com.oracle.truffle.polyglot.PolyglotIm
 
     boolean inEnginePreInitialization; // effectively final after engine pre-initialization
     boolean inExplicitPreinitialization;
-    private boolean explicitlyPreinitialized;
-    private List<PreInitializeContextFileSystem> explicitPreinitializationFileSystems;
+    boolean explicitlyPreinitialized;
 
     final boolean hostLanguageOnly;
 
@@ -1525,7 +1523,6 @@ final class PolyglotEngineImpl implements com.oracle.truffle.polyglot.PolyglotIm
 
         synchronized (this.lock) {
             closed = true;
-            explicitPreinitializationFileSystems = null;
             // We want to flush as early as possible to make sure we start cancelling fast.
             // this also makes sure we are no longer accepting any compilations from this engine
             if (runtimeData != null) {
@@ -1742,15 +1739,6 @@ final class PolyglotEngineImpl implements com.oracle.truffle.polyglot.PolyglotIm
         }
     }
 
-    void beginExplicitPreinitialization() {
-        synchronized (lock) {
-            checkState();
-            explicitlyPreinitialized = true;
-            inExplicitPreinitialization = true;
-            explicitPreinitializationFileSystems = new ArrayList<>();
-        }
-    }
-
     void prepareHostLanguageForPreinitialization(TruffleLanguage<?> preinitializationHostLanguage) {
         synchronized (lock) {
             if (host != null) {
@@ -1786,7 +1774,8 @@ final class PolyglotEngineImpl implements com.oracle.truffle.polyglot.PolyglotIm
             try {
                 layer.preInitialize(contextCount);
                 preInitializeInstruments();
-                finalizeExplicitPreinitializationFileSystems();
+                layer.invalidateSourcesAfterPreinitialization();
+                explicitlyPreinitialized = true;
             } finally {
                 inEnginePreInitialization = false;
                 inExplicitPreinitialization = false;
@@ -1812,14 +1801,6 @@ final class PolyglotEngineImpl implements com.oracle.truffle.polyglot.PolyglotIm
         } while (found);
     }
 
-    void cancelExplicitPreinitialization() {
-        synchronized (lock) {
-            explicitlyPreinitialized = false;
-            inExplicitPreinitialization = false;
-            explicitPreinitializationFileSystems = null;
-        }
-    }
-
     FileSystemConfig createFileSystemConfig(Object ioAccess, FileSystem customFileSystem, String tmpDir) {
         if (!ALLOW_IO) {
             FileSystem fs = customFileSystem != null ? customFileSystem : FileSystems.newDenyIOFileSystem();
@@ -1831,31 +1812,6 @@ final class PolyglotEngineImpl implements com.oracle.truffle.polyglot.PolyglotIm
             return new FileSystemConfig(ioAccess, customFileSystem, customFileSystem);
         } else {
             return new FileSystemConfig(ioAccess, FileSystems.newDenyIOFileSystem(), FileSystems.newResourcesFileSystem(this));
-        }
-    }
-
-    private FileSystemConfig wrapExplicitPreinitializationFileSystems(FileSystemConfig fileSystemConfig) {
-        if (!inExplicitPreinitialization || inEnginePreInitialization) {
-            return fileSystemConfig;
-        }
-        synchronized (lock) {
-            PreInitializeContextFileSystem publicFileSystem = new PreInitializeContextFileSystem(fileSystemConfig.fileSystem);
-            PreInitializeContextFileSystem internalFileSystem = new PreInitializeContextFileSystem(fileSystemConfig.internalFileSystem);
-            explicitPreinitializationFileSystems.add(publicFileSystem);
-            explicitPreinitializationFileSystems.add(internalFileSystem);
-            return new FileSystemConfig(fileSystemConfig.ioAccess, publicFileSystem, internalFileSystem);
-        }
-    }
-
-    private void finalizeExplicitPreinitializationFileSystems() {
-        assert Thread.holdsLock(lock);
-        Map<String, Path> languageHomes = languageHomes();
-        for (PreInitializeContextFileSystem fileSystem : explicitPreinitializationFileSystems) {
-            fileSystem.onPreInitializeContextEnd(internalResourceRoots, languageHomes);
-        }
-        explicitPreinitializationFileSystems = null;
-        for (PolyglotSharingLayer layer : sharedLayers) {
-            layer.invalidateSourcesAfterPreinitialization();
         }
     }
 
@@ -2221,13 +2177,13 @@ final class PolyglotEngineImpl implements com.oracle.truffle.polyglot.PolyglotIm
                 throw PolyglotEngineException.illegalArgument(error);
             }
             final FileSystem customFileSystem = getImpl().getIO().getFileSystem(ioAccess);
-            if (explicitlyPreinitialized && customFileSystem != null) {
+            if ((inExplicitPreinitialization || explicitlyPreinitialized) && customFileSystem != null) {
                 throw PolyglotEngineException.illegalArgument("Custom file systems are not supported by explicitly preinitialized engines.");
             }
             if (!ALLOW_IO && getImpl().getIO().hasHostFileAccess(ioAccess)) {
                 throw PolyglotEngineException.illegalArgument("Cannot allowHostFileAccess() because the privilege is removed at image build time");
             }
-            final FileSystemConfig fileSystemConfig = wrapExplicitPreinitializationFileSystems(createFileSystemConfig(ioAccess, customFileSystem, tmpDir));
+            final FileSystemConfig fileSystemConfig = createFileSystemConfig(ioAccess, customFileSystem, tmpDir);
             if (currentWorkingDirectory != null) {
                 Path publicFsCwd;
                 Path internalFsCwd;

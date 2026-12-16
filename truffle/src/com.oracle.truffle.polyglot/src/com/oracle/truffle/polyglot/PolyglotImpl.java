@@ -351,47 +351,33 @@ public final class PolyglotImpl extends AbstractPolyglotImpl {
         Engine temporaryEngine = buildEngine(permittedLanguages, sandboxPolicy, out, err, in, options, systemPropertiesOptions, useSystemProperties,
                         allowExperimentalOptions, false, useIsolatedEngine, messageInterceptor, logHandler, hostLanguage, false, false, null, exceptionHandler, null);
         PolyglotEngineImpl engine = (PolyglotEngineImpl) getAPIAccess().getEngineReceiver(temporaryEngine);
-        if (engine.isStoreEngine()) {
-            engine.ensureClosed(true, false);
-            throw new IllegalArgumentException("Engine cache storage options cannot be combined with explicit engine preinitialization.");
-        }
-
-        boolean success = false;
-        Throwable failure = null;
         try {
-            engine.beginExplicitPreinitialization();
+            if (engine.isStoreEngine()) {
+                throw new IllegalArgumentException("Engine cache storage options cannot be combined with explicit engine preinitialization.");
+            }
+            engine.inExplicitPreinitialization = true;
             initializer.accept(temporaryEngine);
-            engine.prepareHostLanguageForPreinitialization(createHostLanguage(createHostAccess()));
-            engine.completeExplicitPreinitialization(contextCount);
+            try {
+                engine.prepareHostLanguageForPreinitialization(createHostLanguage(createHostAccess()));
+                engine.completeExplicitPreinitialization(contextCount);
+            } catch (PolyglotEngineException e) {
+                throw guestToHostException(engine, e);
+            }
             engine.logLevels.clear();
             engine.logHandler.close();
             engine.logHandler = null;
             engine.exceptionHandler = null;
-            success = true;
             return temporaryEngine;
-        } catch (PolyglotEngineException e) {
+        } catch (Throwable failure) {
+            engine.inExplicitPreinitialization = false;
             try {
-                throw PolyglotImpl.guestToHostException(engine, e);
-            } catch (RuntimeException | Error hostException) {
-                failure = hostException;
-                throw hostException;
-            }
-        } catch (RuntimeException | Error e) {
-            failure = e;
-            throw e;
-        } finally {
-            try {
-                if (!success) {
-                    engine.cancelExplicitPreinitialization();
-                    engine.ensureClosed(true, false);
-                }
-            } catch (RuntimeException | Error e) {
-                if (failure != null) {
-                    failure.addSuppressed(e);
-                } else {
-                    throw e;
+                engine.ensureClosed(true, false);
+            } catch (Throwable cleanupFailure) {
+                if (failure != cleanupFailure) {
+                    failure.addSuppressed(cleanupFailure);
                 }
             }
+            throw failure;
         }
     }
 
