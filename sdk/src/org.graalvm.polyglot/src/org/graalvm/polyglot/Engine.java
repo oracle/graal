@@ -685,7 +685,6 @@ public final class Engine implements AutoCloseable {
         private final String[] permittedLanguages;
         private final SandboxPolicy sandboxPolicy;
         private Engine engine;
-        private boolean available = true;
 
         private Preinitialized(Engine engine, String[] permittedLanguages, SandboxPolicy sandboxPolicy) {
             this.engine = engine;
@@ -706,10 +705,8 @@ public final class Engine implements AutoCloseable {
         }
 
         /**
-         * Releases this prepared state if it has not been consumed successfully. This method has no
-         * effect after successful closure or consumption. If closure fails, it can be retried, but
-         * the state is no longer available for consumption. This also permits retrying cleanup after
-         * a failed attempt to build an engine from this state.
+         * Releases this prepared state if it has not been consumed. Closing or consuming the
+         * state is final, even if it fails. Subsequent calls to this method have no effect.
          *
          * @since 25.7
          */
@@ -717,32 +714,23 @@ public final class Engine implements AutoCloseable {
         public void close() {
             Engine engineToClose;
             synchronized (this) {
-                available = false;
                 engineToClose = engine;
                 engine = null;
             }
             if (engineToClose != null) {
-                try {
-                    engineToClose.close();
-                } catch (RuntimeException | Error e) {
-                    synchronized (this) {
-                        engine = engineToClose;
-                    }
-                    throw e;
-                }
+                engineToClose.close();
             }
         }
 
         private synchronized Engine take() {
             checkAvailable();
-            available = false;
             Engine result = engine;
             engine = null;
             return result;
         }
 
         private void checkAvailable() {
-            if (!available) {
+            if (engine == null) {
                 throw new IllegalStateException("The preinitialized engine state is not available.");
             }
         }
@@ -1099,9 +1087,11 @@ public final class Engine implements AutoCloseable {
          * The {@code initializer} is invoked once with a temporary explicit engine. It may create
          * ordinary contexts using that engine to initialize languages and cache parsed or evaluated
          * sources. All such contexts must be closed before the callback returns. The temporary
-         * engine must not be closed and must only be used during the callback. After the callback,
-         * context-specific state is discarded and {@code contextCount} clean contexts are
-         * preinitialized for later use by an engine built with
+         * engine must not be closed. Neither it nor callback contexts or context-bound values
+         * may be retained after the callback returns. All guest execution and background work
+         * started by the callback must have finished by then. Preparation calls must not overlap
+         * or be nested. After the callback, {@code contextCount} clean contexts are preinitialized
+         * for later use by an engine built with
          * {@link Engine#newBuilder(Preinitialized)}.
          * <p>
          * Preparation requires exactly one sharing layer containing only languages that support
@@ -1242,9 +1232,6 @@ public final class Engine implements AutoCloseable {
                     try {
                         preinitializedEngine.close();
                     } catch (RuntimeException | Error closeFailure) {
-                        synchronized (preinitialized) {
-                            preinitialized.engine = preinitializedEngine;
-                        }
                         e.addSuppressed(closeFailure);
                     }
                 }

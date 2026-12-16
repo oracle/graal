@@ -1408,6 +1408,7 @@ final class PolyglotEngineImpl implements com.oracle.truffle.polyglot.PolyglotIm
     void ensureClosed(boolean force, boolean initiatedByContext) {
         Thread currentThread = Thread.currentThread();
         List<PolyglotContextImpl> localContexts;
+        Throwable poolFailure = null;
         synchronized (this.lock) {
             boolean interrupted = false;
             if (closingThread == currentThread) {
@@ -1487,9 +1488,24 @@ final class PolyglotEngineImpl implements com.oracle.truffle.polyglot.PolyglotIm
                     return;
                 }
                 closingThread = currentThread;
+                localContexts.clear();
+                for (PolyglotSharingLayer layer : sharedLayers) {
+                    layer.drainPreinitializedContexts(localContexts);
+                }
             }
 
-            closePreinitializedContexts();
+            // Disposal is terminal. Attempt every unused entry before reporting a failure.
+            for (PolyglotContextImpl context : localContexts) {
+                try {
+                    context.closeUnusedPreinitializedContext();
+                } catch (RuntimeException | Error failure) {
+                    if (poolFailure == null) {
+                        poolFailure = failure;
+                    } else if (poolFailure != failure) {
+                        poolFailure.addSuppressed(failure);
+                    }
+                }
+            }
 
             // instruments should be shut-down even if they are currently still executed
             // we want to see instrument output if the process is quit while executing.
@@ -1562,6 +1578,11 @@ final class PolyglotEngineImpl implements com.oracle.truffle.polyglot.PolyglotIm
 
             polyglotHostService.notifyEngineClosed(this, force);
             getAPIAccess().engineClosed(weakAPI);
+        }
+        if (poolFailure instanceof Error error) {
+            throw error;
+        } else if (poolFailure != null) {
+            throw (RuntimeException) poolFailure;
         }
     }
 
@@ -1799,7 +1820,7 @@ final class PolyglotEngineImpl implements com.oracle.truffle.polyglot.PolyglotIm
         }
     }
 
-    private FileSystemConfig createFileSystemConfig(Object ioAccess, FileSystem customFileSystem, String tmpDir) {
+    FileSystemConfig createFileSystemConfig(Object ioAccess, FileSystem customFileSystem, String tmpDir) {
         if (!ALLOW_IO) {
             FileSystem fs = customFileSystem != null ? customFileSystem : FileSystems.newDenyIOFileSystem();
             return new FileSystemConfig(ioAccess, fs, fs);
@@ -1835,38 +1856,6 @@ final class PolyglotEngineImpl implements com.oracle.truffle.polyglot.PolyglotIm
         explicitPreinitializationFileSystems = null;
         for (PolyglotSharingLayer layer : sharedLayers) {
             layer.invalidateSourcesAfterPreinitialization();
-        }
-    }
-
-    private void closePreinitializedContexts() {
-        List<PolyglotContextImpl> contextsToClose = new ArrayList<>();
-        synchronized (lock) {
-            for (PolyglotSharingLayer layer : sharedLayers) {
-                layer.drainPreinitializedContexts(contextsToClose);
-            }
-        }
-        int closedContexts = 0;
-        try {
-            for (; closedContexts < contextsToClose.size(); closedContexts++) {
-                PolyglotContextImpl context = contextsToClose.get(closedContexts);
-                FileSystemConfig fileSystems = context.config.fileSystemConfig;
-                if (((PreInitializeContextFileSystem) fileSystems.fileSystem).isUnpatched()) {
-                    // There is no runtime context configuration for an abandoned pool entry.
-                    // Give finalizers access to language resources, not unrestricted host IO.
-                    internalResourceRoots.ensureInitialized();
-                    FileSystemConfig cleanup = createFileSystemConfig(getAPIAccess().getIOAccessNone(), null, null);
-                    context.config.fileSystemConfig = FileSystemConfig.createPatched(fileSystems, cleanup);
-                }
-                context.closeImpl(false);
-            }
-        } finally {
-            synchronized (lock) {
-                // Return failed and unattempted contexts to their pools for a close retry.
-                for (int i = closedContexts; i < contextsToClose.size(); i++) {
-                    PolyglotContextImpl context = contextsToClose.get(i);
-                    context.layer.restorePreinitializedContext(context);
-                }
-            }
         }
     }
 

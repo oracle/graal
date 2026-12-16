@@ -3476,6 +3476,14 @@ final class PolyglotContextImpl implements com.oracle.truffle.polyglot.PolyglotI
         throw (T) ex;
     }
 
+    void closeUnusedPreinitializedContext() {
+        // Finalizers may use language resources but must not inherit preparation-time host IO.
+        engine.internalResourceRoots.ensureInitialized();
+        FileSystemConfig cleanup = engine.createFileSystemConfig(engine.getAPIAccess().getIOAccessNone(), null, null);
+        config.fileSystemConfig = FileSystemConfig.createPatched(config.fileSystemConfig, cleanup);
+        closeImpl(false);
+    }
+
     private List<PolyglotLanguageContext> disposeContext() {
         assert !this.disposing;
         this.disposing = true;

@@ -111,7 +111,7 @@ final class PolyglotSharingLayer {
          * Configuration that is common to all contexts created from this layer.
          */
         volatile PreinitConfig preinitConfig;
-        final ArrayDeque<PolyglotContextImpl> preInitializedContexts = new ArrayDeque<>();
+        ArrayDeque<PolyglotContextImpl> preInitializedContexts;
         volatile Object bytecodeData;
 
         int claimedCount;
@@ -293,14 +293,14 @@ final class PolyglotSharingLayer {
         assert Thread.holdsLock(engine.lock);
         assert engine.isSharingEnabled(null);
         assert contextCount >= 0 : "invalid context count";
-        if (!isClaimed()) {
-            // preinitialization does not make sense for layers without initialized languages.
+        if (contextCount == 0 || !isClaimed()) {
             return;
         }
         Shared s = this.shared;
         PreinitConfig preinitConfig = s.preinitConfig;
         assert preinitConfig != null : "preinit config must be initialized";
-        assert s.preInitializedContexts.isEmpty() : "sharing layer already contains preinitialized contexts";
+        assert s.preInitializedContexts == null : "sharing layer already contains preinitialized contexts";
+        s.preInitializedContexts = new ArrayDeque<>();
 
         Set<PolyglotLanguage> toInitialize = getInitializedLanguages();
         for (int i = 0; i < contextCount; i++) {
@@ -315,14 +315,10 @@ final class PolyglotSharingLayer {
         assert engine.isSharingEnabled(null);
 
         Shared s = this.shared;
-        if (s == null) {
+        if (s == null || s.preInitializedContexts == null) {
             return null;
         }
-
-        PolyglotContextImpl preinitContext = s.preInitializedContexts.peekFirst();
-        if (preinitContext == null) {
-            return null;
-        }
+        PolyglotContextImpl preinitContext = s.preInitializedContexts.getFirst();
 
         Map<PolyglotLanguage, OptionValuesImpl> newLanguageOptions = collectLanguageOptions(config, getInitializedLanguages());
         // we eagerly check options to avoid that patching later on fails.
@@ -339,9 +335,11 @@ final class PolyglotSharingLayer {
             traceContextPreinit(true, s, preinitContext, s.previousLanguageOptions, newLanguageOptions);
         }
 
-        assert s.preInitializedContexts.peekFirst() == preinitContext : "must only be mutated while engine lock is held";
-        // a context can only be used once.
-        return s.preInitializedContexts.removeFirst();
+        s.preInitializedContexts.removeFirst();
+        if (s.preInitializedContexts.isEmpty()) {
+            s.preInitializedContexts = null;
+        }
+        return preinitContext;
     }
 
     Set<PolyglotLanguage> getInitializedLanguages() {
@@ -375,16 +373,10 @@ final class PolyglotSharingLayer {
     void drainPreinitializedContexts(List<PolyglotContextImpl> target) {
         assert Thread.holdsLock(engine.lock);
         Shared s = shared;
-        if (s != null) {
-            while (!s.preInitializedContexts.isEmpty()) {
-                target.add(s.preInitializedContexts.removeFirst());
-            }
+        if (s != null && s.preInitializedContexts != null) {
+            target.addAll(s.preInitializedContexts);
+            s.preInitializedContexts = null;
         }
-    }
-
-    void restorePreinitializedContext(PolyglotContextImpl context) {
-        assert Thread.holdsLock(engine.lock);
-        shared.preInitializedContexts.addLast(context);
     }
 
     public void freeSharingLayer(PolyglotContextImpl context) {

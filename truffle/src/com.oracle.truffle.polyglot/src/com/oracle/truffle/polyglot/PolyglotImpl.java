@@ -356,10 +356,10 @@ public final class PolyglotImpl extends AbstractPolyglotImpl {
             throw new IllegalArgumentException("Engine cache storage options cannot be combined with explicit engine preinitialization.");
         }
 
-        engine.beginExplicitPreinitialization();
         boolean success = false;
         Throwable failure = null;
         try {
+            engine.beginExplicitPreinitialization();
             initializer.accept(temporaryEngine);
             engine.prepareHostLanguageForPreinitialization(createHostLanguage(createHostAccess()));
             engine.completeExplicitPreinitialization(contextCount);
