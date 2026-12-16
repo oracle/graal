@@ -2840,6 +2840,24 @@ class DaCapoBenchmarkSuite(BaseDaCapoBenchmarkSuite): #pylint: disable=too-many-
         else:
             return f"dacapo-{self.workloadSize()}"
 
+    def _vmRun(self, vm, workdir, command, benchmarks, bmSuiteArgs):
+        # Remove this workaround after GR-81000 when the standard launcher passes output validation
+        # for fop, lusearch and interpreter-mode luindex on Crema.
+        if (vm.name() != "crema" or self.name() not in ("dacapo", "dacapo-small")
+                or benchmarks[0] not in ("fop", "lusearch", "luindex")):
+            return super()._vmRun(vm, workdir, command, benchmarks, bmSuiteArgs)
+
+        jar_index = command.index("-jar")
+        launcher = command[jar_index + 1]
+        source = os.path.join(os.path.dirname(__file__), "dacapo", "ReloadLoggingConfigCallback.java")
+        with tempfile.TemporaryDirectory(prefix="crema-dacapo-") as classes:
+            mx.run([mx.get_jdk().javac, "--release", "11", "-cp", launcher, "-d", classes, source])
+            # Use the launcher's manifest class path and make the callback visible to Harness.
+            main = ["-cp", os.pathsep.join([classes, launcher]), "Harness"]
+            # Keep an explicit caller-supplied callback first.
+            args = command[:jar_index] + main + command[jar_index + 2:] + ["-c", "ReloadLoggingConfigCallback"]
+            return super()._vmRun(vm, workdir, args, benchmarks, bmSuiteArgs)
+
     def defaultSuiteVersion(self):
         return self.availableSuiteVersions()[-1]
 
