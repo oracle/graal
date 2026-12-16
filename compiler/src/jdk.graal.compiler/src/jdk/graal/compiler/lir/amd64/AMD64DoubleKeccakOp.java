@@ -82,8 +82,8 @@ import jdk.vm.ci.meta.AllocatableValue;
 import jdk.vm.ci.meta.Value;
 
 // @formatter:off
-@SyncPort(from = "https://github.com/openjdk/jdk25u/blob/5cc14e537ce7c6df41d44230ae5512703af1c0a0/src/hotspot/cpu/x86/stubGenerator_x86_64_sha3.cpp#L328-L499",
-          sha1 = "0ce2ed248bdcbfa9c607949c7acecb6e897cd88e")
+@SyncPort(from = "https://github.com/openjdk/jdk25u/blob/a1206f00852916dffd5fd9c48eae515e28305be2/src/hotspot/cpu/x86/stubGenerator_x86_64_sha3.cpp#L328-L501",
+          sha1 = "01ec370208572179f77b91d49b5dc7b4e98d17b4")
 // @formatter:on
 public final class AMD64DoubleKeccakOp extends AMD64LIRInstruction {
     public static final LIRInstructionClass<AMD64DoubleKeccakOp> TYPE = LIRInstructionClass.create(AMD64DoubleKeccakOp.class);
@@ -298,6 +298,8 @@ public final class AMD64DoubleKeccakOp extends AMD64LIRInstruction {
         masm.evpternlogq(xmm14, 180, xmm16, xmm15);
         masm.cmplAndJcc(roundsLeft, 0, ConditionFlag.NotEqual, rounds24Loop, false);
 
+        masm.xorq(result, result);
+
         // store the states
         for (int i = 0; i < 5; i++) {
             masm.evmovdqu64(new AMD64Address(state0, i * 40), k5, asXMMRegister(i));
@@ -305,7 +307,5 @@ public final class AMD64DoubleKeccakOp extends AMD64LIRInstruction {
         for (int i = 0; i < 5; i++) {
             masm.evmovdqu64(new AMD64Address(state1, i * 40), k5, asXMMRegister(10 + i));
         }
-
-        masm.xorq(result, result);
     }
 }

@@ -49,7 +49,7 @@ import jdk.vm.ci.meta.AllocatableValue;
 import jdk.vm.ci.meta.Value;
 
 // @formatter:off
-@SyncPort(from = "https://github.com/openjdk/jdk25u/blob/c59e44a7aa2aeff0823830b698d524523b996650/src/hotspot/cpu/aarch64/stubGenerator_aarch64.cpp#L6872-L6935",
+@SyncPort(from = "https://github.com/openjdk/jdk25u/blob/b1ae8f3bc39b4ca870fe95dc385583cf565b1161/src/hotspot/cpu/aarch64/stubGenerator_aarch64.cpp#L6831-L6894",
           sha1 = "20e87623493db6aabc9fe121af3f10ed01fa3685")
 // @formatter:on
 public final class AArch64DilithiumMontMulByConstantOp extends AArch64LIRInstruction {

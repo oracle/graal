@@ -85,7 +85,7 @@ import jdk.vm.ci.meta.AllocatableValue;
 import jdk.vm.ci.meta.Value;
 
 // @formatter:off
-@SyncPort(from = "https://github.com/openjdk/jdk25u/blob/2fe611a2a3386d097f636c15bd4d396a82dc695e/src/hotspot/cpu/aarch64/stubGenerator_aarch64.cpp#L6241-L6327",
+@SyncPort(from = "https://github.com/openjdk/jdk25u/blob/b1ae8f3bc39b4ca870fe95dc385583cf565b1161/src/hotspot/cpu/aarch64/stubGenerator_aarch64.cpp#L6200-L6286",
           sha1 = "74802f0554cf1eaf4e7604bbd9319037730658f4")
 // @formatter:on
 public final class AArch64KyberBarrettReduceOp extends AArch64LIRInstruction {

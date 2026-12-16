@@ -139,8 +139,12 @@ import jdk.vm.ci.meta.AllocatableValue;
 import jdk.vm.ci.meta.Value;
 
 // @formatter:off
-@SyncPort(from = "https://github.com/openjdk/jdk/blob/5cc14e537ce7c6df41d44230ae5512703af1c0a0/src/hotspot/cpu/x86/stubGenerator_x86_64_aes.cpp#L337-L4095",
-          sha1 = "cce426e6025e6b8843b3eba8110f561967148640")
+@SyncPort(from = "https://github.com/openjdk/jdk/blob/f727a224f3f54df32a66383e7ed389ae2af97255/src/hotspot/cpu/x86/stubGenerator_x86_64_aes.cpp#L997-L1171",
+          sha1 = "cf37ef2fcfe3e2ccdaf9188ad31a3ea9a2632937")
+@SyncPort(from = "https://github.com/openjdk/jdk/blob/f727a224f3f54df32a66383e7ed389ae2af97255/src/hotspot/cpu/x86/stubGenerator_x86_64_aes.cpp#L2401-L2441",
+          sha1 = "e8cfc422ef40eab58304ecd3da723e8c5bfc8f04")
+@SyncPort(from = "https://github.com/openjdk/jdk/blob/f727a224f3f54df32a66383e7ed389ae2af97255/src/hotspot/cpu/x86/stubGenerator_x86_64_aes.cpp#L2864-L4215",
+          sha1 = "93653c241a45a7b44d8a578cf9b509bdf5588bc9")
 // @formatter:on
 @SuppressWarnings({"unused", "static-method"}) // Preserve HotSpot register aliases and helper structure for stub parity.
 public final class AMD64GaloisCounterModeAESCryptOp extends AMD64LIRInstruction {

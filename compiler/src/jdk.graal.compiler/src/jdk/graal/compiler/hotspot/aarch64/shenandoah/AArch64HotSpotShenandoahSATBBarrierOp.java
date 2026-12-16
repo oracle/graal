@@ -118,10 +118,11 @@ public class AArch64HotSpotShenandoahSATBBarrierOp extends AArch64LIRInstruction
 
     @Override
     // @formatter:off
-    @SyncPort(from = "https://github.com/openjdk/jdk25u/blob/a2743bab4fd203b0791cf47e617c1a95b05ab3cc/src/hotspot/cpu/aarch64/gc/shenandoah/shenandoahBarrierSetAssembler_aarch64.cpp#L100-L183",
-              sha1 = "7b3d183187ff6578e0d14eb54e4b5007ff4d5e1e")
+    @SyncPort(from = "https://github.com/openjdk/jdk25u/blob/f3f0497737394f1df0929fcfeb3ccacc39a16a3b/src/hotspot/cpu/aarch64/gc/shenandoah/shenandoahBarrierSetAssembler_aarch64.cpp#L103-L170",
+              sha1 = "3a5b45c1e34a28da023b053f42dcb7844e5d8591")
     // @formatter:on
     protected void emitCode(CompilationResultBuilder crb, AArch64MacroAssembler masm) {
+        assert config.getFlag("ShenandoahSATBBarrier", Boolean.class) : "SATB barrier must be selected by the caller";
         Register storeAddress = asRegister(address);
         Register thread = providers.getRegisters().getThreadRegister();
         Register tmp = asRegister(temp);
@@ -191,12 +192,13 @@ public class AArch64HotSpotShenandoahSATBBarrierOp extends AArch64LIRInstruction
             }
         });
 
-        // Out of line slow path
+        // The slow-path stub takes stack arguments and preserves the caller's registers.
         crb.getLIR().addSlowPath(this, () -> {
             try (AArch64MacroAssembler.ScratchRegister sc1 = masm.getScratchRegister()) {
                 Register scratch1 = sc1.getRegister();
                 masm.bind(runtime);
                 CallingConvention cc = callTarget.getOutgoingCallingConvention();
+                GraalError.guarantee(cc.getArgumentCount() == 1, "The SATB runtime entry takes only the previous value");
                 AArch64Address cArg0 = (AArch64Address) crb.asAddress(cc.getArgument(0));
                 masm.str(64, previousValue, cArg0);
                 AArch64Call.directCall(crb, masm, callTarget, AArch64Call.isNearCall(callTarget, crb.getCodeCache()) ? null : scratch1, null);

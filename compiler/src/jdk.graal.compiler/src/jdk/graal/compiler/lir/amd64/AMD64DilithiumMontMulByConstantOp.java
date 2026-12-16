@@ -24,26 +24,20 @@
  */
 package jdk.graal.compiler.lir.amd64;
 
-import static jdk.graal.compiler.asm.amd64.AMD64Assembler.VexRMOp.EVPBROADCASTD;
-import static jdk.graal.compiler.asm.amd64.AMD64Assembler.VexMoveOp.EVMOVDQU32;
+import static jdk.graal.compiler.asm.amd64.AMD64Assembler.VexRMOp.VPBROADCASTD;
 import static jdk.graal.compiler.asm.amd64.AMD64Assembler.VexRROp.EVPBROADCASTD_GPR;
+import static jdk.graal.compiler.asm.amd64.AVXKind.AVXSize.YMM;
 import static jdk.graal.compiler.asm.amd64.AVXKind.AVXSize.ZMM;
-import static jdk.graal.compiler.lir.amd64.AMD64DilithiumSupport.load4Xmms;
-import static jdk.graal.compiler.lir.amd64.AMD64DilithiumSupport.montMul64;
-import static jdk.graal.compiler.lir.amd64.AMD64DilithiumSupport.store4Xmms;
 import static jdk.graal.compiler.lir.amd64.AMD64LIRHelper.recordExternalAddress;
-import static jdk.vm.ci.amd64.AMD64.rax;
+import static jdk.vm.ci.amd64.AMD64.k1;
+import static jdk.vm.ci.amd64.AMD64.r10;
 import static jdk.vm.ci.amd64.AMD64.r11;
+import static jdk.vm.ci.amd64.AMD64.rax;
 import static jdk.vm.ci.amd64.AMD64.rdi;
 import static jdk.vm.ci.amd64.AMD64.rsi;
 import static jdk.vm.ci.amd64.AMD64.xmm0;
 import static jdk.vm.ci.amd64.AMD64.xmm1;
 import static jdk.vm.ci.amd64.AMD64.xmm10;
-import static jdk.vm.ci.amd64.AMD64.xmm11;
-import static jdk.vm.ci.amd64.AMD64.xmm12;
-import static jdk.vm.ci.amd64.AMD64.xmm13;
-import static jdk.vm.ci.amd64.AMD64.xmm14;
-import static jdk.vm.ci.amd64.AMD64.xmm15;
 import static jdk.vm.ci.amd64.AMD64.xmm16;
 import static jdk.vm.ci.amd64.AMD64.xmm17;
 import static jdk.vm.ci.amd64.AMD64.xmm18;
@@ -53,15 +47,7 @@ import static jdk.vm.ci.amd64.AMD64.xmm20;
 import static jdk.vm.ci.amd64.AMD64.xmm21;
 import static jdk.vm.ci.amd64.AMD64.xmm22;
 import static jdk.vm.ci.amd64.AMD64.xmm23;
-import static jdk.vm.ci.amd64.AMD64.xmm24;
-import static jdk.vm.ci.amd64.AMD64.xmm25;
-import static jdk.vm.ci.amd64.AMD64.xmm26;
-import static jdk.vm.ci.amd64.AMD64.xmm27;
-import static jdk.vm.ci.amd64.AMD64.xmm28;
-import static jdk.vm.ci.amd64.AMD64.xmm29;
 import static jdk.vm.ci.amd64.AMD64.xmm3;
-import static jdk.vm.ci.amd64.AMD64.xmm30;
-import static jdk.vm.ci.amd64.AMD64.xmm31;
 import static jdk.vm.ci.amd64.AMD64.xmm4;
 import static jdk.vm.ci.amd64.AMD64.xmm5;
 import static jdk.vm.ci.amd64.AMD64.xmm6;
@@ -71,8 +57,10 @@ import static jdk.vm.ci.amd64.AMD64.xmm9;
 import static jdk.vm.ci.code.ValueUtil.asRegister;
 
 import jdk.graal.compiler.asm.Label;
+import jdk.graal.compiler.asm.amd64.AMD64Assembler.AMD64SIMDInstructionEncoding;
 import jdk.graal.compiler.asm.amd64.AMD64Assembler.ConditionFlag;
 import jdk.graal.compiler.asm.amd64.AMD64MacroAssembler;
+import jdk.graal.compiler.asm.amd64.AVXKind.AVXSize;
 import jdk.graal.compiler.debug.GraalError;
 import jdk.graal.compiler.lir.LIRInstructionClass;
 import jdk.graal.compiler.lir.SyncPort;
@@ -83,8 +71,8 @@ import jdk.vm.ci.meta.AllocatableValue;
 import jdk.vm.ci.meta.Value;
 
 // @formatter:off
-@SyncPort(from = "https://github.com/openjdk/jdk25u/blob/c59e44a7aa2aeff0823830b698d524523b996650/src/hotspot/cpu/x86/stubGenerator_x86_64_dilithium.cpp#L702-L761",
-          sha1 = "e9517c2fbdd8b45d538280a30fd50b1cd3d00b51")
+@SyncPort(from = "https://github.com/openjdk/jdk25u/blob/55f0d6f178721c93091e40244c2514c029f535f6/src/hotspot/cpu/x86/stubGenerator_x86_64_dilithium.cpp#L978-L1063",
+          sha1 = "14629f76cd58805d8a0812de2c9db385d5c1dd77")
 // @formatter:on
 public final class AMD64DilithiumMontMulByConstantOp extends AMD64LIRInstruction {
 
@@ -95,10 +83,12 @@ public final class AMD64DilithiumMontMulByConstantOp extends AMD64LIRInstruction
 
     @Def({OperandFlag.REG}) private Value resultValue;
 
+    private final boolean useAVX512;
     @Temp({OperandFlag.REG}) private Value[] temps;
 
-    public AMD64DilithiumMontMulByConstantOp(AllocatableValue resultValue, AllocatableValue coeffsValue, AllocatableValue constantValue) {
+    public AMD64DilithiumMontMulByConstantOp(AllocatableValue resultValue, AllocatableValue coeffsValue, AllocatableValue constantValue, boolean useAVX512) {
         super(TYPE);
+        this.useAVX512 = useAVX512;
 
         GraalError.guarantee(asRegister(resultValue).equals(rax), "expect resultValue at rax, but was %s", resultValue);
         GraalError.guarantee(asRegister(coeffsValue).equals(rdi), "expect coeffsValue at rdi, but was %s", coeffsValue);
@@ -108,9 +98,11 @@ public final class AMD64DilithiumMontMulByConstantOp extends AMD64LIRInstruction
         this.coeffsValue = coeffsValue;
         this.constantValue = constantValue;
 
-        this.temps = new Value[]{
-                        rdi.asValue(), // coeffs is clobbered by pointer adjustment
+        this.temps = useAVX512 ? new Value[]{
+                        rdi.asValue(),
                         r11.asValue(),
+                        r10.asValue(),
+                        k1.asValue(),
                         xmm0.asValue(),
                         xmm1.asValue(),
                         xmm2.asValue(),
@@ -122,11 +114,6 @@ public final class AMD64DilithiumMontMulByConstantOp extends AMD64LIRInstruction
                         xmm8.asValue(),
                         xmm9.asValue(),
                         xmm10.asValue(),
-                        xmm11.asValue(),
-                        xmm12.asValue(),
-                        xmm13.asValue(),
-                        xmm14.asValue(),
-                        xmm15.asValue(),
                         xmm16.asValue(),
                         xmm17.asValue(),
                         xmm18.asValue(),
@@ -135,15 +122,22 @@ public final class AMD64DilithiumMontMulByConstantOp extends AMD64LIRInstruction
                         xmm21.asValue(),
                         xmm22.asValue(),
                         xmm23.asValue(),
-                        xmm24.asValue(),
-                        xmm25.asValue(),
-                        xmm26.asValue(),
-                        xmm27.asValue(),
-                        xmm28.asValue(),
-                        xmm29.asValue(),
-                        xmm30.asValue(),
-                        xmm31.asValue(),
-        };
+        }
+                        : new Value[]{
+                                        rdi.asValue(),
+                                        r11.asValue(),
+                                        xmm0.asValue(),
+                                        xmm1.asValue(),
+                                        xmm2.asValue(),
+                                        xmm3.asValue(),
+                                        xmm4.asValue(),
+                                        xmm5.asValue(),
+                                        xmm6.asValue(),
+                                        xmm7.asValue(),
+                                        xmm8.asValue(),
+                                        xmm9.asValue(),
+                                        xmm10.asValue(),
+                        };
     }
 
     @Override
@@ -152,37 +146,72 @@ public final class AMD64DilithiumMontMulByConstantOp extends AMD64LIRInstruction
         GraalError.guarantee(constantValue.getPlatformKind().equals(AMD64Kind.DWORD), "Invalid constantValue kind: %s", constantValue);
 
         Register coeffs = asRegister(coeffsValue);
-        Register constant = asRegister(constantValue);
-        Register len = r11;
-        Register result = asRegister(resultValue);
+        Register rConstant = asRegister(constantValue);
+        AVXSize size = useAVX512 ? ZMM : YMM;
+        AMD64SIMDInstructionEncoding encoding = useAVX512 ? AMD64SIMDInstructionEncoding.EVEX : AMD64SIMDInstructionEncoding.VEX;
+        AMD64DilithiumSupport helpers = new AMD64DilithiumSupport(masm, size);
 
         Label loop = new Label();
 
-        // the following four vector registers are used in montMul64
-        EVPBROADCASTD.emit(masm, ZMM, xmm30, recordExternalAddress(crb, AMD64DilithiumSupport.MONT_Q_INV_MOD_R));
-        EVPBROADCASTD.emit(masm, ZMM, xmm31, recordExternalAddress(crb, AMD64DilithiumSupport.DILITHIUM_Q));
-        EVMOVDQU32.emit(masm, ZMM, xmm28, recordExternalAddress(crb, AMD64DilithiumSupport.MONT_MUL_PERMS));
-        EVPBROADCASTD_GPR.emit(masm, ZMM, xmm29, constant); // constant multiplier
+        Register scratch = r10;
+        Register len = r11;
 
-        masm.movl(len, 2);
+        Register montQInvModR = xmm8;
+        Register dilithiumQ = xmm9;
 
-        masm.align(preferredLoopAlignment(crb));
-        masm.bind(loop);
+        Register[] coeffs1 = {xmm0, xmm1, xmm16, xmm17};
+        Register[] coeffs2 = {xmm2, xmm3, xmm18, xmm19};
+        Register[] scratch1 = {xmm4, xmm5, xmm20, xmm21};
+        Register[] scratch2 = {xmm6, xmm7, xmm22, xmm23};
+        Register[] constants = {xmm10, xmm10, xmm10, xmm10};
+        Register constant = constants[0];
+        Register mergeMask = k1;
 
-        load4Xmms(masm, AMD64DilithiumSupport.XMM_0_3, coeffs, 0);
-        load4Xmms(masm, AMD64DilithiumSupport.XMM_4_7, coeffs, 4 * AMD64DilithiumSupport.XMM_BYTES);
-        montMul64(masm, AMD64DilithiumSupport.XMM_0_3, AMD64DilithiumSupport.XMM_0_3, AMD64DilithiumSupport.XMM_29_29,
-                        AMD64DilithiumSupport.XMM_16_27);
-        montMul64(masm, AMD64DilithiumSupport.XMM_4_7, AMD64DilithiumSupport.XMM_4_7, AMD64DilithiumSupport.XMM_29_29,
-                        AMD64DilithiumSupport.XMM_16_27);
-        store4Xmms(masm, coeffs, 0, AMD64DilithiumSupport.XMM_0_3);
-        store4Xmms(masm, coeffs, 4 * AMD64DilithiumSupport.XMM_BYTES, AMD64DilithiumSupport.XMM_4_7);
+        // load constants for montMul64
+        // q^-1 mod 2^32
+        VPBROADCASTD.encoding(encoding).emit(masm, size, montQInvModR, recordExternalAddress(crb, AMD64DilithiumSupport.MONT_Q_INV_MOD_R));
+        // q
+        VPBROADCASTD.encoding(encoding).emit(masm, size, dilithiumQ, recordExternalAddress(crb, AMD64DilithiumSupport.DILITHIUM_Q));
+        if (size == YMM) {
+            masm.movdl(constant, rConstant);
+            // constant multiplier
+            VPBROADCASTD.encoding(encoding).emit(masm, size, constant, constant);
+        } else {
+            // constant multiplier
+            EVPBROADCASTD_GPR.emit(masm, size, constant, rConstant);
+
+            // dw-mask
+            masm.movq(scratch, 0b0101010101010101);
+            masm.kmovw(mergeMask, scratch);
+        }
+
+        // Total payload is 256*int32s.
+        // - memStep is number of bytes one montMul64 processes.
+        // - loopCnt is number of iterations it will take to process entire payload.
+        // - (two memSteps per loop)
+        int memStep = 4 * 64;
+        int loopCnt = 2;
+        if (size == YMM) {
+            memStep = 2 * 32;
+            loopCnt = 8;
+        }
+
+        masm.movl(len, loopCnt);
+
+        helpers.bindLoopHeader(crb, loop);
+
+        helpers.loadXmms(coeffs1, coeffs, 0);
+        helpers.loadXmms(coeffs2, coeffs, memStep);
+        helpers.montMul64(montQInvModR, dilithiumQ, mergeMask, coeffs1, coeffs1, constants, scratch1, scratch2, false);
+        helpers.montMul64(montQInvModR, dilithiumQ, mergeMask, coeffs2, coeffs2, constants, scratch1, scratch2, false);
+        helpers.storeXmms(coeffs, 0, coeffs1);
+        helpers.storeXmms(coeffs, memStep, coeffs2);
 
         masm.subl(len, 1);
-        masm.addq(coeffs, 512);
-        masm.cmpl(len, 0);
-        masm.jcc(ConditionFlag.NotEqual, loop);
+        masm.addq(coeffs, 2 * memStep);
+        masm.cmplAndJcc(len, 0, ConditionFlag.NotEqual, loop, false);
 
-        masm.xorl(result, result);
+        // The intrinsic returns zero. The Java implementation returns one.
+        masm.movq(asRegister(resultValue), 0);
     }
 }

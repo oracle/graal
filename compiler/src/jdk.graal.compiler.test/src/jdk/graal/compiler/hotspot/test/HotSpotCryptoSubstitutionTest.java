@@ -52,6 +52,7 @@ import org.junit.internal.AssumptionViolatedException;
 import jdk.graal.compiler.core.common.spi.ForeignCallDescriptor;
 import jdk.graal.compiler.core.test.GraalCompilerTest;
 import jdk.graal.compiler.graph.Node;
+import jdk.graal.compiler.hotspot.HotSpotGraalServices;
 import jdk.graal.compiler.nodes.StructuredGraph;
 import jdk.graal.compiler.nodes.extended.ForeignCallNode;
 import jdk.graal.compiler.replacements.SnippetSubstitutionNode;
@@ -89,6 +90,7 @@ import jdk.graal.compiler.replacements.nodes.MessageDigestNode.SHA512MultiBlockN
 import jdk.graal.compiler.replacements.nodes.MessageDigestNode.SHA512Node;
 import jdk.vm.ci.code.BailoutException;
 import jdk.vm.ci.code.InstalledCode;
+import jdk.vm.ci.hotspot.HotSpotResolvedJavaMethod;
 import jdk.vm.ci.meta.ResolvedJavaMethod;
 
 /**
@@ -604,56 +606,28 @@ public class HotSpotCryptoSubstitutionTest extends HotSpotGraalCompilerTest {
     }
 
     @Test
-    public void testMLDSASigVer() {
-        Assume.assumeTrue("ML_DSA not supported", DoubleKeccakNode.isSupported(getArchitecture()));
+    public void testMLDSASigVer() throws ClassNotFoundException {
         Assume.assumeTrue("ML_DSA not supported", DilithiumNode.isSupported(getArchitecture()));
-        assertMLDSAGraalNodeInstallations();
-        // ML-DSA-44
-        testWithInstalledIntrinsic("sun.security.provider.SHA3Parallel", "doubleKeccak", "testSignVer", "ML-DSA-44");
-        testWithInstalledIntrinsic("sun.security.provider.ML_DSA", "implDilithiumAlmostNtt", "testSignVer", "ML-DSA-44");
-        testWithInstalledIntrinsic("sun.security.provider.ML_DSA", "implDilithiumAlmostInverseNtt", "testSignVer", "ML-DSA-44");
-        testWithInstalledIntrinsic("sun.security.provider.ML_DSA", "implDilithiumNttMult", "testSignVer", "ML-DSA-44");
-        testWithInstalledIntrinsic("sun.security.provider.ML_DSA", "implDilithiumMontMulByConstant", "testSignVer", "ML-DSA-44");
-        testWithInstalledIntrinsic("sun.security.provider.ML_DSA", "implDilithiumDecomposePoly", "testSignVer", "ML-DSA-44");
-        // ML-DSA-65
-        testWithInstalledIntrinsic("sun.security.provider.SHA3Parallel", "doubleKeccak", "testSignVer", "ML-DSA-65");
-        testWithInstalledIntrinsic("sun.security.provider.ML_DSA", "implDilithiumAlmostNtt", "testSignVer", "ML-DSA-65");
-        testWithInstalledIntrinsic("sun.security.provider.ML_DSA", "implDilithiumAlmostInverseNtt", "testSignVer", "ML-DSA-65");
-        testWithInstalledIntrinsic("sun.security.provider.ML_DSA", "implDilithiumNttMult", "testSignVer", "ML-DSA-65");
-        testWithInstalledIntrinsic("sun.security.provider.ML_DSA", "implDilithiumMontMulByConstant", "testSignVer", "ML-DSA-65");
-        testWithInstalledIntrinsic("sun.security.provider.ML_DSA", "implDilithiumDecomposePoly", "testSignVer", "ML-DSA-65");
-        // ML-DSA-87
-        testWithInstalledIntrinsic("sun.security.provider.SHA3Parallel", "doubleKeccak", "testSignVer", "ML-DSA-87");
-        testWithInstalledIntrinsic("sun.security.provider.ML_DSA", "implDilithiumAlmostNtt", "testSignVer", "ML-DSA-87");
-        testWithInstalledIntrinsic("sun.security.provider.ML_DSA", "implDilithiumAlmostInverseNtt", "testSignVer", "ML-DSA-87");
-        testWithInstalledIntrinsic("sun.security.provider.ML_DSA", "implDilithiumNttMult", "testSignVer", "ML-DSA-87");
-        testWithInstalledIntrinsic("sun.security.provider.ML_DSA", "implDilithiumMontMulByConstant", "testSignVer", "ML-DSA-87");
-        testWithInstalledIntrinsic("sun.security.provider.ML_DSA", "implDilithiumDecomposePoly", "testSignVer", "ML-DSA-87");
-    }
-
-    private void assertMLDSAGraalNodeInstallations() {
-        try {
-            assertNodeInstalledWithoutForeignCall("sun.security.provider.SHA3Parallel", "doubleKeccak", DoubleKeccakNode.class, long[].class, long[].class);
-            assertNodeInstalledWithoutForeignCall("implDilithiumAlmostNtt", DilithiumAlmostNttNode.class, int[].class, int[].class);
-            assertNodeInstalledWithoutForeignCall("implDilithiumAlmostInverseNtt", DilithiumAlmostInverseNttNode.class, int[].class, int[].class);
-            assertNodeInstalledWithoutForeignCall("implDilithiumNttMult", DilithiumNttMultNode.class, int[].class, int[].class, int[].class);
-            assertNodeInstalledWithoutForeignCall("implDilithiumMontMulByConstant", DilithiumMontMulByConstantNode.class, int[].class, int.class);
-            assertNodeInstalledWithoutForeignCall("implDilithiumDecomposePoly", DilithiumDecomposePolyNode.class,
-                            int[].class, int[].class, int[].class, int.class, int.class);
-        } catch (ClassNotFoundException e) {
-            throw new AssertionError(e);
+        if (DoubleKeccakNode.isSupported(getArchitecture())) {
+            testMLDSAIntrinsic("sun.security.provider.SHA3Parallel", "doubleKeccak", DoubleKeccakNode.class);
         }
+        String mlDSA = "sun.security.provider.ML_DSA";
+        testMLDSAIntrinsic(mlDSA, "implDilithiumAlmostNtt", DilithiumAlmostNttNode.class);
+        testMLDSAIntrinsic(mlDSA, "implDilithiumAlmostInverseNtt", DilithiumAlmostInverseNttNode.class);
+        testMLDSAIntrinsic(mlDSA, "implDilithiumNttMult", DilithiumNttMultNode.class);
+        testMLDSAIntrinsic(mlDSA, "implDilithiumMontMulByConstant", DilithiumMontMulByConstantNode.class);
+        testMLDSAIntrinsic(mlDSA, "implDilithiumDecomposePoly", DilithiumDecomposePolyNode.class);
     }
 
-    private void assertNodeInstalledWithoutForeignCall(String methodName, Class<? extends Node> expectedNodeClass, Class<?>... parameterTypes) throws ClassNotFoundException {
-        assertNodeInstalledWithoutForeignCall("sun.security.provider.ML_DSA", methodName, expectedNodeClass, parameterTypes);
-    }
-
-    private void assertNodeInstalledWithoutForeignCall(String className, String methodName, Class<? extends Node> expectedNodeClass, Class<?>... parameterTypes) throws ClassNotFoundException {
-        ResolvedJavaMethod method = getResolvedJavaMethod(className, methodName, parameterTypes);
-        var compilationId = runtime().getHostBackend().getCompilationIdentifier(method);
-        StructuredGraph graph = getIntrinsicGraph(method, compilationId, getDebugContext(getInitialOptions()), StructuredGraph.AllowAssumptions.YES, null);
-        assertTrue("missing intrinsic graph for " + methodName, graph != null);
+    private void testMLDSAIntrinsic(String className, String methodName, Class<? extends Node> expectedNodeClass) throws ClassNotFoundException {
+        HotSpotResolvedJavaMethod method = (HotSpotResolvedJavaMethod) getResolvedJavaMethod(className, methodName);
+        var intrinsic = runtime().getVMConfig().getStore().getIntrinsics().stream().filter(i -> i.id == method.intrinsicId()).findFirst().orElseThrow();
+        StructuredGraph graph = getIntrinsicGraph(method);
+        if (!HotSpotGraalServices.isIntrinsicAvailable(intrinsic)) {
+            Assert.assertNull("unexpected intrinsic graph for " + methodName, graph);
+            return;
+        }
+        Assert.assertNotNull("missing intrinsic graph for " + methodName, graph);
         boolean hasExpectedNode = graph.getNodes().filter(expectedNodeClass).isNotEmpty();
         if (!hasExpectedNode) {
             StringBuilder nodeKinds = new StringBuilder();
@@ -667,6 +641,9 @@ public class HotSpotCryptoSubstitutionTest extends HotSpotGraalCompilerTest {
         }
         for (ForeignCallNode node : graph.getNodes().filter(ForeignCallNode.class)) {
             throw new AssertionError("unexpected ForeignCallNode path for " + methodName + ": " + node.getDescriptor());
+        }
+        for (String algorithm : new String[]{"ML-DSA-44", "ML-DSA-65", "ML-DSA-87"}) {
+            testWithInstalledIntrinsic(method, "testSignVer", algorithm);
         }
     }
 

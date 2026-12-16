@@ -103,7 +103,7 @@ import jdk.vm.ci.meta.AllocatableValue;
 import jdk.vm.ci.meta.Value;
 
 // @formatter:off
-@SyncPort(from = "https://github.com/openjdk/jdk25u/blob/2fe611a2a3386d097f636c15bd4d396a82dc695e/src/hotspot/cpu/aarch64/stubGenerator_aarch64.cpp#L5441-L5717",
+@SyncPort(from = "https://github.com/openjdk/jdk25u/blob/b1ae8f3bc39b4ca870fe95dc385583cf565b1161/src/hotspot/cpu/aarch64/stubGenerator_aarch64.cpp#L5445-L5721",
           sha1 = "caf64e066d6292818b97620ea69dd0f5df0532cf")
 // @formatter:on
 public final class AArch64KyberInverseNttOp extends AArch64LIRInstruction {

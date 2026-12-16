@@ -26,21 +26,31 @@ package jdk.graal.compiler.lir.amd64;
 
 import static jdk.graal.compiler.asm.amd64.AMD64Assembler.VexRMOp.EVPBROADCASTQ;
 import static jdk.graal.compiler.asm.amd64.AMD64Assembler.VexMoveOp.EVMOVDQU8;
+import static jdk.graal.compiler.asm.amd64.AMD64Assembler.VexMoveOp.EVMOVDQU16;
+import static jdk.graal.compiler.asm.amd64.AMD64Assembler.VexMoveOp.EVMOVDQU64;
 import static jdk.graal.compiler.asm.amd64.AMD64Assembler.VexRMOp.EVPMOVZXBW;
 import static jdk.graal.compiler.asm.amd64.AMD64Assembler.VexRVMOp.EVPADDW;
 import static jdk.graal.compiler.asm.amd64.AMD64Assembler.VexRVMOp.EVPANDQ;
+import static jdk.graal.compiler.asm.amd64.AMD64Assembler.VexRVMOp.EVPERMB;
+import static jdk.graal.compiler.asm.amd64.AMD64Assembler.VexRVMOp.EVPSRLVW;
 import static jdk.graal.compiler.asm.amd64.AMD64Assembler.VexShiftOp.EVPSLLW;
 import static jdk.graal.compiler.asm.amd64.AMD64Assembler.VexShiftOp.EVPSRAW;
+import static jdk.graal.compiler.asm.amd64.AMD64BaseAssembler.EVEXPrefixConfig.B0;
+import static jdk.graal.compiler.asm.amd64.AMD64BaseAssembler.EVEXPrefixConfig.Z1;
+import static jdk.graal.compiler.lir.LIRInstruction.OperandFlag.ILLEGAL;
 import static jdk.graal.compiler.lir.LIRInstruction.OperandFlag.REG;
 import static jdk.graal.compiler.lir.amd64.AMD64LIRHelper.guaranteeFixedRegister;
+import static jdk.graal.compiler.lir.amd64.AMD64LIRHelper.pointerConstant;
 import static jdk.graal.compiler.lir.amd64.AMD64LIRHelper.recordExternalAddress;
 import static jdk.graal.compiler.lir.amd64.AMD64KyberSupport.F00;
 import static jdk.graal.compiler.lir.amd64.AMD64KyberSupport.PERMS_12_TO_16_TABLE;
+import static jdk.graal.compiler.lir.amd64.AMD64KyberSupport.XMM0_3;
 import static jdk.graal.compiler.lir.amd64.AMD64KyberSupport.XMM24_27;
 import static jdk.graal.compiler.lir.amd64.AMD64KyberSupport.XMM28_31;
 import static jdk.graal.compiler.lir.amd64.AMD64KyberSupport.XMM2_0_10_8;
 import static jdk.graal.compiler.lir.amd64.AMD64KyberSupport.load4regs;
 import static jdk.graal.compiler.lir.amd64.AMD64KyberSupport.store4regs;
+import static jdk.vm.ci.amd64.AMD64.k1;
 import static jdk.vm.ci.amd64.AMD64.rax;
 import static jdk.vm.ci.amd64.AMD64.rcx;
 import static jdk.vm.ci.amd64.AMD64.rdi;
@@ -86,9 +96,11 @@ import jdk.graal.compiler.asm.amd64.AMD64Address;
 import jdk.graal.compiler.asm.amd64.AMD64Assembler.ConditionFlag;
 import jdk.graal.compiler.asm.amd64.AMD64MacroAssembler;
 import jdk.graal.compiler.asm.amd64.AVXKind.AVXSize;
+import jdk.graal.compiler.core.common.GraalOptions;
 import jdk.graal.compiler.debug.GraalError;
 import jdk.graal.compiler.lir.LIRInstructionClass;
 import jdk.graal.compiler.lir.SyncPort;
+import jdk.graal.compiler.lir.asm.ArrayDataPointerConstant;
 import jdk.graal.compiler.lir.asm.CompilationResultBuilder;
 import jdk.vm.ci.amd64.AMD64Kind;
 import jdk.vm.ci.code.Register;
@@ -96,11 +108,33 @@ import jdk.vm.ci.meta.AllocatableValue;
 import jdk.vm.ci.meta.Value;
 
 // @formatter:off
-@SyncPort(from = "https://github.com/openjdk/jdk25u/blob/d8d51f3327b133af4f21cd6dd248324e4fc2a482/src/hotspot/cpu/x86/stubGenerator_x86_64_kyber.cpp#L809-L900",
-          sha1 = "d7ce935e2743b96feb42446e8f6f745947541801")
+@SyncPort(from = "https://github.com/openjdk/jdk25u/blob/55f0d6f178721c93091e40244c2514c029f535f6/src/hotspot/cpu/x86/stubGenerator_x86_64_kyber.cpp#L865-L1011",
+          sha1 = "596c76c7081805b55cefa35dfbdf2d62ba9a8352")
+@SyncPort(from = "https://github.com/openjdk/jdk25u/blob/f45ef0ce82910c980b27e832a9db6fb668717d8a/src/hotspot/cpu/x86/stubGenerator_x86_64_kyber.cpp#L67-L98",
+          sha1 = "97d678393c9785eb00ac346f191d476d5837e210")
 // @formatter:on
 public final class AMD64Kyber12To16Op extends AMD64LIRInstruction {
     public static final LIRInstructionClass<AMD64Kyber12To16Op> TYPE = LIRInstructionClass.create(AMD64Kyber12To16Op.class);
+
+    // @formatter:off
+    private static final ArrayDataPointerConstant VBMI_DUP = pointerConstant(64, new byte[]{
+                    0, 1, 1, 2, 3, 4, 4, 5, 6, 7, 7, 8, 9, 10, 10, 11,
+                    12, 13, 13, 14, 15, 16, 16, 17, 18, 19, 19, 20, 21, 22, 22, 23,
+                    24, 25, 25, 26, 27, 28, 28, 29, 30, 31, 31, 32, 33, 34, 34, 35,
+                    36, 37, 37, 38, 39, 40, 40, 41, 42, 43, 43, 44, 45, 46, 46, 47
+    });
+    private static final ArrayDataPointerConstant VBMI_SHIFT = pointerConstant(64, new int[]{
+                    0x00040000, 0x00040000, 0x00040000, 0x00040000, 0x00040000, 0x00040000, 0x00040000, 0x00040000,
+                    0x00040000, 0x00040000, 0x00040000, 0x00040000, 0x00040000, 0x00040000, 0x00040000, 0x00040000
+    });
+    private static final ArrayDataPointerConstant VBMI_AND = pointerConstant(64, new long[]{
+                    0x0FFF0FFF0FFF0FFFL, 0x0FFF0FFF0FFF0FFFL, 0x0FFF0FFF0FFF0FFFL, 0x0FFF0FFF0FFF0FFFL,
+                    0x0FFF0FFF0FFF0FFFL, 0x0FFF0FFF0FFF0FFFL, 0x0FFF0FFF0FFF0FFFL, 0x0FFF0FFF0FFF0FFFL
+    });
+    // @formatter:on
+
+    private final boolean useVBMI;
+    @Temp({REG, ILLEGAL}) private Value vbmiMask;
 
     @Def({REG}) private Value resultValue;
     @Use({REG}) private Value condensedValue;
@@ -110,8 +144,10 @@ public final class AMD64Kyber12To16Op extends AMD64LIRInstruction {
     @Temp({REG}) private Value[] temps;
 
     public AMD64Kyber12To16Op(AllocatableValue resultValue, AllocatableValue condensedValue, AllocatableValue condensedOffsValue, AllocatableValue parsedValue,
-                    AllocatableValue parsedLengthValue) {
+                    AllocatableValue parsedLengthValue, boolean useVBMI) {
         super(TYPE);
+        this.useVBMI = useVBMI;
+        this.vbmiMask = useVBMI ? k1.asValue() : Value.ILLEGAL;
         guaranteeFixedRegister(resultValue, rax, "resultValue");
         guaranteeFixedRegister(condensedValue, rdi, "condensedValue");
         guaranteeFixedRegister(condensedOffsValue, rsi, "condensedOffsValue");
@@ -175,9 +211,13 @@ public final class AMD64Kyber12To16Op extends AMD64LIRInstruction {
         GraalError.guarantee(parsedLengthValue.getPlatformKind().equals(AMD64Kind.DWORD), "Invalid %s kind: %s", "parsedLengthValue", parsedLengthValue);
         Register parsedLength = asRegister(parsedLengthValue);
 
-        Label loop = new Label();
-
         masm.addq(condensed, condensedOffs);
+        if (useVBMI) {
+            emitVBMI(crb, masm, result, condensed, parsed, parsedLength);
+            return;
+        }
+
+        Label loop = new Label();
         masm.leaq(r11, recordExternalAddress(crb, PERMS_12_TO_16_TABLE));
         load4regs(masm, XMM24_27, r11, 0);
         load4regs(masm, XMM28_31, r11, 256);
@@ -241,6 +281,54 @@ public final class AMD64Kyber12To16Op extends AMD64LIRInstruction {
         masm.addq(parsed, 256);
         masm.subl(parsedLength, 128);
         masm.jcc(ConditionFlag.Greater, loop);
-        masm.xorl(result, result);
+        // The intrinsic returns zero. The Java implementation returns one.
+        masm.movq(result, 0);
+    }
+
+    private static void emitVBMI(CompilationResultBuilder crb, AMD64MacroAssembler masm, Register result,
+                    Register condensed, Register parsed, Register parsedLength) {
+        // Mask the load to the first 48 bytes of each vector.
+        masm.movq(result, 0x0000FFFFFFFFFFFFL);
+        masm.kmovq(k1, result);
+
+        masm.leaq(r11, recordExternalAddress(crb, VBMI_DUP));
+        EVMOVDQU8.emit(masm, AVXSize.ZMM, xmm20, new AMD64Address(r11));
+        masm.leaq(r11, recordExternalAddress(crb, VBMI_SHIFT));
+        EVMOVDQU16.emit(masm, AVXSize.ZMM, xmm21, new AMD64Address(r11));
+        masm.leaq(r11, recordExternalAddress(crb, VBMI_AND));
+        EVMOVDQU64.emit(masm, AVXSize.ZMM, xmm22, new AMD64Address(r11));
+
+        Label loop = new Label();
+        masm.align(GraalOptions.LoopHeaderAlignment.getValue(crb.getOptions()));
+        masm.bind(loop);
+
+        EVMOVDQU8.emit(masm, AVXSize.ZMM, xmm0, new AMD64Address(condensed, 0), k1, Z1, B0);
+        EVMOVDQU8.emit(masm, AVXSize.ZMM, xmm1, new AMD64Address(condensed, 48), k1, Z1, B0);
+        EVMOVDQU8.emit(masm, AVXSize.ZMM, xmm2, new AMD64Address(condensed, 96), k1, Z1, B0);
+        EVMOVDQU8.emit(masm, AVXSize.ZMM, xmm3, new AMD64Address(condensed, 144), k1, Z1, B0);
+
+        EVPERMB.emit(masm, AVXSize.ZMM, xmm4, xmm20, xmm0);
+        EVPERMB.emit(masm, AVXSize.ZMM, xmm5, xmm20, xmm1);
+        EVPERMB.emit(masm, AVXSize.ZMM, xmm6, xmm20, xmm2);
+        EVPERMB.emit(masm, AVXSize.ZMM, xmm7, xmm20, xmm3);
+
+        EVPSRLVW.emit(masm, AVXSize.ZMM, xmm4, xmm4, xmm21);
+        EVPSRLVW.emit(masm, AVXSize.ZMM, xmm5, xmm5, xmm21);
+        EVPSRLVW.emit(masm, AVXSize.ZMM, xmm6, xmm6, xmm21);
+        EVPSRLVW.emit(masm, AVXSize.ZMM, xmm7, xmm7, xmm21);
+
+        EVPANDQ.emit(masm, AVXSize.ZMM, xmm0, xmm22, xmm4);
+        EVPANDQ.emit(masm, AVXSize.ZMM, xmm1, xmm22, xmm5);
+        EVPANDQ.emit(masm, AVXSize.ZMM, xmm2, xmm22, xmm6);
+        EVPANDQ.emit(masm, AVXSize.ZMM, xmm3, xmm22, xmm7);
+
+        store4regs(masm, parsed, 0, XMM0_3);
+
+        masm.addq(condensed, 192);
+        masm.addq(parsed, 256);
+        masm.subl(parsedLength, 128);
+        masm.jcc(ConditionFlag.Greater, loop);
+        // The intrinsic returns zero. The Java implementation returns one.
+        masm.movq(result, 0);
     }
 }

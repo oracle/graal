@@ -399,7 +399,7 @@ public class StandardGraphBuilderPlugins {
     }
 
     // @formatter:off
-    @SyncPort(from = "https://github.com/openjdk/jdk25u/blob/2fce64f0ecc22355298b9ab9c1ba9477a2f1ec86/src/hotspot/share/opto/library_call.cpp#L6629-L6662",
+    @SyncPort(from = "https://github.com/openjdk/jdk25u/blob/b1ae8f3bc39b4ca870fe95dc385583cf565b1161/src/hotspot/share/opto/library_call.cpp#L6585-L6618",
               sha1 = "8d23966e9240c567d49763b85a49c336f3988100")
     // @formatter:on
     private static void registerCRCPlugins(InvocationPlugins plugins) {

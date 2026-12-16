@@ -86,8 +86,8 @@ import jdk.vm.ci.meta.AllocatableValue;
 import jdk.vm.ci.meta.Value;
 
 // @formatter:off
-@SyncPort(from = "https://github.com/openjdk/jdk25u/blob/d8d51f3327b133af4f21cd6dd248324e4fc2a482/src/hotspot/cpu/x86/stubGenerator_x86_64_kyber.cpp#L709-L747",
-          sha1 = "82c7aa8d0b11e50862fd67e5bf7adb4cae219a36")
+@SyncPort(from = "https://github.com/openjdk/jdk25u/blob/55f0d6f178721c93091e40244c2514c029f535f6/src/hotspot/cpu/x86/stubGenerator_x86_64_kyber.cpp#L765-L803",
+          sha1 = "41804733af769a653e5dd5e0ee4d4453346d08be")
 // @formatter:on
 public final class AMD64KyberAddPoly2Op extends AMD64LIRInstruction {
     public static final LIRInstructionClass<AMD64KyberAddPoly2Op> TYPE = LIRInstructionClass.create(AMD64KyberAddPoly2Op.class);
@@ -168,6 +168,7 @@ public final class AMD64KyberAddPoly2Op extends AMD64LIRInstruction {
         }
         store4regs(masm, resultArray, 0, XMM0_3);
         store4regs(masm, resultArray, 256, XMM4_7);
+        // The intrinsic returns zero. The Java implementation returns one.
         masm.xorl(result, result);
     }
 }

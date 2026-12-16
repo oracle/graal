@@ -126,8 +126,8 @@ public class AMD64HotSpotShenandoahLoadRefBarrierOp extends AMD64LIRInstruction 
     }
 
     // @formatter:off
-    @SyncPort(from = "https://github.com/openjdk/jdk25u/blob/b8aa130bab715f187476181acc5021b27958833f/src/hotspot/cpu/x86/gc/shenandoah/shenandoahBarrierSetAssembler_x86.cpp#L296-L468",
-              sha1 = "a9498d910854bef11b768c79d4ff560fc8357955")
+    @SyncPort(from = "https://github.com/openjdk/jdk25u/blob/f3f0497737394f1df0929fcfeb3ccacc39a16a3b/src/hotspot/cpu/x86/gc/shenandoah/shenandoahBarrierSetAssembler_x86.cpp#L218-L330",
+              sha1 = "1f803d666b20fb9be5b0b2ef5e0ee95435ef8422")
     // @formatter:on
     public static void emitCode(GraalHotSpotVMConfig config, CompilationResultBuilder crb, AMD64MacroAssembler masm, LIRInstruction op, Register thread, Register resultRegister,
                     Register objectRegister, Register rtmp1, Register rtmp2,
@@ -192,7 +192,7 @@ public class AMD64HotSpotShenandoahLoadRefBarrierOp extends AMD64LIRInstruction 
             masm.leaq(rtmp1, loadAddr);
             masm.movq(cArg1, rtmp1);
 
-            // Make the call
+            // The stack-only wrapper preserves caller registers and returns through a stack slot.
             AMD64Call.directCall(crb, masm, callTarget, null, false, null);
 
             // Retrieve result and move to the result register.

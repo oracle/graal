@@ -58,7 +58,7 @@ import jdk.vm.ci.code.Register;
 import jdk.vm.ci.meta.Value;
 
 // @formatter:off
-@SyncPort(from = "https://github.com/openjdk/jdk25u/blob/2fe611a2a3386d097f636c15bd4d396a82dc695e/src/hotspot/cpu/aarch64/stubGenerator_aarch64.cpp#L11801-L11807",
+@SyncPort(from = "https://github.com/openjdk/jdk25u/blob/b1ae8f3bc39b4ca870fe95dc385583cf565b1161/src/hotspot/cpu/aarch64/stubGenerator_aarch64.cpp#L11760-L11766",
           sha1 = "4bec9a4e9268ab0709d89571612275875a730396")
 // @formatter:on
 public final class AArch64BigIntegerMontgomerySquareOp extends AArch64LIRInstruction {

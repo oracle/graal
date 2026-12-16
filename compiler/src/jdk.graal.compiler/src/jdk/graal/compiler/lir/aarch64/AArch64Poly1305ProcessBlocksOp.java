@@ -64,7 +64,7 @@ import jdk.vm.ci.meta.AllocatableValue;
 import jdk.vm.ci.meta.Value;
 
 // @formatter:off
-@SyncPort(from = "https://github.com/openjdk/jdk25u/blob/c59e44a7aa2aeff0823830b698d524523b996650/src/hotspot/cpu/aarch64/stubGenerator_aarch64.cpp#L10675-L10788",
+@SyncPort(from = "https://github.com/openjdk/jdk25u/blob/b1ae8f3bc39b4ca870fe95dc385583cf565b1161/src/hotspot/cpu/aarch64/stubGenerator_aarch64.cpp#L10634-L10747",
           sha1 = "6f8f7da26eb15f71d9e95bd97c106ec8ce27be3d")
 // @formatter:on
 public final class AArch64Poly1305ProcessBlocksOp extends AArch64LIRInstruction {

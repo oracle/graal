@@ -98,8 +98,8 @@ import jdk.vm.ci.meta.AllocatableValue;
 import jdk.vm.ci.meta.Value;
 
 // @formatter:off
-@SyncPort(from = "https://github.com/openjdk/jdk25u/blob/d8d51f3327b133af4f21cd6dd248324e4fc2a482/src/hotspot/cpu/x86/stubGenerator_x86_64_kyber.cpp#L464-L581",
-          sha1 = "8ae83ce5be3da4a970fa233eddaea8a07a11543c")
+@SyncPort(from = "https://github.com/openjdk/jdk25u/blob/55f0d6f178721c93091e40244c2514c029f535f6/src/hotspot/cpu/x86/stubGenerator_x86_64_kyber.cpp#L499-L616",
+          sha1 = "d09255e49ba2930af2aa82fbe89ef53839c094e8")
 // @formatter:on
 public final class AMD64KyberInverseNttOp extends AMD64LIRInstruction {
     public static final LIRInstructionClass<AMD64KyberInverseNttOp> TYPE = LIRInstructionClass.create(AMD64KyberInverseNttOp.class);
@@ -225,6 +225,7 @@ public final class AMD64KyberInverseNttOp extends AMD64LIRInstruction {
 
         store4regs(masm, coeffs, 0, XMM8_11);
         store4regs(masm, coeffs, 256, XMM12_15);
+        // The intrinsic returns zero. The Java implementation returns one.
         masm.xorl(result, result);
     }
 }

@@ -218,6 +218,8 @@ final class AMD64KyberSupport {
         }
     }
 
+    // xmm0-xmm7 hold the signed coefficients and receive the reduced coefficients in [0, q].
+    // xmm8-xmm15 are scratch, xmm16 holds the Barrett multiplier, and xmm17 holds q.
     static void barrettReduce(AMD64MacroAssembler masm) {
         for (int i = 0; i < 8; i++) {
             EVPMULHW.emit(masm, AVXSize.ZMM, XMM8_15[i], XMM0_7[i], xmm16);

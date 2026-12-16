@@ -103,9 +103,14 @@ import jdk.vm.ci.code.Register;
 import jdk.vm.ci.meta.AllocatableValue;
 import jdk.vm.ci.meta.Value;
 
+/**
+ * Multiplies two polynomials in the NTT domain. The stub uses Montgomery multiplication
+ * where the Java implementation uses Barrett reduction. Both produce the same result
+ * modulo the ML-KEM modulus.
+ */
 // @formatter:off
-@SyncPort(from = "https://github.com/openjdk/jdk25u/blob/d8d51f3327b133af4f21cd6dd248324e4fc2a482/src/hotspot/cpu/x86/stubGenerator_x86_64_kyber.cpp#L589-L702",
-          sha1 = "c09485388c16845bf7c338bf206513d58d2cc223")
+@SyncPort(from = "https://github.com/openjdk/jdk25u/blob/55f0d6f178721c93091e40244c2514c029f535f6/src/hotspot/cpu/x86/stubGenerator_x86_64_kyber.cpp#L618-L758",
+          sha1 = "789aa4cc7eedeca74c9c3e2357d0dd40a5342e57")
 // @formatter:on
 public final class AMD64KyberNttMultOp extends AMD64LIRInstruction {
     public static final LIRInstructionClass<AMD64KyberNttMultOp> TYPE = LIRInstructionClass.create(AMD64KyberNttMultOp.class);
@@ -262,6 +267,7 @@ public final class AMD64KyberNttMultOp extends AMD64LIRInstruction {
         masm.addq(zetas, 128);
         masm.sublAndJcc(loopCnt, 1, ConditionFlag.Greater, loop, false);
         masm.pop(r12);
+        // The intrinsic returns zero. The Java implementation returns one.
         masm.xorl(result, result);
     }
 

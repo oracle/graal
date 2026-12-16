@@ -1542,6 +1542,11 @@ public abstract class AMD64LIRGenerator extends LIRGenerator {
         return result;
     }
 
+    private boolean useDilithiumAVX512() {
+        EnumSet<CPUFeature> features = ((AMD64) target().arch).getFeatures();
+        return features.contains(CPUFeature.AVX512F) && features.contains(CPUFeature.AVX512BW);
+    }
+
     @Override
     public Variable emitDilithiumAlmostNtt(Value coeffs, Value zetas) {
         LIRKind resultKind = LIRKind.value(AMD64Kind.DWORD);
@@ -1552,7 +1557,7 @@ public abstract class AMD64LIRGenerator extends LIRGenerator {
         emitMove(rCoeffs, coeffs);
         emitMove(rZetas, zetas);
 
-        append(new AMD64DilithiumAlmostNttOp(rResult, rCoeffs, rZetas));
+        append(new AMD64DilithiumAlmostNttOp(rResult, rCoeffs, rZetas, useDilithiumAVX512()));
         Variable result = newVariable(resultKind);
         emitMove(result, rResult);
         return result;
@@ -1568,7 +1573,7 @@ public abstract class AMD64LIRGenerator extends LIRGenerator {
         emitMove(rCoeffs, coeffs);
         emitMove(rZetas, zetas);
 
-        append(new AMD64DilithiumAlmostInverseNttOp(rResult, rCoeffs, rZetas));
+        append(new AMD64DilithiumAlmostInverseNttOp(rResult, rCoeffs, rZetas, useDilithiumAVX512()));
         Variable result = newVariable(resultKind);
         emitMove(result, rResult);
         return result;
@@ -1586,7 +1591,7 @@ public abstract class AMD64LIRGenerator extends LIRGenerator {
         emitMove(rCoeffs1, coeffs1);
         emitMove(rCoeffs2, coeffs2);
 
-        append(new AMD64DilithiumNttMultOp(rResult, rProduct, rCoeffs1, rCoeffs2));
+        append(new AMD64DilithiumNttMultOp(rResult, rProduct, rCoeffs1, rCoeffs2, useDilithiumAVX512()));
         Variable result = newVariable(resultKind);
         emitMove(result, rResult);
         return result;
@@ -1602,7 +1607,7 @@ public abstract class AMD64LIRGenerator extends LIRGenerator {
         emitMove(rCoeffs, coeffs);
         emitMove(rConstant, constant);
 
-        append(new AMD64DilithiumMontMulByConstantOp(rResult, rCoeffs, rConstant));
+        append(new AMD64DilithiumMontMulByConstantOp(rResult, rCoeffs, rConstant, useDilithiumAVX512()));
         Variable result = newVariable(resultKind);
         emitMove(result, rResult);
         return result;
@@ -1624,7 +1629,7 @@ public abstract class AMD64LIRGenerator extends LIRGenerator {
         emitMove(rTwoGamma2, twoGamma2);
         emitMove(rMultiplier, multiplier);
 
-        append(new AMD64DilithiumDecomposePolyOp(rResult, rInput, rLowPart, rHighPart, rTwoGamma2, rMultiplier));
+        append(new AMD64DilithiumDecomposePolyOp(rResult, rInput, rLowPart, rHighPart, rTwoGamma2, rMultiplier, useDilithiumAVX512()));
         Variable result = newVariable(resultKind);
         emitMove(result, rResult);
         return result;
@@ -1728,7 +1733,8 @@ public abstract class AMD64LIRGenerator extends LIRGenerator {
         emitMove(rParsed, parsed);
         emitMove(rParsedLength, parsedLength);
 
-        append(new AMD64Kyber12To16Op(rResult, rCondensed, rIndex, rParsed, rParsedLength));
+        boolean useVBMI = ((AMD64) target().arch).getFeatures().contains(CPUFeature.AVX512_VBMI);
+        append(new AMD64Kyber12To16Op(rResult, rCondensed, rIndex, rParsed, rParsedLength, useVBMI));
         Variable result = newVariable(LIRKind.value(AMD64Kind.DWORD));
         emitMove(result, rResult);
         return result;

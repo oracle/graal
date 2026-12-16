@@ -24,24 +24,33 @@
  */
 package jdk.graal.compiler.lir.amd64;
 
-import static jdk.graal.compiler.asm.amd64.AMD64Assembler.VexRMOp.EVPBROADCASTD;
+import static jdk.graal.compiler.asm.amd64.AMD64Assembler.VexRMOp.VPBROADCASTD;
 import static jdk.graal.compiler.asm.amd64.AMD64Assembler.VexRROp.EVPBROADCASTD_GPR;
 import static jdk.graal.compiler.asm.amd64.AMD64Assembler.VexRVMIOp.EVPTERNLOGD;
 import static jdk.graal.compiler.asm.amd64.AMD64Assembler.VexRVMOp.EVPADDD;
 import static jdk.graal.compiler.asm.amd64.AMD64Assembler.VexRVMOp.EVPANDD;
-import static jdk.graal.compiler.asm.amd64.AMD64Assembler.VexRVMOp.EVPMULLD;
-import static jdk.graal.compiler.asm.amd64.AMD64Assembler.VexRVMOp.EVPORQ;
-import static jdk.graal.compiler.asm.amd64.AMD64Assembler.VexRVMOp.EVPXORD;
-import static jdk.graal.compiler.asm.amd64.AMD64Assembler.VexRVMOp.EVPSUBD;
-import static jdk.graal.compiler.asm.amd64.AMD64Assembler.VexRVMOp.EVPXORQ;
-import static jdk.graal.compiler.asm.amd64.AMD64Assembler.VexShiftOp.EVPSRAD;
+import static jdk.graal.compiler.asm.amd64.AMD64Assembler.VexRVMOp.EVPCMPEQD;
+import static jdk.graal.compiler.asm.amd64.AMD64Assembler.VexRVMOp.VPADDD;
+import static jdk.graal.compiler.asm.amd64.AMD64Assembler.VexRVMOp.VPAND;
+import static jdk.graal.compiler.asm.amd64.AMD64Assembler.VexRVMOp.VPANDN;
+import static jdk.graal.compiler.asm.amd64.AMD64Assembler.VexRVMOp.VPCMPEQD;
+import static jdk.graal.compiler.asm.amd64.AMD64Assembler.VexRVMOp.VPMULLD;
+import static jdk.graal.compiler.asm.amd64.AMD64Assembler.VexRVMOp.VPSUBD;
+import static jdk.graal.compiler.asm.amd64.AMD64Assembler.VexRVMOp.VPXOR;
+import static jdk.graal.compiler.asm.amd64.AMD64Assembler.VexShiftOp.VPSRAD;
+import static jdk.graal.compiler.asm.amd64.AMD64Assembler.VexShiftOp.VPSRLD;
+import static jdk.graal.compiler.asm.amd64.AMD64BaseAssembler.EVEXPrefixConfig.B0;
+import static jdk.graal.compiler.asm.amd64.AMD64BaseAssembler.EVEXPrefixConfig.Z0;
+import static jdk.graal.compiler.asm.amd64.AVXKind.AVXSize.YMM;
 import static jdk.graal.compiler.asm.amd64.AVXKind.AVXSize.ZMM;
-import static jdk.graal.compiler.lir.amd64.AMD64DilithiumSupport.load4Xmms;
-import static jdk.graal.compiler.lir.amd64.AMD64DilithiumSupport.store4Xmms;
 import static jdk.graal.compiler.lir.amd64.AMD64LIRHelper.recordExternalAddress;
-import static jdk.vm.ci.amd64.AMD64.rax;
+import static jdk.vm.ci.amd64.AMD64.k1;
+import static jdk.vm.ci.amd64.AMD64.k2;
+import static jdk.vm.ci.amd64.AMD64.k3;
+import static jdk.vm.ci.amd64.AMD64.k4;
 import static jdk.vm.ci.amd64.AMD64.r11;
 import static jdk.vm.ci.amd64.AMD64.r8;
+import static jdk.vm.ci.amd64.AMD64.rax;
 import static jdk.vm.ci.amd64.AMD64.rcx;
 import static jdk.vm.ci.amd64.AMD64.rdi;
 import static jdk.vm.ci.amd64.AMD64.rdx;
@@ -65,9 +74,6 @@ import static jdk.vm.ci.amd64.AMD64.xmm22;
 import static jdk.vm.ci.amd64.AMD64.xmm23;
 import static jdk.vm.ci.amd64.AMD64.xmm24;
 import static jdk.vm.ci.amd64.AMD64.xmm25;
-import static jdk.vm.ci.amd64.AMD64.xmm26;
-import static jdk.vm.ci.amd64.AMD64.xmm27;
-import static jdk.vm.ci.amd64.AMD64.xmm28;
 import static jdk.vm.ci.amd64.AMD64.xmm29;
 import static jdk.vm.ci.amd64.AMD64.xmm3;
 import static jdk.vm.ci.amd64.AMD64.xmm30;
@@ -81,8 +87,10 @@ import static jdk.vm.ci.amd64.AMD64.xmm9;
 import static jdk.vm.ci.code.ValueUtil.asRegister;
 
 import jdk.graal.compiler.asm.Label;
+import jdk.graal.compiler.asm.amd64.AMD64Assembler.AMD64SIMDInstructionEncoding;
 import jdk.graal.compiler.asm.amd64.AMD64Assembler.ConditionFlag;
 import jdk.graal.compiler.asm.amd64.AMD64MacroAssembler;
+import jdk.graal.compiler.asm.amd64.AVXKind.AVXSize;
 import jdk.graal.compiler.debug.GraalError;
 import jdk.graal.compiler.lir.LIRInstructionClass;
 import jdk.graal.compiler.lir.SyncPort;
@@ -93,8 +101,8 @@ import jdk.vm.ci.meta.AllocatableValue;
 import jdk.vm.ci.meta.Value;
 
 // @formatter:off
-@SyncPort(from = "https://github.com/openjdk/jdk25u/blob/c59e44a7aa2aeff0823830b698d524523b996650/src/hotspot/cpu/x86/stubGenerator_x86_64_dilithium.cpp#L763-L1018",
-          sha1 = "bc0aea164e8c5b04a46df8b895e023c94e355695")
+@SyncPort(from = "https://github.com/openjdk/jdk25u/blob/55f0d6f178721c93091e40244c2514c029f535f6/src/hotspot/cpu/x86/stubGenerator_x86_64_dilithium.cpp#L1065-L1322",
+          sha1 = "09eda6472e1414bfea7caf53cb097289115f92a0")
 // @formatter:on
 public final class AMD64DilithiumDecomposePolyOp extends AMD64LIRInstruction {
 
@@ -108,11 +116,13 @@ public final class AMD64DilithiumDecomposePolyOp extends AMD64LIRInstruction {
 
     @Def({OperandFlag.REG}) private Value resultValue;
 
+    private final boolean useAVX512;
     @Temp({OperandFlag.REG}) private Value[] temps;
 
     public AMD64DilithiumDecomposePolyOp(AllocatableValue resultValue, AllocatableValue inputValue, AllocatableValue lowPartValue, AllocatableValue highPartValue,
-                    AllocatableValue twoGamma2Value, AllocatableValue multiplierValue) {
+                    AllocatableValue twoGamma2Value, AllocatableValue multiplierValue, boolean useAVX512) {
         super(TYPE);
+        this.useAVX512 = useAVX512;
 
         GraalError.guarantee(asRegister(resultValue).equals(rax), "expect resultValue at rax, but was %s", resultValue);
         GraalError.guarantee(asRegister(inputValue).equals(rdi), "expect inputValue at rdi, but was %s", inputValue);
@@ -128,11 +138,15 @@ public final class AMD64DilithiumDecomposePolyOp extends AMD64LIRInstruction {
         this.twoGamma2Value = twoGamma2Value;
         this.multiplierValue = multiplierValue;
 
-        this.temps = new Value[]{
-                        rdi.asValue(), // input is clobbered by pointer adjustment
-                        rsi.asValue(), // lowPart is clobbered by pointer adjustment
-                        rdx.asValue(), // highPart is clobbered by pointer adjustment
+        this.temps = useAVX512 ? new Value[]{
+                        rdi.asValue(),
+                        rsi.asValue(),
+                        rdx.asValue(),
                         r11.asValue(),
+                        k1.asValue(),
+                        k2.asValue(),
+                        k3.asValue(),
+                        k4.asValue(),
                         xmm0.asValue(),
                         xmm1.asValue(),
                         xmm2.asValue(),
@@ -159,13 +173,32 @@ public final class AMD64DilithiumDecomposePolyOp extends AMD64LIRInstruction {
                         xmm23.asValue(),
                         xmm24.asValue(),
                         xmm25.asValue(),
-                        xmm26.asValue(),
-                        xmm27.asValue(),
-                        xmm28.asValue(),
                         xmm29.asValue(),
                         xmm30.asValue(),
                         xmm31.asValue(),
-        };
+        }
+                        : new Value[]{
+                                        rdi.asValue(),
+                                        rsi.asValue(),
+                                        rdx.asValue(),
+                                        r11.asValue(),
+                                        xmm0.asValue(),
+                                        xmm1.asValue(),
+                                        xmm2.asValue(),
+                                        xmm3.asValue(),
+                                        xmm4.asValue(),
+                                        xmm5.asValue(),
+                                        xmm6.asValue(),
+                                        xmm7.asValue(),
+                                        xmm8.asValue(),
+                                        xmm9.asValue(),
+                                        xmm10.asValue(),
+                                        xmm11.asValue(),
+                                        xmm12.asValue(),
+                                        xmm13.asValue(),
+                                        xmm14.asValue(),
+                                        xmm15.asValue(),
+                        };
     }
 
     @Override
@@ -181,235 +214,244 @@ public final class AMD64DilithiumDecomposePolyOp extends AMD64LIRInstruction {
         Register highPart = asRegister(highPartValue);
         Register rTwoGamma2 = asRegister(twoGamma2Value);
         Register rMultiplier = asRegister(multiplierValue);
-
-        Register len = r11;
-        Register result = asRegister(resultValue);
-        Register zero = xmm24;
-        Register one = xmm25;
-        Register qMinus1 = xmm26;
-        Register gamma2 = xmm27;
-        Register twoGamma2 = xmm28;
-        Register barrettMultiplier = xmm29;
-        Register barrettAddend = xmm30;
-        Register dilithiumQ = xmm31;
+        AVXSize size = useAVX512 ? ZMM : YMM;
+        AMD64SIMDInstructionEncoding encoding = useAVX512 ? AMD64SIMDInstructionEncoding.EVEX : AMD64SIMDInstructionEncoding.VEX;
+        AMD64DilithiumSupport helpers = new AMD64DilithiumSupport(masm, size);
 
         Label loop = new Label();
 
-        masm.emit(EVPXORD, zero, zero, zero, ZMM);
-        EVPTERNLOGD.emit(masm, ZMM, xmm0, xmm0, xmm0, 0xff);
-        masm.emit(EVPSUBD, one, zero, xmm0, ZMM);
+        Register len = r11;
 
-        EVPBROADCASTD.emit(masm, ZMM, dilithiumQ, recordExternalAddress(crb, AMD64DilithiumSupport.DILITHIUM_Q));
-        EVPBROADCASTD.emit(masm, ZMM, barrettAddend, recordExternalAddress(crb, AMD64DilithiumSupport.BARRETT_ADDEND));
+        Register one = xmm0;
+        Register gamma2 = xmm1;
+        Register twoGamma2 = xmm2;
+        Register barrettMultiplier = xmm3;
+        Register barrettAddend = xmm4;
+        Register dilithiumQ = xmm5;
+        // AVX512-only
+        Register zero = xmm29;
+        // AVX512-only
+        Register minusOne = xmm30;
+        // AVX512-only
+        Register qMinus1 = xmm31;
 
-        EVPBROADCASTD_GPR.emit(masm, ZMM, twoGamma2, rTwoGamma2);
-        EVPBROADCASTD_GPR.emit(masm, ZMM, barrettMultiplier, rMultiplier);
+        Register[] rPlus = {xmm6, xmm7, xmm16, xmm17};
+        Register[] quotient = {xmm8, xmm9, xmm18, xmm19};
+        Register[] r0 = {xmm10, xmm11, xmm20, xmm21};
+        Register[] mask = {xmm12, xmm13, xmm22, xmm23};
+        Register[] tmp1 = {xmm14, xmm15, xmm24, xmm25};
 
-        masm.emit(EVPSUBD, qMinus1, dilithiumQ, one, ZMM);
-        EVPSRAD.emit(masm, ZMM, gamma2, twoGamma2, 1);
+        // q
+        VPBROADCASTD.encoding(encoding).emit(masm, size, dilithiumQ, recordExternalAddress(crb, AMD64DilithiumSupport.DILITHIUM_Q));
+        // addend for Barrett reduction
+        VPBROADCASTD.encoding(encoding).emit(masm, size, barrettAddend, recordExternalAddress(crb, AMD64DilithiumSupport.BARRETT_ADDEND));
+        if (size == ZMM) {
+            // 0
+            VPXOR.encoding(encoding).emit(masm, size, zero, zero, zero);
+            // -1
+            EVPTERNLOGD.emit(masm, ZMM, minusOne, minusOne, minusOne, 0xff);
+            VPSRLD.encoding(encoding).emit(masm, size, one, minusOne, 31);
+            // q - 1
+            VPSUBD.encoding(encoding).emit(masm, size, qMinus1, dilithiumQ, one);
+            // 2 * gamma2
+            EVPBROADCASTD_GPR.emit(masm, size, twoGamma2, rTwoGamma2);
+        } else {
+            VPCMPEQD.emit(masm, size, one, one, one);
+            VPSRLD.encoding(encoding).emit(masm, size, one, one, 31);
+            masm.movdl(twoGamma2, rTwoGamma2);
+            // 2 * gamma2
+            VPBROADCASTD.encoding(encoding).emit(masm, size, twoGamma2, twoGamma2);
+        }
+
+        // gamma2
+        VPSRAD.encoding(encoding).emit(masm, size, gamma2, twoGamma2, 1);
+
+        if (size == ZMM) {
+            // multiplier for mod 2 * gamma2 reduce
+            EVPBROADCASTD_GPR.emit(masm, size, barrettMultiplier, rMultiplier);
+        } else {
+            masm.movdl(barrettMultiplier, rMultiplier);
+            VPBROADCASTD.encoding(encoding).emit(masm, size, barrettMultiplier, barrettMultiplier);
+        }
+
+        // Total payload is 1024 bytes
+        // Number of bytes per loop iteration
+        int memStep = 4 * 64;
+        // Register array length
+        int regCnt = 4;
+        if (size == YMM) {
+            memStep = 2 * 32;
+            regCnt = 2;
+        }
 
         masm.movl(len, 1024);
 
-        masm.align(preferredLoopAlignment(crb));
-        masm.bind(loop);
+        helpers.bindLoopHeader(crb, loop);
 
-        load4Xmms(masm, AMD64DilithiumSupport.XMM_0_3, input, 0);
-        masm.addq(input, 4 * AMD64DilithiumSupport.XMM_BYTES);
+        helpers.loadXmms(rPlus, input, 0);
 
-        // rplus in xmm0
-        // rplus = rplus - ((rplus + 5373807) >> 23) * dilithium_q;
-        masm.emit(EVPADDD, xmm4, xmm0, barrettAddend, ZMM);
-        masm.emit(EVPADDD, xmm5, xmm1, barrettAddend, ZMM);
-        masm.emit(EVPADDD, xmm6, xmm2, barrettAddend, ZMM);
-        masm.emit(EVPADDD, xmm7, xmm3, barrettAddend, ZMM);
+        masm.addq(input, memStep);
 
-        EVPSRAD.emit(masm, ZMM, xmm4, xmm4, 23);
-        EVPSRAD.emit(masm, ZMM, xmm5, xmm5, 23);
-        EVPSRAD.emit(masm, ZMM, xmm6, xmm6, 23);
-        EVPSRAD.emit(masm, ZMM, xmm7, xmm7, 23);
+        // rplus = rplus - ((rplus + 5373807) >> 23) * dilithiumQ;
+        for (int i = 0; i < regCnt; i++) {
+            VPADDD.encoding(encoding).emit(masm, size, tmp1[i], rPlus[i], barrettAddend);
+        }
 
-        masm.emit(EVPMULLD, xmm4, xmm4, dilithiumQ, ZMM);
-        masm.emit(EVPMULLD, xmm5, xmm5, dilithiumQ, ZMM);
-        masm.emit(EVPMULLD, xmm6, xmm6, dilithiumQ, ZMM);
-        masm.emit(EVPMULLD, xmm7, xmm7, dilithiumQ, ZMM);
+        for (int i = 0; i < regCnt; i++) {
+            VPSRAD.encoding(encoding).emit(masm, size, tmp1[i], tmp1[i], 23);
+        }
 
-        masm.emit(EVPSUBD, xmm0, xmm0, xmm4, ZMM);
-        masm.emit(EVPSUBD, xmm1, xmm1, xmm5, ZMM);
-        masm.emit(EVPSUBD, xmm2, xmm2, xmm6, ZMM);
-        masm.emit(EVPSUBD, xmm3, xmm3, xmm7, ZMM);
+        for (int i = 0; i < regCnt; i++) {
+            VPMULLD.encoding(encoding).emit(masm, size, tmp1[i], tmp1[i], dilithiumQ);
+        }
 
-        // rplus in xmm0
-        // rplus = rplus + ((rplus >> 31) & dilithium_q);
-        EVPSRAD.emit(masm, ZMM, xmm4, xmm0, 31);
-        EVPSRAD.emit(masm, ZMM, xmm5, xmm1, 31);
-        EVPSRAD.emit(masm, ZMM, xmm6, xmm2, 31);
-        EVPSRAD.emit(masm, ZMM, xmm7, xmm3, 31);
+        for (int i = 0; i < regCnt; i++) {
+            VPSUBD.encoding(encoding).emit(masm, size, rPlus[i], rPlus[i], tmp1[i]);
+        }
 
-        masm.emit(EVPANDD, xmm4, xmm4, dilithiumQ, ZMM);
-        masm.emit(EVPANDD, xmm5, xmm5, dilithiumQ, ZMM);
-        masm.emit(EVPANDD, xmm6, xmm6, dilithiumQ, ZMM);
-        masm.emit(EVPANDD, xmm7, xmm7, dilithiumQ, ZMM);
+        // rplus = rplus + ((rplus >> 31) & dilithiumQ);
+        for (int i = 0; i < regCnt; i++) {
+            VPSRAD.encoding(encoding).emit(masm, size, tmp1[i], rPlus[i], 31);
+        }
 
-        masm.emit(EVPADDD, xmm0, xmm0, xmm4, ZMM);
-        masm.emit(EVPADDD, xmm1, xmm1, xmm5, ZMM);
-        masm.emit(EVPADDD, xmm2, xmm2, xmm6, ZMM);
-        masm.emit(EVPADDD, xmm3, xmm3, xmm7, ZMM);
+        for (int i = 0; i < regCnt; i++) {
+            VPAND.encoding(encoding).emit(masm, size, tmp1[i], tmp1[i], dilithiumQ);
+        }
 
-        // rplus in xmm0
+        for (int i = 0; i < regCnt; i++) {
+            VPADDD.encoding(encoding).emit(masm, size, rPlus[i], rPlus[i], tmp1[i]);
+        }
+
         // int quotient = (rplus * barrettMultiplier) >> 22;
-        masm.emit(EVPMULLD, xmm4, xmm0, barrettMultiplier, ZMM);
-        masm.emit(EVPMULLD, xmm5, xmm1, barrettMultiplier, ZMM);
-        masm.emit(EVPMULLD, xmm6, xmm2, barrettMultiplier, ZMM);
-        masm.emit(EVPMULLD, xmm7, xmm3, barrettMultiplier, ZMM);
+        for (int i = 0; i < regCnt; i++) {
+            VPMULLD.encoding(encoding).emit(masm, size, quotient[i], rPlus[i], barrettMultiplier);
+        }
 
-        EVPSRAD.emit(masm, ZMM, xmm4, xmm4, 22);
-        EVPSRAD.emit(masm, ZMM, xmm5, xmm5, 22);
-        EVPSRAD.emit(masm, ZMM, xmm6, xmm6, 22);
-        EVPSRAD.emit(masm, ZMM, xmm7, xmm7, 22);
+        for (int i = 0; i < regCnt; i++) {
+            VPSRAD.encoding(encoding).emit(masm, size, quotient[i], quotient[i], 22);
+        }
 
-        // quotient in xmm4
         // int r0 = rplus - quotient * twoGamma2;
-        masm.emit(EVPMULLD, xmm8, xmm4, twoGamma2, ZMM);
-        masm.emit(EVPMULLD, xmm9, xmm5, twoGamma2, ZMM);
-        masm.emit(EVPMULLD, xmm10, xmm6, twoGamma2, ZMM);
-        masm.emit(EVPMULLD, xmm11, xmm7, twoGamma2, ZMM);
+        for (int i = 0; i < regCnt; i++) {
+            VPMULLD.encoding(encoding).emit(masm, size, r0[i], quotient[i], twoGamma2);
+        }
 
-        masm.emit(EVPSUBD, xmm8, xmm0, xmm8, ZMM);
-        masm.emit(EVPSUBD, xmm9, xmm1, xmm9, ZMM);
-        masm.emit(EVPSUBD, xmm10, xmm2, xmm10, ZMM);
-        masm.emit(EVPSUBD, xmm11, xmm3, xmm11, ZMM);
+        for (int i = 0; i < regCnt; i++) {
+            VPSUBD.encoding(encoding).emit(masm, size, r0[i], rPlus[i], r0[i]);
+        }
 
-        // r0 in xmm8
         // int mask = (twoGamma2 - r0) >> 22;
-        masm.emit(EVPSUBD, xmm12, twoGamma2, xmm8, ZMM);
-        masm.emit(EVPSUBD, xmm13, twoGamma2, xmm9, ZMM);
-        masm.emit(EVPSUBD, xmm14, twoGamma2, xmm10, ZMM);
-        masm.emit(EVPSUBD, xmm15, twoGamma2, xmm11, ZMM);
+        for (int i = 0; i < regCnt; i++) {
+            VPSUBD.encoding(encoding).emit(masm, size, mask[i], twoGamma2, r0[i]);
+        }
 
-        EVPSRAD.emit(masm, ZMM, xmm12, xmm12, 22);
-        EVPSRAD.emit(masm, ZMM, xmm13, xmm13, 22);
-        EVPSRAD.emit(masm, ZMM, xmm14, xmm14, 22);
-        EVPSRAD.emit(masm, ZMM, xmm15, xmm15, 22);
+        for (int i = 0; i < regCnt; i++) {
+            VPSRAD.encoding(encoding).emit(masm, size, mask[i], mask[i], 22);
+        }
 
-        // mask in xmm12
         // r0 -= (mask & twoGamma2);
-        masm.emit(EVPANDD, xmm16, xmm12, twoGamma2, ZMM);
-        masm.emit(EVPANDD, xmm17, xmm13, twoGamma2, ZMM);
-        masm.emit(EVPANDD, xmm18, xmm14, twoGamma2, ZMM);
-        masm.emit(EVPANDD, xmm19, xmm15, twoGamma2, ZMM);
+        for (int i = 0; i < regCnt; i++) {
+            VPAND.encoding(encoding).emit(masm, size, tmp1[i], mask[i], twoGamma2);
+        }
 
-        masm.emit(EVPSUBD, xmm8, xmm8, xmm16, ZMM);
-        masm.emit(EVPSUBD, xmm9, xmm9, xmm17, ZMM);
-        masm.emit(EVPSUBD, xmm10, xmm10, xmm18, ZMM);
-        masm.emit(EVPSUBD, xmm11, xmm11, xmm19, ZMM);
+        for (int i = 0; i < regCnt; i++) {
+            VPSUBD.encoding(encoding).emit(masm, size, r0[i], r0[i], tmp1[i]);
+        }
 
-        // r0 in xmm8
         // quotient += (mask & 1);
-        masm.emit(EVPANDD, xmm16, xmm12, one, ZMM);
-        masm.emit(EVPANDD, xmm17, xmm13, one, ZMM);
-        masm.emit(EVPANDD, xmm18, xmm14, one, ZMM);
-        masm.emit(EVPANDD, xmm19, xmm15, one, ZMM);
+        for (int i = 0; i < regCnt; i++) {
+            VPAND.encoding(encoding).emit(masm, size, tmp1[i], mask[i], one);
+        }
 
-        masm.emit(EVPADDD, xmm4, xmm4, xmm16, ZMM);
-        masm.emit(EVPADDD, xmm5, xmm5, xmm17, ZMM);
-        masm.emit(EVPADDD, xmm6, xmm6, xmm18, ZMM);
-        masm.emit(EVPADDD, xmm7, xmm7, xmm19, ZMM);
+        for (int i = 0; i < regCnt; i++) {
+            VPADDD.encoding(encoding).emit(masm, size, quotient[i], quotient[i], tmp1[i]);
+        }
 
         // mask = (twoGamma2 / 2 - r0) >> 31;
-        masm.emit(EVPSUBD, xmm12, gamma2, xmm8, ZMM);
-        masm.emit(EVPSUBD, xmm13, gamma2, xmm9, ZMM);
-        masm.emit(EVPSUBD, xmm14, gamma2, xmm10, ZMM);
-        masm.emit(EVPSUBD, xmm15, gamma2, xmm11, ZMM);
+        for (int i = 0; i < regCnt; i++) {
+            VPSUBD.encoding(encoding).emit(masm, size, mask[i], gamma2, r0[i]);
+        }
 
-        EVPSRAD.emit(masm, ZMM, xmm12, xmm12, 31);
-        EVPSRAD.emit(masm, ZMM, xmm13, xmm13, 31);
-        EVPSRAD.emit(masm, ZMM, xmm14, xmm14, 31);
-        EVPSRAD.emit(masm, ZMM, xmm15, xmm15, 31);
+        for (int i = 0; i < regCnt; i++) {
+            VPSRAD.encoding(encoding).emit(masm, size, mask[i], mask[i], 31);
+        }
 
         // r0 -= (mask & twoGamma2);
-        masm.emit(EVPANDD, xmm16, xmm12, twoGamma2, ZMM);
-        masm.emit(EVPANDD, xmm17, xmm13, twoGamma2, ZMM);
-        masm.emit(EVPANDD, xmm18, xmm14, twoGamma2, ZMM);
-        masm.emit(EVPANDD, xmm19, xmm15, twoGamma2, ZMM);
+        for (int i = 0; i < regCnt; i++) {
+            VPAND.encoding(encoding).emit(masm, size, tmp1[i], mask[i], twoGamma2);
+        }
 
-        masm.emit(EVPSUBD, xmm8, xmm8, xmm16, ZMM);
-        masm.emit(EVPSUBD, xmm9, xmm9, xmm17, ZMM);
-        masm.emit(EVPSUBD, xmm10, xmm10, xmm18, ZMM);
-        masm.emit(EVPSUBD, xmm11, xmm11, xmm19, ZMM);
+        for (int i = 0; i < regCnt; i++) {
+            VPSUBD.encoding(encoding).emit(masm, size, r0[i], r0[i], tmp1[i]);
+        }
 
-        // r0 in xmm8
         // quotient += (mask & 1);
-        masm.emit(EVPANDD, xmm16, xmm12, one, ZMM);
-        masm.emit(EVPANDD, xmm17, xmm13, one, ZMM);
-        masm.emit(EVPANDD, xmm18, xmm14, one, ZMM);
-        masm.emit(EVPANDD, xmm19, xmm15, one, ZMM);
+        for (int i = 0; i < regCnt; i++) {
+            VPAND.encoding(encoding).emit(masm, size, tmp1[i], mask[i], one);
+        }
 
-        masm.emit(EVPADDD, xmm4, xmm4, xmm16, ZMM);
-        masm.emit(EVPADDD, xmm5, xmm5, xmm17, ZMM);
-        masm.emit(EVPADDD, xmm6, xmm6, xmm18, ZMM);
-        masm.emit(EVPADDD, xmm7, xmm7, xmm19, ZMM);
+        for (int i = 0; i < regCnt; i++) {
+            VPADDD.encoding(encoding).emit(masm, size, quotient[i], quotient[i], tmp1[i]);
+        }
+        // r1 in rPlus
+        // int r1 = rplus - r0 - (dilithiumQ - 1);
+        // 0 if rplus - r0 == (dilithiumQ - 1), -1 otherwise
+        // r1 = (r1 | (-r1)) >> 31;
+        for (int i = 0; i < regCnt; i++) {
+            VPSUBD.encoding(encoding).emit(masm, size, rPlus[i], rPlus[i], r0[i]);
+        }
 
-        // quotient in xmm4
-        // int r1 = rplus - r0 - (dilithium_q - 1);
-        masm.emit(EVPSUBD, xmm16, xmm0, xmm8, ZMM);
-        masm.emit(EVPSUBD, xmm17, xmm1, xmm9, ZMM);
-        masm.emit(EVPSUBD, xmm18, xmm2, xmm10, ZMM);
-        masm.emit(EVPSUBD, xmm19, xmm3, xmm11, ZMM);
+        if (size == ZMM) {
+            Register[] eqMsk = {k1, k2, k3, k4};
+            for (int i = 0; i < regCnt; i++) {
+                EVPCMPEQD.emit(masm, ZMM, eqMsk[i], rPlus[i], qMinus1);
+            }
 
-        masm.emit(EVPSUBD, xmm16, xmm16, qMinus1, ZMM);
-        masm.emit(EVPSUBD, xmm17, xmm17, qMinus1, ZMM);
-        masm.emit(EVPSUBD, xmm18, xmm18, qMinus1, ZMM);
-        masm.emit(EVPSUBD, xmm19, xmm19, qMinus1, ZMM);
+            // add -1 or keep as is, using eqMsk as filter
+            // r0 += ~r1;
+            for (int i = 0; i < regCnt; i++) {
+                EVPADDD.emit(masm, ZMM, r0[i], r0[i], minusOne, eqMsk[i], Z0, B0);
+            }
 
-        // r1 in xmm16
-        // r1 = (r1 | (-r1)) >> 31; // 0 if rplus - r0 == (dilithium_q - 1), -1 otherwise
-        masm.emit(EVPSUBD, xmm20, zero, xmm16, ZMM);
-        masm.emit(EVPSUBD, xmm21, zero, xmm17, ZMM);
-        masm.emit(EVPSUBD, xmm22, zero, xmm18, ZMM);
-        masm.emit(EVPSUBD, xmm23, zero, xmm19, ZMM);
+            // r1 in quotient
+            // copy 0 or keep as is, using eqMsk as filter
+            // r1 = r1 & quotient;
+            for (int i = 0; i < regCnt; i++) {
+                EVPANDD.emit(masm, ZMM, quotient[i], quotient[i], zero, eqMsk[i], Z0, B0);
+            }
+        } else {
+            Register qMinusOneAVX2 = tmp1[0];
+            // q - 1
+            VPSUBD.encoding(encoding).emit(masm, size, qMinusOneAVX2, dilithiumQ, one);
 
-        masm.emit(EVPORQ, xmm16, xmm16, xmm20, ZMM);
-        masm.emit(EVPORQ, xmm17, xmm17, xmm21, ZMM);
-        masm.emit(EVPORQ, xmm18, xmm18, xmm22, ZMM);
-        masm.emit(EVPORQ, xmm19, xmm19, xmm23, ZMM);
+            for (int i = 0; i < regCnt; i++) {
+                VPCMPEQD.emit(masm, size, mask[i], rPlus[i], qMinusOneAVX2);
+            }
 
-        masm.emit(EVPSUBD, xmm12, zero, one, ZMM);
+            // r0 += ~r1;
+            // mask already negated
+            for (int i = 0; i < regCnt; i++) {
+                VPADDD.encoding(encoding).emit(masm, size, r0[i], r0[i], mask[i]);
+            }
 
-        // r1 in xmm0
-        // r0 += ~r1;
-        EVPSRAD.emit(masm, ZMM, xmm0, xmm16, 31);
-        EVPSRAD.emit(masm, ZMM, xmm1, xmm17, 31);
-        EVPSRAD.emit(masm, ZMM, xmm2, xmm18, 31);
-        EVPSRAD.emit(masm, ZMM, xmm3, xmm19, 31);
+            // r1 in quotient
+            // r1 = r1 & quotient;
+            for (int i = 0; i < regCnt; i++) {
+                VPANDN.emit(masm, size, quotient[i], mask[i], quotient[i]);
+            }
+        }
 
-        masm.emit(EVPXORQ, xmm20, xmm0, xmm12, ZMM);
-        masm.emit(EVPXORQ, xmm21, xmm1, xmm12, ZMM);
-        masm.emit(EVPXORQ, xmm22, xmm2, xmm12, ZMM);
-        masm.emit(EVPXORQ, xmm23, xmm3, xmm12, ZMM);
-
-        masm.emit(EVPADDD, xmm8, xmm8, xmm20, ZMM);
-        masm.emit(EVPADDD, xmm9, xmm9, xmm21, ZMM);
-        masm.emit(EVPADDD, xmm10, xmm10, xmm22, ZMM);
-        masm.emit(EVPADDD, xmm11, xmm11, xmm23, ZMM);
-
-        // r0 in xmm8
-        // r1 = r1 & quotient;
-        masm.emit(EVPANDD, xmm0, xmm4, xmm0, ZMM);
-        masm.emit(EVPANDD, xmm1, xmm5, xmm1, ZMM);
-        masm.emit(EVPANDD, xmm2, xmm6, xmm2, ZMM);
-        masm.emit(EVPANDD, xmm3, xmm7, xmm3, ZMM);
-
-        // r1 in xmm0
+        // r1 in quotient
         // lowPart[m] = r0;
         // highPart[m] = r1;
-        store4Xmms(masm, highPart, 0, AMD64DilithiumSupport.XMM_0_3);
-        store4Xmms(masm, lowPart, 0, AMD64DilithiumSupport.XMM_8_11);
+        helpers.storeXmms(highPart, 0, quotient);
+        helpers.storeXmms(lowPart, 0, r0);
 
-        masm.addq(highPart, 4 * AMD64DilithiumSupport.XMM_BYTES);
-        masm.addq(lowPart, 4 * AMD64DilithiumSupport.XMM_BYTES);
-        masm.subl(len, 4 * AMD64DilithiumSupport.XMM_BYTES);
-        masm.jcc(ConditionFlag.NotEqual, loop);
+        masm.addq(highPart, memStep);
+        masm.addq(lowPart, memStep);
+        masm.sublAndJcc(len, memStep, ConditionFlag.NotEqual, loop, false);
 
-        masm.xorl(result, result);
+        // The intrinsic returns zero. The Java implementation returns one.
+        masm.movq(asRegister(resultValue), 0);
     }
 }

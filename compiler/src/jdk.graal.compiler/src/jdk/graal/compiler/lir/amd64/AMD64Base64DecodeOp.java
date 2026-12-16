@@ -104,8 +104,8 @@ import jdk.vm.ci.meta.AllocatableValue;
 import jdk.vm.ci.meta.Value;
 
 // @formatter:off
-@SyncPort(from = "https://github.com/openjdk/jdk25u/blob/d91e3ef51121f605d6060d61571a2266adb74ca0/src/hotspot/cpu/x86/stubGenerator_x86_64.cpp#L2326-L3002",
-          sha1 = "980048eb20961d899fe5e033eb15121903fcc0a7")
+@SyncPort(from = "https://github.com/openjdk/jdk25u/blob/25bb7d35dcc1a7092eca2ba08124c85b3deec8a2/src/hotspot/cpu/x86/stubGenerator_x86_64.cpp#L2326-L3006",
+          sha1 = "8dc192bd26bf30d402e3c24fd3590a842f71f43f")
 // @formatter:on
 @Opcode("AMD64_BASE64_DECODE_BLOCK")
 public final class AMD64Base64DecodeOp extends AMD64LIRInstruction {
