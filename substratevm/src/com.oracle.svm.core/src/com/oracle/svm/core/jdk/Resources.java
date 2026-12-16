@@ -146,9 +146,9 @@ public final class Resources {
      * com.oracle.svm.hosted.ModuleLayerFeature}.
      */
     private final EconomicMap<ModuleResourceKey, ConditionalRuntimeValue<ResourceStorageEntryBase>> resources = ImageHeapMap.createNonLayeredMap();
-    /* Guarded by resources; indexes all loader variants for module/name metadata updates. */
+    /* Guarded by resources; indexes all loader variants until resource registration is sealed. */
     @Platforms(Platform.HOSTED_ONLY.class) //
-    private final Map<ResourceMetadataKey, List<ModuleResourceKey>> resourceMetadataIndex = new HashMap<>();
+    private Map<ResourceMetadataKey, List<ModuleResourceKey>> resourceMetadataIndex = new HashMap<>();
 
     @Platforms(Platform.HOSTED_ONLY.class)
     private record ResourceMetadataKey(String moduleName, String resourceName) {
@@ -376,18 +376,27 @@ public final class Resources {
     @Platforms(Platform.HOSTED_ONLY.class)
     public void addResourceMetadata(Module module, String resourceName, RuntimeDynamicAccessMetadata dynamicAccessMetadata) {
         synchronized (resources) {
+            VMError.guarantee(resourceMetadataIndex != null, "Trying to update resource metadata after resource registration was sealed.");
             List<ModuleResourceKey> keys = resourceMetadataIndex.get(new ResourceMetadataKey(moduleName(module), resourceName));
             if (keys != null) {
                 for (ModuleResourceKey key : keys) {
-                    putResource(key, mergeResourceMetadata(resources.get(key), dynamicAccessMetadata));
+                    mergeResourceMetadata(key, resources.get(key), dynamicAccessMetadata);
                 }
             }
         }
     }
 
     @Platforms(Platform.HOSTED_ONLY.class)
+    public void releaseResourceMetadataIndex() {
+        synchronized (resources) {
+            resourceMetadataIndex = null;
+        }
+    }
+
+    @Platforms(Platform.HOSTED_ONLY.class)
     private void putResource(ModuleResourceKey key, ConditionalRuntimeValue<ResourceStorageEntryBase> entry) {
         assert Thread.holdsLock(resources) : "Resource storage and metadata index must be updated under the same lock";
+        VMError.guarantee(resourceMetadataIndex != null, "Trying to write a resource entry after resource registration was sealed.");
         if (resources.put(key, entry) == null) {
             ResourceMetadataKey metadataKey = new ResourceMetadataKey(key.getModuleName(), key.resource());
             resourceMetadataIndex.computeIfAbsent(metadataKey, _ -> new ArrayList<>(1)).add(key);
@@ -501,7 +510,7 @@ public final class Resources {
                 if (entry == null) {
                     addResource(key, new ConditionalRuntimeValue<>(dynamicAccessMetadata, NEGATIVE_QUERY_MARKER));
                 } else {
-                    putResource(key, mergeResourceMetadata(entry, dynamicAccessMetadata));
+                    mergeResourceMetadata(key, entry, dynamicAccessMetadata);
                 }
                 return;
             }
@@ -537,7 +546,7 @@ public final class Resources {
              * variants. Keep the first storage entry, but merge dynamic access metadata so duplicate
              * conditional registrations remain available when any of their conditions is satisfied.
              */
-            putResource(key, mergeResourceMetadata(entry, dynamicAccessMetadata));
+            mergeResourceMetadata(key, entry, dynamicAccessMetadata);
             return;
         }
         resourceEntry.addData(data, rootId);
@@ -564,12 +573,15 @@ public final class Resources {
     }
 
     @Platforms(Platform.HOSTED_ONLY.class)
-    private static ConditionalRuntimeValue<ResourceStorageEntryBase> mergeResourceMetadata(ConditionalRuntimeValue<ResourceStorageEntryBase> current,
+    private void mergeResourceMetadata(ModuleResourceKey key, ConditionalRuntimeValue<ResourceStorageEntryBase> current,
                     RuntimeDynamicAccessMetadata dynamicAccessMetadata) {
         RuntimeDynamicAccessMetadata currentMetadata = current.getDynamicAccessMetadata();
         RuntimeDynamicAccessMetadata newMetadata = RuntimeDynamicAccessMetadata.merge(currentMetadata, dynamicAccessMetadata)
                         .withPreserved(currentMetadata.isPreserved() || dynamicAccessMetadata.isPreserved());
-        return new ConditionalRuntimeValue<>(newMetadata, current.getValueUnconditionally());
+        /* A map write marks the image heap map for copying and rescanning. */
+        if (newMetadata != currentMetadata) {
+            putResource(key, new ConditionalRuntimeValue<>(newMetadata, current.getValueUnconditionally()));
+        }
     }
 
     @Platforms(Platform.HOSTED_ONLY.class)
