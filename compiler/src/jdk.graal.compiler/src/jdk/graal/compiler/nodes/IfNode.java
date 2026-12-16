@@ -141,6 +141,20 @@ public final class IfNode extends ControlSplitNode implements Simplifiable, LIRL
         invertedLoopId = loop.getInversionId();
     }
 
+    /**
+     * Identifies the counted test that was selected when splitting the loop. Cloning copies this
+     * ID as explained in {@link LoopBeginNode.PartialUnrollTestId}.
+     */
+    private LoopBeginNode.PartialUnrollTestId partialUnrollTestId;
+
+    boolean isCountedLoopTest(LoopBeginNode loop) {
+        return partialUnrollTestId != null && partialUnrollTestId == loop.getPartialUnrollTestId();
+    }
+
+    void setCountedLoop(LoopBeginNode loop) {
+        partialUnrollTestId = loop.getPartialUnrollTestId();
+    }
+
     @Override
     protected void afterClone(Node other) {
         super.afterClone(other);

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2024, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2024, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -26,20 +26,28 @@ package jdk.graal.compiler.loop.test;
 
 import static jdk.graal.compiler.api.directives.GraalDirectives.injectBranchProbability;
 
+import org.graalvm.collections.EconomicMap;
 import org.junit.Test;
 
 import jdk.graal.compiler.api.directives.GraalDirectives;
 import jdk.graal.compiler.core.test.GraalCompilerTest;
+import jdk.graal.compiler.debug.GraalError;
 import jdk.graal.compiler.graph.iterators.NodeIterable;
+import jdk.graal.compiler.loop.phases.AggressivePartialUnrollPhase;
 import jdk.graal.compiler.loop.phases.LoopInversionPhase;
+import jdk.graal.compiler.loop.phases.LoopTransformations;
 import jdk.graal.compiler.loop.phases.SimpleLoopPartialUnrollPhase;
 import jdk.graal.compiler.loop.phases.LoopUnswitchingPhase;
+import jdk.graal.compiler.nodes.IfNode;
 import jdk.graal.compiler.nodes.LoopBeginNode;
 import jdk.graal.compiler.nodes.StructuredGraph;
 import jdk.graal.compiler.nodes.StructuredGraph.AllowAssumptions;
 import jdk.graal.compiler.nodes.loop.DefaultLoopPolicies;
+import jdk.graal.compiler.nodes.loop.Loop;
+import jdk.graal.compiler.nodes.loop.LoopsData;
 import jdk.graal.compiler.phases.common.CanonicalizerPhase;
 import jdk.graal.compiler.phases.common.DisableOverflownCountedLoopsPhase;
+import jdk.graal.compiler.phases.common.FloatingReadPhase;
 import jdk.graal.compiler.phases.common.FrameStateAssignmentPhase;
 import jdk.graal.compiler.phases.common.GuardLoweringPhase;
 import jdk.graal.compiler.phases.common.HighTierLoweringPhase;
@@ -142,6 +150,85 @@ public class LoopFragmentTest extends GraalCompilerTest {
         OptionValues options = new OptionValues(getInitialOptions(), LoopInversionPhase.Options.LoopInversion, false);
         test(options, "testUnswitchPattern1", 100);
         test(options, "testUnswitchPattern2", 100);
+    }
+
+    /** Independent head and tail limits allow counted-loop detection to select either exit. */
+    public static int headAndTailLimits(int offset, int headLimit, int tailLimit) {
+        int i = 1;
+        do {
+            if (i + offset >= headLimit) {
+                break;
+            }
+            GraalDirectives.sideEffect(i);
+        } while (++i < tailLimit);
+        return i;
+    }
+
+    /**
+     * Models inversion history surviving duplication while the copied tail test needs its own
+     * entry proof. Splitting must preserve the chosen head test for subsequent unrolling.
+     */
+    @Test
+    public void testHeadCountedSplitWithInversionHistory() {
+        StructuredGraph graph = parseEager(getResolvedJavaMethod("headAndTailLimits"), AllowAssumptions.NO);
+        new DisableOverflownCountedLoopsPhase().apply(graph);
+        CanonicalizerPhase canonicalizer = createCanonicalizerPhase();
+        new PartialEscapePhase(true, canonicalizer, getInitialOptions()).apply(graph, getDefaultHighTierContext());
+        canonicalizer.apply(graph, getDefaultHighTierContext());
+        LoopBeginNode header = graph.getNodes(LoopBeginNode.TYPE).first();
+        header.setCompilerInverted();
+        Loop loop = getDefaultHighTierContext().getLoopsDataProvider().getLoopsData(graph).loop(header);
+        GraalError.guarantee(loop.detectCounted() && !loop.counted().isInverted(), "Expected counting by the head limit");
+        IfNode originalTest = loop.counted().getLimitTest();
+        LoopTransformations.PreMainPostResult split = LoopTransformations.insertPrePostLoops(loop);
+        LoopsData loops = getDefaultHighTierContext().getLoopsDataProvider().getLoopsData(graph);
+        Loop pre = loops.loop(split.getPreLoop());
+        GraalError.guarantee(pre.detectCounted() && pre.counted().getLimitTest() == originalTest, "Pre loop changed counted test");
+        Loop main = loops.loop(split.getMainLoop());
+        GraalError.guarantee(main.detectCounted(), "Expected a counted main loop");
+        GraalError.guarantee(main.counted().getLimitTest() == split.getMainLoopFragment().getDuplicatedNode(originalTest), "Main loop changed counted test");
+        Loop post = loops.loop(split.getPostLoop());
+        GraalError.guarantee(post.detectCounted(), "Expected a counted post loop");
+        GraalError.guarantee(post.counted().getLimitTest() == split.getPostLoopFragment().getDuplicatedNode(originalTest), "Post loop changed counted test");
+        LoopTransformations.partialUnroll(main, EconomicMap.create());
+    }
+
+    static int postLoopLimit;
+
+    /** The field read initially prevents the head test from being selected as the counted test. */
+    public static int postLoopCounter(int i) {
+        int trips = 0;
+        do {
+            if (injectBranchProbability(0.001, i >= postLoopLimit)) {
+                break;
+            }
+            GraalDirectives.blackhole(i);
+            i += 2;
+        } while (GraalDirectives.injectIterationCount(400, ++trips < 400));
+        return i;
+    }
+
+    /** Floating the field read must not apply the trip counter's overflow proof to another counter. */
+    @Test
+    public void testPostLoopOverflowProof() {
+        OptionValues options = new OptionValues(getInitialOptions(), AggressivePartialUnrollPhase.Options.ForceUnroll, true);
+        StructuredGraph graph = parseEager("postLoopCounter", AllowAssumptions.NO, options);
+        new DisableOverflownCountedLoopsPhase().apply(graph);
+        CanonicalizerPhase canonicalizer = createCanonicalizerPhase();
+        new PartialEscapePhase(true, canonicalizer, options).apply(graph, getDefaultHighTierContext());
+        canonicalizer.apply(graph, getDefaultHighTierContext());
+        new AggressivePartialUnrollPhase(new DefaultLoopPolicies(), canonicalizer).apply(graph, getDefaultHighTierContext());
+        LoopBeginNode header = graph.getNodes(LoopBeginNode.TYPE).filter(node -> ((LoopBeginNode) node).isPostLoop()).first();
+        GraalError.guarantee(header != null, "Expected a post loop");
+        Loop post = getDefaultHighTierContext().getLoopsDataProvider().getLoopsData(graph).loop(header);
+        GraalError.guarantee(post.detectCounted() && post.counted().counterNeverOverflows(), "Expected the trip counter's overflow proof");
+        IfNode originalTest = post.counted().getLimitTest();
+        new HighTierLoweringPhase(canonicalizer, true).apply(graph, getDefaultHighTierContext());
+        new FloatingReadPhase(canonicalizer).apply(graph, getDefaultHighTierContext());
+        post = getDefaultHighTierContext().getLoopsDataProvider().getLoopsData(graph).loop(header);
+        GraalError.guarantee(post.detectCounted(), "Expected a counted post loop after floating reads");
+        GraalError.guarantee(!post.counted().counterNeverOverflows() || post.counted().getLimitTest() == originalTest,
+                        "Post loop applied an overflow proof to another counted test");
     }
 
 }

@@ -944,9 +944,7 @@ public class Loop {
         while (canSkipBodyNode(loopStartNode, true)) {
             loopStartNode = ((FixedWithNextNode) loopStartNode).next();
         }
-        // A split tail-counted loop must keep its tail exit: the head exit bypasses the post loop.
-        // See LoopBeginNode.setTailCountedPreMainPost() for the two exit destinations.
-        if (loopStartNode instanceof IfNode && !loopBegin.isTailCountedPreMainPost()) {
+        if (loopStartNode instanceof IfNode) {
             CountedLoopInfo countedLoopInfo = detectCountedLoopIf((IfNode) loopStartNode, IfPosition.LoopStart, false);
             if (countedLoopInfo != null) {
                 counted = countedLoopInfo;
@@ -1113,6 +1111,10 @@ public class Loop {
      */
     CountedLoopInfo detectCountedLoopIf(IfNode ifNode, IfPosition ifPosition, boolean ignoreProtection, NodeBitMap knownToBeInvariantNodesAfter) {
         LoopBeginNode loopBegin = loopBegin();
+        /* Reject candidates other than the counted test that was selected when splitting the loop. */
+        if (!loopBegin.isAllowedCountedLoopTest(ifNode)) {
+            return null;
+        }
         boolean negated = false;
         if (!isCfgLoopExit(ifNode.falseSuccessor())) {
             if (!isCfgLoopExit(ifNode.trueSuccessor())) {
