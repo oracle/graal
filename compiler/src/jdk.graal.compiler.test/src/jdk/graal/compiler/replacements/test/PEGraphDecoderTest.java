@@ -288,7 +288,7 @@ public class PEGraphDecoderTest extends GraalCompilerTest {
             targetGraph = new StructuredGraph.Builder(debug.getOptions(), debug, AllowAssumptions.YES).method(testMethod).build();
             GraphBuilderPhase.Instance instance = new TestGraphBuilderPhase.Instance(getProviders(), graphBuilderConfig, OptimisticOptimizations.NONE, null);
             KnownTruffleTypes types = new KnownTruffleTypes((TruffleCompilerRuntime) Truffle.getRuntime(), getMetaAccess(), getConstantReflection());
-            CachingPEGraphDecoder decoder = new CachingPEGraphDecoder(getTarget().arch, targetGraph, getProviders(), getProviders(), types, graphBuilderConfig,
+            CachingPEGraphDecoder decoder = new CachingPEGraphDecoder(getTarget().arch, targetGraph, null, getProviders(), getProviders(), types, graphBuilderConfig,
                             null, null, new InlineInvokePlugin[]{new InlineAll()}, null, null, null, null, graphCache, () -> null, instance, false, false, true);
 
             decoder.decode(testMethod);
