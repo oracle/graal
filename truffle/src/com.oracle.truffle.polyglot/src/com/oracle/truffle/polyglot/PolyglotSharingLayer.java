@@ -285,6 +285,30 @@ final class PolyglotSharingLayer {
         return (s == null || s.contextPolicy == ContextPolicy.EXCLUSIVE) && !engine.isStoreEngine();
     }
 
+    void bindToSingleContext(PolyglotContextImpl context) {
+        assert Thread.holdsLock(engine.lock);
+        assert shared.claimedCount == 1;
+        shared.contextPolicy = ContextPolicy.EXCLUSIVE;
+        shared.singleContextValue.reset();
+        shared.singleContextValue.update(context);
+        for (PolyglotLanguageInstance instance : shared.instances) {
+            if (instance != null && !instance.language.isHost()) {
+                instance.singleLanguageContext.reset();
+                EngineAccessor.LANGUAGE.initializeSingleContext(instance.spi);
+            }
+        }
+    }
+
+    PolyglotContextImpl preInitializeBound() {
+        assert Thread.holdsLock(engine.lock);
+        assert shared.claimedCount == 0;
+        PolyglotContextImpl context = PolyglotContextImpl.preinitialize(engine, shared.preinitConfig, this, getInitializedLanguages(), false);
+        if (context == null) {
+            throw PolyglotEngineException.illegalState("The prepared layer is incompatible with the bound context.");
+        }
+        return context;
+    }
+
     public void preInitialize(int contextCount) {
         assert Thread.holdsLock(engine.lock);
         assert engine.isSharingEnabled(null);
@@ -316,19 +340,8 @@ final class PolyglotSharingLayer {
         }
         PolyglotContextImpl preinitContext = s.preInitializedContexts.getFirst();
 
-        Map<PolyglotLanguage, OptionValuesImpl> newLanguageOptions = collectLanguageOptions(config, getInitializedLanguages());
-        // we eagerly check options to avoid that patching later on fails.
-        if (!areLanguageOptionsCompatible(s, s.previousLanguageOptions, newLanguageOptions)) {
-
-            if (engine.getEngineOptionValues().get(PolyglotEngineOptions.TraceCodeSharing)) {
-                traceContextPreinit(false, s, preinitContext, s.previousLanguageOptions, newLanguageOptions);
-            }
-
+        if (!arePreinitializedContextOptionsCompatible(config, preinitContext)) {
             return null;
-        }
-
-        if (engine.getEngineOptionValues().get(PolyglotEngineOptions.TraceCodeSharing)) {
-            traceContextPreinit(true, s, preinitContext, s.previousLanguageOptions, newLanguageOptions);
         }
 
         s.preInitializedContexts.removeFirst();
@@ -336,6 +349,15 @@ final class PolyglotSharingLayer {
             s.preInitializedContexts = null;
         }
         return preinitContext;
+    }
+
+    boolean arePreinitializedContextOptionsCompatible(PolyglotContextConfig config, PolyglotContextImpl context) {
+        Map<PolyglotLanguage, OptionValuesImpl> options = collectLanguageOptions(config, getInitializedLanguages());
+        boolean compatible = areLanguageOptionsCompatible(shared, shared.previousLanguageOptions, options);
+        if (engine.getEngineOptionValues().get(PolyglotEngineOptions.TraceCodeSharing)) {
+            traceContextPreinit(compatible, shared, context, shared.previousLanguageOptions, options);
+        }
+        return compatible;
     }
 
     Set<PolyglotLanguage> getInitializedLanguages() {

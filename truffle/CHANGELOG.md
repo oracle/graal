@@ -20,6 +20,7 @@ This changelog summarizes major changes between Truffle versions relevant to lan
   Language-isolate artifacts bring in this dependency automatically.
   The Truffle API still supports Java 17 and does not require the isolate artifact.
 * GR-82725: Added `TruffleLanguage.getSandboxPolicy()` to access the engine's sandbox policy without an entered context.
+* GR-79669: Added `TruffleLanguage.initializeSingleContext()` to enable single-context optimizations after shared warmup for a bound context.
 * GR-79669: Instrument lookup is now supported during context preinitialization. Added `TruffleInstrument.onPreinitialize(Env)` for instruments to support retention during engine preinitialization.
 
 ## Version 25.6

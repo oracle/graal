@@ -83,6 +83,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.logging.Handler;
 import java.util.logging.Level;
 import java.util.logging.LogRecord;
@@ -214,6 +215,88 @@ public class ContextPreInitializationTest {
     }
 
     @Test
+    public void testPreinitializedBoundContext() {
+        setPatchable(SHARED);
+        Source source = Source.newBuilder(SHARED, "warm", "bound").buildLiteral();
+        Context.Preinitialized state = Engine.newBuilder(SHARED).preinitializeContext(engine -> {
+            try (Context callback = Context.newBuilder().engine(engine).build()) {
+                assertEquals("warm", callback.eval(source).asString());
+            }
+        });
+        CountingContext callback = emittedContexts.get(0);
+        CountingContext prepared = emittedContexts.get(1);
+        assertSame(callback.language, prepared.language);
+        ContextPreInitializationTestSharedLanguage language = (ContextPreInitializationTestSharedLanguage) prepared.language;
+        assertTrue(callback.disposeContextOrder < language.singleContextOrder);
+        assertTrue(language.singleContextOrder < prepared.createContextOrder);
+        assertTrue(prepared.preInitialized);
+        try (Context context = Context.newBuilder(state).build()) {
+            assertEquals(1, prepared.patchContextCount);
+            assertEquals("warm", context.eval(source).asString());
+            assertEquals(1, language.parseCount);
+            assertEquals(2, emittedContexts.size());
+            AbstractPolyglotTest.assertFails(() -> Context.newBuilder(state).build(), IllegalStateException.class);
+            AbstractPolyglotTest.assertFails(() -> Context.newBuilder().engine(context.getEngine()).build(), IllegalArgumentException.class);
+            context.enter();
+            try (TruffleContext inner = prepared.environment().newInnerContextBuilder().forceSharing(true).initializeCreatorContext(true).build()) {
+                assertNotNull(inner.getParent());
+                assertNotSame(language, emittedContexts.get(2).language);
+            } finally {
+                context.leave();
+            }
+        }
+        assertEquals(1, prepared.disposeContextCount);
+    }
+
+    @Test
+    public void testPreinitializedBoundContextRejectsFailedPatch() {
+        Context.Preinitialized state = prepareBoundContext();
+        AbstractPolyglotTest.assertFails(() -> Context.newBuilder(state).build(), IllegalStateException.class);
+        assertEquals(2, emittedContexts.size());
+        assertEquals(1, emittedContexts.get(1).disposeContextCount);
+        AbstractPolyglotTest.assertFails(() -> Context.newBuilder(state).build(), IllegalStateException.class);
+    }
+
+    @Test
+    public void testPreinitializedBoundContextInstrumentFailure() {
+        ContextPreInitializationFirstInstrument.preinitializeResult = false;
+        AbstractPolyglotTest.assertFails(() -> Engine.newBuilder(SHARED).option(ContextPreInitializationFirstInstrument.ID, "true").preinitializeContext(engine -> {
+            try (Context callback = Context.newBuilder().engine(engine).build()) {
+                callback.initialize(SHARED);
+            }
+        }), IllegalStateException.class);
+        assertEquals(1, emittedContexts.get(1).disposeContextCount);
+    }
+
+    @Test
+    public void testPreinitializedBoundContextDiscard() {
+        Context.Preinitialized state = prepareBoundContext();
+        state.close();
+        state.close();
+        assertEquals(1, emittedContexts.get(1).disposeContextCount);
+        AbstractPolyglotTest.assertFails(() -> Context.newBuilder(state).build(), IllegalStateException.class);
+    }
+
+    @Test
+    public void testPreinitializedBoundContextRejectsOptions() {
+        Context.Preinitialized state = prepareBoundContext();
+        try (Engine other = Engine.create()) {
+            AbstractPolyglotTest.assertFails(() -> Context.newBuilder(state).engine(other), IllegalStateException.class);
+        }
+        AbstractPolyglotTest.assertFails(() -> Context.newBuilder(state).option(SHARED + ".Option1", "true").build(), IllegalArgumentException.class);
+        assertEquals(1, emittedContexts.get(1).disposeContextCount);
+        AbstractPolyglotTest.assertFails(() -> Context.newBuilder(state).build(), IllegalStateException.class);
+    }
+
+    private static Context.Preinitialized prepareBoundContext() {
+        return Engine.newBuilder(SHARED).preinitializeContext(engine -> {
+            try (Context callback = Context.newBuilder().engine(engine).build()) {
+                callback.initialize(SHARED);
+            }
+        });
+    }
+
+    @Test
     public void testExplicitEnginePreinitializationPoolAndCachedSources() throws Exception {
         setPatchable(SHARED);
         Source cachedSource = Source.newBuilder(SHARED, "cached", "cached-source").cached(true).build();
@@ -224,6 +307,7 @@ public class ContextPreInitializationTest {
         });
 
         assertEquals(3, emittedContexts.size());
+        assertEquals(-1, ((ContextPreInitializationTestSharedLanguage) emittedContexts.get(0).language).singleContextOrder);
         assertFalse(emittedContexts.get(0).preInitialized);
         assertTrue(emittedContexts.get(1).preInitialized);
         assertTrue(emittedContexts.get(2).preInitialized);
@@ -1096,22 +1180,32 @@ public class ContextPreInitializationTest {
     }
 
     @Test
-    public void testExplicitEnginePreinitializationConcurrentConsumption() throws InterruptedException {
+    public void testPreinitializedBoundContextConcurrentConsumption() throws Exception {
+        setPatchable(SHARED);
+        Context.Preinitialized state = prepareBoundContext();
+        assertSingleConsumer(() -> Context.newBuilder(state).build());
+    }
+
+    @Test
+    public void testExplicitEnginePreinitializationConcurrentConsumption() throws Exception {
         setPatchable(SHARED);
         Engine.Preinitialized preinitialized = Engine.newBuilder(SHARED).preinitialize(0, (engine) -> {
             try (Context context = Context.newBuilder(SHARED).engine(engine).build()) {
                 context.initialize(SHARED);
             }
         });
+        assertSingleConsumer(() -> Engine.newBuilder(preinitialized).build());
+    }
+
+    private static void assertSingleConsumer(Supplier<? extends AutoCloseable> build) throws Exception {
         CountDownLatch start = new CountDownLatch(1);
         AtomicInteger successes = new AtomicInteger();
-        AtomicReference<Engine> consumedEngine = new AtomicReference<>();
+        AtomicReference<AutoCloseable> consumed = new AtomicReference<>();
         List<Throwable> failures = Collections.synchronizedList(new ArrayList<>());
         Runnable consume = () -> {
             try {
                 start.await();
-                Engine engine = Engine.newBuilder(preinitialized).build();
-                consumedEngine.set(engine);
+                consumed.set(build.get());
                 successes.incrementAndGet();
             } catch (Throwable t) {
                 failures.add(t);
@@ -1127,7 +1221,7 @@ public class ContextPreInitializationTest {
         assertEquals(1, successes.get());
         assertEquals(1, failures.size());
         assertTrue(failures.get(0) instanceof IllegalStateException);
-        consumedEngine.get().close();
+        consumed.get().close();
     }
 
     @Test
@@ -4670,6 +4764,21 @@ public class ContextPreInitializationTest {
 
     @TruffleLanguage.Registration(id = SHARED, name = SHARED, version = "1.0", contextPolicy = TruffleLanguage.ContextPolicy.SHARED, internalResources = ContextPreInitializationResource.class)
     public static final class ContextPreInitializationTestSharedLanguage extends BaseLanguage {
+        private int singleContextOrder = -1;
+        private int parseCount;
+
+        @Override
+        protected void initializeSingleContext() {
+            assertEquals(-1, singleContextOrder);
+            singleContextOrder = nextId();
+        }
+
+        @Override
+        protected CallTarget parse(ParsingRequest request) throws Exception {
+            parseCount++;
+            return super.parse(request);
+        }
+
         @Option(category = OptionCategory.USER, stability = OptionStability.STABLE, help = "Option 1") //
         public static final OptionKey<Boolean> Option1 = new OptionKey<>(false);
         @Option(category = OptionCategory.USER, stability = OptionStability.STABLE, help = "Option 2") //

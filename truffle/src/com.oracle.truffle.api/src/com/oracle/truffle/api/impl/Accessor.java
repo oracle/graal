@@ -704,6 +704,8 @@ public abstract class Accessor {
 
         public abstract Collection<? extends CallTarget> findCallTargets(Object polyglotEngine);
 
+        public abstract boolean isPreparingExplicitEngine(Object polyglotEngine);
+
         public abstract void preinitializeContext(Object polyglotEngine);
 
         public abstract Object finalizeStore(Object polyglotEngine);
@@ -976,6 +978,8 @@ public abstract class Accessor {
         public abstract Env patchEnvContext(Env env, OutputStream stdOut, OutputStream stdErr, InputStream stdIn, Map<String, Object> config, OptionValues options, String[] applicationArguments);
 
         public abstract void initializeMultiContext(TruffleLanguage<?> language);
+
+        public abstract void initializeSingleContext(TruffleLanguage<?> language);
 
         public abstract boolean isTruffleStackTrace(Throwable t);
 

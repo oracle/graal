@@ -1052,6 +1052,11 @@ public abstract class OptimizedCallTarget extends RuntimeCallTarget implements T
         }
 
         if (!isSubmittedForCompilation()) {
+            // Warmup may still switch a language to single-context mode. Defer compilation
+            // without marking the warmed target as permanently ineligible for compilation.
+            if (OptimizedRuntimeAccessor.ENGINE.isPreparingExplicitEngine(engine.getPolyglotEngine())) {
+                return false;
+            }
             if (!acceptForCompilation()) {
                 // do not try to compile again
                 compilationFailed = true;

@@ -3951,6 +3951,11 @@ final class PolyglotContextImpl implements com.oracle.truffle.polyglot.PolyglotI
                     prepared = true;
                     return null;
                 }
+                if (engine.boundEngine && engine.isPreparingExplicitEngine()) {
+                    // The last claim passed the normal option checks. Switch modes before
+                    // creating any guest language context, preserving the warmed code.
+                    context.layer.bindToSingleContext(context);
+                }
             }
 
             synchronized (context) {

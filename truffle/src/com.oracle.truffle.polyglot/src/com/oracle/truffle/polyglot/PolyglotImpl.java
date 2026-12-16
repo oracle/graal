@@ -336,7 +336,7 @@ public final class PolyglotImpl extends AbstractPolyglotImpl {
     public Engine preinitializeEngine(String[] permittedLanguages, SandboxPolicy sandboxPolicy, OutputStream out, OutputStream err, InputStream in,
                     Map<String, String> options, Map<String, String> systemPropertiesOptions, boolean useSystemProperties,
                     boolean allowExperimentalOptions, Boolean useIsolatedEngine, MessageTransport messageInterceptor,
-                    Object logHandler, Object hostLanguage, Consumer<PolyglotException> exceptionHandler, int contextCount, Consumer<Engine> initializer) {
+                    Object logHandler, Object hostLanguage, Consumer<PolyglotException> exceptionHandler, int contextCount, Consumer<Engine> initializer, boolean bound) {
         if (ImageInfo.inImageRuntimeCode()) {
             throw new IllegalStateException(
                             "Preinitialized engine state must be created during native-image generation. Initialize the holder class at build time using --initialize-at-build-time=<holder-class>.");
@@ -359,7 +359,7 @@ public final class PolyglotImpl extends AbstractPolyglotImpl {
             initializer.accept(temporaryEngine);
             try {
                 engine.prepareHostLanguageForPreinitialization(createHostLanguage(createHostAccess()));
-                engine.completeExplicitPreinitialization(contextCount);
+                engine.completeExplicitPreinitialization(contextCount, bound);
             } catch (PolyglotEngineException e) {
                 throw guestToHostException(engine, e);
             }
@@ -369,7 +369,8 @@ public final class PolyglotImpl extends AbstractPolyglotImpl {
             engine.exceptionHandler = null;
             return temporaryEngine;
         } catch (Throwable failure) {
-            engine.preinitialization = PolyglotEngineImpl.Preinitialization.NONE;
+            // Instrument preparation can fail after ownership of the clean context transferred.
+            engine.preinitialization = engine.getPreInitializedContext() == null ? PolyglotEngineImpl.Preinitialization.NONE : PolyglotEngineImpl.Preinitialization.PREPARED;
             try {
                 engine.ensureClosed(true, false);
             } catch (Throwable cleanupFailure) {

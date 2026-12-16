@@ -682,8 +682,8 @@ public final class Engine implements AutoCloseable {
      */
     public static final class Preinitialized implements AutoCloseable {
 
-        private final String[] permittedLanguages;
-        private final SandboxPolicy sandboxPolicy;
+        final String[] permittedLanguages;
+        final SandboxPolicy sandboxPolicy;
         private Engine engine;
 
         private Preinitialized(Engine engine, String[] permittedLanguages, SandboxPolicy sandboxPolicy) {
@@ -719,6 +719,22 @@ public final class Engine implements AutoCloseable {
             }
             if (engineToClose != null) {
                 engineToClose.close();
+            }
+        }
+
+        <T> T consume(Function<Engine, T> build) {
+            Engine prepared = take();
+            try {
+                return build.apply(prepared);
+            } catch (RuntimeException | Error failure) {
+                try {
+                    prepared.close();
+                } catch (RuntimeException | Error closeFailure) {
+                    if (failure != closeFailure) {
+                        failure.addSuppressed(closeFailure);
+                    }
+                }
+                throw failure;
             }
         }
 
@@ -1141,6 +1157,27 @@ public final class Engine implements AutoCloseable {
          * @since 25.7
          */
         public Preinitialized preinitialize(int contextCount, Consumer<Engine> initializer) {
+            return preinitialize(contextCount, initializer, false);
+        }
+
+        /**
+         * Prepares one clean context and its bound engine. The initializer runs under the same
+         * conditions as {@link #preinitialize(int, Consumer)}. After it returns, the engine reserves
+         * the warmed code for a single context. Languages can then enable single-context
+         * optimizations before creating the clean context.
+         * <p>
+         * Unlike a shared engine with a pool of one, the result can only be used to build one
+         * context. Closing that context also closes the engine.
+         *
+         * @param initializer callback that warms up the temporary engine
+         * @return state for {@link Context#newBuilder(Context.Preinitialized)}
+         * @since 25.7
+         */
+        public Context.Preinitialized preinitializeContext(Consumer<Engine> initializer) {
+            return new Context.Preinitialized(preinitialize(1, initializer, true));
+        }
+
+        private Preinitialized preinitialize(int contextCount, Consumer<Engine> initializer, boolean bound) {
             if (preinitialized != null) {
                 throw new IllegalStateException("A builder configured to consume preinitialized state cannot prepare another state.");
             }
@@ -1153,7 +1190,7 @@ public final class Engine implements AutoCloseable {
             String[] preinitializedLanguages = permittedLanguages.clone();
             Engine preinitializedEngine = polyglot.preinitializeEngine(preinitializedLanguages, sandboxPolicy, out, err, config.in, options, config.systemPropertiesOptions,
                             useSystemProperties, config.allowExperimentalOptions, spawnIsolate, messageTransport, config.logHandler, config.hostLanguage,
-                            exceptionHandler, contextCount, initializer);
+                            exceptionHandler, contextCount, initializer, bound);
             return new Preinitialized(preinitializedEngine, preinitializedLanguages, sandboxPolicy);
         }
 
@@ -1222,23 +1259,15 @@ public final class Engine implements AutoCloseable {
          * @since 19.0
          */
         public Engine build() {
+            return preinitialized == null ? build(null) : preinitialized.consume(this::build);
+        }
+
+        Engine build(Engine prepared) {
             AbstractPolyglotImpl polyglot = getPolyglotImpl();
-            Engine preinitializedEngine = preinitialized == null ? null : preinitialized.take();
-            try {
-                EngineConfig config = new EngineConfig(polyglot);
-                return polyglot.buildEngine(permittedLanguages, sandboxPolicy, out, err, config.in, options, config.systemPropertiesOptions, useSystemProperties,
-                                config.allowExperimentalOptions, boundEngine, spawnIsolate, messageTransport, config.logHandler, config.hostLanguage, false, true, null, exceptionHandler,
-                                preinitializedEngine);
-            } catch (RuntimeException | Error e) {
-                if (preinitializedEngine != null) {
-                    try {
-                        preinitializedEngine.close();
-                    } catch (RuntimeException | Error closeFailure) {
-                        e.addSuppressed(closeFailure);
-                    }
-                }
-                throw e;
-            }
+            EngineConfig config = new EngineConfig(polyglot);
+            return polyglot.buildEngine(permittedLanguages, sandboxPolicy, out, err, config.in, options, config.systemPropertiesOptions, useSystemProperties,
+                            config.allowExperimentalOptions, boundEngine, spawnIsolate, messageTransport, config.logHandler, config.hostLanguage, false, true, null, exceptionHandler,
+                            prepared);
         }
 
         private AbstractPolyglotImpl getPolyglotImpl() {

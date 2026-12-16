@@ -1354,6 +1354,11 @@ final class EngineAccessor extends Accessor {
         }
 
         @Override
+        public boolean isPreparingExplicitEngine(Object polyglotEngine) {
+            return ((PolyglotEngineImpl) polyglotEngine).isPreparingExplicitEngine();
+        }
+
+        @Override
         public void preinitializeContext(Object polyglotEngine) {
             ((PolyglotEngineImpl) polyglotEngine).preInitialize();
         }

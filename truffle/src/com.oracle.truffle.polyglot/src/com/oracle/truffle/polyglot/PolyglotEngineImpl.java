@@ -1505,6 +1505,12 @@ final class PolyglotEngineImpl implements com.oracle.truffle.polyglot.PolyglotIm
                 }
                 closingThread = currentThread;
                 localContexts.clear();
+                if (boundEngine && preinitialization == Preinitialization.PREPARED) {
+                    PolyglotContextImpl unused = preInitializedContext.getAndSet(null);
+                    if (unused != null) {
+                        localContexts.add(unused);
+                    }
+                }
                 for (PolyglotSharingLayer layer : sharedLayers) {
                     layer.drainPreinitializedContexts(localContexts);
                 }
@@ -1719,7 +1725,10 @@ final class PolyglotEngineImpl implements com.oracle.truffle.polyglot.PolyglotIm
             if (probeAssertionsEnabled != initAssertProbes(newEngineOptions)) {
                 throw PolyglotEngineException.illegalArgument("Option engine.AssertProbes must match the preinitialized engine configuration.");
             }
-            PolyglotSharingLayer layer = sharedLayers.get(0);
+            if (boundEngine && newEngineOptions.get(PolyglotEngineOptions.ForceCodeSharing)) {
+                throw PolyglotEngineException.illegalArgument("A preinitialized bound context cannot force code sharing.");
+            }
+            PolyglotSharingLayer layer = boundEngine ? preInitializedContext.get().layer : sharedLayers.get(0);
             for (PolyglotLanguage language : layer.getInitializedLanguages()) {
                 OptionValuesImpl optionValues = new OptionValuesImpl(language.getOptionsInternal(), sandboxPolicy, false);
                 Map<String, String> optionStrings = languageOptionStrings.get(language);
@@ -1768,7 +1777,7 @@ final class PolyglotEngineImpl implements com.oracle.truffle.polyglot.PolyglotIm
         }
     }
 
-    void completeExplicitPreinitialization(int contextCount) {
+    void completeExplicitPreinitialization(int contextCount, boolean bound) {
         synchronized (lock) {
             checkState();
             if (!contexts.isEmpty()) {
@@ -1786,7 +1795,16 @@ final class PolyglotEngineImpl implements com.oracle.truffle.polyglot.PolyglotIm
                                 "Preinitialization requires languages that support context-independent code using ContextPolicy.SHARED.");
             }
             preinitialization = Preinitialization.POOL;
-            layer.preInitialize(contextCount);
+            if (bound) {
+                // Transfer the warmed layer to the ordinary bound-context slot. It must not be
+                // discoverable by inner contexts, even those that explicitly request sharing.
+                sharedLayers.remove(0);
+                boundEngine = true;
+                singleContextValue.reset();
+                preInitializedContext.set(layer.preInitializeBound());
+            } else {
+                layer.preInitialize(contextCount);
+            }
             preInitializeInstruments();
             layer.invalidateSourcesAfterPreinitialization();
             preinitialization = Preinitialization.PREPARED;
@@ -2352,11 +2370,16 @@ final class PolyglotEngineImpl implements com.oracle.truffle.polyglot.PolyglotIm
     }
 
     private Context loadPreinitializedContext(PolyglotContextConfig config, Engine engineAPI, boolean registerInActiveContexts) {
+        boolean preparedBound = boundEngine && preinitialization == Preinitialization.PREPARED;
+        boolean required = preparedBound || config.requirePreinitializedContext;
         if (!config.usePreinitializedContext) {
+            if (preparedBound) {
+                throw PolyglotEngineException.illegalArgument("A prepared context requires engine.UsePreInitializedContext=true.");
+            }
             return null;
         }
         if (getEngineOptionValues().get(PolyglotEngineOptions.StaticObjectStorageStrategy) != PolyglotEngineOptions.StaticObjectStorageStrategy.getDefaultValue()) {
-            if (config.requirePreinitializedContext) {
+            if (required) {
                 throw PolyglotEngineException.illegalState("engine.RequirePreinitializedContext: the configured static object storage strategy prevents preinitialized context reuse.");
             }
             return null;
@@ -2375,11 +2398,19 @@ final class PolyglotEngineImpl implements com.oracle.truffle.polyglot.PolyglotIm
                 }
             }
         } else {
+            if (preparedBound) {
+                synchronized (lock) {
+                    PolyglotContextImpl prepared = preInitializedContext.get();
+                    if (prepared != null && !prepared.layer.arePreinitializedContextOptionsCompatible(config, prepared)) {
+                        throw PolyglotEngineException.illegalArgument("The context options must be compatible with the prepared context.");
+                    }
+                }
+            }
             context = preInitializedContext.getAndSet(null);
         }
 
         if (context == null) {
-            if (config.requirePreinitializedContext) {
+            if (required) {
                 throw PolyglotEngineException.illegalState(
                                 "engine.RequirePreinitializedContext: no compatible preinitialized context is available (missing state, exhausted pool, or incompatible sharing layer).");
             }
@@ -2419,7 +2450,7 @@ final class PolyglotEngineImpl implements com.oracle.truffle.polyglot.PolyglotIm
             } else {
                 context.closeImpl(false);
                 config.fileSystemConfig = oldFileSystemConfig;
-                if (sharing || config.requirePreinitializedContext) {
+                if (sharing || required) {
                     contextAPI = null;
                 } else {
                     PolyglotEngineImpl newEngine = new PolyglotEngineImpl(this);
@@ -2441,7 +2472,7 @@ final class PolyglotEngineImpl implements com.oracle.truffle.polyglot.PolyglotIm
                 }
             }
         }
-        if (contextAPI == null && config.requirePreinitializedContext) {
+        if (contextAPI == null && required) {
             throw PolyglotEngineException.illegalState("engine.RequirePreinitializedContext: the preinitialized context could not be patched for the requested configuration.");
         }
         return contextAPI;

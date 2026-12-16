@@ -8,6 +8,7 @@ This changelog summarizes major changes between GraalVM SDK versions. The main f
 * GR-81717: Contexts using the `CONSTRAINED` sandbox policy or stricter now default to the UTC time zone unless explicitly configured with `Context.Builder.timeZone`.
 * GR-35792: Calls between the host and internal polyglot isolates now use the Java Foreign Function and Memory API (Panama) by default.
   To use the Java Native Interface (JNI) instead, set the `engine.IsolateUsePanama` engine option to `false`.
+* GR-79669: Added `Engine.Builder.preinitializeContext(Consumer<Engine>)` and `Context.newBuilder(Context.Preinitialized)` to prepare one context with its own bound engine.
 * GR-79669: Native Image static initializers configured for build-time initialization can now create and execute Truffle contexts.
 * GR-79669: Added [configurable context preinitialization for explicit engines](https://www.graalvm.org/latest/reference-manual/embed-languages/#preinitialize-an-explicit-engine) using `Engine.Builder.preinitialize(int, Consumer<Engine>)` and `Engine.newBuilder(Engine.Preinitialized)`.
 

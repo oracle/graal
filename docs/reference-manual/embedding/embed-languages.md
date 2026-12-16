@@ -834,6 +834,30 @@ Each prepared state can be consumed by only one engine build, including a failed
 Runtime options must be compatible with the preparation configuration.
 See [`Engine.Builder.preinitialize(...)`](https://www.graalvm.org/sdk/javadoc/org/graalvm/polyglot/Engine.Builder.html) for configuration and lifecycle requirements.
 
+If you need just one polyglot context, use `preinitializeContext` instead of preparing a shared engine with a pool of one.
+For example, replace the `STATE` field above with:
+
+```java
+static final Context.Preinitialized STATE = Engine.newBuilder("python")
+                .preinitializeContext(engine -> {
+                    try (Context context = Context.newBuilder("python").engine(engine).build()) {
+                        context.eval(SOURCE);
+                    }
+                });
+```
+
+At run time, pass the state directly to the context builder:
+
+```java
+try (Context context = Context.newBuilder(PreparedEngine.STATE).build()) {
+    System.out.println(context.eval(PreparedEngine.SOURCE));
+}
+```
+
+The engine belongs to this context and closes with it.
+After the callback finishes, guest languages can enable single-context optimizations without discarding warmed code.
+The first build attempt consumes the state. If the context cannot use the runtime configuration, the build fails instead of creating a replacement context.
+
 Building a native executable from a polyglot application, for example, a Java-host application embedding Python, automatically captures the internal resources required by the included languages and tools.
 By default, the resources are included in the native executable itself.
 The inclusion of resources in the native executable can be disabled by `-H:-IncludeLanguageResources`.

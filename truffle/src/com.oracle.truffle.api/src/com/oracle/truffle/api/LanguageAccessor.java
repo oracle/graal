@@ -184,6 +184,11 @@ final class LanguageAccessor extends Accessor {
         }
 
         @Override
+        public void initializeSingleContext(TruffleLanguage<?> language) {
+            language.initializeSingleContext();
+        }
+
+        @Override
         public Object getContext(TruffleLanguage.Env env) {
             Object c = env.getLanguageContext();
             if (c != TruffleLanguage.Env.UNSET_CONTEXT) {

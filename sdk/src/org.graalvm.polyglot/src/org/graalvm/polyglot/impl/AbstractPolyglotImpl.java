@@ -459,7 +459,7 @@ public abstract class AbstractPolyglotImpl {
                     Map<String, String> options, Map<String, String> systemPropertiesOptions, boolean useSystemProperties,
                     boolean allowExperimentalOptions, Boolean useIsolatedEngine, MessageTransport messageInterceptor, Object logHandler, Object hostLanguage,
                     Consumer<PolyglotException> exceptionHandler,
-                    int contextCount, Consumer<Engine> initializer) {
+                    int contextCount, Consumer<Engine> initializer, boolean bound) {
         throw new UnsupportedOperationException("Preinitialized engines are not supported by this polyglot implementation.");
     }
 

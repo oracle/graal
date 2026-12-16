@@ -34,6 +34,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.graalvm.polyglot.Context;
 import org.graalvm.polyglot.Engine;
@@ -360,6 +361,39 @@ public class ContextLookupCompilationTest extends PartialEvaluationTest {
 
         context1.close();
         context2.close();
+    }
+
+    @Test
+    public void testPreparedBoundContext() {
+        AtomicReference<RootNode> warmed = new AtomicReference<>();
+        Context.Preinitialized state = Engine.newBuilder(SHARED1).preinitializeContext(engine -> {
+            try (Context warmup = Context.newBuilder().engine(engine).build()) {
+                warmup.initialize(SHARED1);
+                warmup.enter();
+                try {
+                    RootNode node = createAssertConstantContextFromLookup(Shared1.get(), Shared1.get());
+                    OptimizedCallTarget target = (OptimizedCallTarget) node.getCallTarget();
+                    assertSame(Shared1.getCurrentContext(), target.call());
+                    Assert.assertFalse(target.compile(true));
+                    Assert.assertFalse(target.isSubmittedForCompilation());
+                    warmed.set(node);
+                } finally {
+                    warmup.leave();
+                }
+            }
+        });
+        try (Context context = Context.newBuilder(state).build()) {
+            context.enter();
+            try {
+                context.initialize(SHARED1);
+                assertCompiling(createAssertConstantFromRef());
+                OptimizedCallTarget target = assertCompiling(warmed.get());
+                assertSame(Shared1.getCurrentContext(), target.call());
+                assertMagicNumberReads(0, Shared1.get(), Shared1.get());
+            } finally {
+                context.leave();
+            }
+        }
     }
 
     @Test
