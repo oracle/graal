@@ -68,7 +68,6 @@ import com.oracle.graal.pointsto.reports.ReportUtils;
 import com.oracle.graal.pointsto.util.CompletionExecutor;
 import com.oracle.objectfile.ObjectFile;
 import com.oracle.svm.common.meta.MethodVariant;
-import com.oracle.svm.shared.BuildPhaseProvider;
 import com.oracle.svm.core.SubstrateOptions;
 import com.oracle.svm.core.SubstrateTarget;
 import com.oracle.svm.guest.staging.core.code.CodeInfo;
@@ -87,6 +86,7 @@ import com.oracle.svm.core.deopt.DeoptEntryInfopoint;
 import com.oracle.svm.core.graal.code.SubstrateDataBuilder;
 import com.oracle.svm.core.graal.nodes.TLABObjectHeaderConstant;
 import com.oracle.svm.guest.staging.core.heap.Heap;
+import com.oracle.svm.core.interpreter.InterpreterHostedSupport;
 import com.oracle.svm.core.interpreter.InterpreterSupport;
 import com.oracle.svm.core.meta.MethodRefSupport;
 import com.oracle.svm.core.meta.CompressedNullConstant;
@@ -97,9 +97,9 @@ import com.oracle.svm.hosted.DeadlockWatchdog;
 import com.oracle.svm.hosted.NativeImageOptions;
 import com.oracle.svm.hosted.code.CodeSectionLayouter;
 import com.oracle.svm.hosted.code.DeoptimizationUtils;
+import com.oracle.svm.hosted.code.FrameInfoRetention;
 import com.oracle.svm.hosted.code.HostedImageHeapConstantPatch;
 import com.oracle.svm.hosted.code.SortByMethodNameCodeSectionLayouter;
-import com.oracle.svm.hosted.code.FrameInfoRetention;
 import com.oracle.svm.hosted.code.SubstrateCompilationDirectives;
 import com.oracle.svm.hosted.code.SubstrateCompilationDirectives.DeoptSourceFrameInfo;
 import com.oracle.svm.hosted.image.NativeImage.NativeTextSectionImpl;
@@ -109,6 +109,7 @@ import com.oracle.svm.hosted.meta.HostedMethod;
 import com.oracle.svm.hosted.meta.HostedType;
 import com.oracle.svm.hosted.meta.HostedUniverse;
 import com.oracle.svm.hosted.reflect.ReflectionHostedSupport;
+import com.oracle.svm.shared.BuildPhaseProvider;
 import com.oracle.svm.shared.option.HostedOptionKey;
 import com.oracle.svm.shared.option.HostedOptionValues;
 import com.oracle.svm.shared.util.ReflectionUtil;
@@ -673,7 +674,7 @@ public abstract class NativeImageCodeCache {
         if (InterpreterSupport.isEnabled()) {
             // Required to precisely obtain the associated interpreter method from a compiled stack
             // frame.
-            InterpreterSupport.singleton().buildMethodIdMapping(encoders.getEncodedMethods());
+            InterpreterHostedSupport.singleton().buildMethodIdMapping(encoders.getEncodedMethods());
         }
 
         if (CodeInfoEncoder.Options.CodeInfoEncoderCounters.getValue()) {
@@ -976,7 +977,7 @@ public abstract class NativeImageCodeCache {
         }
 
         private static boolean isInterpreterBytecodeHandlerStub(ResolvedJavaMethod method) {
-            return InterpreterSupport.isEnabled() && InterpreterSupport.singleton().isInterpreterBytecodeHandlerStub(method);
+            return InterpreterSupport.isEnabled() && InterpreterHostedSupport.singleton().isInterpreterBytecodeHandlerStub(method);
         }
 
         @Override

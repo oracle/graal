@@ -22,7 +22,7 @@
  * or visit www.oracle.com if you need additional information or have any
  * questions.
  */
-package com.oracle.svm.interpreter;
+package com.oracle.svm.interpreter.hosted;
 
 import static com.oracle.svm.interpreter.metadata.Bytecodes.ANEWARRAY;
 import static com.oracle.svm.interpreter.metadata.Bytecodes.CHECKCAST;
@@ -59,7 +59,9 @@ import com.oracle.svm.guest.staging.core.heap.RestrictHeapAccess;
 import com.oracle.svm.hosted.code.RestrictHeapAccessCalleesImpl;
 import com.oracle.svm.hosted.meta.HostedMethod;
 import com.oracle.svm.hosted.meta.HostedUniverse;
-import com.oracle.svm.interpreter.classfile.ConstantPoolBuilder;
+import com.oracle.svm.interpreter.InterpreterOptions;
+import com.oracle.svm.interpreter.InterpreterUtil;
+import com.oracle.svm.interpreter.hosted.classfile.ConstantPoolBuilder;
 import com.oracle.svm.interpreter.metadata.BytecodeStream;
 import com.oracle.svm.interpreter.metadata.Bytecodes;
 import com.oracle.svm.interpreter.metadata.InterpreterConstantPool;
@@ -102,7 +104,7 @@ final class BuildTimeConstantPool {
     /**
      * Returns whether the base interpreter can execute a preserved call through a guaranteed
      * runtime-parser fallback. This is build-time reachability policy, so it stays with its sole
-     * hosted caller instead of widening the runtime {@link RistrettoInterpreterSupport} contract.
+     * hosted caller instead of widening the runtime {@code RistrettoInterpreterSupport} contract.
      */
     private static boolean hasRuntimeCompilationCalleeFallback(InterpreterResolvedJavaMethod method, int bci, InterpreterResolvedJavaMethod calleeInterpreterMethod,
                     HostedMethod calleeHostedMethod) {

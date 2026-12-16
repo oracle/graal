@@ -24,9 +24,9 @@
  */
 package com.oracle.svm.hosted;
 
-import static com.oracle.svm.jvmci.shared.meta.DeoptStub.StubType.NoDeoptStub;
 import static com.oracle.svm.jvmci.shared.code.SubstrateCallingConventionType.SubstrateCallingConventionArgumentKind.IMMUTABLE;
 import static com.oracle.svm.jvmci.shared.code.SubstrateCallingConventionType.SubstrateCallingConventionArgumentKind.VALUE_REFERENCE;
+import static com.oracle.svm.jvmci.shared.meta.DeoptStub.StubType.NoDeoptStub;
 import static com.oracle.svm.util.GuestAnnotationAccess.newAnnotationValue;
 
 import java.util.ArrayList;
@@ -37,7 +37,6 @@ import com.oracle.graal.pointsto.infrastructure.WrappedJavaMethod;
 import com.oracle.graal.pointsto.infrastructure.WrappedJavaType;
 import com.oracle.graal.pointsto.meta.AnalysisMethod;
 import com.oracle.graal.pointsto.meta.HostedProviders;
-import com.oracle.svm.core.interpreter.InterpreterSupport;
 import com.oracle.svm.shared.NeverInline;
 import com.oracle.svm.shared.NeverStrengthenGraphWithConstants;
 import com.oracle.svm.core.SkipEpilogueSafepointCheck;
@@ -45,17 +44,19 @@ import com.oracle.svm.core.SkipStackOverflowCheck;
 import com.oracle.svm.core.SubstrateControlFlowIntegrity;
 import com.oracle.svm.core.SubstrateOptions;
 import com.oracle.svm.core.SubstrateTarget;
-import com.oracle.svm.jvmci.shared.meta.DeoptStub;
+import com.oracle.svm.core.graal.code.ExplicitCallingConvention;
+import com.oracle.svm.core.graal.code.SubstrateRegisterConfigFactory;
+import com.oracle.svm.core.graal.meta.SubstrateRegisterConfig;
+import com.oracle.svm.core.interpreter.InterpreterHostedSupport;
+import com.oracle.svm.core.interpreter.InterpreterSupport;
+import com.oracle.svm.hosted.code.NonBytecodeMethod;
+import com.oracle.svm.hosted.phases.HostedGraphKit;
 import com.oracle.svm.jvmci.shared.code.AssignedLocation;
 import com.oracle.svm.jvmci.shared.code.CustomCallingConventionMethod;
-import com.oracle.svm.core.graal.code.ExplicitCallingConvention;
 import com.oracle.svm.jvmci.shared.code.SubstrateCallingConventionKind;
 import com.oracle.svm.jvmci.shared.code.SubstrateCallingConventionType;
 import com.oracle.svm.jvmci.shared.code.SubstrateCallingConventionType.SubstrateCallingConventionArgumentKind;
-import com.oracle.svm.core.graal.code.SubstrateRegisterConfigFactory;
-import com.oracle.svm.core.graal.meta.SubstrateRegisterConfig;
-import com.oracle.svm.hosted.code.NonBytecodeMethod;
-import com.oracle.svm.hosted.phases.HostedGraphKit;
+import com.oracle.svm.jvmci.shared.meta.DeoptStub;
 import com.oracle.svm.util.OriginalMethodProvider;
 
 import jdk.graal.compiler.annotation.AnnotationValue;
@@ -136,7 +137,7 @@ public final class SubstrateBytecodeHandlerStub extends NonBytecodeMethod implem
         StructuredGraph graph = BytecodeHandlerStubHelper.createStub(kit, method, 0, threading, nextOpcodeMethod,
                         index -> stubHolder.getBytecodeHandlers(interpreterHolder, config, index), config, targetMethod, templateIndex,
                         SubstrateBytecodeHandlerUnwindPath::writeOnCallee,
-                        InterpreterSupport.isEnabled() && InterpreterSupport.singleton().isInterpreterBytecodeHandlerStub(method));
+                        InterpreterSupport.isEnabled() && InterpreterHostedSupport.singleton().isInterpreterBytecodeHandlerStub(method));
         if (needSafepoint) {
             for (ReturnNode returnNode : graph.getNodes(ReturnNode.TYPE)) {
                 graph.addBeforeFixed(returnNode, graph.add(new SafepointNode()));

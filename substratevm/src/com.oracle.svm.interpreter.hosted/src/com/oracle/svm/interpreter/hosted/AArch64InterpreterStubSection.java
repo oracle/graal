@@ -23,7 +23,7 @@
  * questions.
  */
 
-package com.oracle.svm.interpreter;
+package com.oracle.svm.interpreter.hosted;
 
 import static com.oracle.objectfile.ObjectFile.RelocationKind.AARCH64_R_AARCH64_ADD_ABS_LO12_NC;
 import static com.oracle.objectfile.ObjectFile.RelocationKind.AARCH64_R_AARCH64_ADR_PREL_PG_HI21;
@@ -39,9 +39,10 @@ import com.oracle.svm.core.graal.aarch64.SubstrateAArch64Backend;
 import com.oracle.svm.core.graal.code.SubstrateBackendWithAssembler;
 import com.oracle.svm.hosted.image.NativeImage;
 import com.oracle.svm.hosted.meta.HostedMethod;
+import com.oracle.svm.interpreter.InterpreterUtil;
 import com.oracle.svm.interpreter.metadata.InterpreterResolvedJavaMethod;
 import com.oracle.svm.shared.option.HostedOptionValues;
-import com.oracle.svm.shared.singletons.traits.BuiltinTraits.AllAccess;
+import com.oracle.svm.shared.singletons.traits.BuiltinTraits.BuildtimeAccessOnly;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.DisallowLayered;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.NoLayeredCallbacks;
 import com.oracle.svm.shared.singletons.traits.SingletonTraits;
@@ -52,12 +53,19 @@ import jdk.graal.compiler.asm.Label;
 import jdk.graal.compiler.asm.aarch64.AArch64MacroAssembler;
 import jdk.vm.ci.code.Register;
 
-@SingletonTraits(access = AllAccess.class, layeredCallbacks = NoLayeredCallbacks.class, other = DisallowLayered.class)
-class AArch64InterpreterStubSection extends InterpreterStubSection {
+@SingletonTraits(access = BuildtimeAccessOnly.class, layeredCallbacks = NoLayeredCallbacks.class, other = DisallowLayered.class)
+class AArch64InterpreterStubSection extends InterpreterStubSectionBuilder {
+    @Platforms(Platform.HOSTED_ONLY.class)
     AArch64InterpreterStubSection() {
     }
 
     @Override
+    public int getVTableStubSize() {
+        return 8;
+    }
+
+    @Override
+    @Platforms(Platform.HOSTED_ONLY.class)
     protected byte[] generateEnterStubs(SubstrateBackendWithAssembler<?> backend, Collection<InterpreterResolvedJavaMethod> methods) {
         AArch64MacroAssembler masm = (AArch64MacroAssembler) backend.createAssembler(HostedOptionValues.singleton().get());
 
@@ -93,11 +101,7 @@ class AArch64InterpreterStubSection extends InterpreterStubSection {
     }
 
     @Override
-    public int getVTableStubSize() {
-        return 8;
-    }
-
-    @Override
+    @Platforms(Platform.HOSTED_ONLY.class)
     protected byte[] generateVTableEnterStubs(SubstrateBackendWithAssembler<?> backend, int maxVTableIndex) {
         AArch64MacroAssembler masm = (AArch64MacroAssembler) backend.createAssembler(HostedOptionValues.singleton().get());
 
@@ -138,8 +142,10 @@ class AArch64InterpreterStubSection extends InterpreterStubSection {
 
     }
 
+    @Platforms(Platform.HOSTED_ONLY.class) //
     private int resolverPatchOffset = -1;
 
+    @Platforms(Platform.HOSTED_ONLY.class)
     private void recordEnterStubForPatching(Assembler.CodeAnnotation a) {
         if (resolverPatchOffset != -1) {
             return;

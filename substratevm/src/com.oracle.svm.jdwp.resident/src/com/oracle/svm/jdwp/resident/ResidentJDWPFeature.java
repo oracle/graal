@@ -31,14 +31,14 @@ import org.graalvm.nativeimage.Platform;
 import org.graalvm.nativeimage.Platforms;
 import org.graalvm.nativeimage.hosted.Feature;
 
-import com.oracle.svm.shared.feature.AutomaticallyRegisteredFeature;
 import com.oracle.svm.core.feature.InternalFeature;
 import com.oracle.svm.guest.staging.jdk.RuntimeSupport;
-import com.oracle.svm.interpreter.InterpreterFeature;
 import com.oracle.svm.interpreter.debug.DebuggerEventsFeature;
+import com.oracle.svm.interpreter.hosted.InterpreterFeature;
 import com.oracle.svm.jdwp.bridge.JDWPNativeBridgeSupport;
 import com.oracle.svm.jdwp.bridge.ResidentJDWPFeatureEnabled;
 import com.oracle.svm.jdwp.bridge.jniutils.NativeBridgeSupport;
+import com.oracle.svm.shared.feature.AutomaticallyRegisteredFeature;
 
 @Platforms(Platform.HOSTED_ONLY.class)
 @AutomaticallyRegisteredFeature

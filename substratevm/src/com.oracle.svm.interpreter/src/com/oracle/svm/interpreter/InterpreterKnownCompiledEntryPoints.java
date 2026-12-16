@@ -24,21 +24,20 @@
  */
 package com.oracle.svm.interpreter;
 
+import java.lang.reflect.Executable;
+import java.util.function.BiFunction;
+
 import org.graalvm.nativeimage.ImageSingletons;
 import org.graalvm.nativeimage.Platform;
 import org.graalvm.nativeimage.Platforms;
 import org.graalvm.nativeimage.c.function.CFunctionPointer;
 
-import com.oracle.graal.pointsto.meta.AnalysisMetaAccess;
-import com.oracle.graal.pointsto.meta.AnalysisMethod;
-import com.oracle.svm.core.InvalidMethodPointerHandler;
 import com.oracle.svm.core.MethodRefHolder;
 import com.oracle.svm.core.graal.code.PreparedSignature;
 import com.oracle.svm.core.graal.code.StubCallingConvention;
-import com.oracle.svm.core.meta.MethodRefUtils;
+import com.oracle.svm.guest.staging.meta.MethodRef;
 import com.oracle.svm.espresso.shared.meta.ErrorType;
 import com.oracle.svm.guest.staging.jdk.InternalVMMethod;
-import com.oracle.svm.hosted.FeatureImpl;
 import com.oracle.svm.interpreter.metadata.InterpreterResolvedPrimitiveType;
 import com.oracle.svm.interpreter.metadata.InterpreterUnresolvedSignature;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.AllAccess;
@@ -82,27 +81,24 @@ public class InterpreterKnownCompiledEntryPoints {
     private final MethodRefHolder returnsFalse;
 
     @Platforms(Platform.HOSTED_ONLY.class)
-    InterpreterKnownCompiledEntryPoints(FeatureImpl.BeforeAnalysisAccessImpl access, AnalysisMetaAccess metaAccess) {
-        AnalysisMethod notCompiledHandler = metaAccess.lookupJavaMethod(InvalidMethodPointerHandler.METHOD_POINTER_NOT_COMPILED_HANDLER_METHOD);
-        methodNotCompiledFtnPtr = new MethodRefHolder(MethodRefUtils.create(notCompiledHandler));
+    public InterpreterKnownCompiledEntryPoints(MethodRef methodNotCompiledFtnPtr, BiFunction<Executable, String, MethodRef> registrationCallback) {
+        this.methodNotCompiledFtnPtr = new MethodRefHolder(methodNotCompiledFtnPtr);
 
-        AnalysisMethod iaeStub = metaAccess.lookupJavaMethod(ReflectionUtil.lookupMethod(InterpreterKnownCompiledEntryPoints.class, "throwIllegalAccessErrorStub"));
-        AnalysisMethod icceStub = metaAccess.lookupJavaMethod(ReflectionUtil.lookupMethod(InterpreterKnownCompiledEntryPoints.class, "throwIncompatibleClassChangeErrorStub"));
-        AnalysisMethod ameStub = metaAccess.lookupJavaMethod(ReflectionUtil.lookupMethod(InterpreterKnownCompiledEntryPoints.class, "throwAbstractMethodErrorStub"));
-        AnalysisMethod trueStub = metaAccess.lookupJavaMethod(ReflectionUtil.lookupMethod(InterpreterKnownCompiledEntryPoints.class, "returnsTrueStub"));
-        AnalysisMethod falseStub = metaAccess.lookupJavaMethod(ReflectionUtil.lookupMethod(InterpreterKnownCompiledEntryPoints.class, "returnsFalseStub"));
-
-        throwIllegalAccessError = new MethodRefHolder(MethodRefUtils.create(iaeStub));
-        throwIncompatibleClassChangeError = new MethodRefHolder(MethodRefUtils.create(icceStub));
-        throwAbstractMethodError = new MethodRefHolder(MethodRefUtils.create(ameStub));
-        returnsTrue = new MethodRefHolder(MethodRefUtils.create(trueStub));
-        returnsFalse = new MethodRefHolder(MethodRefUtils.create(falseStub));
-
-        access.registerAsRoot(iaeStub, false, "Needed for interpreting non-public method selection for invokeinterface");
-        access.registerAsRoot(icceStub, false, "Needed for interpreting resolution failure");
-        access.registerAsRoot(ameStub, false, "Needed for interpreting abstract methods.");
-        access.registerAsRoot(trueStub, false, "Needed for interpreting some folded AOT methods.");
-        access.registerAsRoot(falseStub, false, "Needed for interpreting some folded AOT methods.");
+        this.throwIllegalAccessError = new MethodRefHolder(registrationCallback.apply(
+                        ReflectionUtil.lookupMethod(InterpreterKnownCompiledEntryPoints.class, "throwIllegalAccessErrorStub"),
+                        "Needed for interpreting non-public method selection for invokeinterface"));
+        this.throwIncompatibleClassChangeError = new MethodRefHolder(registrationCallback.apply(
+                        ReflectionUtil.lookupMethod(InterpreterKnownCompiledEntryPoints.class, "throwIncompatibleClassChangeErrorStub"),
+                        "Needed for interpreting resolution failure"));
+        this.throwAbstractMethodError = new MethodRefHolder(registrationCallback.apply(
+                        ReflectionUtil.lookupMethod(InterpreterKnownCompiledEntryPoints.class, "throwAbstractMethodErrorStub"),
+                        "Needed for interpreting abstract methods."));
+        this.returnsTrue = new MethodRefHolder(registrationCallback.apply(
+                        ReflectionUtil.lookupMethod(InterpreterKnownCompiledEntryPoints.class, "returnsTrueStub"),
+                        "Needed for interpreting some folded AOT methods."));
+        this.returnsFalse = new MethodRefHolder(registrationCallback.apply(
+                        ReflectionUtil.lookupMethod(InterpreterKnownCompiledEntryPoints.class, "returnsFalseStub"),
+                        "Needed for interpreting some folded AOT methods."));
 
         this.stubSignature = InterpreterSupportImpl.singleton().prepareSignature(
                         InterpreterUnresolvedSignature.create(InterpreterResolvedPrimitiveType.fromKind(JavaKind.Void), new JavaType[0]),
@@ -112,6 +108,19 @@ public class InterpreterKnownCompiledEntryPoints {
                         InterpreterUnresolvedSignature.create(InterpreterResolvedPrimitiveType.fromKind(JavaKind.Boolean), new JavaType[0]),
                         false,
                         /*- Should not need resolution */ null);
+    }
+
+    /**
+     * The passed registration callback must:
+     * <ul>
+     * <li>Ensure that the passed method is included in the image (likely using {@code registerAsRoot})</li>
+     * <li>Obtain a {@link MethodRef} for the passed method and return it.</li>
+     * </ul>
+     * Note: The passed string is a reason for registration.
+     */
+    @Platforms(Platform.HOSTED_ONLY.class)
+    public static InterpreterKnownCompiledEntryPoints create(MethodRef methodNotCompiledFtnPtr, BiFunction<Executable, String, MethodRef> registrationCallback) {
+        return new InterpreterKnownCompiledEntryPoints(methodNotCompiledFtnPtr, registrationCallback);
     }
 
     public static InterpreterKnownCompiledEntryPoints singleton() {

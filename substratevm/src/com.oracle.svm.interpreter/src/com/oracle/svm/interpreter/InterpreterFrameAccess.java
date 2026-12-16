@@ -37,7 +37,7 @@ import com.oracle.svm.shared.Uninterruptible;
 import jdk.graal.compiler.api.replacements.Fold;
 
 /** Representation selection and physical-root decoding shared by interpreter entry and stack walking. */
-interface InterpreterFrameAccess {
+public interface InterpreterFrameAccess {
     @Fold
     static InterpreterFrameAccess singleton() {
         return ImageSingletons.lookup(InterpreterFrameAccess.class);

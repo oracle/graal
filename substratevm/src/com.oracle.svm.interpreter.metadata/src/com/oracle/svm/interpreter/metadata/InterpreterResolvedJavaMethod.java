@@ -373,7 +373,7 @@ public class InterpreterResolvedJavaMethod extends InterpreterAnnotated implemen
 
         this.vtableIndex = vtableIndex;
 
-        this.gotOffset = -2 /* -GOT_NO_ENTRY */;
+        this.gotOffset = InterpreterSupport.singleton().getGOTNoEntry();
         this.enterStubOffset = EST_NO_ENTRY;
         this.methodId = UNKNOWN_METHOD_ID;
         this.inlinedBy = null;
@@ -414,7 +414,7 @@ public class InterpreterResolvedJavaMethod extends InterpreterAnnotated implemen
                         /*- localVariableTable */ null,
                         /*- nativeEntryPoint */ ReferenceConstant.createFromNonNullReference(failingNativeEntryPoint),
                         vtablePos,
-                        -2 /*- GOT_NO_ENTRY */, EST_NO_ENTRY, UNKNOWN_METHOD_ID);
+                        InterpreterSupport.singleton().getGOTNoEntry(), EST_NO_ENTRY, UNKNOWN_METHOD_ID);
     }
 
     // Only called during universe building

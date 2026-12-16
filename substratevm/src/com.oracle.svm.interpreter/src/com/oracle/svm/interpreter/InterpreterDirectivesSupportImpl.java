@@ -24,7 +24,6 @@
  */
 package com.oracle.svm.interpreter;
 
-import static com.oracle.svm.hosted.pltgot.GOTEntryAllocator.GOT_NO_ENTRY;
 import static com.oracle.svm.interpreter.InterpreterUtil.traceInterpreter;
 import static com.oracle.svm.interpreter.metadata.InterpreterResolvedJavaMethod.EST_NO_ENTRY;
 
@@ -41,6 +40,7 @@ import org.graalvm.word.WordBase;
 import org.graalvm.word.impl.Word;
 
 import com.oracle.svm.core.SubstrateTarget;
+import com.oracle.svm.core.interpreter.InterpreterSupport;
 import com.oracle.svm.core.pltgot.GOTAccess;
 import com.oracle.svm.guest.staging.jdk.InternalVMMethod;
 import com.oracle.svm.interpreter.metadata.InterpreterResolvedJavaMethod;
@@ -57,7 +57,7 @@ import jdk.vm.ci.meta.ResolvedJavaMethod;
 
 @InternalVMMethod
 @SingletonTraits(access = RuntimeAccessOnly.class, layeredCallbacks = NoLayeredCallbacks.class, other = DisallowLayered.class)
-final class InterpreterDirectivesSupportImpl implements InterpreterDirectivesSupport {
+public final class InterpreterDirectivesSupportImpl implements InterpreterDirectivesSupport {
     final Map<InterpreterResolvedJavaMethod, Long> rememberCompiledEntry = new HashMap<>();
 
     @Override
@@ -67,7 +67,7 @@ final class InterpreterDirectivesSupportImpl implements InterpreterDirectivesSup
         if (interpreterMethod == null) {
             return false;
         }
-        if (interpreterMethod.getGOTOffset() == GOT_NO_ENTRY) {
+        if (interpreterMethod.getGOTOffset() == InterpreterSupport.singleton().getGOTNoEntry()) {
             return false;
         }
         if (interpreterMethod.getEnterStubOffset() == EST_NO_ENTRY) {

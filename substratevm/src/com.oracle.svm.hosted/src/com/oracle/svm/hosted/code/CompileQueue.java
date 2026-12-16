@@ -47,7 +47,6 @@ import org.graalvm.nativeimage.ImageSingletons;
 
 import com.oracle.svm.core.graal.code.MethodRefPLTOffsetCodeAnnotation;
 import com.oracle.svm.core.meta.SubstrateMethodRefConstant;
-import com.oracle.svm.hosted.RestrictHeapAccessGuestValue;
 import com.oracle.graal.pointsto.api.PointstoOptions;
 import com.oracle.graal.pointsto.flow.AnalysisParsedGraph;
 import com.oracle.graal.pointsto.meta.HostedProviders;
@@ -66,19 +65,21 @@ import com.oracle.svm.core.graal.meta.SubstrateForeignCallsProvider;
 import com.oracle.svm.core.graal.nodes.DeoptEntryNode;
 import com.oracle.svm.core.graal.phases.DeadStoreRemovalPhase;
 import com.oracle.svm.core.graal.phases.OptimizeExceptionPathsPhase;
-import com.oracle.svm.guest.staging.core.heap.RestrictHeapAccess;
 import com.oracle.svm.core.heap.RestrictHeapAccessCallees;
 import com.oracle.svm.core.imagelayer.ImageLayerBuildingSupport;
 import com.oracle.svm.core.imagelayer.LayeredImageOptions;
+import com.oracle.svm.core.interpreter.InterpreterHostedSupport;
 import com.oracle.svm.core.interpreter.InterpreterSupport;
 import com.oracle.svm.guest.staging.meta.MethodRef;
 import com.oracle.svm.core.meta.MethodRefSupport;
 import com.oracle.svm.core.util.InterruptImageBuilding;
+import com.oracle.svm.guest.staging.core.heap.RestrictHeapAccess;
 import com.oracle.svm.hosted.FeatureHandler;
 import com.oracle.svm.hosted.HostedConfiguration;
 import com.oracle.svm.hosted.NativeImageGenerator;
 import com.oracle.svm.hosted.NativeImageOptions;
 import com.oracle.svm.hosted.ProgressReporter;
+import com.oracle.svm.hosted.RestrictHeapAccessGuestValue;
 import com.oracle.svm.hosted.SubstrateBytecodeHandlerStub;
 import com.oracle.svm.hosted.diagnostic.HostedHeapDumpHandler;
 import com.oracle.svm.hosted.imagelayer.HostedImageLayerBuildingSupport;
@@ -107,6 +108,7 @@ import jdk.graal.compiler.core.common.CompilationIdentifier;
 import jdk.graal.compiler.core.common.CompilationIdentifier.Verbosity;
 import jdk.graal.compiler.core.common.GraalOptions;
 import jdk.graal.compiler.core.phases.EconomyMarkFixReadsPhase;
+import jdk.graal.compiler.core.phases.MidTier;
 import jdk.graal.compiler.debug.DebugCloseable;
 import jdk.graal.compiler.debug.DebugContext;
 import jdk.graal.compiler.debug.DebugContext.Description;
@@ -126,11 +128,10 @@ import jdk.graal.compiler.lir.asm.DataBuilder;
 import jdk.graal.compiler.lir.asm.FrameContext;
 import jdk.graal.compiler.lir.framemap.FrameMap;
 import jdk.graal.compiler.lir.phases.LIRSuites;
-import jdk.graal.compiler.core.phases.MidTier;
 import jdk.graal.compiler.loop.phases.AggressivePartialUnrollPhase;
 import jdk.graal.compiler.loop.phases.SimpleLoopPartialUnrollPhase;
-import jdk.graal.compiler.loop.phases.NonCountedStripMiningPhase;
 import jdk.graal.compiler.loop.phases.LoopRotationPhase;
+import jdk.graal.compiler.loop.phases.NonCountedStripMiningPhase;
 import jdk.graal.compiler.nodes.CallTargetNode;
 import jdk.graal.compiler.nodes.ConstantNode;
 import jdk.graal.compiler.nodes.EncodedGraph;
@@ -1035,7 +1036,7 @@ public class CompileQueue {
             assert callee.isCompiledInPriorLayer() || callee.wrapped.isDelayed() : method;
             return null;
         }
-        if (InterpreterSupport.isEnabled() && InterpreterSupport.singleton().isInterpreterBytecodeHandlerStub(method) && isBytecodeHandlerStubTarget(method, callee)) {
+        if (InterpreterSupport.isEnabled() && InterpreterHostedSupport.singleton().isInterpreterBytecodeHandlerStub(method) && isBytecodeHandlerStubTarget(method, callee)) {
             VMError.guarantee(callee.canBeInlined(), "Bytecode handler target must be inlinable into its generated stub: %s", callee);
             return inlinee;
         }
@@ -1354,7 +1355,7 @@ public class CompileQueue {
 
     protected OptionValues getCustomizedOptions(HostedMethod method, DebugContext debug) {
         OptionValues customizedOptions = debug.getOptions();
-        if (InterpreterSupport.isEnabled() && InterpreterSupport.singleton().isInterpreterBytecodeHandlerStub(method)) {
+        if (InterpreterSupport.isEnabled() && InterpreterHostedSupport.singleton().isInterpreterBytecodeHandlerStub(method)) {
             // Keep handler reads fixed and branch-local to avoid increasing register pressure.
             customizedOptions = new OptionValues(customizedOptions, GraalOptions.OptFloatingReads, false, GraalOptions.OptDeduplicateReadsAcrossBranches, false,
                             LinearScan.Options.LIROptLSRACallClobberAwareSpilling, true);
@@ -1696,7 +1697,7 @@ public class CompileQueue {
                     }
                 }
 
-                if (InterpreterSupport.isEnabled() && InterpreterSupport.singleton().isInterpreterBytecodeHandlerStub(method)) {
+                if (InterpreterSupport.isEnabled() && InterpreterHostedSupport.singleton().isInterpreterBytecodeHandlerStub(method)) {
                     // Suites are shared between compilation threads; specialize only this stub.
                     suites = suites.copy();
                     if (suites.getHighTier().findPhase(FinalPartialEscapePhase.class) != null) {

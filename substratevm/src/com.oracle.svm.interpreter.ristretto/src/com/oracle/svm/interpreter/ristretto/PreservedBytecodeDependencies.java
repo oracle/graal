@@ -43,13 +43,13 @@ import com.oracle.svm.core.util.UserError;
 import com.oracle.svm.espresso.classfile.Constants;
 import com.oracle.svm.espresso.classfile.ParserConstantPool;
 import com.oracle.svm.hosted.FeatureImpl;
-import com.oracle.svm.interpreter.BuildTimeInterpreterUniverse;
+import com.oracle.svm.interpreter.hosted.BuildTimeInterpreterUniverse;
 import com.oracle.svm.interpreter.metadata.BytecodeStream;
 import com.oracle.svm.interpreter.metadata.Bytecodes;
 import com.oracle.svm.interpreter.metadata.InterpreterConstantPool;
 import com.oracle.svm.interpreter.metadata.InterpreterResolvedJavaMethod;
-import com.oracle.svm.util.GuestAnnotationAccess;
 import com.oracle.svm.util.GuestAccess;
+import com.oracle.svm.util.GuestAnnotationAccess;
 import com.oracle.svm.util.JVMCIReflectionUtil;
 import com.oracle.svm.util.OriginalMethodProvider;
 

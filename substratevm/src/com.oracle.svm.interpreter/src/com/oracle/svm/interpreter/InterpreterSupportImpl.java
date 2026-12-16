@@ -34,7 +34,6 @@ import java.util.function.Function;
 
 import org.graalvm.nativeimage.ImageSingletons;
 import org.graalvm.nativeimage.Platform;
-import org.graalvm.nativeimage.Platforms;
 import org.graalvm.nativeimage.c.function.CodePointer;
 import org.graalvm.nativeimage.impl.InternalPlatform;
 import org.graalvm.word.Pointer;
@@ -42,10 +41,8 @@ import org.graalvm.word.SignedWord;
 import org.graalvm.word.UnsignedWord;
 import org.graalvm.word.impl.Word;
 
-import com.oracle.graal.pointsto.infrastructure.WrappedJavaMethod;
 import com.oracle.svm.core.SubstrateOptions;
 import com.oracle.svm.core.code.CodeInfoQueryResult;
-import com.oracle.svm.core.code.FrameInfoEncoder.ValueRetentionPolicy;
 import com.oracle.svm.core.code.FrameInfoQueryResult;
 import com.oracle.svm.core.code.FrameInfoQueryResult.ValueType;
 import com.oracle.svm.core.code.FrameSourceInfo;
@@ -73,7 +70,6 @@ import com.oracle.svm.espresso.classfile.descriptors.Type;
 import com.oracle.svm.espresso.shared.lookup.LookupSuccessInvocationFailure;
 import com.oracle.svm.guest.staging.core.heap.RestrictHeapAccess;
 import com.oracle.svm.guest.staging.log.Log;
-import com.oracle.svm.hosted.SubstrateBytecodeHandlerStub;
 import com.oracle.svm.interpreter.metadata.InterpreterResolvedJavaField;
 import com.oracle.svm.interpreter.metadata.InterpreterResolvedJavaMethod;
 import com.oracle.svm.interpreter.metadata.InterpreterResolvedJavaType;
@@ -86,7 +82,6 @@ import com.oracle.svm.shared.singletons.traits.BuiltinTraits.DisallowLayered;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.NoLayeredCallbacks;
 import com.oracle.svm.shared.singletons.traits.SingletonTraits;
 import com.oracle.svm.shared.util.VMError;
-import com.oracle.svm.util.OriginalClassProvider;
 
 import jdk.vm.ci.code.BytecodeFrame;
 import jdk.vm.ci.code.CallingConvention;
@@ -103,21 +98,7 @@ import jdk.vm.ci.meta.Signature;
 @SingletonTraits(access = BuildtimeAccessOnly.class, layeredCallbacks = NoLayeredCallbacks.class, other = DisallowLayered.class)
 public final class InterpreterSupportImpl extends InterpreterSupport {
     /* The uniform handler ABI starts with the static long curBCI parameter. */
-    private static final int BYTECODE_HANDLER_BCI_LOCAL = 0;
-
-    @Platforms(Platform.HOSTED_ONLY.class) private final ValueRetentionPolicy bytecodeHandlerValueRetentionPolicy = new ValueRetentionPolicy() {
-        @Override
-        public boolean retainLocalValue(ResolvedJavaMethod method, ResolvedJavaMethod caller, int localIndex) {
-            /* Stack walking consumes the BCI in the stub or its immediate inlined Java handler. */
-            return localIndex == BYTECODE_HANDLER_BCI_LOCAL &&
-                            (isInterpreterBytecodeHandlerStub(method) || (caller != null && isInterpreterBytecodeHandlerStub(caller)));
-        }
-
-        @Override
-        public boolean retainStackOperand(ResolvedJavaMethod method, ResolvedJavaMethod caller, int stackIndex) {
-            return false;
-        }
-    };
+    public static final int BYTECODE_HANDLER_BCI_LOCAL = 0;
 
     private static final int MAX_SYMBOL_LOG_LENGTH = 255;
     private static final String BYTECODE_ROOT_METHOD_NAME = "executeBodyFromBCI";
@@ -130,11 +111,16 @@ public final class InterpreterSupportImpl extends InterpreterSupport {
     private final int intrinsicMethodSlot;
     private final int intrinsicFrameSlot;
     private final int interpreterJNIDowncallMethodSlot;
+    private final int gotNoEntry;
     private final ConcurrentHashMap<PreparedSignature, PreparedSignature> preparedSignatures;
     private final ConcurrentHashMap<PreparedSignature, PreparedSignature> preparedJNISignatures;
 
-    InterpreterSupportImpl(int bciSlot, int startBCISlot, int interpretedMethodSlot, int interpretedFrameSlot, int intrinsicMethodSlot, int intrinsicFrameSlot, int interpreterJNIDowncallMethodSlot,
-                    InterpreterFrameAccess frameAccess) {
+    public static InterpreterFrameAccess createHeapFrameAccess() {
+        return new HeapInterpreterFrame.Access();
+    }
+
+    public InterpreterSupportImpl(int bciSlot, int startBCISlot, int interpretedMethodSlot, int interpretedFrameSlot, int intrinsicMethodSlot, int intrinsicFrameSlot,
+                    int interpreterJNIDowncallMethodSlot, InterpreterFrameAccess frameAccess, int gotNoEntry) {
         this.frameAccess = frameAccess;
         this.bciSlot = bciSlot;
         this.startBCISlot = startBCISlot;
@@ -143,6 +129,7 @@ public final class InterpreterSupportImpl extends InterpreterSupport {
         this.intrinsicMethodSlot = intrinsicMethodSlot;
         this.intrinsicFrameSlot = intrinsicFrameSlot;
         this.interpreterJNIDowncallMethodSlot = interpreterJNIDowncallMethodSlot;
+        this.gotNoEntry = gotNoEntry;
         this.preparedSignatures = new ConcurrentHashMap<>();
         this.preparedJNISignatures = new ConcurrentHashMap<>();
     }
@@ -269,6 +256,11 @@ public final class InterpreterSupportImpl extends InterpreterSupport {
     public Object getJNIStaticFieldBase(JNIFieldId fieldId, boolean primitive) {
         InterpreterResolvedObjectType type = (InterpreterResolvedObjectType) DynamicHubUtils.getInterpreterType(InterpreterJNIFieldIds.getStaticFieldHolder(fieldId));
         return type.getStaticStorage(primitive, InterpreterJNIFieldIds.getStaticFieldLayerNum(fieldId));
+    }
+
+    @Override
+    public int getGOTNoEntry() {
+        return gotNoEntry;
     }
 
     @Override
@@ -503,23 +495,6 @@ public final class InterpreterSupportImpl extends InterpreterSupport {
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
     public boolean isInterpreterBytecodeHandlerStub(FrameInfoQueryResult frameInfo) {
         return FrameSourceInfo.MethodFlags.isBytecodeHandlerStub(frameInfo.getSourceMethodFlags());
-    }
-
-    @Override
-    @Platforms(Platform.HOSTED_ONLY.class)
-    public boolean isInterpreterBytecodeHandlerStub(ResolvedJavaMethod method) {
-        ResolvedJavaMethod unwrapped = method;
-        while (unwrapped instanceof WrappedJavaMethod wrapped) {
-            unwrapped = wrapped.getWrapped();
-        }
-        return unwrapped instanceof SubstrateBytecodeHandlerStub stub && !stub.isDefaultStub() &&
-                        OriginalClassProvider.getJavaClass(stub.getDeclaringClass()) == Interpreter.Root.class;
-    }
-
-    @Override
-    @Platforms(Platform.HOSTED_ONLY.class)
-    public ValueRetentionPolicy getBytecodeHandlerValueRetentionPolicy() {
-        return bytecodeHandlerValueRetentionPolicy;
     }
 
     @Override
@@ -897,15 +872,6 @@ public final class InterpreterSupportImpl extends InterpreterSupport {
         }
         if (byteSequence.length() > MAX_SYMBOL_LOG_LENGTH) {
             log.string("...");
-        }
-    }
-
-    @Platforms(Platform.HOSTED_ONLY.class)
-    @Override
-    public void buildMethodIdMapping(ResolvedJavaMethod[] encodedMethods) {
-        if (InterpreterOptions.DebuggerWithInterpreter.getValue()) {
-            assert ImageSingletons.contains(DebuggerSupport.class);
-            ImageSingletons.lookup(DebuggerSupport.class).buildMethodIdMapping(encodedMethods);
         }
     }
 }

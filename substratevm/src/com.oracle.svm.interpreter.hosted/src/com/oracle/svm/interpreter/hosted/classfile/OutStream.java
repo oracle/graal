@@ -23,7 +23,7 @@
  * questions.
  */
 
-package com.oracle.svm.interpreter.classfile;
+package com.oracle.svm.interpreter.hosted.classfile;
 
 import java.io.UTFDataFormatException;
 import java.io.UncheckedIOException;

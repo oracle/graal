@@ -22,11 +22,11 @@
  * or visit www.oracle.com if you need additional information or have any
  * questions.
  */
-package com.oracle.svm.interpreter;
+package com.oracle.svm.interpreter.hosted;
 
 import static com.oracle.graal.pointsto.ObjectScanner.OtherReason;
 import static com.oracle.graal.pointsto.ObjectScanner.ScanReason;
-import static com.oracle.svm.interpreter.InterpreterFeature.assertionsEnabled;
+import static com.oracle.svm.interpreter.hosted.InterpreterFeature.assertionsEnabled;
 import static com.oracle.svm.interpreter.metadata.InterpreterResolvedJavaMethod.VTBL_NO_DISPATCH;
 import static com.oracle.svm.util.GuestAnnotationAccess.newAnnotationValue;
 
@@ -64,7 +64,10 @@ import com.oracle.svm.hosted.meta.HostedInstanceClass;
 import com.oracle.svm.hosted.meta.HostedMethod;
 import com.oracle.svm.hosted.meta.HostedType;
 import com.oracle.svm.hosted.meta.HostedUniverse;
-import com.oracle.svm.interpreter.hosted.InterpreterJNIUpcallWrapperMethod;
+import com.oracle.svm.interpreter.CremaSupportImpl;
+import com.oracle.svm.interpreter.InterpreterForeignFunctionsSupportImpl;
+import com.oracle.svm.interpreter.InterpreterStubSection;
+import com.oracle.svm.interpreter.hosted.jni.InterpreterJNIUpcallWrapperMethod;
 import com.oracle.svm.interpreter.metadata.InterpreterResolvedJavaField;
 import com.oracle.svm.interpreter.metadata.InterpreterResolvedJavaMethod;
 import com.oracle.svm.interpreter.metadata.InterpreterResolvedJavaType;
@@ -273,7 +276,7 @@ public class CremaFeature implements InternalFeature {
     @Override
     public void afterAbstractImageCreation(AfterAbstractImageCreationAccess access) {
         FeatureImpl.AfterAbstractImageCreationAccessImpl accessImpl = ((FeatureImpl.AfterAbstractImageCreationAccessImpl) access);
-        InterpreterStubSection stubSection = ImageSingletons.lookup(InterpreterStubSection.class);
+        InterpreterStubSectionBuilder stubSection = ImageSingletons.lookup(InterpreterStubSectionBuilder.class);
 
         SubstrateBackend b = accessImpl.getRuntimeConfiguration().getBackendForNormalMethod();
         if (b instanceof SubstrateBackendWithAssembler<?> bAsm) {
@@ -286,7 +289,7 @@ public class CremaFeature implements InternalFeature {
     @Override
     public void beforeImageWrite(BeforeImageWriteAccess access) {
         FeatureImpl.BeforeImageWriteAccessImpl accessImpl = (FeatureImpl.BeforeImageWriteAccessImpl) access;
-        InterpreterStubSection stubSection = ImageSingletons.lookup(InterpreterStubSection.class);
+        InterpreterStubSectionBuilder stubSection = ImageSingletons.lookup(InterpreterStubSectionBuilder.class);
         stubSection.markEnterStubPatch(accessImpl.getHostedUniverse().lookup(enterVTableInterpreterStub));
     }
 }

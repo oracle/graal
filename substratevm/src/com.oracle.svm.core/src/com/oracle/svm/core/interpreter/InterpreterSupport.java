@@ -38,7 +38,6 @@ import org.graalvm.word.UnsignedWord;
 
 import com.oracle.svm.core.FrameAccess;
 import com.oracle.svm.core.code.CodeInfoQueryResult;
-import com.oracle.svm.core.code.FrameInfoEncoder.ValueRetentionPolicy;
 import com.oracle.svm.core.code.FrameInfoQueryResult;
 import com.oracle.svm.core.code.FrameSourceInfo;
 import com.oracle.svm.core.deopt.DeoptimizedFrame;
@@ -50,9 +49,9 @@ import com.oracle.svm.core.jni.headers.JNIFieldId;
 import com.oracle.svm.core.jni.headers.JNIMethodId;
 import com.oracle.svm.guest.staging.core.heap.ObjectReferenceVisitor;
 import com.oracle.svm.guest.staging.core.heap.RestrictHeapAccess;
-import com.oracle.svm.shared.BuildPhaseProvider;
-import com.oracle.svm.guest.staging.log.Log;
 import com.oracle.svm.guest.staging.core.heap.UnknownPrimitiveField;
+import com.oracle.svm.guest.staging.log.Log;
+import com.oracle.svm.shared.BuildPhaseProvider;
 import com.oracle.svm.shared.Uninterruptible;
 import com.oracle.svm.shared.util.VMError;
 
@@ -143,25 +142,6 @@ public abstract class InterpreterSupport {
      */
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
     public abstract boolean isInterpreterBytecodeHandlerStub(FrameInfoQueryResult frameInfo);
-
-    /**
-     * Returns whether {@code method} is a bytecode-handler stub generated from a method annotated
-     * with {@link BytecodeInterpreterHandler}.
-     * <p>
-     * For details about generated handlers, see the
-     * <a href="https://github.com/oracle/graal/blob/master/truffle/docs/OneCompilationPerBytecodeHandler.md">
-     * One Compilation per Bytecode Handler documentation</a>.
-     */
-    @Platforms(Platform.HOSTED_ONLY.class)
-    public abstract boolean isInterpreterBytecodeHandlerStub(ResolvedJavaMethod method);
-
-    /**
-     * Returns the local and operand-stack retention policy for bytecode-handler stub frame chains.
-     * Hosted compilation selects this policy only when deoptimization, debugging, and explicit
-     * frame-information requirements permit pruning.
-     */
-    @Platforms(Platform.HOSTED_ONLY.class)
-    public abstract ValueRetentionPolicy getBytecodeHandlerValueRetentionPolicy();
 
     /**
      * Reads the current guest BCI from a bytecode-handler frame or its generated stub. Both use the
@@ -574,6 +554,8 @@ public abstract class InterpreterSupport {
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
     public abstract Object getJNIStaticFieldBase(JNIFieldId fieldId, boolean primitive);
 
+    public abstract int getGOTNoEntry();
+
     public abstract PreparedSignature prepareSignature(Signature signature, boolean hasReceiver, ResolvedJavaType accessingClass);
 
     public abstract PreparedSignature prepareJNIDowncallSignature(Signature signature, boolean hasReceiver, ResolvedJavaType accessingClass);
@@ -626,12 +608,4 @@ public abstract class InterpreterSupport {
     private static void callVisitor(ObjectReferenceVisitor visitor, Pointer firstObjRef, int count) {
         visitor.visitObjectReferences(firstObjRef, false, FrameAccess.uncompressedReferenceSize(), null, count);
     }
-
-    /**
-     * Array index is the unique identifier (aka. "sourceMethodId") for a compiled method, where
-     * index 0 means "unknown". This is used to build a mapping from compiled methods to interpreter
-     * methods.
-     */
-    @Platforms(Platform.HOSTED_ONLY.class)
-    public abstract void buildMethodIdMapping(ResolvedJavaMethod[] encodedMethods);
 }
