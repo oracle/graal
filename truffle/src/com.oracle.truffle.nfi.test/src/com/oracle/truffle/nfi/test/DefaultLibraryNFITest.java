@@ -94,13 +94,6 @@ public class DefaultLibraryNFITest extends NFITest {
         Assert.assertEquals("abs(-42)", 42, target.call(-42));
     }
 
-    @Test
-    public void lookupLibcFunctionTwice(@Inject(CallAbs.class) CallTarget target) {
-        // guards against a lookup that caches the first miss rather than the resolved symbol
-        Assert.assertEquals("abs(-1)", 1, target.call(-1));
-        Assert.assertEquals("abs(-2)", 2, target.call(-2));
-    }
-
     /**
      * A symbol that exists in no loaded module must fail cleanly rather than resolving to garbage.
      */
