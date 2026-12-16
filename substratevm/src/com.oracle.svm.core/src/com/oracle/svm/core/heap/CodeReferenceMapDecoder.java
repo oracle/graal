@@ -38,7 +38,6 @@ import com.oracle.svm.shared.Uninterruptible;
 import com.oracle.svm.guest.staging.core.heap.ObjectReferenceVisitor;
 import com.oracle.svm.guest.staging.core.heap.ReferenceMapIndex;
 
-import jdk.graal.compiler.core.common.util.AbstractTypeReader;
 import jdk.graal.compiler.core.common.util.UnsafeArrayTypeWriter;
 
 @DuplicatedInNativeCode
@@ -87,7 +86,7 @@ public class CodeReferenceMapDecoder {
                     shift += UnsafeArrayTypeWriter.HIGH_WORD_SHIFT;
                 }
             }
-            gap = decodeSign(gap);
+            gap = CodeReferenceMapFormat.decodeSign(gap);
 
             // Number of pointers (sign distinguishes between compression and uncompression)
             long count = NonmovableByteArrayReader.getU1(referenceMapEncoding, idx++);
@@ -102,24 +101,20 @@ public class CodeReferenceMapDecoder {
                     shift += UnsafeArrayTypeWriter.HIGH_WORD_SHIFT;
                 }
             }
-            count = decodeSign(count);
+            count = CodeReferenceMapFormat.decodeSign(count);
 
-            if (gap == 0 && count == 0) {
+            if (CodeReferenceMapFormat.isEndOfMap(gap, count)) {
                 break; // reached end of table
             }
 
-            boolean derived = false;
-            if (!firstRun && gap < 0) {
-                /* Derived pointer run */
-                gap = -(gap + 1);
-                derived = true;
-            }
+            boolean derived = CodeReferenceMapFormat.isDerivedRun(firstRun, gap);
+            gap = CodeReferenceMapFormat.gapSize(gap, derived);
             firstRun = false;
 
             objRef = objRef.add(Word.unsigned(gap));
-            boolean compressed = (count < 0);
+            boolean compressed = CodeReferenceMapFormat.isCompressed(count);
             int refSize = compressed ? compressedSize : uncompressedSize;
-            count = (count < 0) ? -count : count;
+            count = CodeReferenceMapFormat.referenceCount(count);
 
             if (derived) {
                 callVisitDerivedReferenceBaseInline(visitor, objRef, compressed, refSize, holderObject);
@@ -139,7 +134,7 @@ public class CodeReferenceMapDecoder {
                             shift += UnsafeArrayTypeWriter.HIGH_WORD_SHIFT;
                         }
                     }
-                    refOffset = decodeSign(refOffset);
+                    refOffset = CodeReferenceMapFormat.decodeSign(refOffset);
 
                     Pointer derivedRef;
                     if (refOffset >= 0) {
@@ -156,12 +151,6 @@ public class CodeReferenceMapDecoder {
                 objRef = objRef.add(Word.unsigned(count).multiply(refSize));
             }
         }
-    }
-
-    /** Uninterruptible duplicate of {@link AbstractTypeReader#decodeSign}. */
-    @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
-    public static long decodeSign(long value) {
-        return (value >>> 1) ^ -(value & 1);
     }
 
     @AlwaysInline("de-virtualize calls to ObjectReferenceVisitor")

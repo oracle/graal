@@ -24,7 +24,6 @@
  */
 package com.oracle.svm.core.code;
 
-import static com.oracle.svm.core.deopt.Deoptimizer.Options.LazyDeoptimization;
 import static com.oracle.svm.shared.util.VMError.shouldNotReachHereUnexpectedInput;
 
 import java.util.BitSet;
@@ -530,6 +529,7 @@ public class CodeInfoEncoder {
     private NonmovableArray<Byte> referenceMapEncoding;
     private int codeInfoIndexEntriesPerBlock = 1;
     private final boolean useFinalImageCodeInfoEncoding;
+    private final boolean encodeDeoptReturnValue;
 
     public CodeInfoEncoder(FrameInfoEncoder.Customization frameInfoCustomization, Encoders encoders) {
         this(frameInfoCustomization, encoders, FrameInfoDecoder.SubstrateConstantAccess);
@@ -555,6 +555,7 @@ public class CodeInfoEncoder {
         this.encoders = encoders;
         this.frameInfoEncoder = new FrameInfoEncoder(frameInfoCustomization, encoders, constantAccess);
         this.useFinalImageCodeInfoEncoding = useFinalImageCodeInfoEncoding;
+        this.encodeDeoptReturnValue = DeoptimizationSupport.lazyDeoptimizationEnabled();
     }
 
     public FrameInfoEncoder getFrameInfoEncoder() {
@@ -628,7 +629,7 @@ public class CodeInfoEncoder {
                     assert entry.referenceMap == null && (entry.frameData == null || entry.frameData.isDefaultFrameData) : entry;
                     entry.referenceMap = (ReferenceMapEncoder.Input) debugInfo.getReferenceMap();
                     entry.frameData = frameInfoEncoder.addDebugInfo(method, compilation, infopoint, totalFrameSize);
-                    if (DeoptimizationSupport.enabled() && LazyDeoptimization.getValue() && entry.frameData.isDeoptEntry && infopoint instanceof Call call && call.target != null) {
+                    if (encodeDeoptReturnValue && entry.frameData.isDeoptEntry && infopoint instanceof Call call && call.target != null) {
                         ResolvedJavaMethod invokeTarget = (ResolvedJavaMethod) call.target;
                         JavaType returnType = invokeTarget.getSignature().getReturnType(null);
                         entry.deoptReturnValueIsObject = ((SharedType) returnType).getStorageKind().isObject();
@@ -785,23 +786,23 @@ public class CodeInfoEncoder {
             }
 
             int entryFlags = 0;
-            entryFlags = entryFlags | flagsForSizeEncoding(data) << CodeInfoDecoder.FS_SHIFT;
-            entryFlags = entryFlags | flagsForExceptionOffset(data) << CodeInfoDecoder.EX_SHIFT;
-            entryFlags = entryFlags | flagsForReferenceMapIndex(data) << CodeInfoDecoder.RM_SHIFT;
-            entryFlags = entryFlags | flagsForDeoptFrameInfo(data) << CodeInfoDecoder.FI_SHIFT;
+            entryFlags = entryFlags | flagsForSizeEncoding(data) << CodeInfoFormat.FS_SHIFT;
+            entryFlags = entryFlags | flagsForExceptionOffset(data) << CodeInfoFormat.EX_SHIFT;
+            entryFlags = entryFlags | flagsForReferenceMapIndex(data) << CodeInfoFormat.RM_SHIFT;
+            entryFlags = entryFlags | flagsForDeoptFrameInfo(data) << CodeInfoFormat.FI_SHIFT;
             if (shouldIncludeSavedFramePointerOffset(data, isIndexEntry, currentFramePointerSaveAreaOffset)) { // assumed rare
-                entryFlags = entryFlags | CodeInfoDecoder.EXTENDED_ENTRY_FLAG | CodeInfoDecoder.EXTENDED_ENTRY_MODE_LEGACY_WITH_FRAME_POINTER_SAVE_AREA_OFFSET;
+                entryFlags = entryFlags | CodeInfoFormat.EXTENDED_ENTRY_FLAG | CodeInfoFormat.EXTENDED_ENTRY_MODE_LEGACY_WITH_FRAME_POINTER_SAVE_AREA_OFFSET;
                 currentFramePointerSaveAreaOffset = data.framePointerSaveAreaOffset;
             } else if (useFinalImageCodeInfoEncoding) {
                 entryFlags = encodeFinalImageExtendedEntryFlags(data, entryFlags, currentDefaultFrameInfoIndex, chunkDefaultFrameInfoIndex);
-            } else if (CodeInfoDecoder.isExtendedEntryMarker(CodeInfoDecoder.basicEntryFlags(entryFlags))) {
-                entryFlags = entryFlags | CodeInfoDecoder.EXTENDED_ENTRY_FLAG | CodeInfoDecoder.EXTENDED_ENTRY_MODE_LEGACY;
+            } else if (CodeInfoFormat.isExtendedEntryMarker(CodeInfoFormat.basicEntryFlags(entryFlags))) {
+                entryFlags = entryFlags | CodeInfoFormat.EXTENDED_ENTRY_FLAG | CodeInfoFormat.EXTENDED_ENTRY_MODE_LEGACY;
             }
 
-            encodingBuffer.putU1(encodeFirstByte(entryFlags));
-            encodingBuffer.putU1(data.next == null ? CodeInfoDecoder.DELTA_END_OF_TABLE : (data.next.ip - data.ip));
-            if (CodeInfoDecoder.isExtendedEntry(entryFlags)) {
-                writeExtendedEntryBasicFlags(encodingBuffer, entryFlags);
+            encodingBuffer.putU1(CodeInfoFormat.encodeFirstByte(entryFlags));
+            encodingBuffer.putU1(data.next == null ? CodeInfoFormat.DELTA_END_OF_TABLE : (data.next.ip - data.ip));
+            if (CodeInfoFormat.isExtendedEntry(entryFlags)) {
+                encodingBuffer.putU1(CodeInfoFormat.encodeExtendedEntryBasicFlags(entryFlags));
             }
 
             writeSizeEncoding(encodingBuffer, data, entryFlags);
@@ -810,7 +811,7 @@ public class CodeInfoEncoder {
             writeEncodedFrameInfo(encodingBuffer, data, entryFlags, chunkDefaultFrameInfoIndex);
             writeFramePointerSaveAreaOffset(encodingBuffer, data, entryFlags);
 
-            if (DeoptimizationSupport.enabled() && LazyDeoptimization.getValue() && data.frameData != null && data.frameData.isDeoptEntry) {
+            if (CodeInfoFormat.hasDeoptReturnValue(entryFlags, encodeDeoptReturnValue)) {
                 /*
                  * With lazy deoptimization, we have an extra byte in the code info, which keeps
                  * track for each deopt entry point whether it is at a call that returns an object.
@@ -861,8 +862,8 @@ public class CodeInfoEncoder {
     }
 
     private static int selectCodeInfoIndexEntriesPerBlock(long[] indexOffsets, boolean useFinalImageCodeInfoEncoding) {
-        if (useFinalImageCodeInfoEncoding && codeInfoIndexFits(indexOffsets, CodeInfoDecoder.CODE_INFO_INDEX_COMPRESSED_ENTRIES_PER_BLOCK)) {
-            return CodeInfoDecoder.CODE_INFO_INDEX_COMPRESSED_ENTRIES_PER_BLOCK;
+        if (useFinalImageCodeInfoEncoding && codeInfoIndexFits(indexOffsets, CodeInfoFormat.CODE_INFO_INDEX_COMPRESSED_ENTRIES_PER_BLOCK)) {
+            return CodeInfoFormat.CODE_INFO_INDEX_COMPRESSED_ENTRIES_PER_BLOCK;
         }
         return 1;
     }
@@ -874,7 +875,7 @@ public class CodeInfoEncoder {
                 buffer.putU4(offset);
             }
         } else {
-            VMError.guarantee(entriesPerBlock == CodeInfoDecoder.CODE_INFO_INDEX_COMPRESSED_ENTRIES_PER_BLOCK, "Unexpected code info index block size");
+            VMError.guarantee(entriesPerBlock == CodeInfoFormat.CODE_INFO_INDEX_COMPRESSED_ENTRIES_PER_BLOCK, "Unexpected code info index block size");
             for (int blockStart = 0; blockStart < offsets.length; blockStart += entriesPerBlock) {
                 long base = offsets[blockStart];
                 buffer.putU4(base);
@@ -897,7 +898,7 @@ public class CodeInfoEncoder {
             return true;
         }
 
-        VMError.guarantee(entriesPerBlock == CodeInfoDecoder.CODE_INFO_INDEX_COMPRESSED_ENTRIES_PER_BLOCK, "Unexpected code info index block size");
+        VMError.guarantee(entriesPerBlock == CodeInfoFormat.CODE_INFO_INDEX_COMPRESSED_ENTRIES_PER_BLOCK, "Unexpected code info index block size");
         for (int blockStart = 0; blockStart < offsets.length; blockStart += entriesPerBlock) {
             long base = offsets[blockStart];
             if (!TypeConversion.isU4(base)) {
@@ -927,27 +928,27 @@ public class CodeInfoEncoder {
      */
     private static int flagsForSizeEncoding(IPData data) {
         if (data.frameSizeEncoding == 0) {
-            return CodeInfoDecoder.FS_NO_CHANGE;
+            return CodeInfoFormat.FS_NO_CHANGE;
         } else if (TypeConversion.isS1(data.frameSizeEncoding)) {
-            return CodeInfoDecoder.FS_SIZE_S1;
+            return CodeInfoFormat.FS_SIZE_S1;
         } else if (TypeConversion.isS2(data.frameSizeEncoding)) {
-            return CodeInfoDecoder.FS_SIZE_S2;
+            return CodeInfoFormat.FS_SIZE_S2;
         } else if (TypeConversion.isS4(data.frameSizeEncoding)) {
-            return CodeInfoDecoder.FS_SIZE_S4;
+            return CodeInfoFormat.FS_SIZE_S4;
         } else {
             throw new IllegalArgumentException();
         }
     }
 
     private static void writeSizeEncoding(UnsafeArrayTypeWriter writeBuffer, IPData data, int entryFlags) {
-        switch (CodeInfoDecoder.extractFS(entryFlags)) {
-            case CodeInfoDecoder.FS_SIZE_S1:
+        switch (CodeInfoFormat.extractFS(entryFlags)) {
+            case CodeInfoFormat.FS_SIZE_S1:
                 writeBuffer.putS1(data.frameSizeEncoding);
                 break;
-            case CodeInfoDecoder.FS_SIZE_S2:
+            case CodeInfoFormat.FS_SIZE_S2:
                 writeBuffer.putS2(data.frameSizeEncoding);
                 break;
-            case CodeInfoDecoder.FS_SIZE_S4:
+            case CodeInfoFormat.FS_SIZE_S4:
                 writeBuffer.putS4(data.frameSizeEncoding);
                 break;
         }
@@ -958,27 +959,27 @@ public class CodeInfoEncoder {
      */
     private static int flagsForExceptionOffset(IPData data) {
         if (data.exceptionOffset == 0) {
-            return CodeInfoDecoder.EX_NO_HANDLER;
+            return CodeInfoFormat.EX_NO_HANDLER;
         } else if (TypeConversion.isS1(data.exceptionOffset)) {
-            return CodeInfoDecoder.EX_OFFSET_S1;
+            return CodeInfoFormat.EX_OFFSET_S1;
         } else if (TypeConversion.isS2(data.exceptionOffset)) {
-            return CodeInfoDecoder.EX_OFFSET_S2;
+            return CodeInfoFormat.EX_OFFSET_S2;
         } else if (TypeConversion.isS4(data.exceptionOffset)) {
-            return CodeInfoDecoder.EX_OFFSET_S4;
+            return CodeInfoFormat.EX_OFFSET_S4;
         } else {
             throw new IllegalArgumentException();
         }
     }
 
     private static void writeExceptionOffset(UnsafeArrayTypeWriter writeBuffer, IPData data, int entryFlags) {
-        switch (CodeInfoDecoder.extractEX(entryFlags)) {
-            case CodeInfoDecoder.EX_OFFSET_S1:
+        switch (CodeInfoFormat.extractEX(entryFlags)) {
+            case CodeInfoFormat.EX_OFFSET_S1:
                 writeBuffer.putS1(data.exceptionOffset);
                 break;
-            case CodeInfoDecoder.EX_OFFSET_S2:
+            case CodeInfoFormat.EX_OFFSET_S2:
                 writeBuffer.putS2(data.exceptionOffset);
                 break;
-            case CodeInfoDecoder.EX_OFFSET_S4:
+            case CodeInfoFormat.EX_OFFSET_S4:
                 writeBuffer.putS4(data.exceptionOffset);
                 break;
         }
@@ -989,24 +990,24 @@ public class CodeInfoEncoder {
      */
     private static int flagsForReferenceMapIndex(IPData data) {
         if (data.referenceMap == null) {
-            return CodeInfoDecoder.RM_NO_MAP;
+            return CodeInfoFormat.RM_NO_MAP;
         } else if (data.referenceMap.isEmpty()) {
-            return CodeInfoDecoder.RM_EMPTY_MAP;
+            return CodeInfoFormat.RM_EMPTY_MAP;
         } else if (TypeConversion.isU2(data.referenceMapIndex)) {
-            return CodeInfoDecoder.RM_INDEX_U2;
+            return CodeInfoFormat.RM_INDEX_U2;
         } else if (TypeConversion.isU4(data.referenceMapIndex)) {
-            return CodeInfoDecoder.RM_INDEX_U4;
+            return CodeInfoFormat.RM_INDEX_U4;
         } else {
             throw new IllegalArgumentException();
         }
     }
 
     private static void writeReferenceMapIndex(UnsafeArrayTypeWriter writeBuffer, IPData data, int entryFlags) {
-        switch (CodeInfoDecoder.extractRM(entryFlags)) {
-            case CodeInfoDecoder.RM_INDEX_U2:
+        switch (CodeInfoFormat.extractRM(entryFlags)) {
+            case CodeInfoFormat.RM_INDEX_U2:
                 writeBuffer.putU2(data.referenceMapIndex);
                 break;
-            case CodeInfoDecoder.RM_INDEX_U4:
+            case CodeInfoFormat.RM_INDEX_U4:
                 writeBuffer.putU4(data.referenceMapIndex);
                 break;
         }
@@ -1017,51 +1018,19 @@ public class CodeInfoEncoder {
      */
     private static int flagsForDeoptFrameInfo(IPData data) {
         if (data.frameData == null) {
-            return CodeInfoDecoder.FI_NO_INFO;
+            return CodeInfoFormat.FI_NO_INFO;
         } else if (TypeConversion.isS4(data.frameData.encodedFrameInfoIndex)) {
             if (data.frameData.isDeoptEntry) {
-                return CodeInfoDecoder.FI_DEOPT_ENTRY_INDEX_S4;
+                return CodeInfoFormat.FI_DEOPT_ENTRY_INDEX_S4;
             } else {
                 if (data.frameData.isDefaultFrameData) {
-                    return CodeInfoDecoder.FI_DEFAULT_INFO_INDEX_S4;
+                    return CodeInfoFormat.FI_DEFAULT_INFO_INDEX_S4;
                 } else {
-                    return CodeInfoDecoder.FI_INFO_ONLY_INDEX_S4;
+                    return CodeInfoFormat.FI_INFO_ONLY_INDEX_S4;
                 }
             }
         } else {
             throw new IllegalArgumentException();
-        }
-    }
-
-    private static int encodeFirstByte(int entryFlags) {
-        if (!CodeInfoDecoder.isExtendedEntry(entryFlags)) {
-            return CodeInfoDecoder.basicEntryFlags(entryFlags);
-        }
-        return switch (CodeInfoDecoder.extendedEntryMode(entryFlags)) {
-            case CodeInfoDecoder.EXTENDED_ENTRY_MODE_LEGACY -> CodeInfoDecoder.FIRST_BYTE_MARKER_FOR_EXTENDED_ENTRY_LEGACY;
-            case CodeInfoDecoder.EXTENDED_ENTRY_MODE_LEGACY_WITH_FRAME_POINTER_SAVE_AREA_OFFSET -> CodeInfoDecoder.FIRST_BYTE_MARKER_FOR_EXTENDED_ENTRY_LEGACY_WITH_FRAME_POINTER_SAVE_AREA_OFFSET;
-            case CodeInfoDecoder.EXTENDED_ENTRY_MODE_FI_DEFAULT -> CodeInfoDecoder.FIRST_BYTE_MARKER_FOR_EXTENDED_ENTRY_FI_DEFAULT;
-            case CodeInfoDecoder.EXTENDED_ENTRY_MODE_FI_INFO_ONLY_S1 -> CodeInfoDecoder.FIRST_BYTE_MARKER_FOR_EXTENDED_ENTRY_FI_INFO_ONLY_S1;
-            case CodeInfoDecoder.EXTENDED_ENTRY_MODE_FI_INFO_ONLY_S2 -> CodeInfoDecoder.FIRST_BYTE_MARKER_FOR_EXTENDED_ENTRY_FI_INFO_ONLY_S2;
-            default -> throw shouldNotReachHereUnexpectedInput(entryFlags);
-        };
-    }
-
-    private static void writeExtendedEntryBasicFlags(UnsafeArrayTypeWriter writeBuffer, int entryFlags) {
-        assert CodeInfoDecoder.isExtendedEntry(entryFlags);
-        int basicFlags = CodeInfoDecoder.basicEntryFlags(entryFlags);
-        switch (CodeInfoDecoder.extendedEntryMode(entryFlags)) {
-            case CodeInfoDecoder.EXTENDED_ENTRY_MODE_LEGACY:
-            case CodeInfoDecoder.EXTENDED_ENTRY_MODE_LEGACY_WITH_FRAME_POINTER_SAVE_AREA_OFFSET:
-                writeBuffer.putU1(basicFlags);
-                break;
-            case CodeInfoDecoder.EXTENDED_ENTRY_MODE_FI_DEFAULT:
-            case CodeInfoDecoder.EXTENDED_ENTRY_MODE_FI_INFO_ONLY_S1:
-            case CodeInfoDecoder.EXTENDED_ENTRY_MODE_FI_INFO_ONLY_S2:
-                writeBuffer.putU1(basicFlags & ~CodeInfoDecoder.FI_MASK_IN_PLACE);
-                break;
-            default:
-                throw shouldNotReachHereUnexpectedInput(entryFlags);
         }
     }
 
@@ -1072,19 +1041,19 @@ public class CodeInfoEncoder {
          * For image code, FI_DEFAULT can reuse the chunk side table entry and FI_INFO_ONLY can be
          * encoded as a small delta to that same default when the frame infos stay close.
          */
-        if (CodeInfoDecoder.extractFI(entryFlags) == CodeInfoDecoder.FI_DEFAULT_INFO_INDEX_S4 && useChunkDefaultFrameInfo) {
-            return entryFlags | CodeInfoDecoder.EXTENDED_ENTRY_FLAG | CodeInfoDecoder.EXTENDED_ENTRY_MODE_FI_DEFAULT;
+        if (CodeInfoFormat.extractFI(entryFlags) == CodeInfoFormat.FI_DEFAULT_INFO_INDEX_S4 && useChunkDefaultFrameInfo) {
+            return entryFlags | CodeInfoFormat.EXTENDED_ENTRY_FLAG | CodeInfoFormat.EXTENDED_ENTRY_MODE_FI_DEFAULT;
         }
-        if (CodeInfoDecoder.extractFI(entryFlags) == CodeInfoDecoder.FI_INFO_ONLY_INDEX_S4 && useChunkDefaultFrameInfo) {
+        if (CodeInfoFormat.extractFI(entryFlags) == CodeInfoFormat.FI_INFO_ONLY_INDEX_S4 && useChunkDefaultFrameInfo) {
             long delta = data.frameData.encodedFrameInfoIndex - chunkDefaultFrameInfoIndex;
             if (TypeConversion.isS1(delta)) {
-                return entryFlags | CodeInfoDecoder.EXTENDED_ENTRY_FLAG | CodeInfoDecoder.EXTENDED_ENTRY_MODE_FI_INFO_ONLY_S1;
+                return entryFlags | CodeInfoFormat.EXTENDED_ENTRY_FLAG | CodeInfoFormat.EXTENDED_ENTRY_MODE_FI_INFO_ONLY_S1;
             } else if (TypeConversion.isS2(delta)) {
-                return entryFlags | CodeInfoDecoder.EXTENDED_ENTRY_FLAG | CodeInfoDecoder.EXTENDED_ENTRY_MODE_FI_INFO_ONLY_S2;
+                return entryFlags | CodeInfoFormat.EXTENDED_ENTRY_FLAG | CodeInfoFormat.EXTENDED_ENTRY_MODE_FI_INFO_ONLY_S2;
             }
         }
-        if (CodeInfoDecoder.isExtendedEntryMarker(CodeInfoDecoder.basicEntryFlags(entryFlags))) {
-            return entryFlags | CodeInfoDecoder.EXTENDED_ENTRY_FLAG | CodeInfoDecoder.EXTENDED_ENTRY_MODE_LEGACY;
+        if (CodeInfoFormat.isExtendedEntryMarker(CodeInfoFormat.basicEntryFlags(entryFlags))) {
+            return entryFlags | CodeInfoFormat.EXTENDED_ENTRY_FLAG | CodeInfoFormat.EXTENDED_ENTRY_MODE_LEGACY;
         }
         return entryFlags;
     }
@@ -1095,21 +1064,21 @@ public class CodeInfoEncoder {
     }
 
     private void writeEncodedFrameInfo(UnsafeArrayTypeWriter writeBuffer, IPData data, int entryFlags, int chunkDefaultFrameInfoIndex) {
-        switch (CodeInfoDecoder.extractFI(entryFlags)) {
-            case CodeInfoDecoder.FI_DEFAULT_INFO_INDEX_S4:
-                if (CodeInfoDecoder.isExtendedFIDefault(entryFlags)) {
+        switch (CodeInfoFormat.extractFI(entryFlags)) {
+            case CodeInfoFormat.FI_DEFAULT_INFO_INDEX_S4:
+                if (CodeInfoFormat.isExtendedFIDefault(entryFlags)) {
                     assert useFinalImageCodeInfoEncoding;
                     break;
                 }
                 writeBuffer.putS4(data.frameData.encodedFrameInfoIndex);
                 break;
-            case CodeInfoDecoder.FI_DEOPT_ENTRY_INDEX_S4:
+            case CodeInfoFormat.FI_DEOPT_ENTRY_INDEX_S4:
                 writeBuffer.putS4(data.frameData.encodedFrameInfoIndex);
                 break;
-            case CodeInfoDecoder.FI_INFO_ONLY_INDEX_S4:
-                if (CodeInfoDecoder.isExtendedFIInfoOnlyS1(entryFlags)) {
+            case CodeInfoFormat.FI_INFO_ONLY_INDEX_S4:
+                if (CodeInfoFormat.isExtendedFIInfoOnlyS1(entryFlags)) {
                     writeBuffer.putS1(frameInfoDelta(data, chunkDefaultFrameInfoIndex));
-                } else if (CodeInfoDecoder.isExtendedFIInfoOnlyS2(entryFlags)) {
+                } else if (CodeInfoFormat.isExtendedFIInfoOnlyS2(entryFlags)) {
                     writeBuffer.putS2(frameInfoDelta(data, chunkDefaultFrameInfoIndex));
                 } else {
                     writeBuffer.putS4(data.frameData.encodedFrameInfoIndex);
@@ -1119,7 +1088,7 @@ public class CodeInfoEncoder {
     }
 
     private static void writeFramePointerSaveAreaOffset(UnsafeArrayTypeWriter writeBuffer, IPData data, int entryFlags) {
-        if (CodeInfoDecoder.isExtendedWithFramePointerSaveAreaOffset(entryFlags)) {
+        if (CodeInfoFormat.isExtendedWithFramePointerSaveAreaOffset(entryFlags)) {
             writeBuffer.putS4(data.framePointerSaveAreaOffset);
         }
     }
