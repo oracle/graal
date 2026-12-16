@@ -163,7 +163,7 @@ public class CustomOperationModel extends Template {
      */
     @SuppressWarnings("static-method")
     public boolean inferStoreBytecodeIndex(SpecializationData s) {
-        return !s.getCaches().isEmpty();
+        return s.getCacheEntry() != null || !s.getCaches().isEmpty();
     }
 
     public boolean shouldStoreBytecodeIndex() {

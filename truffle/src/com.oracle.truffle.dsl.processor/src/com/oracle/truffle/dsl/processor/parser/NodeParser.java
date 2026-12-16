@@ -83,7 +83,6 @@ import java.util.Map.Entry;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.stream.Collectors;
 
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.AnnotationValue;
@@ -91,10 +90,12 @@ import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.Modifier;
+import javax.lang.model.element.NestingKind;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.ArrayType;
 import javax.lang.model.type.DeclaredType;
+import javax.lang.model.type.ExecutableType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.util.ElementFilter;
@@ -135,6 +136,7 @@ import com.oracle.truffle.dsl.processor.library.ExportsParser;
 import com.oracle.truffle.dsl.processor.library.LibraryData;
 import com.oracle.truffle.dsl.processor.library.LibraryParser;
 import com.oracle.truffle.dsl.processor.model.AssumptionExpression;
+import com.oracle.truffle.dsl.processor.model.CacheEntryData;
 import com.oracle.truffle.dsl.processor.model.CacheExpression;
 import com.oracle.truffle.dsl.processor.model.ExecutableTypeData;
 import com.oracle.truffle.dsl.processor.model.GuardExpression;
@@ -199,7 +201,7 @@ public final class NodeParser extends AbstractParser<NodeData> {
 
     public static List<TypeMirror> getCachedAnnotations() {
         TruffleTypes types = ProcessorContext.getInstance().getTypes();
-        return Arrays.asList(types.Cached, types.CachedLibrary, types.Bind);
+        return Arrays.asList(types.CacheEntry, types.Cached, types.CachedLibrary, types.Bind);
     }
 
     public static NodeParser createExportParser(TypeMirror exportLibraryType, TypeElement exportDeclarationType, boolean substituteThisToParent) {
@@ -1114,6 +1116,12 @@ public final class NodeParser extends AbstractParser<NodeData> {
                 continue;
             }
 
+            CacheEntryData entry = specialization.getCacheEntry();
+            if (entry != null && specialization.isDynamicParameterBound(entry.getInitializer(), true)) {
+                entry.addError("Cache entry constructor arguments must not bind dynamic values when preparing for AOT.");
+                continue;
+            }
+
             for (CacheExpression cache : specialization.getCaches()) {
 
                 if (ElementUtils.typeEquals(cache.getParameter().getType(), node.getTemplateType().asType())) {
@@ -1510,6 +1518,10 @@ public final class NodeParser extends AbstractParser<NodeData> {
             if (!specialization.isReachable()) {
                 continue;
             }
+            if (specialization.getCacheEntry() != null) {
+                uncachable = false;
+                continue;
+            }
             for (CacheExpression cache : specialization.getCaches()) {
                 if (cache.getUncachedExpression() == null) {
 
@@ -1611,50 +1623,38 @@ public final class NodeParser extends AbstractParser<NodeData> {
 
             specialization.setReachesFallback(lastReachable == specialization);
 
-            List<SpecializationData> failedSpecializations = null;
-            if (specialization.isReachesFallback() && !specialization.getCaches().isEmpty() && !specialization.getGuards().isEmpty()) {
-                boolean failed = false;
-                if (specialization.getMaximumNumberOfInstances() > 1) {
-                    for (GuardExpression guard : specialization.getGuards()) {
-                        if (specialization.isGuardBoundWithCache(guard)) {
-                            failed = true;
-                            break;
-                        }
-                    }
+            if (!specialization.isReachesFallback()) {
+                continue;
+            }
+            CacheEntryData entry = specialization.getCacheEntry();
+            if (entry != null) {
+                if (specialization.isReachable() && !entry.hasErrors()) {
+                    entry.addError("A cache entry specialization cannot reach @Fallback. Add a more generic specialization before @Fallback.");
                 }
+                continue;
+            }
 
+            boolean cannotNegate = specialization.hasMultipleInstances();
+            if (!cannotNegate && !specialization.getGuards().isEmpty()) {
                 for (CacheExpression cache : specialization.getCaches()) {
                     if (cache.isWeakReferenceGet()) {
-                        failed = true;
+                        cannotNegate = true;
                         break;
                     }
                 }
-
-                if (failed) {
-                    if (failedSpecializations == null) {
-                        failedSpecializations = new ArrayList<>();
-                    }
-                    failedSpecializations.add(specialization);
-                }
             }
-
-            if (failedSpecializations != null) {
-                List<String> specializationIds = failedSpecializations.stream().map((e) -> e.getId()).collect(Collectors.toList());
+            if (cannotNegate) {
                 fallback.addError(
-                                "Some guards for the following specializations could not be negated for the @%s specialization: %s. " +
+                                "Some guards for the following specializations could not be negated for the @%s specialization: [%s]. " +
                                                 "Guards cannot be negated for the @%s when they bind @%s parameters and the specialization may consist of multiple instances or if any of the @%s parameters is configured as weak. " +
                                                 "To fix this limit the number of instances to '1' or " +
                                                 "introduce a more generic specialization declared between this specialization and the fallback. " +
                                                 "Alternatively the use of @%s can be avoided by declaring a @%s with manually specified negated guards.",
-                                ElementUtils.getSimpleName(types.Fallback), specializationIds,
-                                ElementUtils.getSimpleName(types.Fallback), ElementUtils.getSimpleName(types.Cached), ElementUtils.getSimpleName(types.Cached),
-                                ElementUtils.getSimpleName(types.Fallback), ElementUtils.getSimpleName(types.Specialization));
+                                getSimpleName(types.Fallback), specialization.getId(),
+                                getSimpleName(types.Fallback), getSimpleName(types.Cached), getSimpleName(types.Cached),
+                                getSimpleName(types.Fallback), getSimpleName(types.Specialization));
             }
-
-        }
-
-        for (SpecializationData specialization : specializations) {
-            if (!specialization.getAssumptionExpressions().isEmpty() && specialization.isReachesFallback()) {
+            if (!specialization.getAssumptionExpressions().isEmpty()) {
                 specialization.addSuppressableWarning(TruffleSuppressedWarnings.ASSUMPTION,
                                 """
                                                 It is discouraged to use assumptions with a specialization that reaches a @%s specialization.\s\
@@ -2683,6 +2683,12 @@ public final class NodeParser extends AbstractParser<NodeData> {
         initializeBoxingOverloads(node);
         initializeProbability(node);
         initializeFallbackReachability(node);
+        for (SpecializationData specialization : node.getReachableSpecializations()) {
+            CacheEntryData entry = specialization.getCacheEntry();
+            if (entry != null && !entry.hasErrors() && specialization.needsAssumptionCacheCopy()) {
+                verifyCacheEntryCopyConstructor(specialization, entry);
+            }
+        }
         initializeExcludeForUncached(node);
 
         initializeCheckedExceptions(node);
@@ -2713,14 +2719,11 @@ public final class NodeParser extends AbstractParser<NodeData> {
             if (s.getMethod() == null) {
                 continue;
             }
+            CacheEntryData entry = s.getCacheEntry();
             boolean exclude;
             Boolean annotationValue = ElementUtils.getAnnotationValue(Boolean.class, s.getMessageAnnotation(), "excludeForUncached", false);
             if (annotationValue == null) {
-                if (s.isGuardBindsExclusiveCache() && s.isReplaced()) {
-                    exclude = true;
-                } else {
-                    exclude = false;
-                }
+                exclude = s.isReplaced() && (entry != null || s.isGuardBindsExclusiveCache());
             } else {
                 AnnotationValue v = ElementUtils.getAnnotationValue(s.getMessageAnnotation(), "excludeForUncached");
                 if (!node.isGenerateUncached() && mode == ParseMode.DEFAULT) {
@@ -2732,6 +2735,9 @@ public final class NodeParser extends AbstractParser<NodeData> {
             s.setExcludeForUncached(exclude);
             if (!exclude) {
                 allExcluded = false;
+                if (entry != null && node.isGenerateUncached()) {
+                    entry.addError("Cache entry specializations cannot execute uncached. Define a replacing specialization or set excludeForUncached=true.");
+                }
             }
         }
 
@@ -2910,8 +2916,10 @@ public final class NodeParser extends AbstractParser<NodeData> {
                     SpecializationData unrolled = specialization.copy();
                     unrolled.setUnrollIndex(unrollIndex);
                     if (maxInstances > unrollCount) {
-                        DSLExpression guard = new Binary("<", new IntLiteral(String.valueOf(unrollIndex)), unrolled.getLimitExpression());
-                        unrolled.getGuards().add(new GuardExpression(specialization, guard));
+                        DSLExpression condition = new Binary("<", new IntLiteral(String.valueOf(unrollIndex)), unrolled.getLimitExpression());
+                        GuardExpression guard = new GuardExpression(specialization, condition);
+                        guard.setUnrollGuard(true);
+                        unrolled.getGuards().add(guard);
                     }
                     unrolled.setLimitExpression(new IntLiteral("1"));
 
@@ -2932,28 +2940,23 @@ public final class NodeParser extends AbstractParser<NodeData> {
     }
 
     private void initializeCheckedExceptions(NodeData node) {
-
+        TypeMirror runtimeException = context.getType(RuntimeException.class);
         for (SpecializationData specialization : node.getSpecializations()) {
-            TypeMirror runtimeException = context.getType(RuntimeException.class);
-            Set<String> exceptionTypeNames = getExceptionTypes(specialization.getMethod(), runtimeException);
-
-            for (GuardExpression guard : specialization.getGuards()) {
-                for (ExecutableElement executableElement : guard.getExpression().findBoundExecutableElements()) {
-                    exceptionTypeNames.addAll(getExceptionTypes(executableElement, runtimeException));
-                }
+            Set<String> exceptionTypeNames = new LinkedHashSet<>();
+            if (specialization.getMethod() != null) {
+                collectExceptionTypes(exceptionTypeNames, specialization.getMethod(), runtimeException);
             }
-
+            for (GuardExpression guard : specialization.getGuards()) {
+                collectExceptionTypes(exceptionTypeNames, guard.getExpression(), runtimeException);
+            }
+            CacheEntryData entry = specialization.getCacheEntry();
+            if (entry != null) {
+                collectExceptionTypes(exceptionTypeNames, entry.getInitializer(), runtimeException);
+                collectExceptionTypes(exceptionTypeNames, entry.getWidening(), runtimeException);
+            }
             for (CacheExpression cache : specialization.getCaches()) {
-                if (cache.getDefaultExpression() != null) {
-                    for (ExecutableElement executableElement : cache.getDefaultExpression().findBoundExecutableElements()) {
-                        exceptionTypeNames.addAll(getExceptionTypes(executableElement, runtimeException));
-                    }
-                }
-                if (cache.getUncachedExpression() != null) {
-                    for (ExecutableElement executableElement : cache.getUncachedExpression().findBoundExecutableElements()) {
-                        exceptionTypeNames.addAll(getExceptionTypes(executableElement, runtimeException));
-                    }
-                }
+                collectExceptionTypes(exceptionTypeNames, cache.getDefaultExpression(), runtimeException);
+                collectExceptionTypes(exceptionTypeNames, cache.getUncachedExpression(), runtimeException);
             }
 
             Set<String> allowedCheckedExceptions = new LinkedHashSet<>(node.getAllowedCheckedExceptions());
@@ -2971,11 +2974,20 @@ public final class NodeParser extends AbstractParser<NodeData> {
         }
     }
 
-    private static Set<String> getExceptionTypes(ExecutableElement method, TypeMirror runtimeException) {
-        if (method == null) {
-            return Collections.emptySet();
+    private static void collectExceptionTypes(Set<String> names, DSLExpression expression, TypeMirror runtimeException) {
+        if (expression != null) {
+            for (ExecutableElement method : expression.findBoundExecutableElements()) {
+                collectExceptionTypes(names, method, runtimeException);
+            }
         }
-        return method.getThrownTypes().stream().filter((t) -> !isAssignable(t, runtimeException)).map(ElementUtils::getQualifiedName).collect(Collectors.toCollection(LinkedHashSet::new));
+    }
+
+    private static void collectExceptionTypes(Set<String> names, ExecutableElement method, TypeMirror runtimeException) {
+        for (TypeMirror type : method.getThrownTypes()) {
+            if (!isAssignable(type, runtimeException)) {
+                names.add(getQualifiedName(type));
+            }
+        }
     }
 
     private static void initializeOrder(NodeData node) {
@@ -3321,6 +3333,7 @@ public final class NodeParser extends AbstractParser<NodeData> {
             verifyExclusiveOrSharedInlinedCache(specialization);
             initializeLimit(specialization, resolver, false);
             initializeAssumptions(specialization, resolver);
+            initializeCacheEntryGuards(specialization, resolver);
 
             if (uncached != null) {
                 specializations.add(++i, uncached);
@@ -3426,6 +3439,20 @@ public final class NodeParser extends AbstractParser<NodeData> {
                 }
             }
             if (foundCached == null) {
+                continue;
+            }
+            if (typeEquals(foundCached.getAnnotationType(), types.CacheEntry)) {
+                if (specialization.getCacheEntry() != null) {
+                    specialization.addError(parameter.getVariableElement(), "At most one @CacheEntry parameter is permitted per specialization.");
+                } else {
+                    CacheEntryData entry = new CacheEntryData(parameter, foundCached);
+                    specialization.setCacheEntry(entry);
+                    if (!caches.isEmpty()) {
+                        entry.addError("@CacheEntry must precede all @Cached, @CachedLibrary and @Bind parameters.");
+                    } else {
+                        parseCacheEntry(specialization, entry, resolver);
+                    }
+                }
                 continue;
             }
 
@@ -3571,8 +3598,9 @@ public final class NodeParser extends AbstractParser<NodeData> {
             if (!cache.hasErrors() && !warnForThisVariable(cache, cache.getDefaultExpression())) {
                 warnForThisVariable(cache, cache.getUncachedExpression());
             }
-            checkFrameVariable(cache, cache.getDefaultExpression(), specialization);
-            checkFrameVariable(cache, cache.getUncachedExpression(), specialization);
+            if (checkFrameVariable(cache, cache.getDefaultExpression(), specialization) || checkFrameVariable(cache, cache.getUncachedExpression(), specialization)) {
+                cache.setRequiresFrame(true);
+            }
             if (mode == ParseMode.OPERATION) {
                 checkContinuationRootVariable(cache, cache.getDefaultExpression());
                 checkContinuationRootVariable(cache, cache.getUncachedExpression());
@@ -3649,9 +3677,9 @@ public final class NodeParser extends AbstractParser<NodeData> {
         }
     }
 
-    private boolean warnForThisVariable(CacheExpression cache, DSLExpression expression) {
+    private boolean warnForThisVariable(MessageContainer container, DSLExpression expression) {
         if (expression != null && expression.isSymbolBound(types.Node, NodeParser.SYMBOL_THIS)) {
-            cache.addSuppressableWarning(TruffleSuppressedWarnings.TRUFFLE,
+            container.addSuppressableWarning(TruffleSuppressedWarnings.TRUFFLE,
                             "This expression binds variable '%s' which should no longer be used. Use the '%s' variable instead to resolve this warning.",
                             NodeParser.SYMBOL_THIS, NodeParser.SYMBOL_NODE);
             return true;
@@ -3659,24 +3687,25 @@ public final class NodeParser extends AbstractParser<NodeData> {
         return false;
     }
 
-    private void checkFrameVariable(CacheExpression cache, DSLExpression expression, SpecializationData specialization) {
-        if (cache.hasErrors() || expression == null || !expression.isSymbolBound(types.Frame, NodeParser.SYMBOL_FRAME)) {
-            return;
+    private boolean checkFrameVariable(MessageContainer container, DSLExpression expression, SpecializationData specialization) {
+        if (container.hasErrors() || expression == null || !expression.isSymbolBound(types.Frame, NodeParser.SYMBOL_FRAME)) {
+            return false;
         }
         if (specialization.getNode().supportsFrame()) {
-            cache.setRequiresFrame(true);
-        } else {
-            cache.addError("This expression binds the frame, but the frame is not available for this node. Declare a frame parameter on all execute methods to resolve this error.");
+            return true;
         }
+        container.addError("This expression binds the frame, but the frame is not available for this node. Declare a frame parameter on all execute methods to resolve this error.");
+        return false;
     }
 
-    private void checkContinuationRootVariable(CacheExpression cache, DSLExpression expression) {
-        if (cache.hasErrors() || expression == null || !expression.isSymbolBound(types.ContinuationRootNode, BytecodeDSLParser.SYMBOL_CONTINUATION_ROOT)) {
+    private void checkContinuationRootVariable(MessageContainer container, DSLExpression expression) {
+        if (container.hasErrors() || expression == null || !expression.isSymbolBound(types.ContinuationRootNode, BytecodeDSLParser.SYMBOL_CONTINUATION_ROOT)) {
             return;
         }
 
         if (!customOperationModel.isCustomYield()) {
-            cache.addError("This expression binds a continuation root node, which can only be bound in a @%s. Remove this bind expression or redefine the operation as a @%s to resolve this error.",
+            container.addError(
+                            "This expression binds a continuation root node, which can only be bound in a @%s. Remove this bind expression or redefine the operation as a @%s to resolve this error.",
                             getSimpleName(types.Yield), getSimpleName(types.Yield));
         }
     }
@@ -3927,6 +3956,156 @@ public final class NodeParser extends AbstractParser<NodeData> {
             return supportsMerge.get();
         }
         return false;
+    }
+
+    private void parseCacheEntry(SpecializationData specialization, CacheEntryData entry, DSLExpressionResolver resolver) {
+        TypeMirror type = entry.getParameter().getType();
+        if (type.getKind() != TypeKind.DECLARED || !isAssignable(type, types.Node)) {
+            entry.addError("A cache entry must be a class extending Node.");
+            return;
+        }
+        if (isAssignable(type, types.UnadoptableNode)) {
+            entry.addError("A cache entry class must not implement UnadoptableNode.");
+            return;
+        }
+        TypeElement entryType = fromTypeMirror(type);
+        if (entryType.getModifiers().contains(Modifier.FINAL)) {
+            entry.addError("A cache entry class must not be final.");
+            return;
+        }
+        if (entryType.getModifiers().contains(Modifier.SEALED)) {
+            entry.addError("A cache entry class must not be sealed.");
+            return;
+        }
+        if (entryType.getNestingKind() == NestingKind.MEMBER && !entryType.getModifiers().contains(Modifier.STATIC)) {
+            entry.addError("A cache entry member class must be static.");
+            return;
+        }
+        for (Element member : context.getEnvironment().getElementUtils().getAllMembers(entryType)) {
+            if (member.getKind() == ElementKind.METHOD && member.getModifiers().contains(Modifier.ABSTRACT)) {
+                entry.addError("A cache entry class must not require implementation of abstract methods.");
+                return;
+            }
+            if (member.getKind().isField() && member.getSimpleName().toString().endsWith("_")) {
+                entry.addError("Cache entry field '%s' must not end with an underscore. This suffix is reserved for generated fields.", member.getSimpleName());
+                return;
+            }
+        }
+        if (ElementUtils.findAnnotationMirror(entry.getMessageElement(), types.Cached_Shared) != null) {
+            entry.addError("A cache entry cannot use parameter-level @Shared.");
+        }
+        List<Element> constructors = new ArrayList<>();
+        for (ExecutableElement constructor : ElementFilter.constructorsIn(entryType.getEnclosedElements())) {
+            if (isCacheEntryConstructorAccessible(resolver.getAccessType(), constructor)) {
+                // The resolver checks visibility from the enclosing DSL node, but the generated
+                // subclass can also call protected constructors. Give the resolver public copies
+                // so it can check arguments and resolve overloads.
+                CodeExecutableElement accessible = CodeExecutableElement.cloneNoAnnotations(constructor);
+                ExecutableType constructorType = (ExecutableType) context.getEnvironment().getTypeUtils().asMemberOf((DeclaredType) type, constructor);
+                for (int i = 0; i < accessible.getParameters().size(); i++) {
+                    ((CodeVariableElement) accessible.getParameters().get(i)).setType(constructorType.getParameterTypes().get(i));
+                }
+                accessible.setReturnType(null);
+                ElementUtils.setVisibility(accessible.getModifiers(), Modifier.PUBLIC);
+                accessible.setEnclosingElement(entryType);
+                constructors.add(accessible);
+            }
+        }
+        List<DSLExpression> arguments = new ArrayList<>();
+        for (String argument : getAnnotationValueList(String.class, entry.getMessageAnnotation(), "value")) {
+            DSLExpression expression = DSLExpression.parseAndResolve(resolver, entry, "value", argument);
+            if (expression == null) {
+                return;
+            }
+            for (VariableElement variable : expression.findBoundVariableElements()) {
+                Parameter parameter = specialization.findByVariable(variable);
+                if (parameter != null && parameter.getSpecification().isCached()) {
+                    entry.addError("A cache entry initializer cannot bind DSL-injected parameter '%s'.", variable.getSimpleName());
+                    return;
+                }
+            }
+            arguments.add(expression);
+        }
+        DSLExpression.Call initializer = new DSLExpression.Call(null, "new", arguments);
+        initializer.setResolvedTargetType(type);
+        entry.setInitializer((DSLExpression.Call) DSLExpression.resolve(resolver.copy(constructors), entry, "value", initializer, null));
+        if (!entry.hasErrors()) {
+            checkCacheEntrySymbols(specialization, entry, entry.getInitializer());
+        }
+    }
+
+    private void initializeCacheEntryGuards(SpecializationData specialization, DSLExpressionResolver resolver) {
+        CacheEntryData entry = specialization.getCacheEntry();
+        if (entry == null || entry.hasErrors()) {
+            return;
+        }
+        if (!specialization.isCacheEntryBoundInGuard()) {
+            entry.addError("A cache entry must be bound in a specialization guard.");
+            return;
+        }
+
+        AnnotationMirror annotation = entry.getMessageAnnotation();
+        String widen = getAnnotationValue(String.class, annotation, "widen");
+        if (widen.isEmpty()) {
+            return;
+        }
+        AnnotationValue value = getAnnotationValue(annotation, "widen");
+        if (specialization.getGuards().size() != 1 || getAnnotationValueList(String.class, specialization.getMarkerAnnotation(), "guards").size() != 1) {
+            entry.addError(value, "Cache entry widening requires a single explicit specialization guard that binds the entry.");
+            return;
+        }
+        DSLExpression expression = DSLExpression.parseAndResolve(resolver, entry, "widen", widen);
+        if (expression == null) {
+            return;
+        }
+        if (!typeEquals(expression.getResolvedType(), context.getType(boolean.class))) {
+            entry.addError(value, "A cache entry widen expression must return boolean.");
+            return;
+        }
+        if (!specialization.bindsCacheEntry(expression)) {
+            entry.addError(value, "A cache entry widen expression must bind the cache entry parameter.");
+            return;
+        }
+        for (VariableElement variable : expression.findBoundVariableElements()) {
+            Parameter parameter = specialization.findByVariable(variable);
+            if (parameter != null && parameter.getSpecification().isCached() && !specialization.isCacheEntryParameter(parameter)) {
+                entry.addError(value, "A cache entry widen expression cannot bind other DSL-injected parameter '%s'.", variable.getSimpleName());
+                return;
+            }
+        }
+        entry.setWidening(expression);
+        checkCacheEntrySymbols(specialization, entry, expression);
+    }
+
+    private void checkCacheEntrySymbols(SpecializationData specialization, CacheEntryData entry, DSLExpression expression) {
+        warnForThisVariable(entry, expression);
+        checkFrameVariable(entry, expression, specialization);
+        if (mode == ParseMode.OPERATION) {
+            checkContinuationRootVariable(entry, expression);
+        }
+    }
+
+    private static boolean isCacheEntryConstructorAccessible(TypeElement accessType, ExecutableElement constructor) {
+        Set<Modifier> modifiers = constructor.getModifiers();
+        return !modifiers.contains(Modifier.PRIVATE) && (modifiers.contains(Modifier.PROTECTED) || ElementUtils.isVisible(accessType, constructor));
+    }
+
+    private void verifyCacheEntryCopyConstructor(SpecializationData specialization, CacheEntryData entry) {
+        TypeElement entryType = fromTypeMirror(entry.getParameter().getType());
+        for (ExecutableElement constructor : ElementFilter.constructorsIn(entryType.getEnclosedElements())) {
+            ExecutableType constructorType = (ExecutableType) context.getEnvironment().getTypeUtils().asMemberOf((DeclaredType) entry.getParameter().getType(), constructor);
+            if (constructorType.getParameterTypes().size() == 1 && typeEquals(constructorType.getParameterTypes().get(0), entry.getParameter().getType()) &&
+                            isCacheEntryConstructorAccessible(specialization.getNode().getTemplateType(), constructor)) {
+                for (TypeMirror thrownType : constructorType.getThrownTypes()) {
+                    if (!isAssignable(thrownType, context.getType(RuntimeException.class)) && !isAssignable(thrownType, context.getType(Error.class))) {
+                        entry.addError("A cache entry copy constructor used with assumptions must not declare checked exceptions: %s.", getSimpleName(thrownType));
+                        break;
+                    }
+                }
+                return;
+            }
+        }
+        entry.addError("A cache entry used with assumptions must declare an accessible copy constructor taking its own type.");
     }
 
     private void parseCached(CacheExpression cache, SpecializationData specialization, DSLExpressionResolver originalResolver, Parameter parameter) {

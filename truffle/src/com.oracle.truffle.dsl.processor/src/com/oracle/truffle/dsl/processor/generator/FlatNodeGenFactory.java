@@ -139,6 +139,7 @@ import com.oracle.truffle.dsl.processor.java.model.CodeVariableElement;
 import com.oracle.truffle.dsl.processor.java.model.GeneratedTypeMirror;
 import com.oracle.truffle.dsl.processor.library.ExportsGenerator;
 import com.oracle.truffle.dsl.processor.model.AssumptionExpression;
+import com.oracle.truffle.dsl.processor.model.CacheEntryData;
 import com.oracle.truffle.dsl.processor.model.CacheExpression;
 import com.oracle.truffle.dsl.processor.model.CreateCastData;
 import com.oracle.truffle.dsl.processor.model.ExecutableTypeData;
@@ -530,6 +531,9 @@ public class FlatNodeGenFactory {
 
     /* Whether a new class should be generated for specialization instance fields. */
     public static boolean useSpecializationClass(SpecializationData specialization) {
+        if (specialization.getCacheEntry() != null) {
+            return true;
+        }
         if (shouldUseSpecializationClassBySize(specialization)) {
             return true;
         } else {
@@ -672,7 +676,8 @@ public class FlatNodeGenFactory {
             return true;
         }
         for (SpecializationData specialization : specializations) {
-            if (specialization.getFrame() != null) {
+            CacheEntryData entry = specialization.getCacheEntry();
+            if (specialization.getFrame() != null || (entry != null && entry.bindsFrame())) {
                 return true;
             }
             for (CacheExpression cacheExpression : specialization.getCaches()) {
@@ -1637,7 +1642,8 @@ public class FlatNodeGenFactory {
             builder.startStatement().string("s[1] = (byte)0b01 /* active */").end();
             TypeMirror listType = new DeclaredCodeTypeMirror((TypeElement) context.getDeclaredType(ArrayList.class).asElement(), Arrays.asList(context.getType(Object.class)));
 
-            if (!specialization.getCaches().isEmpty()) {
+            CacheEntryData cacheEntry = specialization.getCacheEntry();
+            if (cacheEntry != null || !specialization.getCaches().isEmpty()) {
                 builder.declaration(listType, "cached", "new ArrayList<>()");
 
                 boolean useSpecializationClass = useSpecializationClass(specialization);
@@ -1656,7 +1662,7 @@ public class FlatNodeGenFactory {
                     builder.startBlock();
                 }
 
-                int cachedCount = 0;
+                int cachedCount = cacheEntry != null ? 1 : 0;
                 for (CacheExpression cache : specialization.getCaches()) {
                     if (!cache.isAlwaysInitialized()) {
                         cachedCount++;
@@ -1665,6 +1671,9 @@ public class FlatNodeGenFactory {
 
                 builder.startStatement().startCall("cached", "add");
                 builder.startStaticCall(context.getType(Arrays.class), "<Object>asList");
+                if (cacheEntry != null) {
+                    builder.startGroup().tree(createGetSpecializationClass(innerFrameState, specialization, true)).end();
+                }
                 for (CacheExpression cache : specialization.getCaches()) {
                     if (cache.isAlwaysInitialized()) {
                         continue;
@@ -1834,9 +1843,7 @@ public class FlatNodeGenFactory {
     }
 
     private static boolean needsDuplicationCheck(SpecializationData specialization) {
-        if (specialization.hasMultipleInstances()) {
-            return true;
-        } else if (specialization.isGuardBindsExclusiveCache()) {
+        if (specialization.getCacheEntryWidening() != null || specialization.isGuardBindsExclusiveCache()) {
             return true;
         } else if (useSpecializationClass(specialization) && hasExclusiveWeakReferenceCache(specialization)) {
             /*
@@ -1860,6 +1867,7 @@ public class FlatNodeGenFactory {
         specializationClass.getAnnotationMirrors().add(new CodeAnnotationMirror(types.DenyReplace));
         specializationClass.add(wrappedField);
         wrappedField.setName("delegate");
+        specializationClass.add(GeneratorUtils.createConstructorUsingFields(modifiers(), specializationClass, null));
 
         return specializationClass;
     }
@@ -1905,13 +1913,16 @@ public class FlatNodeGenFactory {
             return;
         }
 
-        if (specializationClassElements.isEmpty() && specializationState != null && specializationState.getCapacity() == 0) {
+        CacheEntryData cacheEntry = specialization.getCacheEntry();
+        if (cacheEntry == null && specializationClassElements.isEmpty() && specializationState != null && specializationState.getCapacity() == 0) {
             throw new AssertionError("Should not create an empty specialization class.");
         }
 
         boolean useNode = specializationClassIsNode(specialization);
         TypeMirror baseType;
-        if (useNode) {
+        if (cacheEntry != null) {
+            baseType = cacheEntry.getParameter().getType();
+        } else if (useNode) {
             baseType = types.Node;
         } else {
             baseType = context.getType(Object.class);
@@ -1953,7 +1964,12 @@ public class FlatNodeGenFactory {
             specializationClass.add(var);
         }
 
-        specializationClass.add(GeneratorUtils.createConstructorUsingFields(modifiers(), specializationClass));
+        ExecutableElement superConstructor = cacheEntry != null ? cacheEntry.getInitializer().getResolvedMethod() : null;
+        CodeExecutableElement constructor = GeneratorUtils.createConstructorUsingFields(modifiers(), specializationClass, superConstructor, cacheEntry != null ? Set.of(nextName) : Set.of());
+        if (superConstructor != null) {
+            constructor.getThrownTypes().addAll(superConstructor.getThrownTypes());
+        }
+        specializationClass.add(constructor);
 
         if (specializationState != null) {
             specializationClass.addAll(specializationState.createCachedFields());
@@ -1961,55 +1977,48 @@ public class FlatNodeGenFactory {
 
         specializationClass.getEnclosedElements().addAll(specializationClassElements);
 
-        if (specializationClassNeedsCopyConstructor(specialization)) {
+        if (specializationNeedsInitializedBit(specialization)) {
             if (specialization.getMaximumNumberOfInstances() > 1) {
                 throw new AssertionError("Copy constructor with next_ field is dangerous.");
             }
             specializationClass.add(GeneratorUtils.createCopyConstructorUsingFields(modifiers(), specializationClass, Collections.emptySet()));
         }
 
-        if (specialization.hasMultipleInstances() && !specialization.getAssumptionExpressions().isEmpty()) {
+        if (specialization.needsAssumptionCacheCopy()) {
             CodeExecutableElement remove = specializationClass.add(new CodeExecutableElement(referenceType, "remove"));
-            if (useNode) {
-                remove.addParameter(new CodeVariableElement(types.Node, "parent"));
-            }
             remove.addParameter(new CodeVariableElement(referenceType, "search"));
             CodeTreeBuilder builder = remove.createBuilder();
-            builder.declaration(referenceType, "newNext", "this.next_");
-            builder.startIf().string("newNext != null").end().startBlock();
-            builder.startIf().string("search == newNext").end().startBlock();
-            builder.statement("newNext = newNext.next_");
-            builder.end().startElseBlock();
-            if (useNode) {
-                builder.statement("newNext = newNext.remove(this, search)");
-            } else {
-                builder.statement("newNext = newNext.remove(search)");
-            }
+            builder.startIf().string("this == search").end().startBlock();
+            builder.startReturn().string("this.next_").end();
             builder.end();
+            builder.startIf().string("this.next_ == null").end().startBlock();
+            builder.startReturn().string("this").end();
+            builder.end();
+            builder.declaration(referenceType, "newNext", "this.next_.remove(search)");
+            // An unchanged suffix means the entry was already removed. Do not copy the prefix.
+            builder.startIf().string("newNext == this.next_").end().startBlock();
+            builder.startReturn().string("this").end();
             builder.end();
 
-            builder.startStatement();
-            builder.type(referenceType).string(" copy = ");
-            if (useNode) {
-                builder.startCall("parent.insert");
+            builder.startStatement().type(referenceType).string(" copy = ").startNew(referenceType).string("newNext");
+            if (cacheEntry != null) {
+                builder.string("this");
             }
-            builder.startNew(referenceType).string("newNext").end();
-            if (useNode) {
-                builder.end();
+            builder.end().end();
+            if (cacheEntry != null) {
+                CodeExecutableElement copyConstructor = new CodeExecutableElement(modifiers(), null, specializationClass.getSimpleName().toString());
+                copyConstructor.addParameter(new CodeVariableElement(referenceType, "next_"));
+                copyConstructor.addParameter(new CodeVariableElement(referenceType, "original"));
+                CodeTreeBuilder copyBuilder = copyConstructor.createBuilder();
+                copyBuilder.startStatement().startSuperCall().string("original").end().end();
+                copyBuilder.statement("this.next_ = next_");
+                specializationClass.add(copyConstructor);
             }
-            builder.end();
-            for (Element element : specializationClassElements) {
-                if (element instanceof VariableElement variable && !element.getModifiers().contains(Modifier.STATIC)) {
-                    String name = element.getSimpleName().toString();
-                    TypeMirror type = variable.asType();
-
-                    boolean needsInsert = useNode && isAssignable(type, types.Node) || isNodeArray(type);
-                    if (needsInsert) {
-                        builder.startStatement().string("copy.", name, " = copy.insert(this.", name, ")").end();
-                    } else {
-                        builder.startStatement().string("copy.", name, " = this.", name).end();
-                    }
-
+            for (Element element : specializationClass.getEnclosedElements()) {
+                if (element instanceof VariableElement variable && !variable.getModifiers().contains(Modifier.STATIC) &&
+                                !variable.getSimpleName().contentEquals(nextName)) {
+                    String name = variable.getSimpleName().toString();
+                    builder.startStatement().string("copy.", name, " = this.", name).end();
                 }
             }
             builder.startReturn().string("copy").end();
@@ -2019,7 +2028,8 @@ public class FlatNodeGenFactory {
     private TypeMirror createSpecializationClassReferenceType(SpecializationData specialization) {
         CodeTypeElement type = specializationClasses.get(specialization);
         if (type == null) {
-            TypeMirror baseType = specializationClassIsNode(specialization) ? types.Node : context.getType(Object.class);
+            CacheEntryData entry = specialization.getCacheEntry();
+            TypeMirror baseType = entry != null ? entry.getParameter().getType() : specializationClassIsNode(specialization) ? types.Node : context.getType(Object.class);
             return new GeneratedTypeMirror("", createSpecializationTypeName(specialization), baseType);
         }
         return new GeneratedTypeMirror("", type.getSimpleName().toString(), type.getSuperclass());
@@ -2290,6 +2300,9 @@ public class FlatNodeGenFactory {
 
     /* Specialization class needs to be a Node in such a case. */
     private static boolean specializationClassIsNode(SpecializationData specialization) {
+        if (specialization.getCacheEntry() != null) {
+            return true;
+        }
         for (CacheExpression cache : specialization.getCaches()) {
             if (cache.getInlinedNode() != null) {
                 /*
@@ -4230,7 +4243,10 @@ public class FlatNodeGenFactory {
                     // synthetic parameter, may happen for optional signature parameters
                     continue;
                 }
-                if (parameter.getSpecification().isCached()) {
+                if (specialization.isCacheEntryParameter(parameter)) {
+                    bindings[i] = createGetSpecializationClass(frameState, specialization, true);
+                    bindingTypes[i] = parameter.getType();
+                } else if (parameter.getSpecification().isCached()) {
                     CacheExpression cache = specialization.findCache(parameter);
                     LocalVariable var = frameState.get(createFieldName(specialization, cache));
                     if (var != null) {
@@ -4524,6 +4540,21 @@ public class FlatNodeGenFactory {
         return null;
     }
 
+    private static boolean canHoistGuard(SpecializationData specialization, GuardExpression guard) {
+        DSLExpression expression = guard.getExpression();
+        if (specialization.isGuardBoundWithCache(guard) || needsCacheEntry(specialization, expression)) {
+            return false;
+        }
+        if (specialization.getCacheEntry() != null && substituteNodeWithSpecializationClass(specialization)) {
+            for (CacheExpression cache : specialization.getBoundCaches(expression, false)) {
+                if (cache.isAlwaysInitialized() && needsCacheEntry(specialization, cache.getDefaultExpression())) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
     private CodeTree visitSpecializationGroup(CodeTreeBuilder parent, SpecializationGroup originalPrev, SpecializationGroup group,
                     ExecutableTypeData forType, FrameState frameState, Collection<SpecializationData> allowedSpecializations) {
 
@@ -4554,7 +4585,7 @@ public class FlatNodeGenFactory {
         if (specialization != null && specialization.hasMultipleInstances()) {
             List<GuardExpression> unboundGuards = new ArrayList<>();
             for (GuardExpression guard : remainingGuards) {
-                if (!specialization.isGuardBoundWithCache(guard)) {
+                if (canHoistGuard(specialization, guard)) {
                     unboundGuards.add(guard);
                 } else {
                     // we need to stop as we need to ensure guard execution order
@@ -4888,6 +4919,29 @@ public class FlatNodeGenFactory {
         return stateCheck;
     }
 
+    private static boolean canCheckLimitBeforeEntry(SpecializationData specialization, DSLExpression limit) {
+        // Like guards, unannotated limit getters are assumed idempotent. Do not move a limit
+        // that needs the candidate (including a substituted $node) or initializes any caches.
+        if (specialization.getCacheEntry() == null || needsCacheEntry(specialization, limit) || !specialization.getBoundCaches(limit, false).isEmpty()) {
+            return false;
+        }
+        for (ExecutableElement method : limit.findBoundExecutableElements()) {
+            if (!method.getThrownTypes().isEmpty()) {
+                return false;
+            }
+        }
+        return specialization.getIdempotence(limit) != SpecializationData.Idempotence.NON_IDEMPOTENT;
+    }
+
+    private CodeTree createLimitCheck(FrameState frameState, SpecializationData specialization, String countName, DSLExpression limit) {
+        CodeTreeBuilder builder = CodeTreeBuilder.createBuilder();
+        builder.string(countName).string(" < ").tree(writeExpression(frameState, specialization, limit));
+        if (specialization.hasUnroll() && !specialization.isUnrolled()) {
+            builder.string(" - ").string(String.valueOf(specialization.getUnroll()));
+        }
+        return builder.build();
+    }
+
     private boolean buildSpecializationSlowPath(final CodeTreeBuilder builder, FrameState frameState, SpecializationGroup group, NodeExecutionMode mode,
                     List<IfTriple> outerTriples, List<GuardExpression> guardExpressions) throws AssertionError {
         SpecializationData specialization = group.getSpecialization();
@@ -4915,10 +4969,12 @@ public class FlatNodeGenFactory {
         }
 
         outerIfCount = outerIfCount.add(IfTriple.materialize(builder, IfTriple.optimize(outerTriples), false));
-        String countName = specialization != null ? "count" + specialization.getIndex() + "_" : null;
+        String countName = "count" + specialization.getIndex() + "_";
         final boolean useSpecializationClass = useSpecializationClass(specialization);
         final boolean multipleInstances = specialization.hasMultipleInstances();
         final boolean needsDuplicationCheck = needsDuplicationCheck(specialization);
+        DSLExpression limit = multipleInstances ? optimizeExpression(specialization.getLimitExpression()) : null;
+        boolean checkLimitEarly = limit != null && canCheckLimitBeforeEntry(specialization, limit);
         final boolean useDuplicateFlag = specialization.isGuardBindsExclusiveCache() && !useSpecializationClass;
         if (useDuplicateFlag) {
             validateDuplicateFlagUsage(specialization);
@@ -4947,10 +5003,12 @@ public class FlatNodeGenFactory {
                 // name
                 builder.string("!", duplicateFoundName);
             } else {
-                builder.string(createSpecializationLocalName(specialization), " == null");
-
+                builder.string(specializationLocalName, " == null");
                 if (!multipleInstances) {
-                    builder.string(" && ", countName, " < 1");
+                    int capacity = specialization.getCacheEntry() != null && !specialization.isUnrolled() ? specialization.getMaximumNumberOfInstances() : 1;
+                    builder.string(" && ", countName, " < ", String.valueOf(capacity));
+                } else if (checkLimitEarly) {
+                    builder.string(" && ").tree(createLimitCheck(frameState, specialization, countName, limit));
                 }
             }
             builder.end().startBlock();
@@ -4959,8 +5017,14 @@ public class FlatNodeGenFactory {
 
         FrameState innerFrameState = frameState.copy();
 
-        List<IfTriple> innerTripples = new ArrayList<>();
-        innerTripples.addAll(createMethodGuardChecks(innerFrameState, group, guardExpressions, mode));
+        // Unrolling appends the slot limit. Check it first only for candidate admission, after lookup and widening.
+        if (specialization.isUnrolled() && guardExpressions.size() > 1) {
+            GuardExpression last = guardExpressions.getLast();
+            if (last.isUnrollGuard() && canCheckLimitBeforeEntry(specialization, last.getExpression())) {
+                guardExpressions.addFirst(guardExpressions.removeLast());
+            }
+        }
+        List<IfTriple> innerTripples = createMethodGuardChecks(innerFrameState, group, guardExpressions, mode);
 
         List<AssumptionExpression> assumptions = specialization.getAssumptionExpressions();
         if (!assumptions.isEmpty()) {
@@ -4970,21 +5034,14 @@ public class FlatNodeGenFactory {
         }
 
         CodeTree specializeElseBranch = null;
-        if (needsDuplicationCheck && useSpecializationClass) {
-            if (multipleInstances) {
-                DSLExpression limit = optimizeExpression(specialization.getLimitExpression());
-                Set<CacheExpression> caches = specialization.getBoundCaches(limit, true);
-                innerTripples.addAll(initializeCaches(innerFrameState, innerFrameState.getMode(), group, caches, true, false));
-                CodeTree limitExpression = writeExpression(innerFrameState, specialization, limit);
-                CodeTreeBuilder limitBuilder = CodeTreeBuilder.createBuilder();
-                limitBuilder.string(countName).string(" < ").tree(limitExpression);
-                if (specialization.hasUnroll() && !specialization.isUnrolled()) {
-                    // subtract unrolled count from limit
-                    limitBuilder.string(" - ").string(String.valueOf(specialization.getUnroll()));
-                }
-                innerTripples.add(new IfTriple(null, limitBuilder.build(), null));
+        if (limit != null && !checkLimitEarly) {
+            if (needsCacheEntry(specialization, limit)) {
+                initializeCacheEntry(innerFrameState, group, innerTripples);
             }
-        } else if (needsDuplicationCheck) {
+            Set<CacheExpression> caches = specialization.getBoundCaches(limit, true);
+            innerTripples.addAll(initializeCaches(innerFrameState, mode, group, caches, true, false));
+            innerTripples.add(new IfTriple(null, createLimitCheck(innerFrameState, specialization, countName, limit), null));
+        } else if (needsDuplicationCheck && !useSpecializationClass) {
             innerTripples.add(new IfTriple(null, multiState.createNotContains(innerFrameState, StateQuery.create(SpecializationActive.class, specialization)), null));
         }
 
@@ -5144,6 +5201,7 @@ public class FlatNodeGenFactory {
     }
 
     static boolean specializationNeedsInitializedBit(SpecializationData specialization) {
+        // A data class published with only fallback guard state is copied before full initialization.
         if (useSpecializationClass(specialization) && specialization.isReachesFallback() && !specialization.getCaches().isEmpty()) {
             for (GuardExpression guard : specialization.getGuards()) {
                 if (guardNeedsStateBit(specialization, guard)) {
@@ -5156,8 +5214,7 @@ public class FlatNodeGenFactory {
 
     private List<IfTriple> createFastPathNeverDefaultGuards(FrameState frameState,
                     SpecializationData specialization) {
-        List<CacheExpression> caches = specialization.getCaches();
-        if (specialization == null || caches.isEmpty()) {
+        if (specialization == null || specialization.getCaches().isEmpty()) {
             return Collections.emptyList();
         }
 
@@ -5169,7 +5226,7 @@ public class FlatNodeGenFactory {
             triples.add(new IfTriple(null, ref.bitSet.createContains(ref.reference, query), null));
         }
 
-        for (CacheExpression cache : caches) {
+        for (CacheExpression cache : specialization.getCaches()) {
             if (cache.isBind()) {
                 continue;
             } else if (cache.isAlwaysInitialized()) {
@@ -5413,6 +5470,10 @@ public class FlatNodeGenFactory {
     }
 
     private CodeTree writeExpression(FrameState frameState, SpecializationData specialization, DSLExpression expression) throws AssertionError {
+        return writeExpression(frameState, specialization, expression, true);
+    }
+
+    private CodeTree writeExpression(FrameState frameState, SpecializationData specialization, DSLExpression expression, boolean bindSpecializationNode) {
         expression.accept(new AbstractDSLExpressionVisitor() {
             @Override
             public void visitCall(Call binary) {
@@ -5425,7 +5486,7 @@ public class FlatNodeGenFactory {
         });
 
         return DSLExpressionGenerator.write(optimizeExpression(expression), null,
-                        castBoundTypes(bindExpressionValues(frameState, expression, specialization)));
+                        castBoundTypes(bindExpressionValues(frameState, expression, specialization, bindSpecializationNode)));
     }
 
     private List<IfTriple> createAssumptionSlowPathTriples(FrameState frameState, SpecializationGroup group, AssumptionExpression assumption) throws AssertionError {
@@ -5433,6 +5494,9 @@ public class FlatNodeGenFactory {
         LocalVariable var = frameState.get(assumption.getId());
         CodeTree declaration = null;
         if (var == null) {
+            if (needsCacheEntry(group.getSpecialization(), assumption.getExpression())) {
+                initializeCacheEntry(frameState, group, triples);
+            }
             triples.addAll(initializeCaches(frameState, frameState.getMode(), group, group.getSpecialization().getBoundCaches(assumption.getExpression(), true), true, false));
             CodeTree assumptionExpressions = writeExpression(frameState, group.getSpecialization(), assumption.getExpression());
             String name = createAssumptionFieldName(group.getSpecialization(), assumption);
@@ -5480,9 +5544,16 @@ public class FlatNodeGenFactory {
             duplicationTriples.add(new IfTriple(null, createSpecializationActiveCheck(innerFrameState, Arrays.asList(specialization)), null));
         }
 
-        duplicationTriples.addAll(createFastPathNeverDefaultGuards(innerFrameState, group.getSpecialization()));
-        duplicationTriples.addAll(createMethodGuardChecks(innerFrameState, group, guardExpressions, NodeExecutionMode.FAST_PATH));
-        duplicationTriples.addAll(createAssumptionCheck(innerFrameState, specialization, NodeExecutionMode.SLOW_PATH, true));
+        duplicationTriples.addAll(createFastPathNeverDefaultGuards(innerFrameState, specialization));
+        DSLExpression widening = specialization.getCacheEntryWidening();
+        if (widening != null) {
+            // Do not widen entries whose assumptions have already been invalidated.
+            duplicationTriples.addAll(createAssumptionCheck(innerFrameState, specialization, NodeExecutionMode.SLOW_PATH, true));
+        }
+        duplicationTriples.addAll(createMethodGuardChecks(innerFrameState, group, guardExpressions, NodeExecutionMode.FAST_PATH, widening));
+        if (widening == null) {
+            duplicationTriples.addAll(createAssumptionCheck(innerFrameState, specialization, NodeExecutionMode.SLOW_PATH, true));
+        }
         BlockState duplicationIfCount = IfTriple.materialize(builder, IfTriple.optimize(duplicationTriples), false);
 
         if (useDuplicate) {
@@ -5544,7 +5615,11 @@ public class FlatNodeGenFactory {
 
         List<IfTriple> triples = new ArrayList<>();
 
-        triples.add(new IfTriple(initializeSpecializationClass(frameState, specialization, aotSpecialize), null, null));
+        if (specialization.getCacheEntry() != null) {
+            initializeCacheEntry(frameState, group, triples);
+        } else {
+            triples.add(new IfTriple(initializeSpecializationClass(frameState, specialization, aotSpecialize), null, null));
+        }
         triples.addAll(initializeCaches(frameState, frameState.getMode(), group,
                         specialization.getCaches(), false, true));
         triples.addAll(persistAssumptions(frameState, specialization));
@@ -5727,37 +5802,28 @@ public class FlatNodeGenFactory {
 
         String persistFrameState = createSpecializationClassPersisted(specialization);
         if (frameState.getBoolean(persistFrameState, false)) {
-            // no specialization class initialized
             return Collections.emptyList();
-        } else {
-            frameState.setBoolean(persistFrameState, true);
         }
+        frameState.setBoolean(persistFrameState, true);
 
         CodeTree ref = var.createReference();
         CodeTreeBuilder builder = new CodeTreeBuilder(null);
 
-        if (!aotSpecialize && needsDuplicationCheck(specialization)) {
-            /*
-             * No storeStore fence in this branch as we always use compareAndSet which has implicit
-             * storeStoreFence semantics.
-             */
-            builder.startIf();
-            if (frameState.isInlinedNode()) {
-                String fieldName = createSpecializationFieldName(specialization);
-                builder.string("!this.", fieldName);
-                builder.startCall(".compareAndSet");
-                builder.tree(frameState.getValue(INLINED_NODE_INDEX).createReference());
-                builder.string(createSpecializationLocalOriginalName(specialization));
-                builder.tree(ref);
+        if (specialization.getCacheEntry() != null && specialization.hasMultipleInstances()) {
+            CodeTree next = createSpecializationFieldAccess(frameState, specialization, true, false, null, null);
+            if (!aotSpecialize) {
+                // A guard or initializer may have reentered and changed the head.
+                String original = createSpecializationLocalOriginalName(specialization);
+                builder.startIf().tree(next).string(" != ", original).end().startBlock();
+                builder.statement("continue");
                 builder.end();
-            } else {
-                builder.string("!").string(createSpecializationClassUpdaterName(specialization)).startCall(".compareAndSet");
-                builder.string("this");
-                builder.string(createSpecializationLocalOriginalName(specialization));
-                builder.tree(ref);
-                builder.end();
+                next = singleString(original);
             }
-            builder.end().startBlock();
+            // Link only after accepting the candidate, so a rejected entry cannot reparent the head.
+            builder.startStatement().tree(ref).string(".next_ = ").startCall(ref, "insert").tree(next).end().end();
+        }
+        if (!aotSpecialize && needsDuplicationCheck(specialization)) {
+            builder.startIf().string("!").tree(compareAndSetSpecializationClass(frameState, specialization, createSpecializationLocalOriginalName(specialization), ref)).end().startBlock();
             builder.statement("continue");
             builder.end();
         } else {
@@ -5775,6 +5841,17 @@ public class FlatNodeGenFactory {
         }
 
         return Arrays.asList(new IfTriple(builder.build(), null, null));
+    }
+
+    private CodeTree compareAndSetSpecializationClass(FrameState frameState, SpecializationData specialization, String expected, CodeTree update) {
+        CodeTreeBuilder builder = CodeTreeBuilder.createBuilder();
+        if (frameState.isInlinedNode()) {
+            builder.string("this.", createSpecializationFieldName(specialization));
+        } else {
+            builder.string(createSpecializationClassUpdaterName(specialization));
+        }
+        builder.startCall(".compareAndSet").tree(createNodeAccess(frameState)).string(expected).tree(update).end();
+        return builder.build();
     }
 
     private static String createSpecializationClassPersisted(SpecializationData specialization) {
@@ -5805,7 +5882,20 @@ public class FlatNodeGenFactory {
                     }
                 }
                 initBuilder.startNew(typeName);
-                if (specialization.hasMultipleInstances()) {
+                CacheEntryData cacheEntry = specialization.getCacheEntry();
+                if (cacheEntry != null) {
+                    Call initializer = cacheEntry.getInitializer();
+                    frameState.addThrownExceptions(initializer.getResolvedMethod());
+                    for (DSLExpression argument : initializer.getParameters()) {
+                        // The candidate does not exist yet, so bind the enclosing node.
+                        CodeTree value = writeExpression(frameState, specialization, argument, false);
+                        if (argument.getResolvedType().getKind() == TypeKind.NULL) {
+                            // A null argument must not select the generated copy constructor.
+                            value = CodeTreeBuilder.createBuilder().cast(argument.getResolvedTargetType()).tree(value).build();
+                        }
+                        initBuilder.tree(value);
+                    }
+                } else if (specialization.hasMultipleInstances()) {
                     if (aotInitialize) {
                         initBuilder.tree(createSpecializationFieldAccess(frameState, specialization, true, false, null, null));
                     } else {
@@ -6035,49 +6125,27 @@ public class FlatNodeGenFactory {
                 // multi instance remove
                 builder.startWhile().string("true").end().startBlock();
                 String typeName = createSpecializationTypeName(specialization);
-                boolean specializedIsNode = specializationClassIsNode(specialization);
-                builder.declaration(typeName, "cur", createSpecializationFieldAccess(frameState, specialization, true, false, null, null));
-                builder.declaration(typeName, "original", "cur");
-                builder.declaration(typeName, "update", "null");
+                CodeTree head = createSpecializationFieldAccess(frameState, specialization, true, false, null, null);
+                builder.declaration(typeName, "original", head);
+                builder.startIf().string("original == null").end().startBlock();
+                builder.returnStatement();
+                builder.end();
+                builder.declaration(typeName, "update", builder.create().startCall("original.remove").string(specializationLocalName).end().build());
+                builder.startIf().string("update == original").end().startBlock();
+                builder.returnStatement();
+                builder.end();
 
-                builder.startWhile().string("cur != null").end().startBlock();
-
-                builder.startIf().string("cur == ").string(specializationLocalName).end().startBlock();
-
-                builder.startIf().string("cur == original").end().startBlock();
-                builder.statement("update = cur.next_");
-                builder.end().startElseBlock();
-                if (specializedIsNode) {
-                    builder.startStatement().string("update = original.remove(").tree(createNodeAccess(frameState)).string(", ").string(specializationLocalName).string(")").end();
-                } else {
-                    builder.statement("update = original.remove(", specializationLocalName, ")");
+                CodeTree update = singleString("update");
+                if (specializationClassIsNode(specialization)) {
+                    // A custom copy constructor can reenter. Do not adopt a stale replacement.
+                    builder.startIf().tree(head).string(" != original").end().startBlock();
+                    builder.statement("continue");
+                    builder.end();
+                    update = CodeTreeBuilder.createBuilder().startCall(createNodeAccess(frameState), "insert").tree(update).end().build();
                 }
+                builder.startIf().tree(compareAndSetSpecializationClass(frameState, specialization, "original", update)).end().startBlock();
+                builder.returnStatement();
                 builder.end();
-                builder.statement("break");
-                builder.end(); // if cur == s0_
-                builder.statement("cur = cur.next_");
-                builder.end(); // while block
-
-                builder.startIf();
-                builder.string("cur != null && ");
-
-                if (frameState.isInlinedNode()) {
-                    String fieldName = createSpecializationFieldName(specialization);
-                    builder.string("!this.", fieldName);
-                    builder.startCall(".compareAndSet");
-                    builder.tree(frameState.getValue(INLINED_NODE_INDEX).createReference());
-                } else {
-                    builder.string("!").string(createSpecializationClassUpdaterName(specialization)).startCall(".compareAndSet");
-                    builder.string("this");
-                }
-
-                builder.string("original");
-                builder.string("update");
-                builder.end();
-                builder.end().startBlock();
-                builder.statement("continue");
-                builder.end();
-                builder.statement("break");
                 builder.end();
                 builder.end();
             }
@@ -6206,6 +6274,11 @@ public class FlatNodeGenFactory {
     }
 
     private List<IfTriple> createMethodGuardChecks(FrameState frameState, SpecializationGroup group, Collection<GuardExpression> guardExpressions, NodeExecutionMode mode) {
+        return createMethodGuardChecks(frameState, group, guardExpressions, mode, null);
+    }
+
+    private List<IfTriple> createMethodGuardChecks(FrameState frameState, SpecializationGroup group, Collection<GuardExpression> guardExpressions, NodeExecutionMode mode,
+                    DSLExpression widening) {
         List<IfTriple> triples = new ArrayList<>();
         SpecializationData specialization = group.getSpecialization();
         for (GuardExpression guard : guardExpressions) {
@@ -6226,7 +6299,14 @@ public class FlatNodeGenFactory {
                     throw new AssertionError("unhandled mode");
             }
 
-            triples.add(createMethodGuardCheck(frameState, specialization, guard, mode));
+            if (widening != null && !guard.isUnrollGuard()) {
+                triples.addAll(initializeCasts(frameState, group, widening, frameState.getMode()));
+                CodeTree condition = CodeTreeBuilder.createBuilder().startParentheses().tree(writeExpression(frameState, specialization, guard.getExpression())).string(" || ").tree(
+                                writeExpression(frameState, specialization, widening)).end().build();
+                triples.add(new IfTriple(null, condition, null));
+            } else {
+                triples.add(createMethodGuardCheck(frameState, specialization, guard, mode));
+            }
         }
         return triples;
     }
@@ -6240,19 +6320,19 @@ public class FlatNodeGenFactory {
         }
 
         CodeTreeBuilder builder = new CodeTreeBuilder(null);
+        List<IfTriple> triples = new ArrayList<>();
+        DSLExpression expression = guard.getExpression();
+        if (needsCacheEntry(specialization, expression)) {
+            initializeCacheEntry(frameState, group, triples);
+        }
         StateQuery query = StateQuery.create(GuardActive.class, guard);
         SpecializationStateReference stateRef = null;
         if (guardStateBit) {
-            if (specialization == null) {
-                throw new AssertionError();
-            }
-            builder.tree(initializeSpecializationClass(frameState, group.getSpecialization(), false));
+            builder.tree(initializeSpecializationClass(frameState, specialization, false));
             stateRef = createStateReference(frameState, specialization, query);
         }
 
-        Set<CacheExpression> boundCaches = group.getSpecialization().getBoundCaches(guard.getExpression(), true);
-
-        List<IfTriple> triples = new ArrayList<>();
+        Set<CacheExpression> boundCaches = specialization.getBoundCaches(expression, true);
 
         /*
          * Initialize but not yet persist caches.
@@ -6308,7 +6388,7 @@ public class FlatNodeGenFactory {
                         b.startCall("this.insert");
                     }
                 }
-                if (!specializationClassNeedsCopyConstructor(specialization)) {
+                if (!specializationNeedsInitializedBit(specialization)) {
                     throw new AssertionError("Inconsistent copy constructor condition.");
                 }
                 b.startNew(createSpecializationClassReferenceType(specialization));
@@ -6336,27 +6416,23 @@ public class FlatNodeGenFactory {
         return Arrays.asList(new IfTriple(builder.build(), null, null));
     }
 
-    private static boolean specializationClassNeedsCopyConstructor(SpecializationData specialization) {
-        if (!useSpecializationClass(specialization)) {
-            return false;
-        }
+    private static boolean needsCacheEntry(SpecializationData specialization, DSLExpression expression) {
+        return specialization.getCacheEntry() != null && expression != null && (specialization.bindsCacheEntry(expression) ||
+                        (substituteNodeWithSpecializationClass(specialization) && specialization.isNodeReceiverBound(expression)));
+    }
 
-        if (!specialization.isReachesFallback()) {
-            return false;
+    private void initializeCacheEntry(FrameState frameState, SpecializationGroup group, List<IfTriple> triples) {
+        SpecializationData specialization = group.getSpecialization();
+        if (frameState.isSpecializationClassInitialized(specialization)) {
+            return;
         }
-
-        for (GuardExpression guard : specialization.getGuards()) {
-            boolean guardStateBit = guardNeedsStateBit(specialization, guard);
-            if (guardStateBit) {
-                return true;
-            }
-        }
-
-        return false;
+        triples.addAll(initializeCasts(frameState, group, specialization.getCacheEntry().getInitializer(), frameState.getMode()));
+        triples.add(new IfTriple(initializeSpecializationClass(frameState, specialization, false), null, null));
     }
 
     private List<IfTriple> initializeCaches(FrameState frameState, NodeExecutionMode mode, SpecializationGroup group, Collection<CacheExpression> caches, boolean store, boolean forcePersist) {
-        if (group.getSpecialization() == null || caches.isEmpty()) {
+        SpecializationData specialization = group.getSpecialization();
+        if (specialization == null || caches.isEmpty()) {
             return Collections.emptyList();
         }
         List<IfTriple> triples = new ArrayList<>();
@@ -6374,8 +6450,11 @@ public class FlatNodeGenFactory {
             if (cache.isAlwaysInitialized() || sharedCaches.containsKey(cache)) {
                 useStore = true;
             }
+            if (mode.isSlowPath() && needsCacheEntry(specialization, cache.getDefaultExpression())) {
+                initializeCacheEntry(frameState, group, triples);
+            }
             triples.addAll(initializeCasts(frameState, group, cache.getDefaultExpression(), mode));
-            triples.addAll(persistAndInitializeCache(frameState, mode, group.getSpecialization(), cache, useStore, forcePersist));
+            triples.addAll(persistAndInitializeCache(frameState, mode, specialization, cache, useStore, forcePersist));
         }
         return triples;
     }
@@ -6475,15 +6554,12 @@ public class FlatNodeGenFactory {
                     builder.startIf().tree(cacheClass.createReference()).string(" == null").end().startBlock();
 
                     builder.startStatement();
-                    builder.string(cacheClass.getName(), " = ");
-                    builder.tree(createInsertNode(frameState, specialization, cache, builder.create().startNew(createCacheClassType(cache)).end().build()));
-                    builder.end();
-
-                    builder.startStatement();
                     if (storeFence != null) {
                         builder.tree(storeFence);
                     }
-                    builder.tree(createCacheAccess(frameState, specialization, cache, CodeTreeBuilder.singleString(localName)));
+                    // Insert the wrapper with its delegate already set so both are adopted.
+                    builder.string(cacheClass.getName(), " = ");
+                    builder.tree(createInsertNode(frameState, specialization, cache, builder.create().startNew(createCacheClassType(cache)).string(localName).end().build()));
                     builder.end();
 
                     builder.startStatement();
@@ -6586,7 +6662,8 @@ public class FlatNodeGenFactory {
 
         if (isNodeInterface || isNodeInterfaceArray) {
             CodeTree insertTarget;
-            if (frameState.isSpecializationClassInitialized(specialization) && specializationClassIsNode(specialization)) {
+            // Shared cache fields belong to the enclosing node, not to the specialization.
+            if (!sharedCaches.containsKey(cache) && frameState.isSpecializationClassInitialized(specialization) && specializationClassIsNode(specialization)) {
                 insertTarget = singleString(createSpecializationLocalName(specialization));
             } else {
                 insertTarget = createNodeAccess(frameState);
@@ -6652,7 +6729,7 @@ public class FlatNodeGenFactory {
         CodeTreeBuilder builder = new CodeTreeBuilder(null);
         String refName = createCacheLocalName(cache);
 
-        if (mode.isSlowPath() && cacheNeedsSpecializationClass(frameState, specialization, cache)) {
+        if (mode.isSlowPath() && specialization.getCacheEntry() == null && cacheNeedsSpecializationClass(frameState, specialization, cache)) {
             builder.tree(initializeSpecializationClass(frameState, specialization, false));
         }
 
@@ -7011,7 +7088,7 @@ public class FlatNodeGenFactory {
         return resolvedBindings;
     }
 
-    private Map<Variable, LocalVariable> bindExpressionValues(FrameState frameState, DSLExpression expression, SpecializationData specialization) throws AssertionError {
+    private Map<Variable, LocalVariable> bindExpressionValues(FrameState frameState, DSLExpression expression, SpecializationData specialization, boolean bindSpecializationNode) {
         Map<Variable, LocalVariable> bindings = new HashMap<>();
         Set<Variable> boundVariables = expression.findBoundVariables();
         if (specialization == null && !boundVariables.isEmpty()) {
@@ -7020,6 +7097,10 @@ public class FlatNodeGenFactory {
 
         // resolve bindings for local context
         for (Variable variable : boundVariables) {
+            if (!bindSpecializationNode && specialization.isNodeReceiverVariable(variable.getResolvedVariable())) {
+                bindings.put(variable, new LocalVariable(variable.getResolvedType(), variable.getName(), createNodeAccess(frameState)));
+                continue;
+            }
             Parameter resolvedParameter = specialization.findByVariable(variable.getResolvedVariable());
             if (resolvedParameter != null) {
                 LocalVariable localVariable = bindExpressionVariable(frameState, specialization, resolvedParameter);
@@ -7050,7 +7131,9 @@ public class FlatNodeGenFactory {
 
     private LocalVariable bindExpressionVariable(FrameState frameState, SpecializationData specialization, Parameter resolvedParameter) {
         LocalVariable localVariable;
-        if (resolvedParameter.getSpecification().isCached()) {
+        if (specialization.isCacheEntryParameter(resolvedParameter)) {
+            localVariable = new LocalVariable(resolvedParameter.getType(), createSpecializationLocalName(specialization), createGetSpecializationClass(frameState, specialization, true));
+        } else if (resolvedParameter.getSpecification().isCached()) {
             // bind cached variable
             CacheExpression cache = specialization.findCache(resolvedParameter);
             String cachedMemberName = createFieldName(specialization, cache);

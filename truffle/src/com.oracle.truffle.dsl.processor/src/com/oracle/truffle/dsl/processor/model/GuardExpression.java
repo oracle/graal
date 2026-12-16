@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2012, 2024, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2012, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -69,6 +69,7 @@ public final class GuardExpression extends MessageContainer {
 
     private boolean libraryAcceptsGuard;
     private boolean weakReferenceGuard;
+    private boolean unrollGuard;
 
     private Boolean fastPathIdempotent;
 
@@ -81,6 +82,7 @@ public final class GuardExpression extends MessageContainer {
         GuardExpression guard = new GuardExpression(newSpecialization, expression);
         guard.libraryAcceptsGuard = libraryAcceptsGuard;
         guard.weakReferenceGuard = weakReferenceGuard;
+        guard.unrollGuard = unrollGuard;
         return guard;
     }
 
@@ -124,6 +126,14 @@ public final class GuardExpression extends MessageContainer {
 
     public void setWeakReferenceGuard(boolean weakReferenceGuard) {
         this.weakReferenceGuard = weakReferenceGuard;
+    }
+
+    public boolean isUnrollGuard() {
+        return unrollGuard;
+    }
+
+    public void setUnrollGuard(boolean unrollGuard) {
+        this.unrollGuard = unrollGuard;
     }
 
     public boolean isLibraryAcceptsGuard() {

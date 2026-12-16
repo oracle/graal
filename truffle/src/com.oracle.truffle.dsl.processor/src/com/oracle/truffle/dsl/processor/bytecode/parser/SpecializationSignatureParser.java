@@ -211,7 +211,8 @@ public class SpecializationSignatureParser {
 
     private static boolean isDSLParameter(VariableElement param) {
         for (AnnotationMirror mir : param.getAnnotationMirrors()) {
-            if (typeEqualsAny(mir.getAnnotationType(), CustomOperationParser.types().Cached, CustomOperationParser.types().CachedLibrary, CustomOperationParser.types().Bind)) {
+            if (typeEqualsAny(mir.getAnnotationType(), CustomOperationParser.types().CacheEntry, CustomOperationParser.types().Cached,
+                            CustomOperationParser.types().CachedLibrary, CustomOperationParser.types().Bind)) {
                 return true;
             }
         }
