@@ -266,6 +266,10 @@ public class LaneSymmetricSimdPermuteNode extends UnaryNode implements VectorLIR
             SimdConstant simdConst = (SimdConstant) forValue.asConstant();
             Constant[] newComponents = new Constant[simdConst.getVectorLength()];
             for (int i = 0; i < newComponents.length; ++i) {
+                if (destinationMapping[i] == -1) {
+                    /* Match SimdPermuteNode: leave zero lanes to code generation. */
+                    return this;
+                }
                 newComponents[i] = simdConst.getValue(destinationMapping[i]);
             }
             return ConstantNode.forConstant(((SimdStamp) forValue.stamp(NodeView.DEFAULT)).permute(destinationMapping),
