@@ -222,9 +222,7 @@ import static jdk.graal.compiler.asm.amd64.AMD64Assembler.VexRVMOp.EVSUBPD;
 import static jdk.graal.compiler.asm.amd64.AMD64Assembler.VexRVMOp.EVSUBPS;
 import static jdk.graal.compiler.asm.amd64.AMD64Assembler.VexRVMOp.EVXORPD;
 import static jdk.graal.compiler.asm.amd64.AMD64Assembler.VexRVMOp.EVXORPS;
-import static jdk.graal.compiler.asm.amd64.AMD64Assembler.VexShiftOp.EVPSLLD;
 import static jdk.graal.compiler.asm.amd64.AMD64Assembler.VexShiftOp.EVPSLLQ;
-import static jdk.graal.compiler.asm.amd64.AMD64Assembler.VexShiftOp.EVPSLLW;
 import static jdk.graal.compiler.asm.amd64.AMD64Assembler.VexShiftOp.EVPSRAD;
 import static jdk.graal.compiler.asm.amd64.AMD64Assembler.VexShiftOp.EVPSRAQ;
 import static jdk.graal.compiler.asm.amd64.AMD64Assembler.VexShiftOp.EVPSRAW;
@@ -556,12 +554,7 @@ public class AMD64AVX512ArithmeticLIRGenerator extends AMD64VectorArithmeticLIRG
             };
         }
 
-        return switch (aKind.getScalar()) {
-            case WORD -> emitShift(EVPSLLW, a, b);
-            case DWORD -> emitShift(EVPSLLD, a, b);
-            case QWORD -> emitShift(EVPSLLQ, a, b);
-            default -> throw GraalError.shouldNotReachHereUnexpectedValue(aKind.getScalar()); // ExcludeFromJacocoGeneratedReport
-        };
+        return emitVectorShlWithScalarCount(a, b);
     }
 
     @Override
