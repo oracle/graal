@@ -22,45 +22,38 @@
  * or visit www.oracle.com if you need additional information or have any
  * questions.
  */
-package com.oracle.svm.core.locks;
+package com.oracle.svm.hosted.locks;
 
-import java.util.Collections;
-import java.util.IdentityHashMap;
-import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 
-import org.graalvm.nativeimage.Platform;
-import org.graalvm.nativeimage.Platforms;
+import jdk.vm.ci.meta.JavaConstant;
+import jdk.vm.ci.meta.ResolvedJavaType;
 
-@Platforms(Platform.HOSTED_ONLY.class)
-public final class ClassInstanceReplacer<S, T> implements Function<Object, Object> {
+/**
+ * Replaces guest objects of one exact class during image building. After the builder matches the
+ * source type, it uses the guest object constant as the cache key so repeated references receive
+ * the same replacement. The factory creates and registers the replacement on the first lookup.
+ */
+final class ClassInstanceReplacer {
+    private final ResolvedJavaType sourceClass;
+    private final Function<JavaConstant, JavaConstant> createReplacement;
+    private final Map<JavaConstant, JavaConstant> replacements = new ConcurrentHashMap<>();
 
-    private final Class<S> sourceClass;
-    private final List<T> imageHeapList;
-    private final Function<S, T> createReplacement;
-    private final Map<S, T> replacements = Collections.synchronizedMap(new IdentityHashMap<>());
-
-    public ClassInstanceReplacer(Class<S> sourceClass, List<T> imageHeapList, Function<S, T> createReplacement) {
+    /** Associates an exact guest type with its replacement factory and a separate cache. */
+    ClassInstanceReplacer(ResolvedJavaType sourceClass, Function<JavaConstant, JavaConstant> createReplacement) {
         this.sourceClass = sourceClass;
-        this.imageHeapList = imageHeapList;
         this.createReplacement = createReplacement;
     }
 
-    @Override
-    public Object apply(Object object) {
-        if (object == null || object.getClass() != sourceClass) {
-            return object;
-        }
-        return replacements.computeIfAbsent(sourceClass.cast(object), this::doReplace);
+    /** Tests the exact type so that runtime implementations are not replaced again. */
+    boolean matches(ResolvedJavaType type) {
+        return sourceClass.equals(type);
     }
 
-    private T doReplace(S object) {
-        T replacement = createReplacement.apply(object);
-        assert replacement.getClass() != sourceClass : "leads to recursive replacement";
-        if (imageHeapList != null) {
-            imageHeapList.add(replacement);
-        }
-        return replacement;
+    /** Returns the unique replacement for a source constant of the matched type. */
+    JavaConstant replace(JavaConstant source) {
+        return replacements.computeIfAbsent(source, createReplacement);
     }
 }

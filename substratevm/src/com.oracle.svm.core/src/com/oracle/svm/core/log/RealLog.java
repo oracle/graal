@@ -42,7 +42,7 @@ import com.oracle.svm.core.SubstrateOptions;
 import com.oracle.svm.guest.staging.core.heap.RestrictHeapAccess;
 import com.oracle.svm.core.jdk.BacktraceDecoder;
 import com.oracle.svm.core.jdk.JDKUtils;
-import com.oracle.svm.core.locks.VMMutex;
+import com.oracle.svm.guest.staging.core.locks.VMMutex;
 import com.oracle.svm.core.thread.VMOperation;
 
 public class RealLog extends AbstractLog {

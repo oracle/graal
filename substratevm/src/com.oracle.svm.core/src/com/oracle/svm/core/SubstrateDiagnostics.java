@@ -72,7 +72,7 @@ import com.oracle.svm.core.graal.RuntimeCompilation;
 import com.oracle.svm.guest.staging.core.heap.Heap;
 import com.oracle.svm.core.imagelayer.ImageLayerBuildingSupport;
 import com.oracle.svm.core.imagelayer.LayeredFoldResolver;
-import com.oracle.svm.core.locks.VMLockSupport;
+import com.oracle.svm.core.locks.DumpVMMutexes;
 import com.oracle.svm.core.os.VirtualMemoryProvider;
 import com.oracle.svm.core.stack.JavaFrameAnchor;
 import com.oracle.svm.core.stack.JavaFrameAnchors;
@@ -1334,7 +1334,7 @@ public class SubstrateDiagnostics {
             thunks.add(new DumpOtherStackTraces());
             thunks.add(new DumpCurrentVMOperation());
             thunks.add(new DumpVMOperationHistory());
-            thunks.add(new VMLockSupport.DumpVMMutexes());
+            thunks.add(new DumpVMMutexes());
             thunks.add(new DumpBuildTimeInfo());
             thunks.add(new DumpRuntimeInfo());
             if (ImageSingletons.contains(JavaMainSupport.class)) {

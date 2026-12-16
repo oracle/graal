@@ -82,6 +82,8 @@ import com.oracle.svm.core.reflect.RuntimeConstantPoolImpl;
 import com.oracle.svm.core.reflect.RuntimeReflectionSupport;
 import com.oracle.svm.core.thread.JavaThreads;
 import com.oracle.svm.core.thread.RecurringCallbackSupport;
+import com.oracle.svm.core.thread.VMThreads.SafepointBehavior;
+import com.oracle.svm.guest.staging.core.stack.StackOverflowCheck;
 import com.oracle.svm.guest.staging.GuestStagingDependencyBridge;
 import com.oracle.svm.guest.staging.core.hub.DynamicHub;
 import com.oracle.svm.guest.staging.configure.RuntimeDynamicAccessMetadata;
@@ -454,6 +456,13 @@ final class GuestStagingDependencyBridgeImpl implements GuestStagingDependencyBr
     @Override
     public void endOfParsing() {
         maybeReportImageClasses();
+    }
+
+    @Override
+    @Uninterruptible(reason = "Prepares low-level fatal error handling.")
+    public void prepareForFatalError() {
+        SafepointBehavior.preventSafepoints();
+        StackOverflowCheck.singleton().disableStackOverflowChecksForFatalError();
     }
 
     private static void maybeReportImageClasses() {

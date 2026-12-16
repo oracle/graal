@@ -34,7 +34,7 @@ import org.graalvm.word.impl.Word;
 import com.oracle.svm.core.jdk.management.SubstrateThreadMXBean;
 import com.oracle.svm.core.jfr.SubstrateJVM;
 import com.oracle.svm.core.jfr.sampler.JfrExecutionSampler;
-import com.oracle.svm.core.locks.VMMutex;
+import com.oracle.svm.guest.staging.core.locks.VMMutex;
 import com.oracle.svm.guest.staging.core.memory.NullableNativeMemory;
 import com.oracle.svm.guest.staging.core.nmt.NmtCategory;
 import com.oracle.svm.shared.Uninterruptible;

@@ -24,39 +24,115 @@
  */
 package com.oracle.svm.hosted.locks;
 
-import org.graalvm.nativeimage.ImageSingletons;
-
 import com.oracle.graal.pointsto.heap.ImageHeapScanner;
+import com.oracle.svm.core.GuestImageSingletonSupport;
 import com.oracle.svm.core.feature.InternalFeature;
 import com.oracle.svm.core.imagelayer.ImageLayerBuildingSupport;
-import com.oracle.svm.core.locks.VMLockSupport;
-import com.oracle.svm.core.locks.VMLockingPrimitive;
+import com.oracle.svm.guest.staging.core.locks.VMCondition;
+import com.oracle.svm.guest.staging.core.locks.VMLockSupport;
+import com.oracle.svm.guest.staging.core.locks.VMLockingPrimitive;
+import com.oracle.svm.guest.staging.core.locks.VMMutex;
+import com.oracle.svm.guest.staging.core.locks.VMSemaphore;
 import com.oracle.svm.hosted.FeatureImpl.DuringSetupAccessImpl;
 import com.oracle.svm.shared.feature.AutomaticallyRegisteredFeature;
 import com.oracle.svm.shared.util.VMError;
+import com.oracle.svm.util.GuestAccess;
+import com.oracle.svm.util.JVMCIReflectionUtil;
 
+import jdk.vm.ci.meta.JavaConstant;
+import jdk.vm.ci.meta.MetaAccessProvider;
+import jdk.vm.ci.meta.ResolvedJavaMethod;
+import jdk.vm.ci.meta.ResolvedJavaType;
+
+/** Builder-side replacement and image-layer policy for guest-owned VM locking primitives. */
 @AutomaticallyRegisteredFeature
 final class VMLockFeature implements InternalFeature {
-    @Override
-    public void afterRegistration(AfterRegistrationAccess access) {
-        if (ImageLayerBuildingSupport.firstImageBuild()) {
-            ImageSingletons.add(VMLockSupport.class, new VMLockSupport());
-        }
-    }
+    /*
+     * Keep one map per placeholder type. Replacing a condition recursively replaces its mutex;
+     * using one ConcurrentHashMap would recursively update that map from inside computeIfAbsent,
+     * which ConcurrentHashMap explicitly does not support.
+     */
+    private ClassInstanceReplacer mutexReplacer;
+    private ClassInstanceReplacer conditionReplacer;
+    private ClassInstanceReplacer semaphoreReplacer;
+
+    private MetaAccessProvider metaAccess;
+    private JavaConstant lockSupport;
+    private ResolvedJavaMethod conditionMutex;
+    private ResolvedJavaMethod createRuntimeMutex;
+    private ResolvedJavaMethod createRuntimeCondition;
+    private ResolvedJavaMethod createRuntimeSemaphore;
 
     @Override
     public void duringSetup(DuringSetupAccess access) {
+        var accessImpl = (DuringSetupAccessImpl) access;
+        GuestAccess guest = GuestAccess.get();
+
+        /* Resolve the guest types used by replacement and image-layer validation. */
+        metaAccess = guest.getProviders().getMetaAccess();
+        ResolvedJavaType mutexType = guest.lookupType(VMMutex.class);
+        ResolvedJavaType conditionType = guest.lookupType(VMCondition.class);
+        ResolvedJavaType semaphoreType = guest.lookupType(VMSemaphore.class);
+        ResolvedJavaType lockingPrimitiveType = guest.lookupType(VMLockingPrimitive.class);
+
         if (ImageLayerBuildingSupport.firstImageBuild()) {
+            /* Resolve guest singleton state and methods used only while creating replacements. */
+            lockSupport = GuestImageSingletonSupport.lookup(VMLockSupport.class);
+            ResolvedJavaType lockSupportType = guest.lookupType(VMLockSupport.class);
+            conditionMutex = JVMCIReflectionUtil.getUniqueDeclaredMethod(metaAccess, conditionType, "getMutex");
+            createRuntimeMutex = JVMCIReflectionUtil.getUniqueDeclaredMethod(metaAccess, lockSupportType, "createRuntimeMutex", VMMutex.class);
+            createRuntimeCondition = JVMCIReflectionUtil.getUniqueDeclaredMethod(metaAccess, lockSupportType, "createRuntimeCondition", VMCondition.class, VMMutex.class);
+            createRuntimeSemaphore = JVMCIReflectionUtil.getUniqueDeclaredMethod(metaAccess, lockSupportType, "createRuntimeSemaphore", VMSemaphore.class);
+
             /* Replace build-time with run-time objects. */
-            VMLockSupport support = ImageSingletons.lookup(VMLockSupport.class);
-            support.registerObjectReplacers(access);
+            mutexReplacer = new ClassInstanceReplacer(mutexType, this::createMutexReplacement);
+            conditionReplacer = new ClassInstanceReplacer(conditionType, this::createConditionReplacement);
+            semaphoreReplacer = new ClassInstanceReplacer(semaphoreType, this::createSemaphoreReplacement);
+
+            /* Install one builder callback to dispatch exact guest placeholder types to their factories. */
+            var hostVM = accessImpl.getHostVM();
+            accessImpl.registerJVMCIObjectReplacer(source -> hostVM.isRelocatedPointer(source) ? source : replaceObject(source));
         } else {
             /* Extension layers must not add any extra VMLockingPrimitives. */
-            ImageHeapScanner imageHeapScanner = ((DuringSetupAccessImpl) access).getBigBang().getUniverse().getHeapScanner();
-            var hostedValuesProvider = imageHeapScanner.getHostedValuesProvider();
-            // GR-78175: Move VM and platform locking runtime to guest staging.
-            access.registerObjectReachabilityHandler((obj) -> VMError.guarantee(imageHeapScanner.isObjectInSharedLayer(hostedValuesProvider.forObject(obj)),
-                            "A VMLockingPrimitive is added in an extension layer, which is unsupported: %s", obj), VMLockingPrimitive.class);
+            ImageHeapScanner imageHeapScanner = accessImpl.getBigBang().getUniverse().getHeapScanner();
+            accessImpl.registerObjectReachabilityHandler(primitive -> verifySharedLayerPrimitive(imageHeapScanner, primitive), lockingPrimitiveType);
         }
+    }
+
+    /** Replaces an exact placeholder instance while leaving unrelated guest objects unchanged. */
+    private JavaConstant replaceObject(JavaConstant source) {
+        ResolvedJavaType sourceType = metaAccess.lookupJavaType(source);
+        if (mutexReplacer.matches(sourceType)) {
+            return mutexReplacer.replace(source);
+        } else if (conditionReplacer.matches(sourceType)) {
+            return conditionReplacer.replace(source);
+        } else if (semaphoreReplacer.matches(sourceType)) {
+            return semaphoreReplacer.replace(source);
+        }
+        return source;
+    }
+
+    /** Creates and records the runtime counterpart of a guest-owned mutex placeholder. */
+    private JavaConstant createMutexReplacement(JavaConstant source) {
+        return GuestAccess.get().invoke(createRuntimeMutex, lockSupport, source);
+    }
+
+    /** Creates and records the runtime counterpart of a guest-owned condition placeholder. */
+    private JavaConstant createConditionReplacement(JavaConstant source) {
+        GuestAccess access = GuestAccess.get();
+        JavaConstant mutex = access.invoke(conditionMutex, source);
+        JavaConstant runtimeMutex = mutexReplacer.replace(mutex);
+        return access.invoke(createRuntimeCondition, lockSupport, source, runtimeMutex);
+    }
+
+    /** Creates and records the runtime counterpart of a guest-owned semaphore placeholder. */
+    private JavaConstant createSemaphoreReplacement(JavaConstant source) {
+        return GuestAccess.get().invoke(createRuntimeSemaphore, lockSupport, source);
+    }
+
+    /** Rejects VM locking primitives newly introduced by an extension image layer. */
+    private static void verifySharedLayerPrimitive(ImageHeapScanner imageHeapScanner, JavaConstant primitive) {
+        VMError.guarantee(imageHeapScanner.isObjectInSharedLayer(primitive),
+                        "A VMLockingPrimitive is added in an extension layer, which is unsupported: %s", primitive);
     }
 }

@@ -27,8 +27,8 @@ package com.oracle.svm.interpreter.ristretto.profile;
 import java.util.concurrent.Callable;
 import java.util.function.Predicate;
 
-import com.oracle.svm.core.locks.VMCondition;
-import com.oracle.svm.core.locks.VMMutex;
+import com.oracle.svm.guest.staging.core.locks.VMCondition;
+import com.oracle.svm.guest.staging.core.locks.VMMutex;
 import com.oracle.svm.graal.RuntimeCompilationSupport;
 import com.oracle.svm.graal.meta.SubstrateInstalledCodeImpl;
 import com.oracle.svm.guest.staging.option.RuntimeOptionValues;

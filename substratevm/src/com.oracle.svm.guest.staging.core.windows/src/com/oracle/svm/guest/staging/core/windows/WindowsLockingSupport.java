@@ -22,7 +22,7 @@
  * or visit www.oracle.com if you need additional information or have any
  * questions.
  */
-package com.oracle.svm.core.windows;
+package com.oracle.svm.guest.staging.core.windows;
 
 import static com.oracle.svm.guest.staging.core.heap.RestrictHeapAccess.Access.NO_ALLOCATION;
 import static com.oracle.svm.shared.Uninterruptible.CALLED_FROM_UNINTERRUPTIBLE_CODE;
@@ -33,29 +33,33 @@ import com.oracle.svm.guest.staging.core.windows.headers.WinBase.HANDLE;
 import com.oracle.svm.guest.staging.core.windows.headers.WinBase.LPHANDLE;
 import org.graalvm.nativeimage.ImageSingletons;
 import org.graalvm.nativeimage.LogHandler;
+import org.graalvm.nativeimage.Platform;
+import org.graalvm.nativeimage.Platforms;
 import org.graalvm.nativeimage.c.struct.SizeOf;
 import org.graalvm.word.impl.Word;
 
 import com.oracle.svm.shared.NeverInline;
+import com.oracle.svm.guest.staging.GuestStagingDependencyBridge;
 import com.oracle.svm.guest.staging.core.heap.RestrictHeapAccess;
-import com.oracle.svm.core.locks.PlatformLockingSupport;
+import com.oracle.svm.guest.staging.core.locks.PlatformLockingSupport;
 import com.oracle.svm.guest.staging.log.Log;
-import com.oracle.svm.guest.staging.core.stack.StackOverflowCheck;
-import com.oracle.svm.core.thread.VMThreads.SafepointBehavior;
 import com.oracle.svm.guest.staging.core.windows.headers.Process;
 import com.oracle.svm.guest.staging.core.windows.headers.SynchAPI;
 import com.oracle.svm.guest.staging.core.windows.headers.WinBase;
 import com.oracle.svm.shared.Uninterruptible;
-import com.oracle.svm.shared.singletons.AutomaticallyRegisteredImageSingleton;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.AllAccess;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.NoLayeredCallbacks;
 import com.oracle.svm.shared.singletons.traits.SingletonLayeredInstallationKind.Duplicable;
 import com.oracle.svm.shared.singletons.traits.SingletonTraits;
 
-@AutomaticallyRegisteredImageSingleton(PlatformLockingSupport.class)
 @SingletonTraits(access = AllAccess.class, layeredCallbacks = NoLayeredCallbacks.class, layeredInstallationKind = Duplicable.class)
-final class WindowsLockingSupport implements PlatformLockingSupport {
+public final class WindowsLockingSupport implements PlatformLockingSupport {
     private static final long MAX_FINITE_DWORD = (1L << 32) - 2;
+
+    /** Creates the guest-owned Windows locking implementation before analysis starts. */
+    @Platforms(Platform.HOSTED_ONLY.class)
+    public WindowsLockingSupport() {
+    }
 
     @Override
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
@@ -265,8 +269,7 @@ final class WindowsLockingSupport implements PlatformLockingSupport {
          * Functions are called very early and late during our execution, so there is not much we
          * can do when they fail.
          */
-        SafepointBehavior.preventSafepoints();
-        StackOverflowCheck.singleton().disableStackOverflowChecksForFatalError();
+        GuestStagingDependencyBridge.singleton().prepareForFatalError();
 
         int lastError = WinBase.GetLastError();
         Log.log().string(functionName).string(" failed with error ").hex(lastError).newline();
