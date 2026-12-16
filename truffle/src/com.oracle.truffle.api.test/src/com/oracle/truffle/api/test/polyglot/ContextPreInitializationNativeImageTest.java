@@ -82,6 +82,8 @@ import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Note this test class currently depends on being executed in its own SVM image as it uses the
@@ -398,6 +400,7 @@ public class ContextPreInitializationNativeImageTest {
                     context.initialize(EXPLICIT_LANGUAGE);
                     context.enter();
                     try {
+                        ExplicitLanguage.checkHostedSafepoints(ExplicitLanguage.CONTEXT_REF.get(null).env);
                         zeroPoolSource = ExplicitLanguage.LANGUAGE_REF.get(null).callbackSource;
                     } finally {
                         context.leave();
@@ -489,6 +492,33 @@ public class ContextPreInitializationNativeImageTest {
                     env.parseInternal(callbackSource);
                 }
             }
+        }
+
+        private static void checkHostedSafepoints(Env env) {
+            Thread target = Thread.currentThread();
+            int[] performed = {0};
+            ThreadLocalAction action = new ThreadLocalAction(true, false) {
+                @Override
+                protected void perform(Access access) {
+                    assertSame(target, Thread.currentThread());
+                    performed[0]++;
+                }
+            };
+            RootNode location = RootNode.createConstantNode(42);
+            env.submitThreadLocal(new Thread[]{target}, action);
+            TruffleSafepoint.poll(location);
+            assertEquals(1, performed[0]);
+
+            // The pending bit must be set on the target, not on the submitting thread.
+            FutureTask<?> submission = new FutureTask<>(() -> env.submitThreadLocal(new Thread[]{target}, action));
+            new Thread(submission).start();
+            try {
+                submission.get(30, TimeUnit.SECONDS);
+            } catch (Exception e) {
+                throw new AssertionError(e);
+            }
+            TruffleSafepoint.poll(location);
+            assertEquals(2, performed[0]);
         }
 
         @Override

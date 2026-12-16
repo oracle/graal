@@ -562,7 +562,7 @@ public abstract class ThreadLocalHandshake {
         }
     }
 
-    protected TruffleSafepointImpl getThreadState(Thread thread) {
+    protected final TruffleSafepointImpl getThreadState(Thread thread) {
         return SAFEPOINTS.computeIfAbsent(thread, (t) -> new TruffleSafepointImpl(this));
     }
 
