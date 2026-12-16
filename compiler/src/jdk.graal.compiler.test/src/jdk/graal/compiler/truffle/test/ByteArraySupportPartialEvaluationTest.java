@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2024, 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2024, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -24,6 +24,8 @@
  */
 package jdk.graal.compiler.truffle.test;
 
+import org.junit.Assert;
+import org.junit.Assume;
 import org.junit.Test;
 
 import com.oracle.truffle.api.CompilerDirectives.CompilationFinal;
@@ -32,12 +34,38 @@ import com.oracle.truffle.api.memory.ByteArraySupport;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.nodes.RootNode;
 
+import jdk.graal.compiler.nodes.StructuredGraph;
+import jdk.graal.compiler.nodes.extended.UnsafeAccessNode;
+import jdk.graal.compiler.nodes.type.StampTool;
 import jdk.graal.compiler.truffle.test.nodes.AbstractTestNode;
 import jdk.graal.compiler.truffle.test.nodes.RootTestNode;
 
 public class ByteArraySupportPartialEvaluationTest extends PartialEvaluationTest {
 
     static final ByteArraySupport BYTES = ByteArraySupport.littleEndian();
+
+    @Test
+    public void testCheckedAccessHasNonNullBase() {
+        RootTestNode root = new RootTestNode("checkedAccess", new AbstractTestNode() {
+            // Keep the buffer dynamic so that its non-nullness is not known at parse time.
+            private byte[] buffer = new byte[8];
+
+            @Override
+            public int execute(VirtualFrame frame) {
+                int value = BYTES.getInt(buffer, 0L);
+                BYTES.putInt(buffer, 4, value);
+                int unaligned = BYTES.getIntUnaligned(buffer, 1);
+                BYTES.putIntVolatile(buffer, 0, unaligned);
+                return BYTES.getAndBitwiseOrInt(buffer, 4, value);
+            }
+        });
+        StructuredGraph graph = partialEval(root);
+        var accesses = graph.getNodes().filter(UnsafeAccessNode.class);
+        Assume.assumeFalse("ByteArraySupport does not use Unsafe on all platforms", accesses.isEmpty());
+        for (UnsafeAccessNode access : accesses) {
+            Assert.assertTrue("Expected a non-null array base for " + access, StampTool.isPointerNonNull(access.object()));
+        }
+    }
 
     static class GetShortNode extends AbstractTestNode {
         @CompilationFinal(dimensions = 1) byte[] bytes;

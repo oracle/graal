@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2020, 2023, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2020, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -41,8 +41,15 @@
 
 package com.oracle.truffle.api.memory;
 
+import java.util.Objects;
+
 /**
  * Proxies another {@link ByteArraySupport} implementation, adding bounds checking to all accesses.
+ * <p>
+ * A successful bounds check reads {@code buffer.length}. Passing the buffer through
+ * {@link Objects#requireNonNull(Object)} makes this fact explicit during partial evaluation, so
+ * Unsafe accesses need no off-heap path for a null base. Keep it after the bounds check because
+ * a negative offset must fail before the buffer is dereferenced.
  */
 final class CheckedByteArraySupport extends ByteArraySupport {
     final ByteArraySupport access;
@@ -54,387 +61,327 @@ final class CheckedByteArraySupport extends ByteArraySupport {
         this.access = access;
     }
 
-    private void checkBounds(byte[] buffer, int startByteOffset, int length) {
+    private byte[] checkBounds(byte[] buffer, int startByteOffset, int length) {
         if (!inBounds(buffer, startByteOffset, length)) {
             throw new ByteArrayOutOfBoundsException();
         }
+        return Objects.requireNonNull(buffer);
     }
 
-    private void checkBounds(byte[] buffer, long startByteOffset, long length) {
+    private byte[] checkBounds(byte[] buffer, long startByteOffset, long length) {
         if (!inBounds(buffer, startByteOffset, length)) {
             throw new ByteArrayOutOfBoundsException();
         }
+        return Objects.requireNonNull(buffer);
     }
 
     @Override
     public byte getByte(byte[] buffer, int byteOffset) throws IndexOutOfBoundsException {
-        checkBounds(buffer, byteOffset, Byte.BYTES);
-        return access.getByte(buffer, byteOffset);
+        return access.getByte(checkBounds(buffer, byteOffset, Byte.BYTES), byteOffset);
     }
 
     @Override
     public byte getByte(byte[] buffer, long byteOffset) throws IndexOutOfBoundsException {
-        checkBounds(buffer, byteOffset, Byte.BYTES);
-        return access.getByte(buffer, byteOffset);
+        return access.getByte(checkBounds(buffer, byteOffset, Byte.BYTES), byteOffset);
     }
 
     @Override
     public void putByte(byte[] buffer, int byteOffset, byte value) throws IndexOutOfBoundsException {
-        checkBounds(buffer, byteOffset, Byte.BYTES);
-        access.putByte(buffer, byteOffset, value);
+        access.putByte(checkBounds(buffer, byteOffset, Byte.BYTES), byteOffset, value);
     }
 
     @Override
     public void putByte(byte[] buffer, long byteOffset, byte value) throws IndexOutOfBoundsException {
-        checkBounds(buffer, byteOffset, Byte.BYTES);
-        access.putByte(buffer, byteOffset, value);
+        access.putByte(checkBounds(buffer, byteOffset, Byte.BYTES), byteOffset, value);
     }
 
     @Override
     public short getShort(byte[] buffer, int byteOffset) throws IndexOutOfBoundsException {
-        checkBounds(buffer, byteOffset, Short.BYTES);
-        return access.getShort(buffer, byteOffset);
+        return access.getShort(checkBounds(buffer, byteOffset, Short.BYTES), byteOffset);
     }
 
     @Override
     public short getShort(byte[] buffer, long byteOffset) throws IndexOutOfBoundsException {
-        checkBounds(buffer, byteOffset, Short.BYTES);
-        return access.getShort(buffer, byteOffset);
+        return access.getShort(checkBounds(buffer, byteOffset, Short.BYTES), byteOffset);
     }
 
     @Override
     public void putShort(byte[] buffer, int byteOffset, short value) throws IndexOutOfBoundsException {
-        checkBounds(buffer, byteOffset, Short.BYTES);
-        access.putShort(buffer, byteOffset, value);
+        access.putShort(checkBounds(buffer, byteOffset, Short.BYTES), byteOffset, value);
     }
 
     @Override
     public void putShort(byte[] buffer, long byteOffset, short value) throws IndexOutOfBoundsException {
-        checkBounds(buffer, byteOffset, Short.BYTES);
-        access.putShort(buffer, byteOffset, value);
+        access.putShort(checkBounds(buffer, byteOffset, Short.BYTES), byteOffset, value);
     }
 
     @Override
     public int getInt(byte[] buffer, int byteOffset) throws IndexOutOfBoundsException {
-        checkBounds(buffer, byteOffset, Integer.BYTES);
-        return access.getInt(buffer, byteOffset);
+        return access.getInt(checkBounds(buffer, byteOffset, Integer.BYTES), byteOffset);
     }
 
     @Override
     public int getInt(byte[] buffer, long byteOffset) throws IndexOutOfBoundsException {
-        checkBounds(buffer, byteOffset, Integer.BYTES);
-        return access.getInt(buffer, byteOffset);
+        return access.getInt(checkBounds(buffer, byteOffset, Integer.BYTES), byteOffset);
     }
 
     @Override
     public void putInt(byte[] buffer, int byteOffset, int value) throws IndexOutOfBoundsException {
-        checkBounds(buffer, byteOffset, Integer.BYTES);
-        access.putInt(buffer, byteOffset, value);
+        access.putInt(checkBounds(buffer, byteOffset, Integer.BYTES), byteOffset, value);
     }
 
     @Override
     public void putInt(byte[] buffer, long byteOffset, int value) throws IndexOutOfBoundsException {
-        checkBounds(buffer, byteOffset, Integer.BYTES);
-        access.putInt(buffer, byteOffset, value);
+        access.putInt(checkBounds(buffer, byteOffset, Integer.BYTES), byteOffset, value);
     }
 
     @Override
     public long getLong(byte[] buffer, int byteOffset) throws IndexOutOfBoundsException {
-        checkBounds(buffer, byteOffset, Long.BYTES);
-        return access.getLong(buffer, byteOffset);
+        return access.getLong(checkBounds(buffer, byteOffset, Long.BYTES), byteOffset);
     }
 
     @Override
     public long getLong(byte[] buffer, long byteOffset) throws IndexOutOfBoundsException {
-        checkBounds(buffer, byteOffset, Long.BYTES);
-        return access.getLong(buffer, byteOffset);
+        return access.getLong(checkBounds(buffer, byteOffset, Long.BYTES), byteOffset);
     }
 
     @Override
     public void putLong(byte[] buffer, int byteOffset, long value) throws IndexOutOfBoundsException {
-        checkBounds(buffer, byteOffset, Long.BYTES);
-        access.putLong(buffer, byteOffset, value);
+        access.putLong(checkBounds(buffer, byteOffset, Long.BYTES), byteOffset, value);
     }
 
     @Override
     public void putLong(byte[] buffer, long byteOffset, long value) throws IndexOutOfBoundsException {
-        checkBounds(buffer, byteOffset, Long.BYTES);
-        access.putLong(buffer, byteOffset, value);
+        access.putLong(checkBounds(buffer, byteOffset, Long.BYTES), byteOffset, value);
     }
 
     @Override
     public float getFloat(byte[] buffer, int byteOffset) throws IndexOutOfBoundsException {
-        checkBounds(buffer, byteOffset, Float.BYTES);
-        return access.getFloat(buffer, byteOffset);
+        return access.getFloat(checkBounds(buffer, byteOffset, Float.BYTES), byteOffset);
     }
 
     @Override
     public float getFloat(byte[] buffer, long byteOffset) throws IndexOutOfBoundsException {
-        checkBounds(buffer, byteOffset, Float.BYTES);
-        return access.getFloat(buffer, byteOffset);
+        return access.getFloat(checkBounds(buffer, byteOffset, Float.BYTES), byteOffset);
     }
 
     @Override
     public void putFloat(byte[] buffer, int byteOffset, float value) throws IndexOutOfBoundsException {
-        checkBounds(buffer, byteOffset, Float.BYTES);
-        access.putFloat(buffer, byteOffset, value);
+        access.putFloat(checkBounds(buffer, byteOffset, Float.BYTES), byteOffset, value);
     }
 
     @Override
     public void putFloat(byte[] buffer, long byteOffset, float value) throws IndexOutOfBoundsException {
-        checkBounds(buffer, byteOffset, Float.BYTES);
-        access.putFloat(buffer, byteOffset, value);
+        access.putFloat(checkBounds(buffer, byteOffset, Float.BYTES), byteOffset, value);
     }
 
     @Override
     public double getDouble(byte[] buffer, int byteOffset) throws IndexOutOfBoundsException {
-        checkBounds(buffer, byteOffset, Double.BYTES);
-        return access.getDouble(buffer, byteOffset);
+        return access.getDouble(checkBounds(buffer, byteOffset, Double.BYTES), byteOffset);
     }
 
     @Override
     public double getDouble(byte[] buffer, long byteOffset) throws IndexOutOfBoundsException {
-        checkBounds(buffer, byteOffset, Double.BYTES);
-        return access.getDouble(buffer, byteOffset);
+        return access.getDouble(checkBounds(buffer, byteOffset, Double.BYTES), byteOffset);
     }
 
     @Override
     public void putDouble(byte[] buffer, int byteOffset, double value) throws IndexOutOfBoundsException {
-        checkBounds(buffer, byteOffset, Double.BYTES);
-        access.putDouble(buffer, byteOffset, value);
+        access.putDouble(checkBounds(buffer, byteOffset, Double.BYTES), byteOffset, value);
     }
 
     @Override
     public void putDouble(byte[] buffer, long byteOffset, double value) throws IndexOutOfBoundsException {
-        checkBounds(buffer, byteOffset, Double.BYTES);
-        access.putDouble(buffer, byteOffset, value);
+        access.putDouble(checkBounds(buffer, byteOffset, Double.BYTES), byteOffset, value);
     }
 
     @Override
     public short getShortUnaligned(byte[] buffer, int byteOffset) throws IndexOutOfBoundsException {
-        checkBounds(buffer, byteOffset, Short.BYTES);
-        return access.getShortUnaligned(buffer, byteOffset);
+        return access.getShortUnaligned(checkBounds(buffer, byteOffset, Short.BYTES), byteOffset);
     }
 
     @Override
     public short getShortUnaligned(byte[] buffer, long byteOffset) throws IndexOutOfBoundsException {
-        checkBounds(buffer, byteOffset, Short.BYTES);
-        return access.getShortUnaligned(buffer, byteOffset);
+        return access.getShortUnaligned(checkBounds(buffer, byteOffset, Short.BYTES), byteOffset);
     }
 
     @Override
     public int getIntUnaligned(byte[] buffer, int byteOffset) throws IndexOutOfBoundsException {
-        checkBounds(buffer, byteOffset, Integer.BYTES);
-        return access.getIntUnaligned(buffer, byteOffset);
+        return access.getIntUnaligned(checkBounds(buffer, byteOffset, Integer.BYTES), byteOffset);
     }
 
     @Override
     public int getIntUnaligned(byte[] buffer, long byteOffset) throws IndexOutOfBoundsException {
-        checkBounds(buffer, byteOffset, Integer.BYTES);
-        return access.getIntUnaligned(buffer, byteOffset);
+        return access.getIntUnaligned(checkBounds(buffer, byteOffset, Integer.BYTES), byteOffset);
     }
 
     @Override
     public long getLongUnaligned(byte[] buffer, int byteOffset) throws IndexOutOfBoundsException {
-        checkBounds(buffer, byteOffset, Long.BYTES);
-        return access.getLongUnaligned(buffer, byteOffset);
+        return access.getLongUnaligned(checkBounds(buffer, byteOffset, Long.BYTES), byteOffset);
     }
 
     @Override
     public long getLongUnaligned(byte[] buffer, long byteOffset) throws IndexOutOfBoundsException {
-        checkBounds(buffer, byteOffset, Long.BYTES);
-        return access.getLongUnaligned(buffer, byteOffset);
+        return access.getLongUnaligned(checkBounds(buffer, byteOffset, Long.BYTES), byteOffset);
     }
 
     @Override
     public byte getByteVolatile(byte[] buffer, long byteOffset) throws IndexOutOfBoundsException {
-        checkBounds(buffer, byteOffset, Byte.BYTES);
-        return access.getByteVolatile(buffer, byteOffset);
+        return access.getByteVolatile(checkBounds(buffer, byteOffset, Byte.BYTES), byteOffset);
     }
 
     @Override
     public void putByteVolatile(byte[] buffer, long byteOffset, byte value) throws IndexOutOfBoundsException {
-        checkBounds(buffer, byteOffset, Byte.BYTES);
-        access.putByteVolatile(buffer, byteOffset, value);
+        access.putByteVolatile(checkBounds(buffer, byteOffset, Byte.BYTES), byteOffset, value);
     }
 
     @Override
     public short getShortVolatile(byte[] buffer, long byteOffset) throws IndexOutOfBoundsException {
-        checkBounds(buffer, byteOffset, Short.BYTES);
-        return access.getShortVolatile(buffer, byteOffset);
+        return access.getShortVolatile(checkBounds(buffer, byteOffset, Short.BYTES), byteOffset);
     }
 
     @Override
     public void putShortVolatile(byte[] buffer, long byteOffset, short value) throws IndexOutOfBoundsException {
-        checkBounds(buffer, byteOffset, Short.BYTES);
-        access.putShortVolatile(buffer, byteOffset, value);
+        access.putShortVolatile(checkBounds(buffer, byteOffset, Short.BYTES), byteOffset, value);
     }
 
     @Override
     public int getIntVolatile(byte[] buffer, long byteOffset) throws IndexOutOfBoundsException {
-        checkBounds(buffer, byteOffset, Integer.BYTES);
-        return access.getIntVolatile(buffer, byteOffset);
+        return access.getIntVolatile(checkBounds(buffer, byteOffset, Integer.BYTES), byteOffset);
     }
 
     @Override
     public void putIntVolatile(byte[] buffer, long byteOffset, int value) throws IndexOutOfBoundsException {
-        checkBounds(buffer, byteOffset, Integer.BYTES);
-        access.putIntVolatile(buffer, byteOffset, value);
+        access.putIntVolatile(checkBounds(buffer, byteOffset, Integer.BYTES), byteOffset, value);
     }
 
     @Override
     public long getLongVolatile(byte[] buffer, long byteOffset) throws IndexOutOfBoundsException {
-        checkBounds(buffer, byteOffset, Long.BYTES);
-        return access.getLongVolatile(buffer, byteOffset);
+        return access.getLongVolatile(checkBounds(buffer, byteOffset, Long.BYTES), byteOffset);
     }
 
     @Override
     public void putLongVolatile(byte[] buffer, long byteOffset, long value) throws IndexOutOfBoundsException {
-        checkBounds(buffer, byteOffset, Long.BYTES);
-        access.putLongVolatile(buffer, byteOffset, value);
+        access.putLongVolatile(checkBounds(buffer, byteOffset, Long.BYTES), byteOffset, value);
     }
 
     @Override
     public byte getAndAddByte(byte[] buffer, long byteOffset, byte delta) throws IndexOutOfBoundsException {
-        checkBounds(buffer, byteOffset, Byte.BYTES);
-        return access.getAndAddByte(buffer, byteOffset, delta);
+        return access.getAndAddByte(checkBounds(buffer, byteOffset, Byte.BYTES), byteOffset, delta);
     }
 
     @Override
     public short getAndAddShort(byte[] buffer, long byteOffset, short delta) throws IndexOutOfBoundsException {
-        checkBounds(buffer, byteOffset, Short.BYTES);
-        return access.getAndAddShort(buffer, byteOffset, delta);
+        return access.getAndAddShort(checkBounds(buffer, byteOffset, Short.BYTES), byteOffset, delta);
     }
 
     @Override
     public int getAndAddInt(byte[] buffer, long byteOffset, int delta) throws IndexOutOfBoundsException {
-        checkBounds(buffer, byteOffset, Integer.BYTES);
-        return access.getAndAddInt(buffer, byteOffset, delta);
+        return access.getAndAddInt(checkBounds(buffer, byteOffset, Integer.BYTES), byteOffset, delta);
     }
 
     @Override
     public long getAndAddLong(byte[] buffer, long byteOffset, long delta) throws IndexOutOfBoundsException {
-        checkBounds(buffer, byteOffset, Long.BYTES);
-        return access.getAndAddLong(buffer, byteOffset, delta);
+        return access.getAndAddLong(checkBounds(buffer, byteOffset, Long.BYTES), byteOffset, delta);
     }
 
     @Override
     public byte getAndBitwiseAndByte(byte[] buffer, long byteOffset, byte mask) throws IndexOutOfBoundsException {
-        checkBounds(buffer, byteOffset, Byte.BYTES);
-        return access.getAndBitwiseAndByte(buffer, byteOffset, mask);
+        return access.getAndBitwiseAndByte(checkBounds(buffer, byteOffset, Byte.BYTES), byteOffset, mask);
     }
 
     @Override
     public short getAndBitwiseAndShort(byte[] buffer, long byteOffset, short mask) throws IndexOutOfBoundsException {
-        checkBounds(buffer, byteOffset, Short.BYTES);
-        return access.getAndBitwiseAndShort(buffer, byteOffset, mask);
+        return access.getAndBitwiseAndShort(checkBounds(buffer, byteOffset, Short.BYTES), byteOffset, mask);
     }
 
     @Override
     public int getAndBitwiseAndInt(byte[] buffer, long byteOffset, int mask) throws IndexOutOfBoundsException {
-        checkBounds(buffer, byteOffset, Integer.BYTES);
-        return access.getAndBitwiseAndInt(buffer, byteOffset, mask);
+        return access.getAndBitwiseAndInt(checkBounds(buffer, byteOffset, Integer.BYTES), byteOffset, mask);
     }
 
     @Override
     public long getAndBitwiseAndLong(byte[] buffer, long byteOffset, long mask) throws IndexOutOfBoundsException {
-        checkBounds(buffer, byteOffset, Long.BYTES);
-        return access.getAndBitwiseAndLong(buffer, byteOffset, mask);
+        return access.getAndBitwiseAndLong(checkBounds(buffer, byteOffset, Long.BYTES), byteOffset, mask);
     }
 
     @Override
     public byte getAndBitwiseOrByte(byte[] buffer, long byteOffset, byte mask) throws IndexOutOfBoundsException {
-        checkBounds(buffer, byteOffset, Byte.BYTES);
-        return access.getAndBitwiseOrByte(buffer, byteOffset, mask);
+        return access.getAndBitwiseOrByte(checkBounds(buffer, byteOffset, Byte.BYTES), byteOffset, mask);
     }
 
     @Override
     public short getAndBitwiseOrShort(byte[] buffer, long byteOffset, short mask) throws IndexOutOfBoundsException {
-        checkBounds(buffer, byteOffset, Short.BYTES);
-        return access.getAndBitwiseOrShort(buffer, byteOffset, mask);
+        return access.getAndBitwiseOrShort(checkBounds(buffer, byteOffset, Short.BYTES), byteOffset, mask);
     }
 
     @Override
     public int getAndBitwiseOrInt(byte[] buffer, long byteOffset, int mask) throws IndexOutOfBoundsException {
-        checkBounds(buffer, byteOffset, Integer.BYTES);
-        return access.getAndBitwiseOrInt(buffer, byteOffset, mask);
+        return access.getAndBitwiseOrInt(checkBounds(buffer, byteOffset, Integer.BYTES), byteOffset, mask);
     }
 
     @Override
     public long getAndBitwiseOrLong(byte[] buffer, long byteOffset, long mask) throws IndexOutOfBoundsException {
-        checkBounds(buffer, byteOffset, Long.BYTES);
-        return access.getAndBitwiseOrLong(buffer, byteOffset, mask);
+        return access.getAndBitwiseOrLong(checkBounds(buffer, byteOffset, Long.BYTES), byteOffset, mask);
     }
 
     @Override
     public byte getAndBitwiseXorByte(byte[] buffer, long byteOffset, byte mask) throws IndexOutOfBoundsException {
-        checkBounds(buffer, byteOffset, Byte.BYTES);
-        return access.getAndBitwiseXorByte(buffer, byteOffset, mask);
+        return access.getAndBitwiseXorByte(checkBounds(buffer, byteOffset, Byte.BYTES), byteOffset, mask);
     }
 
     @Override
     public short getAndBitwiseXorShort(byte[] buffer, long byteOffset, short mask) throws IndexOutOfBoundsException {
-        checkBounds(buffer, byteOffset, Short.BYTES);
-        return access.getAndBitwiseXorShort(buffer, byteOffset, mask);
+        return access.getAndBitwiseXorShort(checkBounds(buffer, byteOffset, Short.BYTES), byteOffset, mask);
     }
 
     @Override
     public int getAndBitwiseXorInt(byte[] buffer, long byteOffset, int mask) throws IndexOutOfBoundsException {
-        checkBounds(buffer, byteOffset, Integer.BYTES);
-        return access.getAndBitwiseXorInt(buffer, byteOffset, mask);
+        return access.getAndBitwiseXorInt(checkBounds(buffer, byteOffset, Integer.BYTES), byteOffset, mask);
     }
 
     @Override
     public long getAndBitwiseXorLong(byte[] buffer, long byteOffset, long mask) throws IndexOutOfBoundsException {
-        checkBounds(buffer, byteOffset, Long.BYTES);
-        return access.getAndBitwiseXorLong(buffer, byteOffset, mask);
+        return access.getAndBitwiseXorLong(checkBounds(buffer, byteOffset, Long.BYTES), byteOffset, mask);
     }
 
     @Override
     public byte getAndSetByte(byte[] buffer, long byteOffset, byte newValue) throws IndexOutOfBoundsException {
-        checkBounds(buffer, byteOffset, Byte.BYTES);
-        return access.getAndSetByte(buffer, byteOffset, newValue);
+        return access.getAndSetByte(checkBounds(buffer, byteOffset, Byte.BYTES), byteOffset, newValue);
     }
 
     @Override
     public short getAndSetShort(byte[] buffer, long byteOffset, short newValue) throws IndexOutOfBoundsException {
-        checkBounds(buffer, byteOffset, Short.BYTES);
-        return access.getAndSetShort(buffer, byteOffset, newValue);
+        return access.getAndSetShort(checkBounds(buffer, byteOffset, Short.BYTES), byteOffset, newValue);
     }
 
     @Override
     public int getAndSetInt(byte[] buffer, long byteOffset, int newValue) throws IndexOutOfBoundsException {
-        checkBounds(buffer, byteOffset, Integer.BYTES);
-        return access.getAndSetInt(buffer, byteOffset, newValue);
+        return access.getAndSetInt(checkBounds(buffer, byteOffset, Integer.BYTES), byteOffset, newValue);
     }
 
     @Override
     public long getAndSetLong(byte[] buffer, long byteOffset, long newValue) throws IndexOutOfBoundsException {
-        checkBounds(buffer, byteOffset, Long.BYTES);
-        return access.getAndSetLong(buffer, byteOffset, newValue);
+        return access.getAndSetLong(checkBounds(buffer, byteOffset, Long.BYTES), byteOffset, newValue);
     }
 
     @Override
     public byte compareAndExchangeByte(byte[] buffer, long byteOffset, byte expected, byte x) throws IndexOutOfBoundsException {
-        checkBounds(buffer, byteOffset, Byte.BYTES);
-        return access.compareAndExchangeByte(buffer, byteOffset, expected, x);
+        return access.compareAndExchangeByte(checkBounds(buffer, byteOffset, Byte.BYTES), byteOffset, expected, x);
     }
 
     @Override
     public short compareAndExchangeShort(byte[] buffer, long byteOffset, short expected, short x) throws IndexOutOfBoundsException {
-        checkBounds(buffer, byteOffset, Short.BYTES);
-        return access.compareAndExchangeShort(buffer, byteOffset, expected, x);
+        return access.compareAndExchangeShort(checkBounds(buffer, byteOffset, Short.BYTES), byteOffset, expected, x);
     }
 
     @Override
     public int compareAndExchangeInt(byte[] buffer, long byteOffset, int expected, int x) throws IndexOutOfBoundsException {
-        checkBounds(buffer, byteOffset, Integer.BYTES);
-        return access.compareAndExchangeInt(buffer, byteOffset, expected, x);
+        return access.compareAndExchangeInt(checkBounds(buffer, byteOffset, Integer.BYTES), byteOffset, expected, x);
     }
 
     @Override
     public long compareAndExchangeLong(byte[] buffer, long byteOffset, long expected, long x) throws IndexOutOfBoundsException {
-        checkBounds(buffer, byteOffset, Long.BYTES);
-        return access.compareAndExchangeLong(buffer, byteOffset, expected, x);
+        return access.compareAndExchangeLong(checkBounds(buffer, byteOffset, Long.BYTES), byteOffset, expected, x);
     }
 }
