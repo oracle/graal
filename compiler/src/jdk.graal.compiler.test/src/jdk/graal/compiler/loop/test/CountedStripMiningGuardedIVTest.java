@@ -32,6 +32,7 @@ import jdk.graal.compiler.core.common.CompilationIdentifier;
 import jdk.graal.compiler.core.common.GraalOptions;
 import jdk.graal.compiler.core.phases.MidTier;
 import jdk.graal.compiler.core.test.GraalCompilerTest;
+import jdk.graal.compiler.core.test.TestPhase;
 import jdk.graal.compiler.loop.phases.CountedStripMiningPhase;
 import jdk.graal.compiler.loop.phases.LoopRotationPhase;
 import jdk.graal.compiler.nodes.AbstractBeginNode;
@@ -39,8 +40,12 @@ import jdk.graal.compiler.nodes.FixedGuardNode;
 import jdk.graal.compiler.nodes.GuardNode;
 import jdk.graal.compiler.nodes.LoopBeginNode;
 import jdk.graal.compiler.nodes.StructuredGraph;
+import jdk.graal.compiler.nodes.ValuePhiNode;
+import jdk.graal.compiler.nodes.extended.GuardedNode;
 import jdk.graal.compiler.options.OptionValues;
 import jdk.graal.compiler.phases.common.ConditionalEliminationPhase;
+import jdk.graal.compiler.phases.tiers.Suites;
+import jdk.graal.compiler.replacements.nodes.arithmetic.IntegerExactArithmeticNode;
 import jdk.graal.compiler.replacements.nodes.arithmetic.IntegerExactOverflowNode;
 import jdk.vm.ci.meta.ResolvedJavaMethod;
 
@@ -72,6 +77,39 @@ public class CountedStripMiningGuardedIVTest extends GraalCompilerTest {
     }
 
     /**
+     * Checks the guarded backedge update immediately before and after counted strip mining.
+     */
+    @Override
+    protected Suites createSuites(OptionValues opts) {
+        Suites suites = super.createSuites(opts);
+        var position = suites.getMidTier().findPhase(CountedStripMiningPhase.class);
+        Assert.assertNotNull("Expected counted strip mining in the mid tier", position);
+        position.previous();
+        position.add(checkGuardedUpdate(false));
+        position.next();
+        position.add(checkGuardedUpdate(true));
+        return suites;
+    }
+
+    /**
+     * Checks that the overflow guard tests the IV carried by the exact update's own phi.
+     */
+    private static TestPhase checkGuardedUpdate(boolean afterStripMining) {
+        return new TestPhase() {
+            @Override
+            protected void run(StructuredGraph graph) {
+                LoopBeginNode loop = graph.getNodes(LoopBeginNode.TYPE).filter(n -> !afterStripMining || ((LoopBeginNode) n).isCountedStripMinedInner()).first();
+                Assert.assertNotNull("Expected the original loop or the strip-mined inner loop", loop);
+                ValuePhiNode phi = loop.valuePhis().filter(p -> ((ValuePhiNode) p).singleBackValueOrThis() instanceof IntegerExactArithmeticNode).first();
+                Assert.assertNotNull("Missing exact IV update " + (afterStripMining ? "after" : "before") + " counted strip mining", phi);
+                Assert.assertTrue("The exact IV update must consume a floating overflow guard for its own IV",
+                                phi.singleBackValueOrThis() instanceof GuardedNode update && update.getGuard() instanceof GuardNode guard &&
+                                                guard.getCondition() instanceof IntegerExactOverflowNode overflow && (overflow.getX() == phi || overflow.getY() == phi));
+            }
+        };
+    }
+
+    /**
      * Checks that the loop is strip mined.
      */
     @Override
@@ -87,6 +125,8 @@ public class CountedStripMiningGuardedIVTest extends GraalCompilerTest {
         return new OptionValues(getInitialOptions(),
                         CountedStripMiningPhase.Options.StripMineALot, true,
                         CountedStripMiningPhase.Options.CountedStripMiningInnerLoopTrips, 10,
+                        // Keep the stride phi and its update observable after strip mining.
+                        CountedStripMiningPhase.Options.RewriteStripMinedCounterTo32Bit, false,
                         MidTier.Options.StripMineNonCountedLoops, false,
                         LoopRotationPhase.Options.LoopRotation, false,
                         GraalOptions.LoopPeeling, false,
@@ -127,5 +167,28 @@ public class CountedStripMiningGuardedIVTest extends GraalCompilerTest {
     @Test
     public void testAddInt() {
         test(options(), "addIntSnippet", 0, 31);
+    }
+
+    /**
+     * Accumulates the updated IV in the body and returns both the sum and the final IV.
+     */
+    public static long useUpdatedIVSnippet(int start, int limit) {
+        if (start <= limit) {
+            return Integer.toUnsignedLong(start);
+        }
+        int i = start;
+        int sum = 0;
+        do {
+            i = Math.subtractExact(i, 3);
+            GraalDirectives.sideEffect(i);
+            sum += i;
+        } while (i > limit);
+        return ((long) sum << 32) | Integer.toUnsignedLong(i);
+    }
+
+    @Test
+    public void testUseUpdatedIV() {
+        // Eleven iterations cross the ten-iteration strip boundary.
+        test(options(), "useUpdatedIVSnippet", 31, 0);
     }
 }
