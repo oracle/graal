@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2009, 2021, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2009, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -38,6 +38,7 @@ import jdk.graal.compiler.nodes.NodeView;
 import jdk.graal.compiler.nodes.StructuredGraph;
 import jdk.graal.compiler.nodes.UnaryOpLogicNode;
 import jdk.graal.compiler.nodes.ValueNode;
+import jdk.graal.compiler.nodes.extended.LoadHubOrNullNode;
 import jdk.graal.compiler.nodes.spi.CanonicalizerTool;
 import jdk.graal.compiler.nodes.spi.LIRLowerable;
 import jdk.graal.compiler.nodes.spi.NodeLIRBuilderTool;
@@ -143,6 +144,11 @@ public final class IsNullNode extends UnaryOpLogicNode implements LIRLowerable {
                     value = compressionNode.getValue();
                     continue;
                 }
+            }
+            if (value instanceof LoadHubOrNullNode hub) {
+                value = hub.getValue();
+                nullConstant = ((AbstractPointerStamp) value.stamp(NodeView.DEFAULT)).nullConstant();
+                continue;
             }
             /*
              * If we are at original node, just return it. Otherwise create a new node.

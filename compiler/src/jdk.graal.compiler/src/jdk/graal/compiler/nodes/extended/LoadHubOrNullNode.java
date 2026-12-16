@@ -37,7 +37,9 @@ import jdk.graal.compiler.nodes.ConstantNode;
 import jdk.graal.compiler.nodes.NodeView;
 import jdk.graal.compiler.nodes.PiNode;
 import jdk.graal.compiler.nodes.ValueNode;
+import jdk.graal.compiler.nodes.calc.ConditionalNode;
 import jdk.graal.compiler.nodes.calc.FloatingNode;
+import jdk.graal.compiler.nodes.calc.IsNullNode;
 import jdk.graal.compiler.nodes.spi.Canonicalizable;
 import jdk.graal.compiler.nodes.spi.CanonicalizerTool;
 import jdk.graal.compiler.nodes.spi.CoreProviders;
@@ -63,6 +65,12 @@ public final class LoadHubOrNullNode extends FloatingNode implements Lowerable, 
     private static AbstractPointerStamp hubStamp(StampProvider stampProvider, ValueNode value) {
         assert value.stamp(NodeView.DEFAULT) instanceof ObjectStamp : Assertions.errorMessageContext("value", value);
         return stampProvider.createHubStamp(((ObjectStamp) value.stamp(NodeView.DEFAULT))).asMaybeNull();
+    }
+
+    public static ValueNode create(ValueNode value, CoreProviders providers) {
+        AbstractPointerStamp stamp = hubStamp(providers.getStampProvider(), value);
+        ValueNode synonym = findSynonym(value, stamp, providers);
+        return synonym != null ? synonym : new LoadHubOrNullNode(stamp, value);
     }
 
     public LoadHubOrNullNode(@InjectedNodeParameter StampProvider stampProvider, ValueNode value) {
@@ -107,8 +115,17 @@ public final class LoadHubOrNullNode extends FloatingNode implements Lowerable, 
     }
 
     public static ValueNode findSynonym(ValueNode curValue, AbstractPointerStamp stamp, CoreProviders providers) {
-        if (StampTool.isPointerNonNull(stamp)) {
+        if (StampTool.isPointerAlwaysNull(curValue)) {
+            return ConstantNode.forConstant(stamp.asAlwaysNull(), stamp.nullConstant(), providers.getMetaAccess());
+        }
+        if (StampTool.isPointerNonNull(curValue) || StampTool.isPointerNonNull(stamp)) {
             return LoadHubNode.create(curValue, stamp.asNonNull(), providers);
+        }
+        ConstantNode hub = LoadHubNode.findSynonym(curValue, stamp.asNonNull(), providers);
+        if (hub != null) {
+            // An exact receiver type still allows null.
+            ConstantNode nullHub = ConstantNode.forConstant(stamp.asAlwaysNull(), stamp.nullConstant(), providers.getMetaAccess());
+            return ConditionalNode.create(IsNullNode.create(curValue), nullHub, hub, NodeView.DEFAULT);
         }
         return null;
     }

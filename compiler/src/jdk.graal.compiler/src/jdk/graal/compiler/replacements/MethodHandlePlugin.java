@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2015, 2022, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2015, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -35,6 +35,7 @@ import jdk.graal.compiler.nodes.CallTargetNode.InvokeKind;
 import jdk.graal.compiler.nodes.Invokable;
 import jdk.graal.compiler.nodes.Invoke;
 import jdk.graal.compiler.nodes.InvokeNode;
+import jdk.graal.compiler.nodes.InvokeWithExceptionNode;
 import jdk.graal.compiler.nodes.ValueNode;
 import jdk.graal.compiler.nodes.graphbuilderconf.GraphBuilderContext;
 import jdk.graal.compiler.nodes.graphbuilderconf.NodePlugin;
@@ -43,6 +44,7 @@ import jdk.graal.compiler.replacements.nodes.MacroNode;
 import jdk.graal.compiler.replacements.nodes.MethodHandleNode;
 import jdk.graal.compiler.replacements.nodes.MethodHandleNode.GraphAdder;
 import jdk.graal.compiler.replacements.nodes.MethodHandleNode.InvokeFactory;
+import jdk.graal.compiler.replacements.nodes.MethodHandleWithExceptionNode;
 import jdk.vm.ci.meta.JavaKind;
 import jdk.vm.ci.meta.MethodHandleAccessProvider;
 import jdk.vm.ci.meta.MethodHandleAccessProvider.IntrinsicMethod;
@@ -57,13 +59,29 @@ public class MethodHandlePlugin implements NodePlugin {
         this.safeForDeoptimization = safeForDeoptimization;
     }
 
+    // Preserve explicit exception handling through delayed target resolution. Otherwise the macro
+    // can recreate a deopt-on-exception invoke even after profiling has observed an exception.
+    protected boolean withExceptionEdge(GraphBuilderContext b) {
+        return b.needsExplicitException();
+    }
+
     protected Invoke createInvoke(CallTargetNode callTarget, int bci, Stamp stamp) {
         return new InvokeNode(callTarget, bci, stamp);
     }
 
+    protected Invoke createInvokeWithException(CallTargetNode callTarget, int bci, Stamp stamp) {
+        InvokeWithExceptionNode invoke = new InvokeWithExceptionNode(callTarget, null, bci);
+        invoke.setStamp(stamp);
+        return invoke;
+    }
+
     protected MacroInvokable createMethodHandleNode(GraphBuilderContext b, ResolvedJavaMethod method, ValueNode[] args,
                     IntrinsicMethod intrinsicMethod, InvokeKind invokeKind, StampPair invokeReturnStamp) {
-        return new MethodHandleNode(intrinsicMethod, MacroNode.MacroParams.of(invokeKind, b.getMethod(), method, b.bci(), invokeReturnStamp, args));
+        if (withExceptionEdge(b)) {
+            return new MethodHandleWithExceptionNode(intrinsicMethod, MacroNode.MacroParams.of(invokeKind, b.getMethod(), method, b.bci(), invokeReturnStamp, args));
+        } else {
+            return new MethodHandleNode(intrinsicMethod, MacroNode.MacroParams.of(invokeKind, b.getMethod(), method, b.bci(), invokeReturnStamp, args));
+        }
     }
 
     /**
@@ -89,7 +107,8 @@ public class MethodHandlePlugin implements NodePlugin {
                     return b.add(node);
                 }
             };
-            Invoke invoke = tryResolveTargetInvoke(adder, this::createInvoke, intrinsicMethod, method, b.bci(), invokeReturnStamp, args);
+            InvokeFactory<Invoke> factory = withExceptionEdge(b) ? this::createInvokeWithException : this::createInvoke;
+            Invoke invoke = tryResolveTargetInvoke(adder, factory, intrinsicMethod, method, b.bci(), invokeReturnStamp, args);
             if (invoke == null) {
                 MacroInvokable methodHandleNode = createMethodHandleNode(b, method, args, intrinsicMethod, invokeKind, invokeReturnStamp);
                 onCreateHook(methodHandleNode, b);

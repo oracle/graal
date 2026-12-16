@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2013, 2020, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2013, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -37,10 +37,13 @@ import jdk.graal.compiler.debug.GraalError;
 import jdk.graal.compiler.graph.GraalGraphError;
 import jdk.graal.compiler.graph.NodeSourcePosition;
 import jdk.graal.compiler.hotspot.meta.DefaultHotSpotLoweringProvider;
+import jdk.graal.compiler.lir.LIRFrameState;
+import jdk.graal.compiler.lir.LabelRef;
 import jdk.graal.compiler.lir.VirtualStackSlot;
 import jdk.graal.compiler.nodes.DeoptimizeNode;
 import jdk.graal.compiler.nodes.FrameState;
 import jdk.graal.compiler.nodes.FullInfopointNode;
+import jdk.graal.compiler.nodes.ImplicitNullCheckNode;
 import jdk.graal.compiler.nodes.ValueNode;
 import jdk.graal.compiler.nodes.extended.ForeignCall;
 import jdk.graal.compiler.nodes.spi.NodeValueMap;
@@ -50,9 +53,14 @@ import jdk.vm.ci.code.StackLockValue;
 import jdk.vm.ci.code.VirtualObject;
 import jdk.vm.ci.hotspot.HotSpotCodeCacheProvider;
 import jdk.vm.ci.hotspot.HotSpotResolvedJavaMethod;
+import jdk.vm.ci.meta.DeoptimizationAction;
+import jdk.vm.ci.meta.DeoptimizationReason;
+import jdk.vm.ci.meta.JavaConstant;
 import jdk.vm.ci.meta.JavaValue;
+import jdk.vm.ci.meta.MetaAccessProvider;
 import jdk.vm.ci.meta.MetaUtil;
 import jdk.vm.ci.meta.ResolvedJavaMethod;
+import jdk.vm.ci.meta.SpeculationLog;
 
 /**
  * Extends {@link DebugInfoBuilder} to allocate the extra debug information required for locks.
@@ -60,6 +68,8 @@ import jdk.vm.ci.meta.ResolvedJavaMethod;
 public class HotSpotDebugInfoBuilder extends DebugInfoBuilder {
 
     private final HotSpotLockStack lockStack;
+    private final JavaConstant defaultNullCheckReasonAndAction;
+    private final JavaConstant noSpeculation;
 
     private int maxInterpreterFrameSize;
 
@@ -69,6 +79,18 @@ public class HotSpotDebugInfoBuilder extends DebugInfoBuilder {
         super(nodeValueMap, gen.getProviders().getMetaAccessExtensionProvider(), gen.getResult().getLIR().getDebug());
         this.lockStack = lockStack;
         this.codeCacheProvider = gen.getProviders().getCodeCache();
+        MetaAccessProvider metaAccess = gen.getProviders().getMetaAccess();
+        defaultNullCheckReasonAndAction = metaAccess.encodeDeoptActionAndReason(DeoptimizationAction.InvalidateReprofile, DeoptimizationReason.NullCheckException, DeoptimizeNode.DEFAULT_DEBUG_ID);
+        noSpeculation = metaAccess.encodeSpeculation(SpeculationLog.NO_SPECULATION);
+    }
+
+    @Override
+    public LIRFrameState build(NodeWithState node, FrameState topState, LabelRef exceptionEdge, JavaConstant deoptReasonAndAction, JavaConstant deoptSpeculation) {
+        if (node instanceof ImplicitNullCheckNode && defaultNullCheckReasonAndAction.equals(deoptReasonAndAction) && noSpeculation.equals(deoptSpeculation)) {
+            // HotSpot's shared implicit null continuation already supplies this deoptimization request.
+            return super.build(node, topState, exceptionEdge, null, null);
+        }
+        return super.build(node, topState, exceptionEdge, deoptReasonAndAction, deoptSpeculation);
     }
 
     public HotSpotLockStack lockStack() {
