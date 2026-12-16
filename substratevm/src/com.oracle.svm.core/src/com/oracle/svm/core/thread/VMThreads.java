@@ -32,6 +32,7 @@ import org.graalvm.nativeimage.Isolate;
 import org.graalvm.nativeimage.IsolateThread;
 import org.graalvm.nativeimage.Platform;
 import org.graalvm.nativeimage.c.function.CFunction;
+import org.graalvm.nativeimage.c.function.CLibrary;
 import org.graalvm.nativeimage.c.type.CCharPointer;
 import org.graalvm.word.ComparableWord;
 import org.graalvm.word.Pointer;
@@ -45,6 +46,7 @@ import com.oracle.svm.core.feature.InternalFeature;
 import com.oracle.svm.core.graal.isolated.IsolatedCompileClient;
 import com.oracle.svm.core.graal.isolated.IsolatedCompileContext;
 import com.oracle.svm.guest.staging.core.heap.Heap;
+import com.oracle.svm.guest.staging.core.headers.LibC;
 import com.oracle.svm.core.imagelayer.ImageLayerBuildingSupport;
 import com.oracle.svm.guest.staging.core.graal.KnownIntrinsics;
 import com.oracle.svm.guest.staging.core.graal.MemoryBarriers;
@@ -269,8 +271,15 @@ public abstract class VMThreads {
     /**
      * Report a fatal error to the user and exit. This method must not return.
      */
-    @Uninterruptible(reason = "Unknown thread state.")
-    public abstract void failFatally(int code, CCharPointer message);
+    @Uninterruptible(reason = "Thread state not set up.")
+    public void failFatally(int code, CCharPointer message) {
+        printFatalError(message, code);
+        LibC.exit(code);
+    }
+
+    @CLibrary(value = "libchelper", requireStatic = true, dependsOn = "java")
+    @CFunction(transition = CFunction.Transition.NO_TRANSITION)
+    private static native void printFatalError(CCharPointer message, int code);
 
     /**
      * Usually called for starting an iteration over all currently attached {@link IsolateThread}s.
