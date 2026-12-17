@@ -112,12 +112,6 @@ public interface InterpreterAccessStubData {
     Pointer getFFMUpcallReturnBuffer(Pointer upcallData);
 
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
-    long getFpReturn(Pointer data);
-
-    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
-    void setFpReturn(Pointer data, long fpReturn);
-
-    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
     long getGpResultAt(Pointer data, int index);
 
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)

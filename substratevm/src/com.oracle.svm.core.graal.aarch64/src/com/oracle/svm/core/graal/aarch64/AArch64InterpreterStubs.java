@@ -809,12 +809,6 @@ public class AArch64InterpreterStubs {
 
         @RawField
         long getAbiGpRet();
-
-        @RawField
-        void setAbiFpRet(long val);
-
-        @RawField
-        long getAbiFpRet();
     }
 
     @Fold
@@ -842,11 +836,6 @@ public class AArch64InterpreterStubs {
         int offset = offsetAbiFpArg0() + 8 * index;
         assert !SubstrateUtil.HOSTED || OffsetOf.get(InterpreterDataAArch64.class, "AbiFpArg" + index) == offset;
         return offset;
-    }
-
-    @Fold
-    public static int offsetAbiFpRet() {
-        return OffsetOf.get(InterpreterDataAArch64.class, "AbiFpRet");
     }
 
     @Fold
@@ -1035,18 +1024,6 @@ public class AArch64InterpreterStubs {
         @Uninterruptible(reason = REASON_RAW_POINTER, callerMustBe = true)
         public void setGpReturn(Pointer data, long gpReturn) {
             ((InterpreterDataAArch64) data).setAbiGpRet(gpReturn);
-        }
-
-        @Override
-        @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
-        public long getFpReturn(Pointer data) {
-            return ((InterpreterDataAArch64) data).getAbiFpRet();
-        }
-
-        @Override
-        @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
-        public void setFpReturn(Pointer data, long fpReturn) {
-            ((InterpreterDataAArch64) data).setAbiFpRet(fpReturn);
         }
 
         @Override
