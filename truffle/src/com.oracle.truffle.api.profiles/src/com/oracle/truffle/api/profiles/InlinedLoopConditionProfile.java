@@ -147,7 +147,7 @@ public final class InlinedLoopConditionProfile extends InlinedProfile {
                     trueCount.set(node, trueCountLocal + 1);
                 }
             } else {
-                if (falseCountLocal < Integer.MAX_VALUE) {
+                if (falseCountLocal < Profile.DISABLED_FALSE_COUNT - 1) {
                     falseCount.set(node, falseCountLocal + 1);
                 }
             }
@@ -155,7 +155,7 @@ public final class InlinedLoopConditionProfile extends InlinedProfile {
             return condition;
         } else {
             if (this != DISABLED) {
-                return CompilerDirectives.injectBranchProbability(calculateProbability(trueCountLocal, falseCountLocal), condition);
+                return LoopConditionProfile.profileProbability(trueCountLocal, falseCountLocal, condition);
             } else {
                 return condition;
             }
@@ -175,7 +175,7 @@ public final class InlinedLoopConditionProfile extends InlinedProfile {
             if (trueCountLocal >= 0) { // don't write overflow values
                 trueCount.set(node, trueCountLocal);
                 int falseCountLocal = falseCount.get(node);
-                if (falseCountLocal < Integer.MAX_VALUE) {
+                if (falseCountLocal < Profile.DISABLED_FALSE_COUNT - 1) {
                     falseCount.set(node, falseCountLocal + 1);
                 }
             }
@@ -190,18 +190,9 @@ public final class InlinedLoopConditionProfile extends InlinedProfile {
      */
     public boolean inject(Node node, boolean condition) {
         if (CompilerDirectives.inCompiledCode() && this != DISABLED) {
-            return CompilerDirectives.injectBranchProbability(calculateProbability(trueCount.get(node), falseCount.get(node)), condition);
+            return LoopConditionProfile.profileProbability(trueCount.get(node), falseCount.get(node), condition);
         } else {
             return condition;
-        }
-    }
-
-    private static double calculateProbability(long trueCountLocal, int falseCountLocal) {
-        if (falseCountLocal == 0 && trueCountLocal == 0) {
-            /* Avoid division by zero if profile was never used. */
-            return 0.0;
-        } else {
-            return trueCountLocal / ((double) trueCountLocal + falseCountLocal);
         }
     }
 
@@ -237,11 +228,12 @@ public final class InlinedLoopConditionProfile extends InlinedProfile {
         if (trueCount == null) {
             return;
         }
-        if (this.trueCount.get(node) == 0) {
-            this.trueCount.set(node, 1);
+        long t = trueCount.get(node);
+        if (t == 0 || falseCount.get(node) == 0) {
+            falseCount.set(node, Profile.DISABLED_FALSE_COUNT);
         }
-        if (this.falseCount.get(node) == 0) {
-            this.falseCount.set(node, 1);
+        if (t == 0) {
+            trueCount.set(node, 1);
         }
     }
 

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2012, 2021, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2012, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -62,9 +62,8 @@ import jdk.graal.compiler.nodes.util.GraphUtil;
 import jdk.vm.ci.meta.JavaKind;
 
 /**
- * Instances of this node class will look for a preceding if node and put the given probability into
- * the if node's taken probability. Then the branch probability node will be removed. This node is
- * intended primarily for snippets, so that they can define their fast and slow paths.
+ * Attaches an explicit branch probability and its source to a consuming {@link IfNode}, then
+ * replaces itself with the condition.
  */
 @NodeInfo(cycles = CYCLES_0, cyclesRationale = "Artificial Node", size = SIZE_0)
 public final class BranchProbabilityNode extends FloatingNode implements Simplifiable, Lowerable, Canonicalizable {
@@ -111,11 +110,17 @@ public final class BranchProbabilityNode extends FloatingNode implements Simplif
 
     @Input ValueNode probability;
     @Input ValueNode condition;
+    private final ProfileSource profileSource;
 
     public BranchProbabilityNode(ValueNode probability, ValueNode condition) {
+        this(probability, condition, ProfileSource.INJECTED);
+    }
+
+    public BranchProbabilityNode(ValueNode probability, ValueNode condition, ProfileSource profileSource) {
         super(TYPE, StampFactory.forKind(JavaKind.Boolean));
         this.probability = probability;
         this.condition = condition;
+        this.profileSource = profileSource;
 
         GraalError.guarantee(!(condition instanceof ShortCircuitOrNode),
                         "Branch probabilities must be injected on simple conditions, not short-circuiting && or ||: %s", condition);
@@ -127,6 +132,14 @@ public final class BranchProbabilityNode extends FloatingNode implements Simplif
 
     public ValueNode getProbability() {
         return probability;
+    }
+
+    public BranchProbabilityData getProfileData(double probabilityValue) {
+        return switch (profileSource) {
+            case INJECTED -> BranchProbabilityData.injected(probabilityValue);
+            case PROFILED -> BranchProbabilityData.profiled(probabilityValue);
+            default -> throw GraalError.shouldNotReachHereUnexpectedValue(profileSource); // ExcludeFromJacocoGeneratedReport
+        };
     }
 
     public void setProbability(ValueNode probability) {
@@ -175,7 +188,7 @@ public final class BranchProbabilityNode extends FloatingNode implements Simplif
                     }
                     for (IfNode ifNodeUsages : node.usages().filter(IfNode.class)) {
                         usageFound = true;
-                        ifNodeUsages.setTrueSuccessorProbability(BranchProbabilityData.injected(probabilityToSet));
+                        ifNodeUsages.setTrueSuccessorProbability(getProfileData(probabilityToSet));
                     }
                     if (!usageFound) {
                         usageFound = node.usages().filter(NodePredicates.isA(FixedGuardNode.class).or(ConditionalNode.class)).isNotEmpty();

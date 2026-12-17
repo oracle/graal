@@ -3777,7 +3777,7 @@ public abstract class BytecodeParser extends CoreProvidersDelegate implements Gr
 
         BranchProbabilityData profileData = null;
         if (condition instanceof IntegerEqualsNode) {
-            profileData = extractInjectedProbability((IntegerEqualsNode) condition);
+            profileData = extractBranchProbability((IntegerEqualsNode) condition);
         }
         if (profileData == null) {
             profileData = getProfileData(canonicalizedCondition.mustNegate());
@@ -3812,10 +3812,9 @@ public abstract class BytecodeParser extends CoreProvidersDelegate implements Gr
     }
 
     /**
-     * Propagate injected branch probability if any. Returns {@code null} if no injected probability
-     * is present in the condition's inputs.
+     * Returns the explicit branch profile, or {@code null} if the condition does not supply one.
      */
-    private BranchProbabilityData extractInjectedProbability(IntegerEqualsNode condition) {
+    private BranchProbabilityData extractBranchProbability(IntegerEqualsNode condition) {
         IntegerEqualsNode equalsNode = condition;
         BranchProbabilityNode probabilityNode = null;
         ValueNode other = null;
@@ -3829,8 +3828,8 @@ public abstract class BytecodeParser extends CoreProvidersDelegate implements Gr
 
         if (probabilityNode != null && probabilityNode.getProbability().isConstant() && other != null && other.isConstant()) {
             double probabilityValue = clampProbability(probabilityNode.getProbability().asJavaConstant().asDouble());
-            BranchProbabilityData injectedProbability = BranchProbabilityData.injected(probabilityValue);
-            return other.asJavaConstant().asInt() == 0 ? injectedProbability.negated() : injectedProbability;
+            BranchProbabilityData profile = probabilityNode.getProfileData(probabilityValue);
+            return other.asJavaConstant().asInt() == 0 ? profile.negated() : profile;
         }
         return null;
     }

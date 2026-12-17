@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2015, 2024, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2015, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -112,6 +112,10 @@ import com.oracle.truffle.api.nodes.RootNode;
  * @since 0.10
  */
 public abstract class Profile extends NodeCloneable {
+
+    // A saturated false count marks a branch profile seeded by disable(). The existing
+    // interpreter saturation checks leave it alone.
+    static final int DISABLED_FALSE_COUNT = Integer.MAX_VALUE;
 
     static boolean isProfilingEnabled() {
         boolean enabled;

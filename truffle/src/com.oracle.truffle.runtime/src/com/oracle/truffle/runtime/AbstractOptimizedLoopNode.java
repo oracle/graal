@@ -85,18 +85,12 @@ public abstract class AbstractOptimizedLoopNode extends LoopNode {
 
     protected final boolean inject(boolean condition) {
         if (CompilerDirectives.inCompiledCode()) {
-            return CompilerDirectives.injectBranchProbability(calculateProbability(trueCount, falseCount), condition);
-        } else {
-            return condition;
+            long trueCountLocal = trueCount;
+            int falseCountLocal = falseCount;
+            if (trueCountLocal != 0 || falseCountLocal != 0) {
+                return CompilerDirectives.reportBranchProbability(trueCountLocal / ((double) trueCountLocal + falseCountLocal), condition);
+            }
         }
-    }
-
-    private static double calculateProbability(long trueCountLocal, int falseCountLocal) {
-        if (falseCountLocal == 0 && trueCountLocal == 0) {
-            // Avoid division by zero and assume default probability for AOT.
-            return 0.5;
-        } else {
-            return trueCountLocal / ((double) trueCountLocal + falseCountLocal);
-        }
+        return condition;
     }
 }

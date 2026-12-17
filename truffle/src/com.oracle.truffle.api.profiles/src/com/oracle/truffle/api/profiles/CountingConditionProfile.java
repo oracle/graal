@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2022, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2022, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -140,9 +140,25 @@ public final class CountingConditionProfile extends Profile {
             if (this == DISABLED) {
                 return val;
             }
-            int sum = t + f;
-            return CompilerDirectives.injectBranchProbability((double) t / (double) sum, val);
+            return profileProbability(t, f, val);
         }
+    }
+
+    /**
+     * Reports the measured probability of {@code true} without changing {@code condition}.
+     * Observing only one outcome gives a valid probability of zero or one. We skip reporting if
+     * neither outcome was observed or if {@link #disable()} marked the counts with
+     * {@link Profile#DISABLED_FALSE_COUNT} to account for an unobserved outcome.
+     */
+    static boolean profileProbability(int trueCount, int falseCount, boolean condition) {
+        if (falseCount == DISABLED_FALSE_COUNT) {
+            return condition;
+        }
+        int sum = trueCount + falseCount;
+        if (sum == 0) {
+            return condition;
+        }
+        return CompilerDirectives.reportBranchProbability((double) trueCount / sum, condition);
     }
 
     /**
@@ -152,11 +168,12 @@ public final class CountingConditionProfile extends Profile {
      */
     @Override
     public void disable() {
-        if (this.trueCount == 0) {
-            this.trueCount = 1;
+        int t = trueCount;
+        if (t == 0 || falseCount == 0) {
+            falseCount = DISABLED_FALSE_COUNT;
         }
-        if (this.falseCount == 0) {
-            this.falseCount = 1;
+        if (t == 0) {
+            trueCount = 1;
         }
     }
 
@@ -214,7 +231,7 @@ public final class CountingConditionProfile extends Profile {
      * <code>true</code> or to be never <code>false</code>. Additionally to a binary profile this
      * method returns a condition profile that also counts the number of times the condition was
      * true and false. This information is reported to the underlying optimization system using
-     * {@link CompilerDirectives#injectBranchProbability(double, boolean)}. Condition profiles are
+     * {@link CompilerDirectives#reportBranchProbability(double, boolean)}. Condition profiles are
      * intended to be used as part of if conditions.
      *
      * @see ConditionProfile

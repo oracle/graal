@@ -186,7 +186,7 @@ public class BranchProfileHelper {
                         return false;
                     }
                 }
-                return CompilerDirectives.injectBranchProbability(((double) t) / ((double) t + (double) f), value);
+                return CompilerDirectives.reportBranchProbability(((double) t) / ((double) t + (double) f), value);
             } else {
                 return value;
             }
@@ -303,7 +303,7 @@ public class BranchProfileHelper {
         double probability = (double) profileHits / Math.max(profileHits, totalHits);
         double predecessorProbability = (double) predecessorHits / Math.max(predecessorHits, totalHits);
         double adjustedProbability = probability / (1 - predecessorProbability);
-        return CompilerDirectives.injectBranchProbability(Math.min(adjustedProbability, 1), condition);
+        return CompilerDirectives.reportBranchProbability(Math.min(adjustedProbability, 1), condition);
     }
 
     public static int getProfileHits(int[] branchInfos, BytecodeStream bs, int curBCI, int index) {

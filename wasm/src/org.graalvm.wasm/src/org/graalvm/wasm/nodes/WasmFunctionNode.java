@@ -8687,23 +8687,22 @@ public final class WasmFunctionNode<V128> extends Node implements BytecodeOSRNod
 
     private static boolean profileBranchTable(byte[] data, final int counterOffset, final int profile, int precedingSum, boolean condition) {
         int sum = rawPeekU16(data, counterOffset);
-        boolean val = condition;
-        if (val) {
+        if (condition) {
             if (profile == 0) {
                 CompilerDirectives.transferToInterpreterAndInvalidate();
+                return true;
             }
             if (profile == sum) {
                 // Make this branch fold during PE
-                val = true;
+                return true;
             }
         } else {
             if (profile == sum) {
                 CompilerDirectives.transferToInterpreterAndInvalidate();
             }
             if (profile == 0) {
-                // If the profile is 0 there is no need for the calculation below. Additionally, the
-                // predecessor probability may be 1 which could lead to a division by 0 later.
-                return CompilerDirectives.injectBranchProbability(0.0, false);
+                // No probability is needed for a folded case.
+                return false;
             }
         }
         /*
@@ -8724,8 +8723,11 @@ public final class WasmFunctionNode<V128> extends Node implements BytecodeOSRNod
          * Safer version of the above that also handles precedingSum >= sum, i.e. when the sum of
          * the preceding branch counters exceeds the total hit counter (e.g. due to saturation):
          */
+        if (sum == 0) {
+            return condition;
+        }
         final double adjustedProbability = (double) profile / (double) (precedingSum < sum ? sum - precedingSum : sum);
-        return CompilerDirectives.injectBranchProbability(Math.min(adjustedProbability, 1.0), val);
+        return CompilerDirectives.reportBranchProbability(Math.min(adjustedProbability, 1.0), condition);
     }
 
     private int pushDirectCallResult(VirtualFrame frame, int stackPointer, WasmFunction function, Object result, WasmLanguage language) {

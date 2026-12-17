@@ -2923,7 +2923,7 @@ final class BytecodeNodeElement extends AbstractElement {
         b.end();
         b.end(); // condition
 
-        b.startReturn().startStaticCall(types.CompilerDirectives, "injectBranchProbability");
+        b.startReturn().startStaticCall(types.CompilerDirectives, "reportBranchProbability");
         b.string("(double) t / (double) (t + f)");
         b.string("condition");
         b.end(2);
