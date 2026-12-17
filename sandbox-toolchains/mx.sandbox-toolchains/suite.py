@@ -1007,6 +1007,7 @@ suite = {
                 "SANDBOXED_TOOLCHAIN_LAUNCHERS",
             ],
             "build_args": [
+                "-march=compatibility",  # Keep the launcher runnable on older host CPUs.
                 "--initialize-at-build-time=com.oracle.truffle.llvm.toolchain.launchers",
                 "--gc=epsilon",
                 "-H:+UnlockExperimentalVMOptions",
@@ -1045,6 +1046,7 @@ suite = {
                 "SANDBOXED_TOOLCHAIN_LAUNCHERS",
             ],
             "build_args": [
+                "-march=compatibility",  # Keep the launcher runnable on older host CPUs.
                 "--initialize-at-build-time=com.oracle.truffle.llvm.toolchain.launchers",
                 "--gc=epsilon",
                 "-H:+UnlockExperimentalVMOptions",
@@ -1083,6 +1085,7 @@ suite = {
                 "SANDBOXED_TOOLCHAIN_LAUNCHERS",
             ],
             "build_args": [
+                "-march=compatibility",  # Keep the launcher runnable on older host CPUs.
                 "--initialize-at-build-time=com.oracle.truffle.llvm.toolchain.launchers",
                 "--gc=epsilon",
                 "-H:+UnlockExperimentalVMOptions",
