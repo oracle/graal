@@ -69,14 +69,11 @@ public class SubstrateTruffleSupport extends AbstractTruffleCompilationSupport {
     }
 
     public static SubstrateTruffleSupport create() {
-        Class<? extends SubstrateTruffleSupport> supportClass;
-        try {
-            supportClass = Class.forName("com.oracle.svm.enterprise.truffle.EnterpriseTruffleSupport", false, SubstrateTruffleSupport.class.getClassLoader()).asSubclass(
-                            SubstrateTruffleSupport.class);
-        } catch (ClassNotFoundException e) {
-            supportClass = SubstrateTruffleSupport.class;
+        Class<?> supportClass = ReflectionUtil.lookupClass(true, "com.oracle.svm.enterprise.truffle.EnterpriseTruffleSupport");
+        if (supportClass == null) {
+            return new SubstrateTruffleSupport();
         }
-        return ReflectionUtil.newInstance(supportClass);
+        return (SubstrateTruffleSupport) ReflectionUtil.newInstance(supportClass);
     }
 
     @Override
