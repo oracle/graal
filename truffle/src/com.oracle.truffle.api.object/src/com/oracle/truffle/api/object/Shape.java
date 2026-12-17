@@ -1062,7 +1062,11 @@ public final class Shape {
      * Checks whether the given object's shape is identical to this shape.
      *
      * @since 0.8 or earlier
+     * @deprecated Use {@code subject.getShape() == expectedShape} to compare shapes by identity,
+     *             which avoids a null check on the expected shape. When migrating, check that
+     *             returning {@code false} for a null expected shape is correct for the caller.
      */
+    @Deprecated(since = "25.7")
     public boolean check(DynamicObject subject) {
         return subject.getShape() == this;
     }

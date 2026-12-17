@@ -543,7 +543,7 @@ public abstract sealed class Location permits ExtLocations.InstanceLocation, Ext
     }
 
     /**
-     * Equivalent to {@link Shape#check(DynamicObject)}.
+     * Checks whether the given object's shape is identical to the expected shape.
      */
     static boolean checkShape(DynamicObject store, Shape shape) {
         return store.getShape() == shape;
