@@ -78,9 +78,11 @@ import com.oracle.svm.guest.staging.c.function.CEntryPointOptions;
 import com.oracle.svm.guest.staging.c.function.CEntryPointSetup;
 import com.oracle.svm.guest.staging.core.UnmanagedMemoryUtil;
 import com.oracle.svm.guest.staging.core.graal.KnownIntrinsics;
+import com.oracle.svm.guest.staging.core.heap.FillerArray;
 import com.oracle.svm.guest.staging.core.hub.DynamicHub;
 import com.oracle.svm.guest.staging.core.thread.OSThreadHandle;
 import com.oracle.svm.guest.staging.option.RuntimeOptionValues;
+import com.oracle.svm.guest.staging.snippets.SubstrateForeignCallTarget;
 import com.oracle.svm.hosted.FeatureImpl.DuringSetupAccessImpl;
 import com.oracle.svm.hosted.jdk.localization.LocalizationFeature;
 import com.oracle.svm.sdk.staging.hosted.layeredimage.LayeredCompilationSupport;
@@ -132,10 +134,10 @@ public class InitialLayerFeature implements InternalFeature {
         compilationSupport.registerCompilationBehavior(getRequiredJavaMethod(guestAccess.lookupMethod(dynamicHubType, "getClasses")), PINNED_TO_INITIAL_LAYER);
 
         AnalysisMetaAccess metaAccess = access.getMetaAccess();
-        access.getUniverse().lookup(GuestAccess.elements().Uninterruptible).registerAsReachable("Core type");
+        registerAnnotationAndProxy(access, GuestAccess.elements().Uninterruptible);
+        registerAnnotationAndProxy(access, guestAccess.lookupType(SubstrateForeignCallTarget.class));
         metaAccess.lookupJavaType(UninterruptibleUtils.class).registerAsReachable("Core type");
         metaAccess.lookupJavaType(com.oracle.svm.guest.staging.core.jdk.UninterruptibleUtils.CodeUtil.class).registerAsReachable("Core type");
-        access.getUniverse().lookup(getProxyClass(GuestAccess.elements().Uninterruptible)).registerAsInstantiated("Core type");
         metaAccess.lookupJavaType(BootstrapMethodInfo.class).registerAsInstantiated("Core type");
         metaAccess.lookupJavaType(BootstrapMethodInfo.ExceptionWrapper.class).registerAsInstantiated("Core type");
         metaAccess.lookupJavaType(UnmanagedMemory.class).registerAsReachable("Core type");
@@ -162,11 +164,16 @@ public class InitialLayerFeature implements InternalFeature {
         metaAccess.lookupJavaType(NonSnippetLowerings.class).registerAsReachable("Core type");
         metaAccess.lookupJavaType(RawFileOperationSupport.FileCreationMode.class).registerAsReachable("Core type");
         metaAccess.lookupJavaType(SmallestPossibleObject.class).registerAsInstantiated("Core type");
+        metaAccess.lookupJavaType(FillerArray[].class).registerAsInstantiated("Core type");
+        metaAccess.lookupJavaType(FillerArray[][].class).registerAsInstantiated("Core type");
+        metaAccess.lookupJavaType(ReflectionUtil.lookupClass("com.oracle.svm.core.methodhandles.RuntimeCallSiteTargetSupport$CallSiteDependencyState")).registerAsReachable("Core type");
+        metaAccess.lookupJavaType(ReflectionUtil.lookupClass("com.oracle.svm.core.genscavenge.GenScavengeMemoryPoolMXBeans$EpsilonMemoryPoolMXBean")).registerAsReachable("Core type");
         metaAccess.lookupJavaType(Pod.class).registerAsReachable("Core type");
         metaAccess.lookupJavaType(Pod.Builder.class).registerAsInstantiated("Core type");
         metaAccess.lookupJavaType(ReflectionUtil.lookupClass("com.oracle.svm.core.jdk.AtomicFieldUpdaterAccessCheck")).registerAsReachable("Core type");
         metaAccess.lookupJavaType(OS.class).registerAsReachable("Core type");
         metaAccess.lookupJavaType(ReflectionUtil.lookupClass("com.oracle.svm.core.genscavenge.HeapImpl$ClassListBuilderVisitor")).registerAsInstantiated("Core type");
+        metaAccess.lookupJavaType(ReflectionUtil.ReflectionUtilError.class).registerAsInstantiated("Core type");
         metaAccess.lookupJavaType(CodeReferenceMapEncoder.class).registerAsInstantiated("Core type");
         metaAccess.lookupJavaType(SubstrateReferenceMap.class).registerAsInstantiated("Core type");
         metaAccess.lookupJavaType(SubstrateReferenceMap.SubstrateReferenceMapOffsetIterator.class).registerAsInstantiated("Core type");
@@ -208,7 +215,10 @@ public class InitialLayerFeature implements InternalFeature {
         return Objects.requireNonNull(OriginalMethodProvider.getJavaMethod(method), "Initial-layer registration requires an original Java method");
     }
 
-    private static ResolvedJavaType getProxyClass(ResolvedJavaType uninterruptibleType) {
+    /* Reading a core annotation in an extension can instantiate its proxy for the first time. */
+    private static void registerAnnotationAndProxy(DuringSetupAccessImpl setup, ResolvedJavaType annotationType) {
+        setup.getUniverse().lookup(annotationType).registerAsReachable("Core type");
+
         GuestAccess access = GuestAccess.get();
         MetaAccessProvider metaAccess = access.getProviders().getMetaAccess();
         ConstantReflectionProvider constantReflection = access.getProviders().getConstantReflection();
@@ -217,11 +227,10 @@ public class InitialLayerFeature implements InternalFeature {
         ResolvedJavaMethod appClassLoaderMethod = JVMCIReflectionUtil.getUniqueDeclaredMethod(metaAccess, access.elements.jdk_internal_loader_ClassLoaders, "appClassLoader");
 
         JavaConstant appClassLoader = access.invoke(appClassLoaderMethod, null);
-        JavaConstant uninterruptible = constantReflection.asJavaClass(uninterruptibleType);
-        JavaConstant interfaces = access.asArrayConstant(access.elements.java_lang_Class, uninterruptible);
+        JavaConstant interfaces = access.asArrayConstant(access.elements.java_lang_Class, constantReflection.asJavaClass(annotationType));
 
         JavaConstant proxyClass = access.invoke(getProxyClassMethod, null, appClassLoader, interfaces);
-        return constantReflection.asJavaType(proxyClass);
+        setup.getUniverse().lookup(constantReflection.asJavaType(proxyClass)).registerAsInstantiated("Core type");
     }
 
     public static void registerAllTypes(AnalysisType type, Consumer<AnalysisType> registration) {

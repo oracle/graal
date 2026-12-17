@@ -29,6 +29,8 @@ import org.graalvm.nativeimage.c.struct.RawStructure;
 import org.graalvm.nativeimage.c.struct.UniqueLocationIdentity;
 import org.graalvm.word.PointerBase;
 
+import com.oracle.svm.sdk.staging.layeredimage.LayeredCompilationBehavior;
+import com.oracle.svm.sdk.staging.layeredimage.LayeredCompilationBehavior.Behavior;
 import com.oracle.svm.shared.AlwaysInline;
 import com.oracle.svm.shared.ReflectivelyAccessed;
 import com.oracle.svm.shared.util.SubstrateUtil;
@@ -316,7 +318,9 @@ public final class SubstrateSBConcatHelper {
         /**
          * Note that this method can throw a {@link NullPointerException} if {@code str} is null.
          * This is the same behavior as in AbstractStringBuilder.
+         * The outlining phase can introduce direct calls to this method in extension layers.
          */
+        @LayeredCompilationBehavior(Behavior.PINNED_TO_INITIAL_LAYER)
         @ReflectivelyAccessed
         @BasedOnJDKFile("https://github.com/graalvm/labs-openjdk/blob/jdk-25-ga/src/java.base/share/classes/java/lang/AbstractStringBuilder.java#L117-L125")
         public static int initialCapacityFor(String str) {
