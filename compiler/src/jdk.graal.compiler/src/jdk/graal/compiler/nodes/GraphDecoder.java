@@ -2915,6 +2915,11 @@ public class GraphDecoder {
     }
 
     private void releaseFloatingNode(Node node) {
+        if (graph.trackNodeSourcePosition()) {
+            // Clear the source position so that a reused node does not inherit it
+            // when the next encoded node has no source position.
+            node.clearNodeSourcePosition();
+        }
         ArrayDeque<Node> cachedNodes = reusableFloatingNodes.get(node.getNodeClass());
         if (cachedNodes == null) {
             cachedNodes = new ArrayDeque<>(2);
