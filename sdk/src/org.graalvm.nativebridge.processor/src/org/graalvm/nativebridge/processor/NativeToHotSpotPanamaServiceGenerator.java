@@ -482,6 +482,7 @@ final class NativeToHotSpotPanamaServiceGenerator extends AbstractPanamaServiceG
         }
         builder.line("try {");
         builder.indent();
+        builder.lineStart().invokeStatic(typeCache.panamaHostAccess, "prepareStackForUpcall").lineEnd(";");
         CharSequence[] invokeHandleParams = new CharSequence[3 + params.size()];
         invokeHandleParams[0] = new CodeBuilder(builder).memberSelect(FOREIGN_METHODS_FIELD, methodAddressName(method), false).build();
         CodeBuilder currentIsolate = new CodeBuilder(builder).invokeStatic(typeCache.currentIsolate, "getIsolate");

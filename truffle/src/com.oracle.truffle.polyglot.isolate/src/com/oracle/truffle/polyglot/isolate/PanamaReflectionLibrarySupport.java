@@ -359,6 +359,7 @@ final class PanamaReflectionLibrarySupport {
             if (hostStackSpaceHeadroom != 0L && !StackPointerRetriever.fitsOnStack(hostStackSpaceHeadroom, PolyglotIsolateGuestSupport.getHostStackOverflowLimit())) {
                 throw new StackOverflowError("Not enough stack space to perform a host call from isolated guest language.");
             }
+            PanamaHostAccess.prepareStackForUpcall();
             CIntPointer serializedResultLength = StackValue.get(CIntPointer.class);
             CCharPointer staticBuffer = StackValue.get(STATIC_BUFFER_SIZE);
             CCharPointerBinaryOutput out = null;

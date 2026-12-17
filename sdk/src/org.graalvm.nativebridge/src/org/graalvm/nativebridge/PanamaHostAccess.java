@@ -42,6 +42,15 @@ package org.graalvm.nativebridge;
 
 import org.graalvm.nativebridge.BinaryOutput.CCharPointerBinaryOutput;
 import org.graalvm.nativeimage.CurrentIsolate;
+import org.graalvm.nativeimage.ImageInfo;
+import org.graalvm.nativeimage.Platform;
+import org.graalvm.nativeimage.Platforms;
+import org.graalvm.nativeimage.StackValue;
+import org.graalvm.nativeimage.c.CContext;
+import org.graalvm.nativeimage.c.function.CFunction;
+import org.graalvm.nativeimage.c.type.WordPointer;
+import org.graalvm.word.LocationIdentity;
+import org.graalvm.word.Pointer;
 
 import java.lang.foreign.Arena;
 import java.lang.foreign.Linker;
@@ -58,10 +67,11 @@ import static org.graalvm.nativebridge.PanamaIsolateAccess.descriptorOf;
  * Provides access to the host from a native image isolate using the Java foreign API. Its
  * counterpart, {@link PanamaIsolateAccess}, provides access to a native image isolate from the host.
  * <p>
- * The class contains both sides of the boundary. Instance methods are executed in the isolate and
- * call the host through upcall stubs. The static {@code stub} factory methods are executed in the
- * host when an isolate is created; they create the upcall stubs whose addresses are passed to the
- * isolate during its initialization.
+ * The class contains both sides of the boundary. Instance methods and
+ * {@link #prepareStackForUpcall()} are executed in the isolate and call the host through upcall
+ * stubs. The static {@code stub} factory methods and {@link #isUpcallStackProbeRequired()} are
+ * executed in the host when an isolate is created; their results are passed to the isolate during
+ * its initialization.
  * <p>
  * The generated factory supplies the access object to {@link PanamaHSIsolate#create(PanamaHostAccess)}.
  * Use {@link PanamaHSIsolate#getHostAccess()} to retrieve it.
@@ -74,6 +84,35 @@ public final class PanamaHostAccess {
     private static final MethodHandle RELEASE_OBJECT_HANDLE = Linker.nativeLinker().downcallHandle(descriptorOf(EndPoint.RELEASE_OBJECT_HANDLE.type()));
 
     private static final int LOOKUP_FAILED = -1;
+
+    /**
+     * Size of the stack region below the caller's frame that {@link #prepareStackForUpcall()}
+     * commits. It covers the default HotSpot stack shadow zone (8 pages on Windows AMD64, 12 pages
+     * in debug builds) and the frames between the caller and the first Java frame of the upcall. A
+     * shadow zone enlarged with {@code -XX:StackShadowPages} beyond 12 pages is not fully covered.
+     */
+    private static final int UPCALL_STACK_SIZE = 64 * 1024;
+
+    /**
+     * Stride of the stack probes, the Windows page size.
+     */
+    private static final int STACK_PROBE_STRIDE = 4096;
+
+    /**
+     * Size of the region at the end of the thread stack that the probe must not touch: the largest
+     * guard region HotSpot allows on Windows AMD64. HotSpot places its red, yellow and reserved
+     * zones at the end of the stack. Their flags {@code -XX:StackRedPages},
+     * {@code -XX:StackYellowPages} and {@code -XX:StackReservedPages} are limited to at most 3, 8
+     * and 10 pages of 4 KB, so the guard region never exceeds 84 KB whatever their values.
+     */
+    private static final int STACK_GUARD_SIZE = (3 + 8 + 10) * 4096;
+
+    /**
+     * Whether {@link #prepareStackForUpcall()} probes the stack. During isolate initialization,
+     * the host supplies the result of {@link #isUpcallStackProbeRequired()}. Each isolate has a
+     * single host access, so the value remains unchanged for the rest of the isolate's lifetime.
+     */
+    private static boolean upcallStackProbeRequired = true;
 
     private final BinaryMarshaller<Throwable> throwableMarshaller;
 
@@ -95,13 +134,16 @@ public final class PanamaHostAccess {
      *            stub
      * @param releaseObjectHandle the address of the host
      *            {@link #releaseObjectHandleStub(Arena) releaseObjectHandle} upcall stub
+     * @param stackProbeRequired the value of {@link #isUpcallStackProbeRequired()} in the host
      */
     public PanamaHostAccess(BinaryMarshaller<Throwable> throwableMarshaller,
-                    MemorySegment lookupEndPoints, MemorySegment setIsolatePendingException, MemorySegment releaseObjectHandle) {
+                    MemorySegment lookupEndPoints, MemorySegment setIsolatePendingException, MemorySegment releaseObjectHandle,
+                    boolean stackProbeRequired) {
         this.throwableMarshaller = Objects.requireNonNull(throwableMarshaller, "ThrowableMarshaller must be non-null");
         this.lookupEndPoints = Objects.requireNonNull(lookupEndPoints, "LookupEndPoints must be non-null");
         this.setIsolatePendingException = Objects.requireNonNull(setIsolatePendingException, "SetPendingException must be non-null");
         this.releaseObjectHandle = Objects.requireNonNull(releaseObjectHandle, "ReleaseObjectHandle must be non-null");
+        upcallStackProbeRequired = stackProbeRequired;
     }
 
     /**
@@ -120,6 +162,7 @@ public final class PanamaHostAccess {
     public int lookupEndPoints(int serviceId, MemorySegment handles, int handlesLength) {
         int count;
         try {
+            prepareStackForUpcall();
             count = (int) LOOKUP_END_POINTS.invokeExact(lookupEndPoints, CurrentIsolate.getIsolate().rawValue(), serviceId, handles, handlesLength);
         } catch (Throwable e) {
             throw PanamaUtil.handleInvokeException(e);
@@ -171,6 +214,7 @@ public final class PanamaHostAccess {
                 target = MemorySegment.NULL;
             }
             try {
+                prepareStackForExceptionUpcall();
                 SET_ISOLATE_PENDING_EXCEPTION.invokeExact(setIsolatePendingException, CurrentIsolate.getIsolate().rawValue(), target, size);
             } catch (Throwable e) {
                 throw PanamaUtil.handleInvokeException(e);
@@ -190,6 +234,7 @@ public final class PanamaHostAccess {
      */
     public boolean releaseObjectHandle(long handle) {
         try {
+            prepareStackForUpcall();
             return (boolean) RELEASE_OBJECT_HANDLE.invokeExact(releaseObjectHandle, handle);
         } catch (Throwable e) {
             throw PanamaUtil.handleInvokeException(e);
@@ -239,6 +284,126 @@ public final class PanamaHostAccess {
      */
     public static MemorySegment releaseObjectHandleStub(Arena arena) {
         return Linker.nativeLinker().upcallStub(EndPoint.RELEASE_OBJECT_HANDLE, descriptorOf(EndPoint.RELEASE_OBJECT_HANDLE.type()), arena);
+    }
+
+    /**
+     * Returns whether isolates must probe the stack before each upcall into this host, see
+     * {@link #prepareStackForUpcall()}. Called by the generated factory in the host when an isolate
+     * is created. The result is passed to the isolate during its initialization. Must be called in
+     * the host: in the isolate, {@link Runtime#version()} is the version of the JDK the image was
+     * built with.
+     * <p>
+     * The probe works around JDK-8394484, which is fixed in JDK 28. Earlier JDK versions are
+     * treated as affected until the fix is backported to them.
+     *
+     * @return {@code true} if the host JDK is affected
+     */
+    public static boolean isUpcallStackProbeRequired() {
+        return !ImageInfo.inImageRuntimeCode() && Runtime.version().feature() < 28;
+    }
+
+    /**
+     * Prepares the stack of the current thread for an upcall into the host. Called in the isolate
+     * immediately before each upcall stub invocation. Does nothing on platforms other than Windows,
+     * and when the host JDK is not affected, see {@link #isUpcallStackProbeRequired()}.
+     * <p>
+     * Windows reserves a thread stack up front but commits it lazily, one page at a time. The page
+     * just below the committed part is a guard page. Touching the guard page commits it, moves the
+     * guard page one page down, and updates the stack limit recorded in the thread environment
+     * block. Touching any page further down faults, so the stack must be touched in order, from
+     * the top down.
+     * <p>
+     * Java code compiled by HotSpot does not touch the stack in order. On method entry it bangs the
+     * stack once, a whole shadow zone below the stack pointer, and relies on the pages in between
+     * being committed already. If they are not, the bang skips the guard page and faults. HotSpot
+     * handles the fault by committing the memory directly, which does not update the stack limit
+     * in the thread environment block. Windows then does not dispatch any later fault raised in a
+     * frame below that limit to the exception handler of HotSpot, and the process is terminated.
+     * <p>
+     * A JNI upcall enters Java through {@code JavaCalls::call_helper}, which prevents this, while a
+     * Panama upcall stub enters Java directly and does not. Before calling into Java,
+     * {@code JavaCalls::call_helper} checks that the shadow zone fits on the stack and calls
+     * {@code os::map_stack_shadow_pages}, which on Windows touches every page of the shadow zone
+     * from the top down, so that Windows commits them through the guard page.
+     * <p>
+     * This method does the same for a Panama upcall: it touches the pages below the caller's frame
+     * from the top down.
+     * <p>
+     * The stack overflow check of the caller's frame does not cover the touched pages, so this
+     * method checks first that they fit on the stack above the HotSpot guard zones. If they do
+     * not, there is not enough stack left for the upcall, and this method throws a
+     * {@link StackOverflowError} in the isolate before touching any page.
+     * <p>
+     * TODO: GR-76181, JDK-8394484
+     *
+     * @throws StackOverflowError if there is not enough stack space for the upcall
+     */
+    public static void prepareStackForUpcall() {
+        touchStackForUpcall(true);
+    }
+
+    /**
+     * Best-effort variant of {@link #prepareStackForUpcall()} for the upcall that reports an
+     * exception escaping an entry point to the host. It never throws: if the probe does not fit on
+     * the stack, it touches only the pages that do. Unlike an ordinary upcall, the report has no
+     * shallower frame to unwind to, and failing to deliver it terminates the process, so attempting
+     * the upcall is never worse than giving up.
+     */
+    private static void prepareStackForExceptionUpcall() {
+        touchStackForUpcall(false);
+    }
+
+    private static void touchStackForUpcall(boolean failIfNotFit) {
+        if (ImageInfo.inImageRuntimeCode() && Platform.includedIn(Platform.WINDOWS.class) && upcallStackProbeRequired) {
+            /*
+             * This probe assumes its starting page is already committed or is the Windows guard
+             * page. If a large Native Image frame has skipped the guard page, probing downward from
+             * that frame cannot repair the gap (see GR-76181).
+             * Volatile reads are neither removed nor reordered by the compiler, and unlike writes
+             * they cannot corrupt live stack data when this method is inlined into a caller with a
+             * large frame.
+             */
+            Pointer probeStart = StackValue.get(Long.BYTES);
+            WordPointer stackLowLimit = StackValue.get(WordPointer.class);
+            WordPointer stackHighLimit = StackValue.get(WordPointer.class);
+            Kernel32.getCurrentThreadStackLimits(stackLowLimit, stackHighLimit);
+            Pointer stackEnd = stackLowLimit.read();
+            Pointer safeEnd = stackEnd.add(STACK_GUARD_SIZE);
+            int probeSize = UPCALL_STACK_SIZE;
+            if (probeStart.subtract(UPCALL_STACK_SIZE).belowThan(safeEnd)) {
+                if (failIfNotFit) {
+                    throw new StackOverflowError("Not enough stack space for an upcall into the host.");
+                }
+                probeSize = probeStart.aboveThan(safeEnd) ? (int) probeStart.subtract(safeEnd).rawValue() : -1;
+            }
+            for (int offset = 0; offset <= probeSize; offset += STACK_PROBE_STRIDE) {
+                probeStart.readWordVolatile(-offset, LocationIdentity.ANY_LOCATION);
+            }
+        }
+    }
+
+    /**
+     * Windows API functions used by {@link #prepareStackForUpcall()}.
+     */
+    @CContext(Kernel32.Directives.class)
+    @Platforms(Platform.WINDOWS.class)
+    private static final class Kernel32 {
+
+        /**
+         * Retrieves the boundaries of the stack reservation of the current thread. The function
+         * neither blocks nor calls back to Java, so it is called without a thread state
+         * transition.
+         */
+        @CFunction(value = "GetCurrentThreadStackLimits", transition = CFunction.Transition.NO_TRANSITION)
+        static native void getCurrentThreadStackLimits(WordPointer lowLimit, WordPointer highLimit);
+
+        static final class Directives implements CContext.Directives {
+
+            @Override
+            public boolean isInConfiguration() {
+                return Platform.includedIn(Platform.WINDOWS.class);
+            }
+        }
     }
 
     /**
