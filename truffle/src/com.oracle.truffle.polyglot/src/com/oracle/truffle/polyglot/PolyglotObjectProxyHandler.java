@@ -112,7 +112,7 @@ final class PolyglotObjectProxyHandler implements InvocationHandler, PolyglotWra
         CompilerAsserts.neverPartOfCompilation();
         Object[] resolvedArguments = arguments == null ? EMPTY : arguments;
         try {
-            return invoke.call(null, languageContext, obj, method, resolvedArguments);
+            return HostToGuestRootNode.call(invoke, languageContext, obj, method, resolvedArguments);
         } catch (DefaultMethodFallbackException | UnsupportedOperationException e) {
             try {
                 return PolyglotFunctionProxyHandler.invokeDefault(this, proxy, method, resolvedArguments);

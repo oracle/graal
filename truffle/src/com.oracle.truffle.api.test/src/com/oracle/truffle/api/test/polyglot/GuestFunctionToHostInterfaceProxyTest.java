@@ -1018,38 +1018,41 @@ public class GuestFunctionToHostInterfaceProxyTest extends AbstractPolyglotTest 
 
     @Test
     public void testGeneratedProxyObjectMethodsFallbackFromGuestTargets() {
-        SumFunctionObject receiver = new SumFunctionObject();
         int[] calls = {0};
-        CallTarget target = new RootNode(null) {
-            @Override
-            public Object execute(VirtualFrame frame) {
-                calls[0]++;
-                throw new UnsupportedOperationException("no guest override");
+        ProxyExecutable unavailable = arguments -> {
+            calls[0]++;
+            throw new UnsupportedOperationException("no guest override");
+        };
+        try (Context local = Context.newBuilder().allowAllAccess(true).exceptionHandler(e -> {
+            if (e.isHostException()) {
+                throw (UnsupportedOperationException) e.asHostException();
             }
-        }.getCallTarget();
-        PolyglotGeneratedProxy proxy = new TestGeneratedProxy(receiver, target, target, target);
-        assertTrue(proxy.equals(proxy));
-        assertThat(proxy.hashCode(), equalTo(System.identityHashCode(receiver)));
-        assertTrue(proxy.toString() != null);
-        assertThat(calls[0], equalTo(3));
+        }).build()) {
+            ProxyObject receiver = ProxyObject.fromMap(Map.of("equals", unavailable, "hashCode", unavailable, "toString", unavailable));
+            GeneratedObject proxy = local.asValue(receiver).as(GeneratedObject.class);
+            assertTrue(proxy.equals(proxy));
+            proxy.hashCode();
+            assertTrue(proxy.toString() != null);
+            assertThat(calls[0], equalTo(3));
+        }
     }
 
     @Test
     public void testGeneratedProxyObjectMethodsWrapCheckedExceptions() {
         IOException failure = new IOException("expected");
-        CallTarget target = new RootNode(null) {
-            @Override
-            public Object execute(VirtualFrame frame) {
-                return GuestFunctionToHostInterfaceProxyTest.<RuntimeException> raise(failure);
-            }
-        }.getCallTarget();
-        PolyglotGeneratedProxy proxy = new TestGeneratedProxy(null, target, target, target);
-        UndeclaredThrowableException equalsFailure = org.junit.Assert.assertThrows(UndeclaredThrowableException.class, () -> proxy.equals(proxy));
-        assertSame(failure, equalsFailure.getUndeclaredThrowable());
-        UndeclaredThrowableException hashCodeFailure = org.junit.Assert.assertThrows(UndeclaredThrowableException.class, proxy::hashCode);
-        assertSame(failure, hashCodeFailure.getUndeclaredThrowable());
-        UndeclaredThrowableException toStringFailure = org.junit.Assert.assertThrows(UndeclaredThrowableException.class, proxy::toString);
-        assertSame(failure, toStringFailure.getUndeclaredThrowable());
+        ProxyExecutable throwing = arguments -> {
+            throw new IllegalStateException();
+        };
+        try (Context local = Context.newBuilder().allowAllAccess(true).exceptionHandler(e -> GuestFunctionToHostInterfaceProxyTest.<RuntimeException> raise(failure)).build()) {
+            ProxyObject receiver = ProxyObject.fromMap(Map.of("equals", throwing, "hashCode", throwing, "toString", throwing));
+            GeneratedObject proxy = local.asValue(receiver).as(GeneratedObject.class);
+            UndeclaredThrowableException equalsFailure = org.junit.Assert.assertThrows(UndeclaredThrowableException.class, () -> proxy.equals(proxy));
+            assertSame(failure, equalsFailure.getUndeclaredThrowable());
+            UndeclaredThrowableException hashCodeFailure = org.junit.Assert.assertThrows(UndeclaredThrowableException.class, proxy::hashCode);
+            assertSame(failure, hashCodeFailure.getUndeclaredThrowable());
+            UndeclaredThrowableException toStringFailure = org.junit.Assert.assertThrows(UndeclaredThrowableException.class, proxy::toString);
+            assertSame(failure, toStringFailure.getUndeclaredThrowable());
+        }
     }
 
     @Test

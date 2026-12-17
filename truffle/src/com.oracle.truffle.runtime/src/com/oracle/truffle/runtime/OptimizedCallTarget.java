@@ -603,8 +603,12 @@ public abstract class OptimizedCallTarget extends RuntimeCallTarget implements T
         }
         frame = createFrame(root.getFrameDescriptor(), arguments);
         try {
-            Object result = executeRootNode(root, frame);
-            TruffleSafepoint.poll(root);
+            Object result;
+            try {
+                result = executeRootNode(root, frame);
+            } finally {
+                TruffleSafepoint.poll(root);
+            }
             profileReturnValue(result);
             return result;
         } catch (Throwable t) {
@@ -893,9 +897,11 @@ public abstract class OptimizedCallTarget extends RuntimeCallTarget implements T
 
     private Object executeRootNode(VirtualFrame frame, CompilationState tier) {
         try {
-            Object toRet = rootNode.execute(frame);
-            TruffleSafepoint.poll(rootNode);
-            return toRet;
+            try {
+                return rootNode.execute(frame);
+            } finally {
+                TruffleSafepoint.poll(rootNode);
+            }
         } catch (Throwable t) {
             throw handleException(frame, t);
         } finally {

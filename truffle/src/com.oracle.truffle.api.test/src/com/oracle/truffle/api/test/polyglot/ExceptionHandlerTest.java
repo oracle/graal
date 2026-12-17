@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2025, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -41,20 +41,27 @@
 package com.oracle.truffle.api.test.polyglot;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 import java.io.IOException;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
+import java.util.function.Function;
 
 import org.graalvm.polyglot.Context;
 import org.graalvm.polyglot.Engine;
 import org.graalvm.polyglot.HostAccess;
 import org.graalvm.polyglot.PolyglotException;
 import org.graalvm.polyglot.Value;
+import org.graalvm.polyglot.proxy.ProxyObject;
 import org.junit.Test;
 
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
+import com.oracle.truffle.api.ThreadLocalAction;
 import com.oracle.truffle.api.TruffleLanguage;
 import com.oracle.truffle.api.TruffleLanguage.Env;
 import com.oracle.truffle.api.TruffleLanguage.Registration;
@@ -258,6 +265,115 @@ public class ExceptionHandlerTest extends AbstractPolyglotTest {
                 fail();
             }
         }
+    }
+
+    @ExportLibrary(InteropLibrary.class)
+    static final class SubmitExitAction implements TruffleObject {
+        final Env env;
+        final boolean throwFromBody;
+
+        SubmitExitAction(Env env, boolean throwFromBody) {
+            this.env = env;
+            this.throwFromBody = throwFromBody;
+        }
+
+        @ExportMessage
+        @SuppressWarnings("static-method")
+        boolean isExecutable() {
+            return true;
+        }
+
+        @ExportMessage
+        @TruffleBoundary
+        long execute(@SuppressWarnings("unused") Object[] args) {
+            env.submitThreadLocal(new Thread[]{Thread.currentThread()}, new ThreadLocalAction(true, false) {
+                @Override
+                protected void perform(Access access) {
+                    throw new UnsupportedOperationException("from exit poll");
+                }
+            });
+            if (throwFromBody) {
+                throw new GuestExceptionText("from body", null);
+            }
+            return 42;
+        }
+    }
+
+    @Test
+    public void testHostToGuestExitAction() {
+        TruffleTestAssumptions.assumeWeakEncapsulation();
+        needsLanguageEnv = true;
+        AtomicInteger delivered = new AtomicInteger();
+        setupEnv(Context.newBuilder().allowAllAccess(true).exceptionHandler(e -> {
+            if (e.isInternalError() && e.getMessage().contains("from exit poll")) {
+                delivered.incrementAndGet();
+            }
+        }).build());
+        for (boolean throwFromBody : new boolean[]{false, true}) {
+            Value value = context.asValue(new SubmitExitAction(languageEnv, throwFromBody));
+            Function<?, ?> function = value.as(Function.class);
+            GuestFunctionToHostInterfaceProxyTest.FastLongFunction proxy = value.as(GuestFunctionToHostInterfaceProxyTest.FastLongFunction.class);
+            Value object = context.asValue(ProxyObject.fromMap(Map.of("identity", value, "hashCode", value)));
+            GuestFunctionToHostInterfaceProxyTest.DefaultConversions defaults = object.as(GuestFunctionToHostInterfaceProxyTest.DefaultConversions.class);
+            for (Runnable call : new Runnable[]{value::execute, () -> function.apply(null), proxy::apply, () -> defaults.identity(1L), defaults::hashCode}) {
+                int before = delivered.get();
+                PolyglotException failure = assertThrows(PolyglotException.class, call::run);
+                assertTrue(failure.isInternalError());
+                assertTrue(failure.getMessage(), failure.getMessage().contains("from exit poll"));
+                assertEquals(before + 1, delivered.get());
+            }
+        }
+    }
+
+    @Test
+    public void testMapEntrySetExitAction() {
+        TruffleTestAssumptions.assumeWeakEncapsulation();
+        needsLanguageEnv = true;
+        AtomicInteger calls = new AtomicInteger();
+        IllegalArgumentException replacement = new IllegalArgumentException("from handler");
+        setupEnv(Context.newBuilder().allowAllAccess(true).exceptionHandler(e -> {
+            calls.incrementAndGet();
+            assertTrue(e.getMessage(), e.getMessage().contains("from exit poll"));
+            throw replacement;
+        }).build());
+        ProxyInteropObject keys = new ProxyInteropObject() {
+            boolean submitted;
+
+            @Override
+            protected boolean hasArrayElements() {
+                return true;
+            }
+
+            @Override
+            @TruffleBoundary
+            protected long getArraySize() {
+                // Interop assertions may query the size before entrySet does.
+                if (!submitted) {
+                    submitted = true;
+                    languageEnv.submitThreadLocal(new Thread[]{Thread.currentThread()}, new ThreadLocalAction(true, false) {
+                        @Override
+                        protected void perform(Access access) {
+                            throw new IllegalStateException("from exit poll");
+                        }
+                    });
+                }
+                return 0;
+            }
+        };
+        ProxyInteropObject receiver = new ProxyInteropObject() {
+            @Override
+            protected boolean hasMembers() {
+                return true;
+            }
+
+            @Override
+            protected Object getMembers(boolean includeInternal) {
+                return keys;
+            }
+        };
+        Map<?, ?> map = context.asValue(receiver).as(Map.class);
+        assertSame(replacement, assertThrows(IllegalArgumentException.class, map::entrySet));
+        assertEquals(1, calls.get());
     }
 
     @Registration(id = ExceptionHandlerTestLanguage.ID)

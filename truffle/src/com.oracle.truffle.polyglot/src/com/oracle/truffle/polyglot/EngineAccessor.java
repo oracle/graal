@@ -1714,7 +1714,7 @@ final class EngineAccessor extends Accessor {
 
         @Override
         public boolean skipEngineValidation(RootNode rootNode) {
-            return rootNode instanceof HostToGuestRootNode || rootNode instanceof ThreadSpawnRootNode || rootNode instanceof PolyglotProxyClass.ObjectMethodRootNode;
+            return rootNode instanceof HostToGuestRootNode || rootNode instanceof ThreadSpawnRootNode;
         }
 
         @Override

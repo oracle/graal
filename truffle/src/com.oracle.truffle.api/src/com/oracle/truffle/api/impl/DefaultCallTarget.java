@@ -119,9 +119,11 @@ final class DefaultCallTarget extends RuntimeCallTarget {
         final VirtualFrame frame = new FrameWithoutBoxing(rootNode.getFrameDescriptor(), args);
         DefaultFrameInstance callerFrame = getRuntime().pushFrame(frame, this, location, bytecodeIndex);
         try {
-            Object toRet = rootNode.execute(frame);
-            TruffleSafepoint.poll(rootNode);
-            return toRet;
+            try {
+                return rootNode.execute(frame);
+            } finally {
+                TruffleSafepoint.poll(rootNode);
+            }
         } catch (Throwable t) {
             DefaultRuntimeAccessor.LANGUAGE.addStackFrameInfo(location, this, t, frame, bytecodeIndex);
             throw t;

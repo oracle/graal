@@ -2341,7 +2341,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.asClassLiteral = createTarget(AsClassLiteralNodeGen.create(this));
             }
-            return (T) RUNTIME.callProfiled(callTarget, languageContext, receiver, targetType);
+            return (T) HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver, targetType);
         }
 
         @SuppressWarnings("unchecked")
@@ -2351,7 +2351,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.asTypeLiteral = createTarget(AsTypeLiteralNodeGen.create(this));
             }
-            return (T) RUNTIME.callProfiled(callTarget, languageContext, receiver, rawType, type);
+            return (T) HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver, rawType, type);
         }
 
         @Override
@@ -2360,7 +2360,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.isNativePointer = createTarget(IsNativePointerNodeGen.create(this));
             }
-            return (boolean) RUNTIME.callProfiled(callTarget, languageContext, receiver);
+            return (boolean) HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver);
         }
 
         @Override
@@ -2369,7 +2369,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.hasArrayElements = createTarget(HasArrayElementsNodeGen.create(this));
             }
-            return (boolean) RUNTIME.callProfiled(callTarget, languageContext, receiver);
+            return (boolean) HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver);
         }
 
         @Override
@@ -2378,7 +2378,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.getArrayElement = createTarget(GetArrayElementNodeGen.create(this));
             }
-            return RUNTIME.callProfiled(callTarget, languageContext, receiver, index);
+            return HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver, index);
         }
 
         @Override
@@ -2387,7 +2387,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.setArrayElement = createTarget(SetArrayElementNodeGen.create(this));
             }
-            RUNTIME.callProfiled(callTarget, languageContext, receiver, index, value);
+            HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver, index, value);
         }
 
         @Override
@@ -2396,7 +2396,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.removeArrayElement = createTarget(RemoveArrayElementNodeGen.create(this));
             }
-            return (boolean) RUNTIME.callProfiled(callTarget, languageContext, receiver, index);
+            return (boolean) HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver, index);
         }
 
         @Override
@@ -2405,7 +2405,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.getArraySize = createTarget(GetArraySizeNodeGen.create(this));
             }
-            return (long) RUNTIME.callProfiled(callTarget, languageContext, receiver);
+            return (long) HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver);
         }
 
         // region Buffer Methods
@@ -2416,7 +2416,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.hasBufferElements = createTarget(HasBufferElementsNodeGen.create(this));
             }
-            return (boolean) RUNTIME.callProfiled(callTarget, languageContext, receiver);
+            return (boolean) HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver);
         }
 
         @Override
@@ -2425,7 +2425,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.isBufferWritable = createTarget(IsBufferWritableNodeGen.create(this));
             }
-            return (boolean) RUNTIME.callProfiled(callTarget, languageContext, receiver);
+            return (boolean) HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver);
         }
 
         @Override
@@ -2434,7 +2434,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.getBufferSize = createTarget(GetBufferSizeNodeGen.create(this));
             }
-            return (long) RUNTIME.callProfiled(callTarget, languageContext, receiver);
+            return (long) HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver);
         }
 
         @Override
@@ -2443,7 +2443,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.readBufferByte = createTarget(ReadBufferByteNodeGen.create(this));
             }
-            return (byte) RUNTIME.callProfiled(callTarget, languageContext, receiver, byteOffset);
+            return (byte) HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver, byteOffset);
         }
 
         @Override
@@ -2453,7 +2453,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.readBuffer = createTarget(ReadBufferNodeGen.create(this));
             }
-            RUNTIME.callProfiled(callTarget, languageContext, receiver, byteOffset, destination, destinationOffset, length);
+            HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver, byteOffset, destination, destinationOffset, length);
         }
 
         @Override
@@ -2462,7 +2462,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.writeBufferByte = createTarget(WriteBufferByteNodeGen.create(this));
             }
-            RUNTIME.callProfiled(callTarget, languageContext, receiver, byteOffset, value);
+            HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver, byteOffset, value);
         }
 
         @Override
@@ -2471,7 +2471,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.readBufferShort = createTarget(ReadBufferShortNodeGen.create(this));
             }
-            return (short) RUNTIME.callProfiled(callTarget, languageContext, receiver, order, byteOffset);
+            return (short) HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver, order, byteOffset);
         }
 
         @Override
@@ -2480,7 +2480,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.writeBufferShort = createTarget(WriteBufferShortNodeGen.create(this));
             }
-            RUNTIME.callProfiled(callTarget, languageContext, receiver, order, byteOffset, value);
+            HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver, order, byteOffset, value);
         }
 
         @Override
@@ -2489,7 +2489,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.readBufferInt = createTarget(ReadBufferIntNodeGen.create(this));
             }
-            return (int) RUNTIME.callProfiled(callTarget, languageContext, receiver, order, byteOffset);
+            return (int) HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver, order, byteOffset);
         }
 
         @Override
@@ -2498,7 +2498,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.writeBufferInt = createTarget(WriteBufferIntNodeGen.create(this));
             }
-            RUNTIME.callProfiled(callTarget, languageContext, receiver, order, byteOffset, value);
+            HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver, order, byteOffset, value);
         }
 
         @Override
@@ -2507,7 +2507,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.readBufferLong = createTarget(ReadBufferLongNodeGen.create(this));
             }
-            return (long) RUNTIME.callProfiled(callTarget, languageContext, receiver, order, byteOffset);
+            return (long) HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver, order, byteOffset);
         }
 
         @Override
@@ -2516,7 +2516,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.writeBufferLong = createTarget(WriteBufferLongNodeGen.create(this));
             }
-            RUNTIME.callProfiled(callTarget, languageContext, receiver, order, byteOffset, value);
+            HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver, order, byteOffset, value);
         }
 
         @Override
@@ -2525,7 +2525,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.readBufferFloat = createTarget(ReadBufferFloatNodeGen.create(this));
             }
-            return (float) RUNTIME.callProfiled(callTarget, languageContext, receiver, order, byteOffset);
+            return (float) HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver, order, byteOffset);
         }
 
         @Override
@@ -2534,7 +2534,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.writeBufferFloat = createTarget(WriteBufferFloatNodeGen.create(this));
             }
-            RUNTIME.callProfiled(callTarget, languageContext, receiver, order, byteOffset, value);
+            HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver, order, byteOffset, value);
         }
 
         @Override
@@ -2543,7 +2543,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.readBufferDouble = createTarget(ReadBufferDoubleNodeGen.create(this));
             }
-            return (double) RUNTIME.callProfiled(callTarget, languageContext, receiver, order, byteOffset);
+            return (double) HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver, order, byteOffset);
         }
 
         @Override
@@ -2552,7 +2552,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.writeBufferDouble = createTarget(WriteBufferDoubleNodeGen.create(this));
             }
-            RUNTIME.callProfiled(callTarget, languageContext, receiver, order, byteOffset, value);
+            HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver, order, byteOffset, value);
         }
 
         // endregion
@@ -2563,7 +2563,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.hasMembers = createTarget(HasMembersNodeGen.create(this));
             }
-            return (boolean) RUNTIME.callProfiled(callTarget, languageContext, receiver);
+            return (boolean) HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver);
         }
 
         @Override
@@ -2572,7 +2572,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.getMember = createTarget(GetMemberNodeGen.create(this));
             }
-            return RUNTIME.callProfiled(callTarget, languageContext, receiver, key);
+            return HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver, key);
         }
 
         @Override
@@ -2581,7 +2581,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.hasMember = createTarget(HasMemberNodeGen.create(this));
             }
-            return (boolean) RUNTIME.callProfiled(callTarget, languageContext, receiver, key);
+            return (boolean) HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver, key);
         }
 
         @Override
@@ -2590,7 +2590,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.putMember = createTarget(PutMemberNodeGen.create(this));
             }
-            RUNTIME.callProfiled(callTarget, languageContext, receiver, key, member);
+            HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver, key, member);
         }
 
         @Override
@@ -2599,7 +2599,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.removeMember = createTarget(RemoveMemberNodeGen.create(this));
             }
-            return (boolean) RUNTIME.callProfiled(callTarget, languageContext, receiver, key);
+            return (boolean) HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver, key);
         }
 
         @Override
@@ -2608,7 +2608,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.getMemberKeys = createTarget(GetMemberKeysNodeGen.create(this));
             }
-            Object keys = RUNTIME.callProfiled(callTarget, languageContext, receiver);
+            Object keys = HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver);
             if (keys == null) {
                 // unsupported
                 return Collections.emptySet();
@@ -2622,7 +2622,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.hasStaticScope = createTarget(HasStaticScopeNodeGen.create(this));
             }
-            return (boolean) RUNTIME.callProfiled(callTarget, languageContext, receiver);
+            return (boolean) HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver);
         }
 
         @Override
@@ -2631,7 +2631,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.getStaticScope = createTarget(GetStaticScopeNodeGen.create(this));
             }
-            return RUNTIME.callProfiled(callTarget, languageContext, receiver);
+            return HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver);
         }
 
         @Override
@@ -2640,7 +2640,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.asNativePointer = createTarget(AsNativePointerNodeGen.create(this));
             }
-            return (long) RUNTIME.callProfiled(callTarget, languageContext, receiver);
+            return (long) HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver);
         }
 
         @Override
@@ -2649,7 +2649,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.isDate = createTarget(IsDateNodeGen.create(this));
             }
-            return (boolean) RUNTIME.callProfiled(callTarget, languageContext, receiver);
+            return (boolean) HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver);
         }
 
         @Override
@@ -2658,7 +2658,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.asDate = createTarget(AsDateNodeGen.create(this));
             }
-            return (LocalDate) RUNTIME.callProfiled(callTarget, languageContext, receiver);
+            return (LocalDate) HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver);
         }
 
         @Override
@@ -2667,7 +2667,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.isTime = createTarget(IsTimeNodeGen.create(this));
             }
-            return (boolean) RUNTIME.callProfiled(callTarget, languageContext, receiver);
+            return (boolean) HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver);
         }
 
         @Override
@@ -2676,7 +2676,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.asTime = createTarget(AsTimeNodeGen.create(this));
             }
-            return (LocalTime) RUNTIME.callProfiled(callTarget, languageContext, receiver);
+            return (LocalTime) HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver);
         }
 
         @Override
@@ -2685,7 +2685,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.isTimeZone = createTarget(IsTimeZoneNodeGen.create(this));
             }
-            return (boolean) RUNTIME.callProfiled(callTarget, languageContext, receiver);
+            return (boolean) HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver);
         }
 
         @Override
@@ -2694,7 +2694,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.asTimeZone = createTarget(AsTimeZoneNodeGen.create(this));
             }
-            return (ZoneId) RUNTIME.callProfiled(callTarget, languageContext, receiver);
+            return (ZoneId) HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver);
         }
 
         @Override
@@ -2703,7 +2703,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.asInstant = createTarget(AsInstantNodeGen.create(this));
             }
-            return (Instant) RUNTIME.callProfiled(callTarget, languageContext, receiver);
+            return (Instant) HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver);
         }
 
         @Override
@@ -2712,7 +2712,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.isDuration = createTarget(IsDurationNodeGen.create(this));
             }
-            return (boolean) RUNTIME.callProfiled(callTarget, languageContext, receiver);
+            return (boolean) HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver);
         }
 
         @Override
@@ -2721,7 +2721,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.asDuration = createTarget(AsDurationNodeGen.create(this));
             }
-            return (Duration) RUNTIME.callProfiled(callTarget, languageContext, receiver);
+            return (Duration) HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver);
         }
 
         @Override
@@ -2730,7 +2730,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.isHostObject = createTarget(IsHostObjectNodeGen.create(this));
             }
-            return (boolean) RUNTIME.callProfiled(callTarget, languageContext, receiver);
+            return (boolean) HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver);
         }
 
         private PolyglotEngineImpl getEngine() {
@@ -2765,7 +2765,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.asHostObject = createTarget(AsHostObjectNodeGen.create(this));
             }
-            return RUNTIME.callProfiled(callTarget, languageContext, receiver);
+            return HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver);
         }
 
         @Override
@@ -2774,7 +2774,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.isNull = createTarget(IsNullNodeGen.create(this));
             }
-            return (boolean) RUNTIME.callProfiled(callTarget, languageContext, receiver);
+            return (boolean) HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver);
         }
 
         @Override
@@ -2783,7 +2783,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.canExecute = createTarget(CanExecuteNodeGen.create(this));
             }
-            return (boolean) RUNTIME.callProfiled(callTarget, languageContext, receiver);
+            return (boolean) HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver);
         }
 
         @Override
@@ -2792,7 +2792,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.executeVoid = createTarget(ExecuteVoidNodeGen.create(this));
             }
-            RUNTIME.callProfiled(callTarget, languageContext, receiver, arguments);
+            HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver, arguments);
         }
 
         @Override
@@ -2801,7 +2801,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.executeVoidNoArgs = createTarget(ExecuteVoidNoArgsNodeGen.create(this));
             }
-            RUNTIME.callProfiled(callTarget, languageContext, receiver);
+            HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver);
         }
 
         @Override
@@ -2810,7 +2810,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.execute = createTarget(ExecuteNodeGen.create(this));
             }
-            return RUNTIME.callProfiled(callTarget, languageContext, receiver, arguments);
+            return HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver, arguments);
         }
 
         @Override
@@ -2819,7 +2819,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.executeNoArgs = createTarget(ExecuteNoArgsNodeGen.create(this));
             }
-            return RUNTIME.callProfiled(callTarget, languageContext, receiver);
+            return HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver);
         }
 
         @Override
@@ -2828,7 +2828,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.canInstantiate = createTarget(CanInstantiateNodeGen.create(this));
             }
-            return (boolean) RUNTIME.callProfiled(callTarget, languageContext, receiver);
+            return (boolean) HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver);
         }
 
         @Override
@@ -2837,7 +2837,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.newInstance = createTarget(NewInstanceNodeGen.create(this));
             }
-            return RUNTIME.callProfiled(callTarget, languageContext, receiver, arguments);
+            return HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver, arguments);
         }
 
         @Override
@@ -2846,7 +2846,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.canInvoke = createTarget(CanInvokeNodeGen.create(this));
             }
-            return (boolean) RUNTIME.callProfiled(callTarget, languageContext, receiver, identifier);
+            return (boolean) HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver, identifier);
         }
 
         @Override
@@ -2855,7 +2855,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.invoke = createTarget(InvokeNodeGen.create(this));
             }
-            return RUNTIME.callProfiled(callTarget, languageContext, receiver, identifier, arguments);
+            return HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver, identifier, arguments);
         }
 
         @Override
@@ -2864,7 +2864,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.invokeNoArgs = createTarget(InvokeNoArgsNodeGen.create(this));
             }
-            return RUNTIME.callProfiled(callTarget, languageContext, receiver, identifier);
+            return HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver, identifier);
         }
 
         @Override
@@ -2873,7 +2873,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.isException = createTarget(IsExceptionNodeGen.create(this));
             }
-            return (boolean) RUNTIME.callProfiled(callTarget, languageContext, receiver);
+            return (boolean) HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver);
         }
 
         @Override
@@ -2882,7 +2882,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.throwException = createTarget(ThrowExceptionNodeGen.create(this));
             }
-            RUNTIME.callProfiled(callTarget, languageContext, receiver);
+            HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver);
             throw super.throwException(languageContext, receiver);
         }
 
@@ -3200,7 +3200,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.isMetaObject = createTarget(IsMetaObjectNodeGen.create(this));
             }
-            return (boolean) RUNTIME.callProfiled(callTarget, languageContext, receiver);
+            return (boolean) HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver);
         }
 
         @Override
@@ -3209,7 +3209,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.isMetaInstance = createTarget(IsMetaInstanceNodeGen.create(this));
             }
-            return (boolean) RUNTIME.callProfiled(callTarget, languageContext, receiver, instance);
+            return (boolean) HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver, instance);
         }
 
         @Override
@@ -3218,7 +3218,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.getMetaQualifiedName = createTarget(GetMetaQualifiedNameNodeGen.create(this));
             }
-            return (String) RUNTIME.callProfiled(callTarget, languageContext, receiver);
+            return (String) HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver);
         }
 
         @Override
@@ -3227,7 +3227,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.getMetaSimpleName = createTarget(GetMetaSimpleNameNodeGen.create(this));
             }
-            return (String) RUNTIME.callProfiled(callTarget, languageContext, receiver);
+            return (String) HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver);
         }
 
         @Override
@@ -3236,7 +3236,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.hasMetaParents = createTarget(PolyglotValueDispatchFactory.InteropValueFactory.HasMetaParentsNodeGen.create(this));
             }
-            return (boolean) RUNTIME.callProfiled(callTarget, languageContext, receiver);
+            return (boolean) HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver);
         }
 
         @Override
@@ -3245,7 +3245,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.getMetaParents = createTarget(PolyglotValueDispatchFactory.InteropValueFactory.GetMetaParentsNodeGen.create(this));
             }
-            return RUNTIME.callProfiled(callTarget, languageContext, receiver);
+            return HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver);
         }
 
         @Override
@@ -3254,7 +3254,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.hasIterator = createTarget(HasIteratorNodeGen.create(this));
             }
-            return (boolean) RUNTIME.callProfiled(callTarget, languageContext, receiver);
+            return (boolean) HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver);
         }
 
         @Override
@@ -3263,7 +3263,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.getIterator = createTarget(PolyglotValueDispatchFactory.InteropValueFactory.GetIteratorNodeGen.create(this));
             }
-            return RUNTIME.callProfiled(callTarget, languageContext, receiver);
+            return HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver);
         }
 
         @Override
@@ -3272,7 +3272,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.isIterator = createTarget(PolyglotValueDispatchFactory.InteropValueFactory.IsIteratorNodeGen.create(this));
             }
-            return (boolean) RUNTIME.callProfiled(callTarget, languageContext, receiver);
+            return (boolean) HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver);
         }
 
         @Override
@@ -3281,7 +3281,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.hasIteratorNextElement = createTarget(HasIteratorNextElementNodeGen.create(this));
             }
-            return (boolean) RUNTIME.callProfiled(callTarget, languageContext, receiver);
+            return (boolean) HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver);
         }
 
         @Override
@@ -3290,7 +3290,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.getIteratorNextElement = createTarget(GetIteratorNextElementNodeGen.create(this));
             }
-            return RUNTIME.callProfiled(callTarget, languageContext, receiver);
+            return HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver);
         }
 
         @Override
@@ -3299,7 +3299,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.hasHashEntries = createTarget(HasHashEntriesNodeGen.create(this));
             }
-            return (boolean) RUNTIME.callProfiled(callTarget, languageContext, receiver);
+            return (boolean) HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver);
         }
 
         @Override
@@ -3308,7 +3308,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.getHashSize = createTarget(GetHashSizeNodeGen.create(this));
             }
-            return (long) RUNTIME.callProfiled(callTarget, languageContext, receiver);
+            return (long) HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver);
         }
 
         @Override
@@ -3317,7 +3317,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.hasHashEntry = createTarget(HasHashEntryNodeGen.create(this));
             }
-            return (boolean) RUNTIME.callProfiled(callTarget, languageContext, receiver, key);
+            return (boolean) HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver, key);
         }
 
         @Override
@@ -3326,7 +3326,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.getHashValue = createTarget(GetHashValueNodeGen.create(this));
             }
-            return RUNTIME.callProfiled(callTarget, languageContext, receiver, key);
+            return HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver, key);
         }
 
         @Override
@@ -3335,7 +3335,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.getHashValueOrDefault = createTarget(GetHashValueOrDefaultNodeGen.create(this));
             }
-            return RUNTIME.callProfiled(callTarget, languageContext, receiver, key, defaultValue);
+            return HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver, key, defaultValue);
         }
 
         @Override
@@ -3344,7 +3344,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.putHashEntry = createTarget(PutHashEntryNodeGen.create(this));
             }
-            RUNTIME.callProfiled(callTarget, languageContext, receiver, key, value);
+            HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver, key, value);
         }
 
         @Override
@@ -3353,7 +3353,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.removeHashEntry = createTarget(RemoveHashEntryNodeGen.create(this));
             }
-            return (boolean) RUNTIME.callProfiled(callTarget, languageContext, receiver, key);
+            return (boolean) HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver, key);
         }
 
         @Override
@@ -3362,7 +3362,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.getHashEntriesIterator = createTarget(GetHashEntriesIteratorNodeGen.create(this));
             }
-            return RUNTIME.callProfiled(callTarget, languageContext, receiver);
+            return HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver);
         }
 
         @Override
@@ -3371,7 +3371,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.getHashKeysIterator = createTarget(GetHashKeysIteratorNodeGen.create(this));
             }
-            return RUNTIME.callProfiled(callTarget, languageContext, receiver);
+            return HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver);
         }
 
         @Override
@@ -3380,7 +3380,7 @@ abstract class PolyglotValueDispatch extends AbstractValueDispatch {
             if (callTarget == null) {
                 callTarget = this.getHashValuesIterator = createTarget(GetHashValuesIteratorNodeGen.create(this));
             }
-            return RUNTIME.callProfiled(callTarget, languageContext, receiver);
+            return HostToGuestRootNode.callProfiled(callTarget, languageContext, receiver);
         }
 
         private final class MemberSet extends AbstractSet<String> {

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2018, 2024, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2018, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -42,6 +42,7 @@ package com.oracle.truffle.polyglot;
 
 import java.util.Objects;
 
+import com.oracle.truffle.api.CallTarget;
 import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.CompilerDirectives.CompilationFinal;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningRoot;
@@ -78,6 +79,22 @@ abstract class HostToGuestRootNode extends RootNode {
         EngineAccessor.NODES.setSharingLayer(this, language.sharing);
         this.layer = language.sharing;
         this.language = language.language;
+    }
+
+    static Object call(CallTarget target, Object... args) {
+        try {
+            return target.call(null, args);
+        } catch (Throwable t) {
+            throw PolyglotImpl.guestToHostExceptionExternal(((PolyglotLanguageContext) args[0]).getEngine(), t);
+        }
+    }
+
+    static Object callProfiled(CallTarget target, Object... args) {
+        try {
+            return EngineAccessor.RUNTIME.callProfiled(target, args);
+        } catch (Throwable t) {
+            throw PolyglotImpl.guestToHostExceptionExternal(((PolyglotLanguageContext) args[0]).getEngine(), t);
+        }
     }
 
     protected abstract Class<?> getReceiverType();
@@ -145,7 +162,7 @@ abstract class HostToGuestRootNode extends RootNode {
             CompilerDirectives.transferToInterpreterAndInvalidate();
             seenError = true;
         }
-        throw PolyglotImpl.guestToHostException(languageContext, e, entered);
+        throw PolyglotImpl.guestToHostExceptionInsideRoot(languageContext, e, entered);
     }
 
     protected abstract Object executeImpl(PolyglotLanguageContext languageContext, Object receiver, Object[] args);
