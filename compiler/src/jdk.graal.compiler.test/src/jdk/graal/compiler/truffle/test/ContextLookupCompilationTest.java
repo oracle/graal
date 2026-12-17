@@ -57,6 +57,7 @@ import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.nodes.ExplodeLoop;
 import com.oracle.truffle.api.nodes.RootNode;
 import com.oracle.truffle.runtime.OptimizedCallTarget;
+import com.oracle.truffle.tck.tests.TruffleTestAssumptions;
 
 import jdk.graal.compiler.nodes.FieldLocationIdentity;
 import jdk.graal.compiler.nodes.StructuredGraph;
@@ -365,6 +366,8 @@ public class ContextLookupCompilationTest extends PartialEvaluationTest {
 
     @Test
     public void testPreparedBoundContext() {
+        // Native Image requires preparation at image build time, not in the running test.
+        TruffleTestAssumptions.assumeNotAOT();
         AtomicReference<RootNode> warmed = new AtomicReference<>();
         Context.Preinitialized state = Engine.newBuilder(SHARED1).preinitializeContext(engine -> {
             try (Context warmup = Context.newBuilder().engine(engine).build()) {
