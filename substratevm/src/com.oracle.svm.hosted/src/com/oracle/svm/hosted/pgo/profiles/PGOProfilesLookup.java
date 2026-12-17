@@ -121,6 +121,29 @@ public interface PGOProfilesLookup {
     Optional<ProfiledValue<long[]>> getConditionalProfile(BytecodePosition callingContext);
 
     /**
+     * Reports how many profiled successor probabilities were actually matched to successors in the
+     * current graph. Implementations may use this for per-entry application accounting.
+     *
+     * @param callingContext the context the conditional profile was looked up for
+     * @param profiledSuccessors the number of successors the profile has
+     * @param appliedSuccessors the number of them that were matched to successors in the graph
+     */
+    default void recordConditionalProfileApplication(@SuppressWarnings("unused") BytecodePosition callingContext,
+                    @SuppressWarnings("unused") int profiledSuccessors, @SuppressWarnings("unused") int appliedSuccessors) {
+    }
+
+    /**
+     * Telemetry: a recorded receiver type that the closed-world analysis of this image rules out at
+     * the site. The analysis is right for this image; the record is not: it was made by another
+     * build, for example of an older version of the application, or comes from a merge with such a
+     * profile. The receiver is dropped.
+     *
+     * @param events the number of calls recorded for the receiver
+     */
+    default void recordImpossibleReceiver(@SuppressWarnings("unused") long events) {
+    }
+
+    /**
      * Get the sum of all the conditional profile values associated with the given method. A
      * conditional profile is associated with the method if it is found in a context where the given
      * method is the head of the context, i.e. the innermost method in the calling context.
@@ -151,6 +174,16 @@ public interface PGOProfilesLookup {
      */
     default Optional<Map<NodeSourcePosition, Long>> getSampleCounts() {
         return Optional.empty();
+    }
+
+    /**
+     * @return of the samples in {@link #getSampleCounts()}, those of stacks that continue beyond
+     *         their outermost frame because the sampler or the profile resolution cut them, by
+     *         stack; the outermost frame of such a stack is not an entry point. Empty if there
+     *         are none.
+     */
+    default Map<NodeSourcePosition, Long> getTruncatedSampleCounts() {
+        return Map.of();
     }
 
     /**

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2020, 2020, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2020, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -47,6 +47,8 @@ import jdk.graal.compiler.api.replacements.Fold;
 @SingletonTraits(access = AllAccess.class, layeredCallbacks = SingleLayer.class, layeredInstallationKind = InitialLayerOnly.class)
 public class ThreadListenerSupport {
     private ThreadListener[] listeners;
+    /** Whether {@link #registerFirst} was called, which is allowed once. */
+    @Platforms(Platform.HOSTED_ONLY.class) private boolean hasFirstListener;
 
     @Platforms(Platform.HOSTED_ONLY.class)
     public ThreadListenerSupport() {
@@ -62,9 +64,37 @@ public class ThreadListenerSupport {
         listeners[oldLength] = listener;
     }
 
+    /**
+     * Registers a listener that is called before every listener registered so far, and before every
+     * listener registered later, for the callbacks that run in registration order (such as
+     * {@link ThreadListener#afterThreadAttach}); the callbacks that run in reverse order call it
+     * last. Use it for a listener whose per-thread state instrumented code reads without checking
+     * that it exists, such as the PGO counter block: no other listener's callback can then run
+     * instrumented code before the state is set up. Listeners are called in an array order without
+     * any check, so this is the only way to have that order guaranteed.
+     */
+    @Platforms(Platform.HOSTED_ONLY.class)
+    public synchronized void registerFirst(ThreadListener listener) {
+        assert listener != null;
+        /* A second listener registered first would run before the first one, which relies on running first. */
+        VMError.guarantee(!hasFirstListener, "Only one thread listener can be registered first");
+        hasFirstListener = true;
+        ThreadListener[] newListeners = new ThreadListener[listeners.length + 1];
+        newListeners[0] = listener;
+        System.arraycopy(listeners, 0, newListeners, 1, listeners.length);
+        listeners = newListeners;
+    }
+
     @Fold(resolver = LayeredFoldResolver.InitialLayer.class)
     public static ThreadListenerSupport get() {
         return ImageSingletons.lookup(ThreadListenerSupport.class);
+    }
+
+    @Uninterruptible(reason = "Force that all listeners are uninterruptible.")
+    public void afterThreadAttach(IsolateThread isolateThread) {
+        for (ThreadListener listener : listeners) {
+            listener.afterThreadAttach(isolateThread);
+        }
     }
 
     @Uninterruptible(reason = "Force that all listeners are uninterruptible.")
@@ -96,6 +126,17 @@ public class ThreadListenerSupport {
         for (int i = listeners.length - 1; i >= 0; i--) {
             try {
                 listeners[i].afterThreadExit(isolateThread, javaThread);
+            } catch (Throwable e) {
+                throw VMError.shouldNotReachHere(e);
+            }
+        }
+    }
+
+    @Uninterruptible(reason = "Force that all listeners are uninterruptible.")
+    public void beforeThreadDetach(IsolateThread isolateThread) {
+        for (int i = listeners.length - 1; i >= 0; i--) {
+            try {
+                listeners[i].beforeThreadDetach(isolateThread);
             } catch (Throwable e) {
                 throw VMError.shouldNotReachHere(e);
             }

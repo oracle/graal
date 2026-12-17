@@ -27,6 +27,8 @@ package jdk.graal.compiler.phases.common.priorityinline;
 public class CallTreeState {
     private boolean inlinedSinceLastExpansion;
     private boolean expandedSinceLastRound;
+    /** Whether the last inlining round postponed an inline cache; see {@link #hasPostponedInLastRound}. */
+    private boolean postponedInLastRound;
     private int numMethodsInlined;
     private int priorityInliningPhaseRound;
 
@@ -47,6 +49,25 @@ public class CallTreeState {
 
     public boolean hasExpandedSinceLastRound() {
         return expandedSinceLastRound;
+    }
+
+    /**
+     * Whether the last inlining round postponed an inline cache until the call that produces its
+     * receiver is inlined. Such a cache needs another round even when no cutoff is left.
+     *
+     * @return {@code true} if the last round postponed a cache
+     */
+    public boolean hasPostponedInLastRound() {
+        return postponedInLastRound;
+    }
+
+    /**
+     * Records whether the current inlining round postponed an inline cache.
+     *
+     * @param postponed whether it did
+     */
+    public void setPostponedInLastRound(boolean postponed) {
+        this.postponedInLastRound = postponed;
     }
 
     public void setHasExpandedSinceLastRound(boolean expandedSinceLastRound) {
