@@ -142,6 +142,7 @@ public abstract class NativeContextExtension implements ContextExtension {
     public abstract Object bindSignature(LLVMFunctionCode function, Source signatureSource);
 
     public abstract Object bindSignature(long fnPtr, Source signatureSource);
+
     private static final String OS_NAME = System.getProperty("os.name").toLowerCase();
     private static final boolean IS_WINDOWS = OS_NAME.contains("windows");
     private static final boolean IS_MAC = OS_NAME.contains("mac");

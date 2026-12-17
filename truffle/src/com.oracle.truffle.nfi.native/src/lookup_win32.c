@@ -57,8 +57,8 @@ static void throwError(JNIEnv *env, jlong context) {
     DWORD lang = MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT);
     DWORD len;
 
-    len = FormatMessageA(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, NULL, error, lang, (LPSTR) &msg, 0,
-                         NULL);
+    len = FormatMessageA(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, NULL, error, lang, (LPSTR) &msg,
+                         0, NULL);
     if (len == 0 || msg == NULL) {
         /*
          * FormatMessageA does not have a message string for every error code, and it leaves the
