@@ -174,7 +174,7 @@ public class VectorMemorySuite {
         WasmMemory memory = createMemory(1);
         byte[] before = contents(memory);
         Object vector = vector();
-        for (long address : new long[]{-1, Long.MIN_VALUE, Long.MAX_VALUE, PAGE_SIZE - 15, PAGE_SIZE - 1, PAGE_SIZE}) {
+        for (long address : new long[]{-1, 1L << 32, Long.MIN_VALUE, Long.MAX_VALUE, PAGE_SIZE - 15, PAGE_SIZE - 1, PAGE_SIZE}) {
             Assert.assertThrows(WasmException.class, () -> MEMORY.load_i128(memory, null, address));
             Assert.assertThrows(WasmException.class, () -> MEMORY.store_i128(memory, null, address, vector));
             Assert.assertArrayEquals(before, contents(memory));
