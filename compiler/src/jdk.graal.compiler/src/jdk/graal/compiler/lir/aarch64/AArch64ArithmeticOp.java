@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2013, 2022, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2013, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -63,6 +63,7 @@ public enum AArch64ArithmeticOp {
     SMULH,
     UMULH,
     SMULL,
+    UMULL,
     SMNEGL,
     MADD,
     MSUB,
@@ -334,6 +335,7 @@ public enum AArch64ArithmeticOp {
             switch (op) {
                 case SMNEGL:
                 case SMULL:
+                case UMULL:
                     assert dstSize == 64 && src1Size == 32 && src2Size == 32 : Assertions.errorMessageContext("a", a, "b", b, "dstSize", dstSize, "src2Size", src2Size);
                     break;
                 case FADD:
@@ -397,6 +399,9 @@ public enum AArch64ArithmeticOp {
                     break;
                 case SMULL:
                     masm.smull(dst, src1, src2);
+                    break;
+                case UMULL:
+                    masm.umull(dst, src1, src2);
                     break;
                 case SMNEGL:
                     masm.smnegl(dst, src1, src2);
