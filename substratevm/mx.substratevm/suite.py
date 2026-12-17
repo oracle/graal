@@ -1205,14 +1205,20 @@ suite = {
                 "SVM_FOREIGN",
                 "compiler:GRAAL_TEST",
             ],
+            "requires": [
+                "jdk.unsupported",
+            ],
             "requiresConcealed" : {
                 "java.base" : [
                     "jdk.internal.module",
                 ],
                 "jdk.internal.vm.ci": [
+                    "jdk.vm.ci.aarch64",
+                    "jdk.vm.ci.amd64",
                     "jdk.vm.ci.code",
                     "jdk.vm.ci.meta",
                     "jdk.vm.ci.meta.annotation",
+                    "jdk.vm.ci.runtime",
                 ]
             },
             "checkstyle": "com.oracle.svm.test",
@@ -2274,6 +2280,7 @@ suite = {
                     "com.oracle.svm.core.graal.snippets           to jdk.graal.compiler",
                     "com.oracle.svm.hosted.fieldfolding           to jdk.graal.compiler",
                     "com.oracle.svm.hosted.phases                 to jdk.graal.compiler",
+                    "com.oracle.svm.hosted.pgo                    to jdk.graal.compiler",
                     "com.oracle.svm.hosted.reflect                to jdk.graal.compiler",
                 ],
                 "requires": [

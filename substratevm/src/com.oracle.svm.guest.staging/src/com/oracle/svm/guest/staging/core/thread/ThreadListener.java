@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2020, 2020, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2020, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -29,6 +29,18 @@ import org.graalvm.nativeimage.IsolateThread;
 import com.oracle.svm.shared.Uninterruptible;
 
 public interface ThreadListener {
+    /**
+     * Called from {@code VMThreads.attachCurrentThread} once the thread is registered, before the
+     * thread can execute any Java code and before it has a {@link Thread} object. This is the only
+     * callback that precedes every possible Java execution on the thread, including constructing
+     * the {@link Thread} object of a foreign thread. Implementations may only access image-heap
+     * objects and native memory.
+     */
+    @Uninterruptible(reason = "Thread state not set up.")
+    @SuppressWarnings("unused")
+    default void afterThreadAttach(IsolateThread isolateThread) {
+    }
+
     @Uninterruptible(reason = "Only uninterruptible code may be executed before the thread is fully started.")
     @SuppressWarnings("unused")
     default void afterThreadStart(IsolateThread isolateThread, Thread javaThread) {
@@ -52,5 +64,19 @@ public interface ThreadListener {
     @Uninterruptible(reason = "Only uninterruptible code may be executed after Thread.exit.")
     @SuppressWarnings("unused")
     default void afterThreadExit(IsolateThread isolateThread, Thread javaThread) {
+    }
+
+    /**
+     * Called from {@code VMThreads.detachCurrentThread} for every thread that detaches, after
+     * {@link #afterThreadExit} if the thread has a {@link Thread} object. A thread without one,
+     * such as a thread whose {@link Thread} object could not be created, gets no
+     * {@link #afterThreadExit}, so this is where state set up in {@link #afterThreadAttach} must be
+     * released. Implementations must not throw any exceptions and may only access image-heap
+     * objects and native memory. Called on listeners in the reverse order of
+     * {@link #afterThreadAttach}.
+     */
+    @Uninterruptible(reason = "Only uninterruptible code may be executed while the thread detaches.")
+    @SuppressWarnings("unused")
+    default void beforeThreadDetach(IsolateThread isolateThread) {
     }
 }
