@@ -40,18 +40,40 @@
  */
 package org.graalvm.wasm.test.suites.validation;
 
+import static org.graalvm.wasm.test.WasmTestUtils.hexStringToByteArray;
+import static org.graalvm.wasm.test.WasmTestUtils.runInWasmContext;
+
 import java.io.IOException;
 
 import org.graalvm.polyglot.Context;
 import org.graalvm.polyglot.PolyglotException;
 import org.graalvm.polyglot.Value;
+import org.graalvm.wasm.ModuleLimits;
+import org.graalvm.wasm.WasmLanguage;
 import org.graalvm.wasm.WasmType;
 import org.graalvm.wasm.constants.Mutability;
+import org.graalvm.wasm.exception.WasmException;
 import org.graalvm.wasm.test.AbstractBinarySuite;
 import org.junit.Assert;
 import org.junit.Test;
 
 public class ReferenceTypesValidationSuite extends AbstractBinarySuite {
+
+    @Test
+    public void testRecursiveGroupExceedsTypeLimit() {
+        // Two standalone function types followed by a recursive group of 64 function types.
+        byte[] binary = hexStringToByteArray("0061736d 01000000", "01 c901 03", "600000 600000", "4e 40", "600000".repeat(64));
+        int noLimit = Integer.MAX_VALUE;
+        ModuleLimits limits = new ModuleLimits(noLimit, 64, noLimit, noLimit, noLimit, noLimit, noLimit, noLimit, noLimit, noLimit, noLimit, noLimit, noLimit, noLimit, noLimit, noLimit, noLimit,
+                        noLimit, noLimit, noLimit, noLimit, noLimit);
+        try (Context context = Context.newBuilder(WasmLanguage.ID).build()) {
+            runInWasmContext(context, wasm -> {
+                WasmException error = Assert.assertThrows(WasmException.class, () -> wasm.readModule(binary, limits));
+                // Checking each type individually would report 65, the first type over the limit.
+                Assert.assertEquals("type count exceeds limit: 66 should be <= 64", error.getMessage());
+            });
+        }
+    }
 
     private static AbstractBinarySuite.BinaryBuilder getDefaultTableInitBuilder(String mainHexCode) {
         // (module
