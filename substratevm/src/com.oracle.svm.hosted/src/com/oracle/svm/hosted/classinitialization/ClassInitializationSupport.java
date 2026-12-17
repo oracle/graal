@@ -282,7 +282,7 @@ public class ClassInitializationSupport implements JVMCIRuntimeClassInitializati
      * Returns the computed init kind for {@code type}, which can differ from the configured init
      * kind returned by {@link #specifiedInitKindFor(ResolvedJavaType)}.
      */
-    InitKind computedInitKindFor(ResolvedJavaType type) {
+    public InitKind computedInitKindFor(ResolvedJavaType type) {
         return classInitKinds.get(normalizeType(type));
     }
 
