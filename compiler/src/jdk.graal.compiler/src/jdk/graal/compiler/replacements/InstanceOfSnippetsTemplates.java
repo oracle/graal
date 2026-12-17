@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2012, 2021, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2012, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -29,6 +29,7 @@ import static jdk.graal.compiler.nodes.calc.CompareNode.createCompareNode;
 import java.util.List;
 
 import jdk.graal.compiler.core.common.calc.CanonicalCondition;
+import jdk.graal.compiler.core.common.type.IntegerStamp;
 import jdk.graal.compiler.debug.Assertions;
 import jdk.graal.compiler.graph.Node;
 import jdk.graal.compiler.nodes.ConstantNode;
@@ -44,6 +45,7 @@ import jdk.graal.compiler.nodes.calc.ConditionalNode;
 import jdk.graal.compiler.nodes.calc.FloatingNode;
 import jdk.graal.compiler.nodes.java.InstanceOfDynamicNode;
 import jdk.graal.compiler.nodes.java.InstanceOfNode;
+import jdk.graal.compiler.nodes.spi.LoweringProvider;
 import jdk.graal.compiler.nodes.spi.LoweringTool;
 import jdk.graal.compiler.nodes.util.GraphUtil;
 import jdk.graal.compiler.options.OptionValues;
@@ -84,7 +86,7 @@ public abstract class InstanceOfSnippetsTemplates extends AbstractTemplates {
         for (Node usage : usages) {
             final StructuredGraph graph = (StructuredGraph) usage.graph();
 
-            InstanceOfUsageReplacer replacer = createReplacer(instanceOf, instantiation, usage, graph);
+            InstanceOfUsageReplacer replacer = createReplacer(instanceOf, instantiation, usage, graph, tool);
 
             if (instantiation.isInitialized()) {
                 // No need to re-instantiate the snippet - just re-use its result
@@ -105,10 +107,11 @@ public abstract class InstanceOfSnippetsTemplates extends AbstractTemplates {
      * Gets the specific replacer object used to replace the usage of an instanceof node with the
      * result of an instantiated instanceof snippet.
      */
-    protected InstanceOfUsageReplacer createReplacer(FloatingNode instanceOf, Instantiation instantiation, Node usage, final StructuredGraph graph) {
+    protected InstanceOfUsageReplacer createReplacer(FloatingNode instanceOf, Instantiation instantiation, Node usage, final StructuredGraph graph, LoweringTool tool) {
         InstanceOfUsageReplacer replacer;
 
-        final boolean mustMaterializeAsConditional = usage instanceof ConditionalNode cn && cn.trueValue().isConstant() && cn.falseValue().isConstant();
+        final boolean mustMaterializeAsConditional = usage instanceof ConditionalNode cn && cn.trueValue().isConstant() && cn.falseValue().isConstant() &&
+                        (instantiation.isInitialized() || canInstantiateWith(instanceOf, cn, tool));
         if (mustMaterializeAsConditional) {
             ConditionalNode c = (ConditionalNode) usage;
             replacer = new MaterializationUsageReplacer(instantiation, c.trueValue(), c.falseValue(), instanceOf, c);
@@ -126,6 +129,21 @@ public abstract class InstanceOfSnippetsTemplates extends AbstractTemplates {
             replacer = new NonMaterializationUsageReplacer(instantiation, trueValue, falseValue, instanceOf, usage);
         }
         return replacer;
+    }
+
+    /**
+     * Determines if the snippet can be instantiated with the constants of {@code conditional} as its
+     * result values. Any further usage of {@code instanceOf} may test the result against one of
+     * these constants (see {@link Instantiation#asCondition}), so in that case they must not be
+     * narrower than the {@linkplain LoweringProvider#smallestCompareWidth() smallest comparison}
+     * supported by the target.
+     */
+    private static boolean canInstantiateWith(FloatingNode instanceOf, ConditionalNode conditional, LoweringTool tool) {
+        if (instanceOf.hasExactlyOneUsage() || !(conditional.stamp(NodeView.DEFAULT) instanceof IntegerStamp stamp)) {
+            return true;
+        }
+        Integer smallestCompareWidth = tool.getLowerer().smallestCompareWidth();
+        return smallestCompareWidth != null && stamp.getBits() >= smallestCompareWidth;
     }
 
     /**
