@@ -306,16 +306,17 @@ public class ArrayIndexOfNode extends PureFunctionStubIntrinsicNode implements C
                         arrayLength.isJavaConstant() &&
                         fromIndex.isJavaConstant() &&
                         searchValuesConstant()) {
+            final JavaKind constantArrayKind = arrayPointer.stamp(NodeView.DEFAULT).javaType(tool.getMetaAccess()).getComponentType().getJavaKind();
+            final long byteOffset = arrayOffset.asJavaConstant().asLong() - tool.getMetaAccess().getArrayBaseOffset(constantArrayKind);
+            if (!stride.isAligned(byteOffset)) {
+                // readTypePunned takes a stride-scaled index and cannot represent an unaligned byte offset.
+                return this;
+            }
+
             final ConstantReflectionProvider provider = tool.getConstantReflection();
             final JavaConstant arrayConstant = arrayPointer.asJavaConstant();
-            final JavaKind constantArrayKind = arrayPointer.stamp(NodeView.DEFAULT).javaType(tool.getMetaAccess()).getComponentType().getJavaKind();
             final int actualArrayLength = provider.readArrayLength(arrayConstant);
-
-            // arrayOffset is given in bytes, scale it to the stride.
-            long arrayBaseOffsetBytesConstant = arrayOffset.asJavaConstant().asLong();
-            arrayBaseOffsetBytesConstant -= tool.getMetaAccess().getArrayBaseOffset(constantArrayKind);
-            final long arrayOffsetConstantScaled = arrayBaseOffsetBytesConstant >> stride.log2;
-
+            final long arrayOffsetConstantScaled = byteOffset >> stride.log2;
             final int arrayLengthConstant = arrayLength.asJavaConstant().asInt();
             final int fromIndexConstant = fromIndex.asJavaConstant().asInt();
             if (!ConstantReflectionUtil.boundsCheckTypePunned(arrayOffsetConstantScaled, arrayLengthConstant, stride, actualArrayLength, constantArrayKind) ||
