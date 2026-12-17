@@ -883,7 +883,12 @@ final class EspressoExternalVMAccess implements VMAccess {
     }
 
     private static Value lookupMetaObject(Context context, String name) {
-        Value result = context.getBindings("java").getMember(name);
+        Value result;
+        try {
+            result = context.getBindings("java").getMember(name);
+        } catch (PolyglotException e) {
+            throw throwHostException(e);
+        }
         JVMCIError.guarantee(result == null || result.isMetaObject(), "Unexpected result: %s", result);
         return result;
     }
