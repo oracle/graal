@@ -975,7 +975,7 @@ public abstract class PEGraphDecoder extends SimplifyingGraphDecoder {
 
     @SuppressWarnings("try")
     public void decode(ResolvedJavaMethod method) {
-        if (Options.PEReuseParameterStamps.getValue(graph.getOptions())) {
+        if (inlineInvokePlugins.length > 0 && Options.PEReuseParameterStamps.getValue(graph.getOptions())) {
             parameterStampCache = EconomicMap.create();
         }
         try (DebugContext.Scope scope = debug.scope("PEGraphDecode", graph)) {

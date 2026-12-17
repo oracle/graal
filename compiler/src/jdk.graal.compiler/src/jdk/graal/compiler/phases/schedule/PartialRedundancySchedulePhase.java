@@ -620,6 +620,7 @@ public final class PartialRedundancySchedulePhase extends BasePhase<CoreProvider
          * Asserts that the actual splits are not repeated in any control flow path.
          */
         private boolean assertNoReread(ArrayList<Node> splits, NodeMap<HIRBlock> currentNodeMap) {
+            // Reachability only matters between distinct read placements.
             if (splits.size() < 2) {
                 return true;
             }

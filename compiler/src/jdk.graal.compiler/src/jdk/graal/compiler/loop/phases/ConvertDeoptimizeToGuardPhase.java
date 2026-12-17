@@ -94,6 +94,10 @@ import jdk.vm.ci.meta.TriState;
  */
 public class ConvertDeoptimizeToGuardPhase extends PostRunCanonicalizationPhase<CoreProviders> implements RecursivePhase {
 
+    /**
+     * Preserve branches that serve or could become limit tests for counted loops so that later
+     * loop optimizations can use them. Loop-free graphs skip this analysis regardless of this flag.
+     */
     private final boolean considerCountedExits;
 
     public ConvertDeoptimizeToGuardPhase(CanonicalizerPhase canonicalizer) {
