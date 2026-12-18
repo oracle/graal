@@ -435,7 +435,8 @@ _native_unittest_features = '--features=' + ','.join(('com.oracle.svm.test.junit
                                                       'com.oracle.svm.test.junit.nativeimage.services.SecurityServiceTest$TestFeature',
                                                       'com.oracle.svm.test.junit.nativeimage.ReflectionRegistrationTest$TestFeature',
                                                       'com.oracle.svm.test.junit.nativeimage.foreign.ForeignTests$TestFeature',
-                                                      'com.oracle.svm.test.junit.nativeimage.BootstrapMethodTest$TestFeature'))
+                                                      'com.oracle.svm.test.junit.nativeimage.BootstrapMethodTest$TestFeature',
+                                                      'com.oracle.svm.test.junit.nativeimage.TrustedFinalFieldTest$TestFeature'))
 
 IMAGE_ASSERTION_FLAGS = svm_experimental_options(['-H:+VerifyGraalGraphs', '-H:+VerifyPhases'])
 RUNTIME_CLASSLOADERS_INIT_ARG = '--initialize-at-run-time=jdk.internal.loader.ClassLoaders'
