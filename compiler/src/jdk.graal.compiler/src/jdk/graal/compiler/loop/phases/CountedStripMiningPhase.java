@@ -40,9 +40,6 @@ import org.graalvm.collections.EconomicMap;
 import org.graalvm.collections.EconomicSet;
 import org.graalvm.collections.MapCursor;
 
-import jdk.graal.compiler.vector.phases.LoopVectorizationPhase;
-import jdk.graal.compiler.vector.replacements.VectorIntrinsics;
-
 import jdk.graal.compiler.core.common.GraalOptions;
 import jdk.graal.compiler.core.common.NumUtil;
 import jdk.graal.compiler.core.common.PermanentBailoutException;
@@ -158,6 +155,8 @@ import jdk.graal.compiler.phases.schedule.SchedulePhase.SchedulingStrategy;
 import jdk.graal.compiler.phases.tiers.MidTierContext;
 import jdk.graal.compiler.phases.util.GraphOrder;
 import jdk.graal.compiler.replacements.nodes.LogNode;
+import jdk.graal.compiler.vector.phases.LoopVectorizationPhase;
+import jdk.graal.compiler.vector.replacements.VectorIntrinsics;
 
 /**
  * Implements the GraalVM Counted Loop Strip Mining optimization.
@@ -1388,18 +1387,17 @@ public class CountedStripMiningPhase extends BasePhase<MidTierContext> {
 
         debug.dump(DebugContext.VERY_DETAILED_LEVEL, graph, "After setting new stamp for inner counter phi %s", innerCounterPhi);
 
-        BinaryArithmeticNode<?> innerOp = getOpFromIV(counter);
-        // copy the outer op to have a new node to avoid changing any outer derived iv if we are
-        // handling an inverted loop
-        BinaryArithmeticNode<?> outerOp = (BinaryArithmeticNode<?>) outer.getDuplicatedNode(innerOp).copyWithInputs();
-
+        /*
+         * Keep using the existing inner IV update op to apply the original stride.
+         * Count inner trips with a separate AddNode.
+         */
+        BinaryArithmeticNode<?> outerOp = getOpFromIV(counter);
         ValueNode newInnerOp = new AddNode(innerCounterPhi, forConstantVal(stride, counterStamp, graph));
 
-        innerCounterPhi.replaceAllInputs(innerOp, graph.addWithoutUnique(newInnerOp));
+        innerCounterPhi.replaceAllInputs(outerOp, graph.addWithoutUnique(newInnerOp));
         debug.dump(DebugContext.VERY_DETAILED_LEVEL, graph, "After setting inner loop bounds");
 
-        final ValuePhiNode innerStridePhi = offsetInnerPhiUsagesWithNewStripMinedCounterPhi(graph, outerCounterPhi, innerBegin, outerOp, innerCounterPhi, newInnerCondition, newInnerOp,
-                        innerCounterPhiLimitCheckedVal);
+        final ValuePhiNode innerStridePhi = offsetInnerPhiUsagesWithNewStripMinedCounterPhi(graph, outerCounterPhi, innerBegin, outerOp, innerCounterPhi, newInnerCondition, newInnerOp);
 
         GraphUtil.killCFG(originalOuterBodyBegin);
         debug.dump(DebugContext.VERY_DETAILED_LEVEL, graph, "After killing outer loop body");
@@ -1734,7 +1732,7 @@ public class CountedStripMiningPhase extends BasePhase<MidTierContext> {
      */
     private static ValuePhiNode offsetInnerPhiUsagesWithNewStripMinedCounterPhi(StructuredGraph graph, ValuePhiNode outerCounterPhi, LoopBeginNode innerBegin,
                     BinaryArithmeticNode<?> outerOp,
-                    ValuePhiNode innerCounterPhi, ValueNode newInnerCondition, ValueNode newInnerOp, ValueNode innerOpDerivedIvVal) {
+                    ValuePhiNode innerCounterPhi, ValueNode newInnerCondition, ValueNode newInnerOp) {
 
         final DebugContext debug = graph.getDebug();
         debug.dump(DebugContext.VERY_DETAILED_LEVEL, graph, "Before offset phis.");
@@ -1748,19 +1746,20 @@ public class CountedStripMiningPhase extends BasePhase<MidTierContext> {
         innerStridePhi.addInput(outerCounterPhi);
         innerStridePhi.addInput(outerOp);
         for (Node usage : innerCounterPhi.usages().snapshot()) {
-            if (usage != newInnerCondition && usage != newInnerOp && usage != innerOpDerivedIvVal) {
+            if (usage != newInnerCondition && usage != newInnerOp) {
                 usage.replaceAllInputs(innerCounterPhi, innerStridePhi);
             }
         }
 
         debug.dump(DebugContext.VERY_DETAILED_LEVEL, graph, "After creating offset inner loop counter for base phi");
 
-        for (Node usage : innerOpDerivedIvVal.usages().snapshot()) {
-            if (usage != newInnerCondition && usage != newInnerOp) {
-                usage.replaceAllInputs(innerOpDerivedIvVal, outerOp);
-            }
-        }
-        debug.dump(DebugContext.VERY_DETAILED_LEVEL, graph, "After offset phis.");
+        /*
+         * There is no need to rewire the usages of the original limit-checked value (counter.valueNode()).
+         * In head-counted loops, the original limit-checked value is the innerCounterPhi. The above
+         * loop already rewires the usages to innerStridePhi.
+         * In tail-counted loops, the original limit-checked value is outerOp, which is already the
+         * intended value.
+         */
 
         return innerStridePhi;
     }
