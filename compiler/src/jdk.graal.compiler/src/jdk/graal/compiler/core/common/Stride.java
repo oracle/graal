@@ -57,6 +57,14 @@ public enum Stride {
     }
 
     /**
+     * Returns whether {@code byteOffset} is an exact multiple of this stride and can therefore be
+     * converted to a stride-scaled index without losing low bits.
+     */
+    public boolean isAligned(long byteOffset) {
+        return (byteOffset & (value - 1)) == 0;
+    }
+
+    /**
      * Creates a {@link Stride} for the scaling factor in {@code scale}.
      */
     public static Stride fromInt(int scale) {

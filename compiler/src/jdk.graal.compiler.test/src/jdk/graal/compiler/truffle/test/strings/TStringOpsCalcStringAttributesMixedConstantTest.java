@@ -64,6 +64,14 @@ public class TStringOpsCalcStringAttributesMixedConstantTest extends TStringOpsC
         test("runTestMethod", arrayA, offsetA, lengthA, false);
     }
 
+    @Test
+    public void testUnalignedUTF16() {
+        // The UTF-16 code unit at offset 1 is zero, but the one at offset 0 is non-ASCII in either byte order.
+        setTestCase(new Object[]{new byte[]{-1, 0, 0}, 1, 1});
+        setConstantArgs(arrayA, offsetA, lengthA);
+        test("runTestMethod", arrayA, offsetA, lengthA, true);
+    }
+
     public static long runTestMethod(byte[] array, long offset, int length, boolean condition) throws Throwable {
         if (condition) {
             return (long) calcUTF16.invokeExact(DUMMY_LOCATION, array, offset, length, false);

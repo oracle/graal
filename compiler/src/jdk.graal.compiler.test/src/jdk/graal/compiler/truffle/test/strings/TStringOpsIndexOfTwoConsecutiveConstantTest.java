@@ -28,6 +28,8 @@ import java.util.List;
 
 import org.junit.Test;
 
+import jdk.graal.compiler.core.common.Stride;
+import jdk.graal.compiler.nodes.StructuredGraph;
 import jdk.graal.compiler.replacements.nodes.ArrayIndexOfNode;
 
 public class TStringOpsIndexOfTwoConsecutiveConstantTest extends TStringOpsIndexOfConstantTest<ArrayIndexOfNode> {
@@ -43,6 +45,20 @@ public class TStringOpsIndexOfTwoConsecutiveConstantTest extends TStringOpsIndex
     @Test
     public void testIndexOfTwoConsecutive() {
         testParameterized(data(), this::testIndexOfTwoConsecutiveCase);
+    }
+
+    @Test
+    public void testUnalignedIndexOfTwoConsecutive() {
+        // Both UTF-16 code units are zero at byte offset 1, but not at offset 0.
+        testIndexOfTwoConsecutiveCase(new Object[]{new byte[]{-1, 0, 0, 0, 0}, 1, 2, 1, 0, 0, 0, 0, 0});
+    }
+
+    @Override
+    protected void checkLowTierGraph(StructuredGraph graph) {
+        // Unaligned searches must return the correct result but need not fold.
+        if (Stride.fromLog2(stride).isAligned(offsetA - byteArrayBaseOffset())) {
+            super.checkLowTierGraph(graph);
+        }
     }
 
     private void testIndexOfTwoConsecutiveCase(Object[] args) {

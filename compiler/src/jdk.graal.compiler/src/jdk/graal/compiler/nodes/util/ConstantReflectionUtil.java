@@ -188,7 +188,7 @@ public final class ConstantReflectionUtil {
     public static Integer startIndex(CanonicalizerTool tool, ValueNode array, JavaConstant offset, Stride stride, ArrayBaseOffsetProvider arrayBaseOffsetProvider) {
         JavaKind arrayKind = array.stamp(NodeView.DEFAULT).javaType(tool.getMetaAccess()).getComponentType().getJavaKind();
         long elementOffset = offset.asLong() - arrayBaseOffsetProvider.getArrayBaseOffset(tool.getMetaAccess(), array, arrayKind);
-        if (elementOffset % stride.value != 0) {
+        if (!stride.isAligned(elementOffset)) {
             return null;
         }
         return (int) (elementOffset / stride.value);

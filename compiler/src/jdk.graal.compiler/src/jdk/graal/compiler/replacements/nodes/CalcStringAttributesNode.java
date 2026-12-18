@@ -165,16 +165,17 @@ public final class CalcStringAttributesNode extends PureFunctionStubIntrinsicNod
         // check if all parameters are constant
         if (ConstantReflectionUtil.isStableJavaArray(array) && offset.isJavaConstant() && length.isJavaConstant()) {
             final Stride stride = encoding.stride;
+            final JavaKind constantArrayKind = array.stamp(NodeView.DEFAULT).javaType(tool.getMetaAccess()).getComponentType().getJavaKind();
+            final long byteOffset = offset.asJavaConstant().asLong() - tool.getMetaAccess().getArrayBaseOffset(constantArrayKind);
+            if (!stride.isAligned(byteOffset)) {
+                // readTypePunned takes a stride-scaled index and cannot represent an unaligned byte offset.
+                return this;
+            }
+
             final ConstantReflectionProvider provider = tool.getConstantReflection();
             final JavaConstant arrayConstant = array.asJavaConstant();
-            final JavaKind constantArrayKind = array.stamp(NodeView.DEFAULT).javaType(tool.getMetaAccess()).getComponentType().getJavaKind();
-            int actualArrayLength = provider.readArrayLength(arrayConstant);
-
-            // arrayOffset is given in bytes, scale it to the stride.
-            long arrayBaseOffsetBytesConstant = offset.asJavaConstant().asLong();
-            arrayBaseOffsetBytesConstant -= tool.getMetaAccess().getArrayBaseOffset(constantArrayKind);
-            final long offsetConstantScaled = arrayBaseOffsetBytesConstant >> stride.log2;
-
+            final int actualArrayLength = provider.readArrayLength(arrayConstant);
+            final long offsetConstantScaled = byteOffset >> stride.log2;
             final int lengthConstant = length.asJavaConstant().asInt();
             if (!ConstantReflectionUtil.boundsCheckTypePunned(offsetConstantScaled, lengthConstant, stride, actualArrayLength, constantArrayKind)) {
                 /*
