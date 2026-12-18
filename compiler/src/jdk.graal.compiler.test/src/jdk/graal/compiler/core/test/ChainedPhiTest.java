@@ -26,11 +26,18 @@ package jdk.graal.compiler.core.test;
 
 import jdk.graal.compiler.api.directives.GraalDirectives;
 import jdk.graal.compiler.core.common.GraalOptions;
+import jdk.graal.compiler.core.common.type.StampFactory;
 import jdk.graal.compiler.core.phases.MidTier;
 import jdk.graal.compiler.loop.phases.LoopInversionPhase;
 import jdk.graal.compiler.nodes.ChainedPhiValueSplitNode;
+import jdk.graal.compiler.nodes.ConstantNode;
+import jdk.graal.compiler.nodes.LoopBeginNode;
 import jdk.graal.compiler.nodes.StructuredGraph;
+import jdk.graal.compiler.nodes.ValuePhiNode;
 import jdk.graal.compiler.options.OptionValues;
+import jdk.graal.compiler.phases.common.BreakChainedPhisPhase;
+import jdk.vm.ci.meta.JavaKind;
+import org.junit.Assert;
 import org.junit.Test;
 
 public class ChainedPhiTest extends GraalCompilerTest {
@@ -83,6 +90,42 @@ public class ChainedPhiTest extends GraalCompilerTest {
     public void test2() {
         StructuredGraph graph = getFinalGraph("snippet2");
         assertTrue(graph.getNodes().filter(ChainedPhiValueSplitNode.class).isNotEmpty());
+    }
+
+    public static int unchainedSnippet(int count) {
+        for (int i = 0; i < count; i++) {
+            GraalDirectives.sideEffect();
+        }
+        return count;
+    }
+
+    @Test
+    public void testNoChainedPhis() {
+        StructuredGraph graph = parseEager("unchainedSnippet", StructuredGraph.AllowAssumptions.YES);
+        Assert.assertNull(graph.getLastSchedule());
+        new BreakChainedPhisPhase().apply(graph);
+        Assert.assertNull(graph.getLastSchedule());
+    }
+
+    @Test
+    public void testUnusedChainedPhis() {
+        StructuredGraph graph = parseEager("unchainedSnippet", StructuredGraph.AllowAssumptions.YES);
+        LoopBeginNode loop = graph.getNodes(LoopBeginNode.TYPE).first();
+        ValuePhiNode first = graph.addWithoutUnique(new ValuePhiNode(StampFactory.forKind(JavaKind.Int), loop));
+        ValuePhiNode second = graph.addWithoutUnique(new ValuePhiNode(StampFactory.forKind(JavaKind.Int), loop));
+        ConstantNode zero = ConstantNode.forInt(0, graph);
+        for (int i = 0; i < loop.forwardEndCount(); i++) {
+            first.addInput(zero);
+            second.addInput(zero);
+        }
+        for (int i = 0; i < loop.getLoopEndCount(); i++) {
+            first.addInput(second);
+            second.addInput(first);
+        }
+        new BreakChainedPhisPhase().apply(graph);
+        Assert.assertTrue(first.isDeleted());
+        Assert.assertTrue(second.isDeleted());
+        Assert.assertTrue(graph.getNodes().filter(ChainedPhiValueSplitNode.class).isEmpty());
     }
 
 }

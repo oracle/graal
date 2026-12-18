@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2016, 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2016, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -143,18 +143,14 @@ public abstract class JavaConstantFieldProvider implements ConstantFieldProvider
     }
 
     protected boolean isPrimitiveBoxingCacheField(ResolvedJavaField field) {
-        if (isArray(field) && field.isFinal() && field.getName().equals("cache")) {
-            ResolvedJavaType type = field.getDeclaringClass();
-            String typeName = type.getName();
-            if (typeName.equals("Ljava/lang/Character$CharacterCache;") ||
-                            typeName.equals("Ljava/lang/Byte$ByteCache;") ||
-                            typeName.equals("Ljava/lang/Short$ShortCache;") ||
-                            typeName.equals("Ljava/lang/Integer$IntegerCache;") ||
-                            typeName.equals("Ljava/lang/Long$LongCache;")) {
-                return true;
-            }
+        if (!isArray(field) || !field.isFinal()) {
+            return false;
         }
-        return false;
+        return switch (field.getDeclaringClass().getName()) {
+            case "Ljava/lang/Character$CharacterCache;", "Ljava/lang/Byte$ByteCache;", "Ljava/lang/Short$ShortCache;",
+                            "Ljava/lang/Integer$IntegerCache;", "Ljava/lang/Long$LongCache;" -> field.getName().equals("cache");
+            default -> false;
+        };
     }
 
     protected boolean isDefaultStableField(ResolvedJavaField field, ConstantFieldTool<?> tool) {
@@ -189,28 +185,19 @@ public abstract class JavaConstantFieldProvider implements ConstantFieldProvider
     private final ResolvedJavaField stringHashField;
 
     protected boolean isWellKnownImplicitStableField(ResolvedJavaField field) {
-        if (isArray(field) && field.isFinal() && field.getName().equals("cache")) {
-            ResolvedJavaType type = field.getDeclaringClass();
-            String typeName = type.getName();
-            if (typeName.equals("Ljdk/incubator/vector/VectorOperators$ImplCache;")) {
-                return true;
-            }
+        if (field.equals(stringValueField)) {
+            return true;
         }
-        if (field.getName().equals("dummyVector")) {
-            ResolvedJavaType type = field.getDeclaringClass();
-            String typeName = type.getName();
-            if (typeName.equals("Ljdk/incubator/vector/AbstractSpecies;")) {
-                return true;
+        // Avoid resolving field names for declaring classes that have no implicit stable fields.
+        return switch (field.getDeclaringClass().getName()) {
+            case "Ljdk/incubator/vector/VectorOperators$ImplCache;" -> isArray(field) && field.isFinal() && field.getName().equals("cache");
+            case "Ljdk/incubator/vector/AbstractSpecies;" -> field.getName().equals("dummyVector");
+            case "Ljdk/incubator/vector/LaneType;" -> {
+                String name = field.getName();
+                yield name.equals("asIntegral") || name.equals("asFloating");
             }
-        }
-        if (field.getName().equals("asIntegral") || field.getName().equals("asFloating")) {
-            ResolvedJavaType type = field.getDeclaringClass();
-            String typeName = type.getName();
-            if (typeName.equals("Ljdk/incubator/vector/LaneType;")) {
-                return true;
-            }
-        }
-        return field.equals(stringValueField);
+            default -> false;
+        };
     }
 
     @Override

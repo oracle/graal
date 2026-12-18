@@ -271,29 +271,18 @@ public class DuplicationSimulationUtil {
         return outSideUsages;
     }
 
-    @SuppressWarnings("fallthrough")
     private static int usageCountForNode(MergeNode merge, Node duplicated, EconomicSet<Node> inRegionNodes) {
         int outsideUsages = 0;
         EnumSet<InputType> allowedUsageTypes = duplicated.getNodeClass().getAllowedUsageTypes();
         if (allowedUsageTypes.size() > 1) {
             for (Node usage : duplicated.usages()) {
-                if (!inRegionNodes.contains(usage)) {
+                // Existing phis at the original merge do not require a new phi.
+                if (!inRegionNodes.contains(usage) && !merge.isPhiAtMerge(usage)) {
                     for (Position pos : usage.inputPositions()) {
                         if (pos.get(usage) == duplicated) {
                             InputType inputType = pos.getInputType();
                             switch (inputType) {
-                                case Association:
-                                    /*
-                                     * The usage is a phi at the original merge, no additional phi
-                                     * is required.
-                                     */
-                                    if (merge.isPhiAtMerge(usage)) {
-                                        break;
-                                    }
-                                    // fall through
-                                case Extension:
-                                case Condition:
-                                case State: {
+                                case Association, Extension, Condition, State: {
                                     /*
                                      * We ignore special nodes here, and do not compute the full
                                      * transitive closure for state nodes. As this may be compile
@@ -310,12 +299,8 @@ public class DuplicationSimulationUtil {
                                 case Anchor:
                                     // no phi required, will be re-routed
                                     break;
-                                case Guard:
-                                case Memory:
-                                case Value: {
-                                    if (!merge.isPhiAtMerge(usage)) {
-                                        outsideUsages++;
-                                    }
+                                case Guard, Memory, Value: {
+                                    outsideUsages++;
                                 }
                             }
                         }
@@ -324,7 +309,7 @@ public class DuplicationSimulationUtil {
             }
         } else {
             for (Node usage : duplicated.usages()) {
-                if (!inRegionNodes.contains(usage)) {
+                if (!inRegionNodes.contains(usage) && !merge.isPhiAtMerge(usage)) {
                     /*
                      * we found one usage outside, we will create one phi for it
                      */

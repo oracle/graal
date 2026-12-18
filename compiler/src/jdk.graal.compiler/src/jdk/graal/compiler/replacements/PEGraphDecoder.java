@@ -42,6 +42,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 
+import org.graalvm.collections.EconomicMap;
 import org.graalvm.collections.Pair;
 
 import jdk.graal.compiler.api.replacements.Fold;
@@ -180,6 +181,9 @@ public abstract class PEGraphDecoder extends SimplifyingGraphDecoder {
     private static final TimerKey TrySimplifyCallTarget = DebugContext.timer("PartialEvaluation-TrySimplifyCallTarget").doc("Time spent in trying to simplify a call target.");
 
     public static class Options {
+        @Option(help = "Reuse parameter stamps for a callee within a single PE decode.", type = OptionType.Debug)//
+        public static final OptionKey<Boolean> PEReuseParameterStamps = new OptionKey<>(true);
+
         @Option(help = "Maximum inlining depth during partial evaluation before reporting an infinite recursion")//
         public static final OptionKey<Integer> InliningDepthError = new OptionKey<>(1000);
 
@@ -901,6 +905,12 @@ public abstract class PEGraphDecoder extends SimplifyingGraphDecoder {
     protected final SourceLanguagePositionProvider sourceLanguagePositionProvider;
     protected final boolean needsExplicitException;
     private final boolean forceLink;
+    /*
+     * Cached stamps retain the precision of the first lookup. Loading a class can make a later
+     * lookup more precise. The original broad stamp remains valid. The first lookup records
+     * speculative assumptions on the graph, which HotSpot checks at code installation.
+     */
+    private EconomicMap<ResolvedJavaMethod, Stamp[]> parameterStampCache;
 
     /**
      * Creates a new PEGraphDecoder.
@@ -965,6 +975,9 @@ public abstract class PEGraphDecoder extends SimplifyingGraphDecoder {
 
     @SuppressWarnings("try")
     public void decode(ResolvedJavaMethod method) {
+        if (inlineInvokePlugins.length > 0 && Options.PEReuseParameterStamps.getValue(graph.getOptions())) {
+            parameterStampCache = EconomicMap.create();
+        }
         try (DebugContext.Scope scope = debug.scope("PEGraphDecode", graph)) {
             EncodedGraph encodedGraph = lookupEncodedGraph(method);
             recordGraphElements(encodedGraph, null);
@@ -979,6 +992,8 @@ public abstract class PEGraphDecoder extends SimplifyingGraphDecoder {
             assert graph.verify();
         } catch (Throwable t) {
             throw debug.handle(t);
+        } finally {
+            parameterStampCache = null;
         }
 
         try {
@@ -1366,7 +1381,7 @@ public abstract class PEGraphDecoder extends SimplifyingGraphDecoder {
          * stamps, which can be caused by e.g. invokes with an unresolved return type, or OSRLocals
          * which always have an unrestricted stamp.
          */
-        Stamp[] paramStamps = StampFactory.createParameterStamps(graph.getAssumptions(), inlineMethod);
+        Stamp[] paramStamps = parameterStampCache == null ? StampFactory.createParameterStamps(graph.getAssumptions(), inlineMethod) : cachedParameterStamps(inlineMethod);
         assert paramStamps.length == arguments.length : "Invoke arguments and parameters have different counts";
         for (int i = 0; i < paramStamps.length; i++) {
             Stamp argStamp = arguments[i].stamp(NodeView.DEFAULT);
@@ -1394,6 +1409,15 @@ public abstract class PEGraphDecoder extends SimplifyingGraphDecoder {
          * Do the actual inlining by returning the initial loop scope for the inlined method scope.
          */
         return inlineLoopScope;
+    }
+
+    private Stamp[] cachedParameterStamps(ResolvedJavaMethod method) {
+        Stamp[] stamps = parameterStampCache.get(method);
+        if (stamps == null) {
+            stamps = StampFactory.createParameterStamps(graph.getAssumptions(), method);
+            parameterStampCache.put(method, stamps);
+        }
+        return stamps;
     }
 
     protected FixedWithNextNode afterMethodScopeCreation(@SuppressWarnings("unused") PEMethodScope inlineScope, FixedWithNextNode predecessor) {

@@ -602,6 +602,10 @@ public final class PartialRedundancySchedulePhase extends BasePhase<CoreProvider
         private boolean assertNoReread(ArrayList<UsageNode> splits) {
             for (UsageNode split : splits) {
                 GraalError.guarantee(split.isLeaf() && !split.usages.isEmpty(), "invalid split at block %d", split.block.getId());
+                // A single placement cannot introduce a second read.
+                if (splits.size() == 1) {
+                    continue;
+                }
                 BitSet reachableBlocks = getReachableBlocks(split.block);
                 for (UsageNode otherSplit : splits) {
                     if (split != otherSplit && reachableBlocks.get(otherSplit.block.getId())) {
@@ -616,6 +620,10 @@ public final class PartialRedundancySchedulePhase extends BasePhase<CoreProvider
          * Asserts that the actual splits are not repeated in any control flow path.
          */
         private boolean assertNoReread(ArrayList<Node> splits, NodeMap<HIRBlock> currentNodeMap) {
+            // Reachability only matters between distinct read placements.
+            if (splits.size() < 2) {
+                return true;
+            }
             for (Node split : splits) {
                 BitSet reachableBlocks = getReachableBlocks(currentNodeMap.get(split));
                 for (Node otherSplit : splits) {

@@ -94,6 +94,10 @@ import jdk.vm.ci.meta.TriState;
  */
 public class ConvertDeoptimizeToGuardPhase extends PostRunCanonicalizationPhase<CoreProviders> implements RecursivePhase {
 
+    /**
+     * Preserve branches that serve or could become limit tests for counted loops so that later
+     * loop optimizations can use them. Loop-free graphs skip this analysis regardless of this flag.
+     */
     private final boolean considerCountedExits;
 
     public ConvertDeoptimizeToGuardPhase(CanonicalizerPhase canonicalizer) {
@@ -117,6 +121,8 @@ public class ConvertDeoptimizeToGuardPhase extends PostRunCanonicalizationPhase<
     @Override
     @SuppressWarnings("try")
     protected void run(final StructuredGraph graph, final CoreProviders context) {
+        // Guard conversion can remove loops but never introduces new loop headers.
+        boolean checkCountedExits = considerCountedExits && graph.hasLoops();
         LazyValue<LoopsData> lazyLoops = new LazyValue<>(() -> context.getLoopsDataProvider().getLoopsData(graph));
 
         if (GraalOptions.GuardPriorities.getValue(graph.getOptions())) {
@@ -154,15 +160,15 @@ public class ConvertDeoptimizeToGuardPhase extends PostRunCanonicalizationPhase<
              * while the low-priority deopt does not invalidate.
              */
             for (GuardPriority priority : GuardPriority.values()) {
-                propagateDeoptimizationsUpwards(graph, context, lazyLoops, priority);
+                propagateDeoptimizationsUpwards(graph, context, lazyLoops, priority, checkCountedExits);
             }
         } else {
-            propagateDeoptimizationsUpwards(graph, context, lazyLoops, null);
+            propagateDeoptimizationsUpwards(graph, context, lazyLoops, null, checkCountedExits);
         }
         if (context != null) {
             for (FixedGuardNode fixedGuard : graph.getNodes(FixedGuardNode.TYPE)) {
                 try (DebugCloseable closable = fixedGuard.withNodeSourcePosition()) {
-                    trySplitFixedGuard(fixedGuard, context, lazyLoops, considerCountedExits);
+                    trySplitFixedGuard(fixedGuard, context, lazyLoops, checkCountedExits);
                 }
             }
         }
@@ -178,7 +184,7 @@ public class ConvertDeoptimizeToGuardPhase extends PostRunCanonicalizationPhase<
      * current deopt's metadata and will therefore have the same priority. The traversal will visit them too.
      */
     @SuppressWarnings("try")
-    private void propagateDeoptimizationsUpwards(StructuredGraph graph, CoreProviders context, LazyValue<LoopsData> lazyLoops, GuardPriority priority) {
+    private static void propagateDeoptimizationsUpwards(StructuredGraph graph, CoreProviders context, LazyValue<LoopsData> lazyLoops, GuardPriority priority, boolean checkCountedExits) {
         for (DeoptimizeNode d : graph.getNodes(DeoptimizeNode.TYPE)) {
             assert d.isAlive();
             if (!d.mayConvertToGuard()) {
@@ -188,7 +194,7 @@ public class ConvertDeoptimizeToGuardPhase extends PostRunCanonicalizationPhase<
                 continue;
             }
             try (DebugCloseable closable = d.withNodeSourcePosition()) {
-                propagateFixed(d, d, context, lazyLoops, considerCountedExits);
+                propagateFixed(d, d, context, lazyLoops, checkCountedExits);
             }
         }
     }

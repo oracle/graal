@@ -35,6 +35,7 @@ import jdk.graal.compiler.core.gen.DebugInfoBuilder;
 import jdk.graal.compiler.debug.Assertions;
 import jdk.graal.compiler.debug.GraalError;
 import jdk.graal.compiler.graph.GraalGraphError;
+import jdk.graal.compiler.graph.NodeBitMap;
 import jdk.graal.compiler.graph.NodeSourcePosition;
 import jdk.graal.compiler.hotspot.meta.DefaultHotSpotLoweringProvider;
 import jdk.graal.compiler.lir.LIRFrameState;
@@ -72,6 +73,7 @@ public class HotSpotDebugInfoBuilder extends DebugInfoBuilder {
     private final JavaConstant noSpeculation;
 
     private int maxInterpreterFrameSize;
+    private NodeBitMap sizedFrameStates;
 
     private HotSpotCodeCacheProvider codeCacheProvider;
 
@@ -224,7 +226,17 @@ public class HotSpotDebugInfoBuilder extends DebugInfoBuilder {
             raiseInvalidFrameStateError(state);
         }
         BytecodeFrame result = super.computeFrameForState(node, state);
-        maxInterpreterFrameSize = Math.max(maxInterpreterFrameSize, codeCacheProvider.interpreterFrameSize(result));
+        if (sizedFrameStates == null) {
+            sizedFrameStates = state.graph().createNodeBitMap();
+        }
+        // The VM sizes the entire caller chain using frame metadata. Repeated states
+        // still need fresh debug values, but their size is already covered by the maximum.
+        if (!sizedFrameStates.isMarkedAndGrow(state)) {
+            maxInterpreterFrameSize = Math.max(maxInterpreterFrameSize, codeCacheProvider.interpreterFrameSize(result));
+            sizedFrameStates.mark(state);
+        } else {
+            assert codeCacheProvider.interpreterFrameSize(result) <= maxInterpreterFrameSize : state;
+        }
         return result;
     }
 

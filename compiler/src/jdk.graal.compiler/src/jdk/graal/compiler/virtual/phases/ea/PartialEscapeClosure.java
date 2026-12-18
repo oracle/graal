@@ -260,21 +260,45 @@ public abstract class PartialEscapeClosure<BlockT extends PartialEscapeBlockStat
         return false;
     }
 
-    private final class CollectVirtualObjectsClosure2 implements VirtualState.NodePositionClosure<Node> {
+    private final class CollectVirtualObjectsClosure implements VirtualState.NodePositionClosure<Node> {
         private final EconomicSet<VirtualObjectNode> virtual;
         private final GraphEffectList effects;
         private final PartialEscapeBlockState<?> state;
 
-        private CollectVirtualObjectsClosure2(EconomicSet<VirtualObjectNode> virtual, GraphEffectList effects, PartialEscapeBlockState<?> state) {
+        private CollectVirtualObjectsClosure(EconomicSet<VirtualObjectNode> virtual, GraphEffectList effects, PartialEscapeBlockState<?> state) {
             this.virtual = virtual;
             this.effects = effects;
             this.state = state;
         }
 
+        void collectFrameState(FrameState firstFrame) {
+            for (FrameState frame = firstFrame; frame != null; frame = frame.outerFrameState()) {
+                // Preserve the visitation order of FrameState.applyToNonVirtual.
+                collectValues(frame, frame.values());
+                collectValues(frame, frame.monitorIds());
+                for (int i = 0; i < frame.virtualObjectMappingCount(); i++) {
+                    frame.virtualObjectMappingAt(i).applyToNonVirtual(this);
+                }
+            }
+        }
+
+        private void collectValues(FrameState frame, NodeInputList<? extends ValueNode> values) {
+            if (values != null) {
+                for (int i = 0; i < values.size(); i++) {
+                    ValueNode value = values.get(i);
+                    if (value != null) {
+                        collectValue(frame, value);
+                    }
+                }
+            }
+        }
+
         @Override
         public void apply(Node from, Position p) {
-            ValueNode value = (ValueNode) p.get(from);
-            Node usage = from;
+            collectValue(from, (ValueNode) p.get(from));
+        }
+
+        private void collectValue(Node usage, ValueNode value) {
             if (value instanceof VirtualObjectNode) {
                 VirtualObjectNode object = (VirtualObjectNode) value;
                 if (object.getObjectId() != -1 && state.getObjectStateOptional(object) != null) {
@@ -621,7 +645,7 @@ public abstract class PartialEscapeClosure<BlockT extends PartialEscapeBlockStat
         for (FrameState fs : nodeWithState.states()) {
             FrameState frameState = getUniqueFramestate(nodeWithState, fs);
             EconomicSet<VirtualObjectNode> virtual = EconomicSet.create(Equivalence.IDENTITY_WITH_SYSTEM_HASHCODE);
-            frameState.applyToNonVirtual(new CollectVirtualObjectsClosure2(virtual, effects, state));
+            new CollectVirtualObjectsClosure(virtual, effects, state).collectFrameState(frameState);
             collectLockedVirtualObjects(state, virtual);
             collectReferencedVirtualObjects(state, virtual);
             addVirtualMappings(frameState, virtual, state, effects);

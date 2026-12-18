@@ -33,13 +33,20 @@ import org.junit.Test;
 import jdk.graal.compiler.core.test.GraalCompilerTest;
 import jdk.graal.compiler.duplication.phases.simulation.DuplicationOptions;
 import jdk.graal.compiler.duplication.phases.simulation.DuplicationPhase;
+import jdk.graal.compiler.duplication.phases.simulation.DuplicationSimulationUtil;
 import jdk.graal.compiler.duplication.phases.simulation.FixedDuplicationSimulationConfig;
 import jdk.graal.compiler.duplication.phases.simulation.HighTierDuplicationSimulationPhase;
 import jdk.graal.compiler.duplication.phases.simulation.SimulationEndInfo;
 import jdk.graal.compiler.graph.Node;
+import jdk.graal.compiler.nodes.ConstantNode;
+import jdk.graal.compiler.nodes.MergeNode;
+import jdk.graal.compiler.nodes.NodeView;
 import jdk.graal.compiler.nodes.ReturnNode;
+import jdk.graal.compiler.nodes.SnippetAnchorNode;
 import jdk.graal.compiler.nodes.StructuredGraph;
 import jdk.graal.compiler.nodes.StructuredGraph.AllowAssumptions;
+import jdk.graal.compiler.nodes.ValueNode;
+import jdk.graal.compiler.nodes.ValuePhiNode;
 import jdk.graal.compiler.nodes.VirtualState;
 import jdk.graal.compiler.nodes.spi.CanonicalizerTool;
 import jdk.graal.compiler.nodes.util.GraphUtil;
@@ -88,6 +95,32 @@ public class DuplicationSimulationUsageDetectionTest extends GraalCompilerTest {
     @Test
     public void test0() {
         testGraph("testUsageDetectionLinearRegion");
+    }
+
+    @Test
+    public void testOriginalMergePhiUsageCount() {
+        OptionValues options = getInitialOptions();
+        StructuredGraph graph = new StructuredGraph.Builder(options, getDebugContext(options), AllowAssumptions.NO).build();
+        assertOriginalMergePhiUsageCount(graph, graph.add(new SnippetAnchorNode()));
+    }
+
+    @Test
+    public void testOriginalMergePhiUsageCountSingleType() {
+        OptionValues options = getInitialOptions();
+        StructuredGraph graph = new StructuredGraph.Builder(options, getDebugContext(options), AllowAssumptions.NO).build();
+        assertOriginalMergePhiUsageCount(graph, ConstantNode.forInt(1, graph));
+    }
+
+    private static void assertOriginalMergePhiUsageCount(StructuredGraph graph, ValueNode duplicated) {
+        MergeNode originalMerge = graph.add(new MergeNode());
+        EconomicSet<Node> region = EconomicSet.create();
+        region.add(duplicated);
+        graph.addWithoutUnique(new ValuePhiNode(duplicated.stamp(NodeView.DEFAULT), originalMerge, duplicated, duplicated));
+        Assert.assertEquals(0, DuplicationSimulationUtil.fastEstimateUsageCount(originalMerge, region));
+
+        MergeNode otherMerge = graph.add(new MergeNode());
+        graph.addWithoutUnique(new ValuePhiNode(duplicated.stamp(NodeView.DEFAULT), otherMerge, duplicated));
+        Assert.assertEquals(1, DuplicationSimulationUtil.fastEstimateUsageCount(originalMerge, region));
     }
 
     private void testGraph(String snippet) {

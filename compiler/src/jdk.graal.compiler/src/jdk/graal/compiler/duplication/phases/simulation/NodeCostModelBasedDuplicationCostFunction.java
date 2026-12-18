@@ -47,6 +47,7 @@ import jdk.graal.compiler.duplication.phases.simulation.opportunity.ReadEliminat
 import jdk.graal.compiler.duplication.util.DuplicationUtil;
 
 import jdk.graal.compiler.core.common.SuppressFBWarnings;
+import jdk.graal.compiler.debug.Assertions;
 import jdk.graal.compiler.debug.DebugContext;
 import jdk.graal.compiler.debug.GraalError;
 import jdk.graal.compiler.debug.TimerKey;
@@ -300,10 +301,27 @@ public class NodeCostModelBasedDuplicationCostFunction implements DuplicationCos
 
     public static final TimerKey recomputeCodeSize = DebugContext.timer("Duplication_RecomputeCodeSizeAndOutOfRegionUsage");
 
-    private static int recomputeCodeSize(FixedNode duplicationTarget, MergeNode merge, Accumulation result, boolean killsBranches) {
-        final NodeBitMap inRegion = duplicationTarget.graph().createNodeBitMap();
-        final NodeBitMap processed = duplicationTarget.graph().createNodeBitMap();
-        final NodeBitMap visited = duplicationTarget.graph().createNodeBitMap();
+    // This cost function belongs to one phase run; candidates can reuse cleared scratch bitmaps.
+    private NodeBitMap recomputeInRegion;
+    private NodeBitMap recomputeProcessed;
+    private NodeBitMap recomputeVisited;
+    private int recomputeGraphCompressions;
+
+    private int recomputeCodeSize(FixedNode duplicationTarget, MergeNode merge, Accumulation result, boolean killsBranches) {
+        StructuredGraph graph = duplicationTarget.graph();
+        if (recomputeInRegion == null || recomputeGraphCompressions != graph.getCompressions()) {
+            recomputeInRegion = graph.createNodeBitMap();
+            recomputeProcessed = graph.createNodeBitMap();
+            recomputeVisited = graph.createNodeBitMap();
+            recomputeGraphCompressions = graph.getCompressions();
+        } else {
+            assert recomputeInRegion.graph() == graph : Assertions.errorMessageContext("bitmapGraph", recomputeInRegion.graph(), "currentGraph", graph);
+            recomputeInRegion.clearAllAndGrow();
+            recomputeProcessed.clearAllAndGrow();
+        }
+        final NodeBitMap inRegion = recomputeInRegion;
+        final NodeBitMap processed = recomputeProcessed;
+        final NodeBitMap visited = recomputeVisited;
         boolean splitIncluded = duplicationTarget instanceof ControlSplitNode;
         List<FixedNode> fixedNodes = new ArrayList<>();
         for (FixedNode f : GraphUtil.predecessorIterable(duplicationTarget)) {
@@ -311,8 +329,10 @@ public class NodeCostModelBasedDuplicationCostFunction implements DuplicationCos
         }
         for (int i = fixedNodes.size() - 1; i >= 0; i--) {
             FixedNode f = fixedNodes.get(i);
-            visited.clearAll();
-            DuplicationSimulationUtil.inRegion(inRegion, processed, visited, merge, f, true, EMPTY_CONSUMER);
+            if (!processed.isMarked(f)) {
+                visited.clearAllAndGrow();
+                DuplicationSimulationUtil.inRegion(inRegion, processed, visited, merge, f, true, EMPTY_CONSUMER);
+            }
         }
         EconomicSet<Node> worklist = EconomicSet.create(Equivalence.IDENTITY);
         if (merge.stateAfter() != null) {

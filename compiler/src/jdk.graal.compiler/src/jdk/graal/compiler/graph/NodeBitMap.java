@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2011, 2022, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2011, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -132,6 +132,21 @@ public final class NodeBitMap extends NodeIdAccessor implements NodeIterable<Nod
 
     public void clearAll() {
         Arrays.fill(bits, 0);
+    }
+
+    /**
+     * Clears all marks and ensures that nodes currently in the graph can be marked. When growth is
+     * needed, allocate zeroed storage directly instead of clearing and copying the old storage.
+     */
+    public void clearAllAndGrow() {
+        nodeCount = Math.max(nodeCount, graph().nodeIdCount());
+        int newLength = sizeForNodeCount(nodeCount);
+        if (newLength > bits.length) {
+            newLength = Math.max(newLength, (bits.length * 3 / 2) + 1);
+            bits = new long[newLength];
+        } else {
+            clearAll();
+        }
     }
 
     public void intersect(NodeBitMap other) {
