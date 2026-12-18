@@ -35,6 +35,7 @@ from typing import List, Optional, Union
 import mx
 import mx_gate
 import mx_javamodules
+from mx_sdk_shaded import ShadedLibraryProject  # pylint: disable=unused-import
 import mx_sdk_vm
 import mx_sdk_vm_impl
 import mx_substratevm

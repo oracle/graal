@@ -69,19 +69,95 @@ suite = {
             "urlbase": "https://lafo.ssw.uni-linz.ac.at/pub/graal-external-deps/web-image",
             "urls": ["{urlbase}/jimfs-1.3.0-c7a51a6e2109ff7e391815ba34ad404ac8a375c6-shaded.jar"],
             "sourceUrls": ["{urlbase}/jimfs-1.3.0-c7a51a6e2109ff7e391815ba34ad404ac8a375c6-shaded-sources.jar"],
-            "dependencies": ["GUAVA_BFS"],
         },
         # Dependency of JIMFS
         "GUAVA_BFS": {
-            "digest": "sha512:464ba85eaa87fbd5330522e71dad1eee09d8a320b3ebbee9008e529279eac6553460b195aa6fc834c04c6eccbcd7bcfe56f7635a6a6edae4357e915c9b42709f",
-            "sourceDigest": "sha512:111acb5e2f9c20dfb99656b9f72344c30bc0e453449f47ba9c57bcec2e0cf919860bf20eae10ef9dbb0f59908bdb4c23473532a420059db2e6bb377b5c07989b",
-            "urlbase": "https://lafo.ssw.uni-linz.ac.at/pub/graal-external-deps/web-image",
-            "urls": ["{urlbase}/guava-33.4.8-jre-shaded.jar"],
-            "sourceUrls": ["{urlbase}/guava-33.4.8-jre-shaded-sources.jar"],
+            "digest": "sha512:ef92dc2efc21f7e6a453ca3a905e25853e1fc375a5ec51b375815f55ea72248a062534a8961d756ea1de7d95f1b8d0eca5a2dc32aeaebea6f0c808e00c476c82",
+            "sourceDigest": "sha512:800a171a4c6e5292d534e6c3e1fe52b040c03033065650103a8600eeacb1f0aa019651062a9c4a4c5397e49c4700eb9f3f5c5a2822c60c6e421ccfd4d28a2a9c",
+            "maven": {
+                "groupId": "com.google.guava",
+                "artifactId": "guava",
+                "version": "33.8.0-jre",
+            },
+        },
+        "GUAVA_FAILUREACCESS": {
+            "digest": "sha512:72be228e7805da5623e42bf024ded7d9147023c66b22f4dbd04ac6898201af46ee82e1f92ea51eb0595f1b49151c4b8ecb862653d4906c17609c42544ee97abf",
+            "sourceDigest": "sha512:08c0ab67276f65175eff27b07ae73fa972d9ff01a30af989cb447cb677ee30381911271392254eebfac626f385fb56a342f8a44c9bc9e553ca96d4050efe29fa",
+            "maven": {
+                "groupId": "com.google.guava",
+                "artifactId": "failureaccess",
+                "version": "1.0.3",
+            },
+        },
+        "GUAVA_JSPECIFY": {
+            "digest": "sha512:8f5ca6f5c25ee353bfbe3e5e5cd9847b3b3ed1e954a14a52c9aa016c673e02bfbc2e0f9308ad576c2a58720f8bf2139ad9883c7a881050fe96a2f87e2e623711",
+            "moduleName": "org.jspecify",
+            "maven": {
+                "groupId": "org.jspecify",
+                "artifactId": "jspecify",
+                "version": "1.0.1",
+            },
+        },
+        "GUAVA_ERROR_PRONE_ANNOTATIONS": {
+            "digest": "sha512:43b7708a96b064d86eb41d52370152bd76dc090ec1e010cc1ef9e8f17280cc9116c228c4de2e3d02c3302b1e01e8fded6fcaf2e2c79e8c2131d5b9dd59c342e3",
+            "moduleName": "com.google.errorprone.annotations",
+            "maven": {
+                "groupId": "com.google.errorprone",
+                "artifactId": "error_prone_annotations",
+                "version": "2.52.0",
+            },
+        },
+        "GUAVA_J2OBJC_ANNOTATIONS": {
+            "digest": "sha512:34ee5aad57b0b507e89c897306f73043f80fa0eb02b453e54d9052feb0808a0d2ed835d888946211921d2bf733780b19ff636479ce19b9f48814ba6008733ce1",
+            "moduleName": "com.google.j2objc.annotations",
+            "maven": {
+                "groupId": "com.google.j2objc",
+                "artifactId": "j2objc-annotations",
+                "version": "3.1",
+            },
         },
     },
     # -------------    Projects  -------------
     "projects": {
+        "org.graalvm.shadowed.com.google.common": {
+            "subDir": "src",
+            "sourceDirs": ["src"],
+            "javaCompliance": "17+",
+            "requires": [
+                "java.logging",
+                "jdk.unsupported",
+            ],
+            # The annotations are needed to compile Guava's sources, while failureaccess must be shaded with Guava.
+            "dependencies": [
+                "GUAVA_JSPECIFY",
+                "GUAVA_ERROR_PRONE_ANNOTATIONS",
+                "GUAVA_J2OBJC_ANNOTATIONS",
+            ],
+            "shadedDependencies": [
+                "GUAVA_BFS",
+                "GUAVA_FAILUREACCESS",
+            ],
+            "class": "ShadedLibraryProject",
+            "shade": {
+                "packages": {
+                    "com.google.common": "org.graalvm.shadowed.com.google.common",
+                    "com.google.thirdparty": "org.graalvm.shadowed.com.google.thirdparty",
+                },
+                "include": ["META-INF/LICENSE"],
+                "exclude": [
+                    "META-INF/MANIFEST.MF",
+                    "META-INF/maven/**",
+                    "META-INF/proguard/**",
+                    "module-info.java",
+                    "module-info.class",
+                ],
+            },
+            "description": "Guava shaded for Web Image.",
+            "forceJavac": True,
+            "javac.lint.overrides": "none",
+            "jacoco": "exclude",
+            "graalCompilerSourceEdition": "ignore",
+        },
         # core projects
         "com.oracle.svm.webimage": {
             "subDir": "src",
@@ -439,6 +515,9 @@ suite = {
                 "name": "org.graalvm.wrapped.google.guava",
                 "requires": [
                     "java.logging",
+                    "static org.jspecify",
+                    "static com.google.errorprone.annotations",
+                    "static com.google.j2objc.annotations",
                 ],
                 "exports": [
                     "org.graalvm.shadowed.com.google.common.* to org.graalvm.wrapped.google.jimfs",
@@ -446,7 +525,18 @@ suite = {
             },
             "javaCompliance": "17+",
             "dependencies": [
-                "GUAVA_BFS",
+                "org.graalvm.shadowed.com.google.common",
+            ],
+            # Keep compile-time annotations out of the Web Image builder and its runtime classpath.
+            "exclude": [
+                "GUAVA_JSPECIFY",
+                "GUAVA_ERROR_PRONE_ANNOTATIONS",
+                "GUAVA_J2OBJC_ANNOTATIONS",
+            ],
+            "optionalDependencies": [
+                "GUAVA_JSPECIFY",
+                "GUAVA_ERROR_PRONE_ANNOTATIONS",
+                "GUAVA_J2OBJC_ANNOTATIONS",
             ],
             "maven": False,
         },

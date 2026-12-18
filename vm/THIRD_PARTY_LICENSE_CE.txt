@@ -1155,7 +1155,7 @@ THE SOFTWARE.
 
 ================================================================================
 
-Guava 33.4.8
+Guava 33.8.0
 
 Copyright: The Guava Authors
 License: Apache 2.0
