@@ -32,6 +32,7 @@ import jdk.graal.compiler.core.common.GraalOptions;
 import jdk.graal.compiler.core.test.GraalCompilerTest;
 import jdk.graal.compiler.loop.phases.AggressivePartialUnrollPhase;
 import jdk.graal.compiler.graph.Node;
+import jdk.graal.compiler.loop.phases.InjectLoopCounterStampsPhase;
 import jdk.graal.compiler.loop.phases.LoopInversionPhase;
 import jdk.graal.compiler.nodes.AbstractBeginNode;
 import jdk.graal.compiler.nodes.AbstractEndNode;
@@ -598,6 +599,25 @@ public class LoopInversionRegressionTest extends GraalCompilerTest {
         testLongValues(preMainPostOnlyOptions(), "countUpDoWhileSnippet");
     }
 
+    public static long unsignedTailWithBoundedLimit(long n) {
+        int limit = (int) n & 0xffff;
+        int i = 0;
+        long sum = 0;
+        if (i < limit) {
+            do {
+                sum = sum * 3 + i;
+                GraalDirectives.sideEffect(i);
+            } while (GraalDirectives.injectBranchProbability(0.99, Integer.compareUnsigned(++i, limit) < 0));
+        }
+        return sum;
+    }
+
+    @Test
+    public void testUnsignedTailWithBoundedLimit() {
+        OptionValues options = new OptionValues(unsignedBoundaryOptions(), InjectLoopCounterStampsPhase.Options.OptLoopPhiStamps, false);
+        testUnsignedMainLoop(options, "unsignedTailWithBoundedLimit");
+    }
+
     public static long unsignedUpSignedBoundarySnippet(long n) {
         long i = Long.MAX_VALUE - 1;
         long limit = Long.MIN_VALUE | (n & 65535);
@@ -637,13 +657,13 @@ public class LoopInversionRegressionTest extends GraalCompilerTest {
                         AggressivePartialUnrollPhase.Options.AggressivePartialUnroll, true, AggressivePartialUnrollPhase.Options.ForceUnroll, true);
     }
 
-    private void testUnsignedSignedBoundary(OptionValues options, String snippet) {
+    private void testUnsignedMainLoop(OptionValues options, String snippet) {
         StructuredGraph graph = assertLoopsCanExit(snippet, options);
         boolean hasMainLoop = false;
         for (LoopBeginNode loopBegin : graph.getNodes(LoopBeginNode.TYPE)) {
             hasMainLoop |= loopBegin.isMainLoop();
         }
-        Assert.assertTrue("unsigned boundary test requires a main loop", hasMainLoop);
+        Assert.assertTrue("Expected a main loop for " + snippet, hasMainLoop);
         test(options, snippet, 0L);
         test(options, snippet, 5L);
         test(options, snippet, 65535L);
@@ -652,8 +672,8 @@ public class LoopInversionRegressionTest extends GraalCompilerTest {
     @Test
     public void testUnsignedUpSignedBoundary() {
         OptionValues options = unsignedBoundaryOptions();
-        testUnsignedSignedBoundary(options, "unsignedUpSignedBoundarySnippet");
-        testUnsignedSignedBoundary(new OptionValues(options, AggressivePartialUnrollPhase.Options.InsertPreMainPostOnly, true), "unsignedUpSignedBoundarySnippet");
+        testUnsignedMainLoop(options, "unsignedUpSignedBoundarySnippet");
+        testUnsignedMainLoop(new OptionValues(options, AggressivePartialUnrollPhase.Options.InsertPreMainPostOnly, true), "unsignedUpSignedBoundarySnippet");
     }
 
     public static long unsignedUpTailWithNegativeLimit(long n) {
@@ -706,8 +726,8 @@ public class LoopInversionRegressionTest extends GraalCompilerTest {
     @Test
     public void testUnsignedDownSignedBoundary() {
         OptionValues options = unsignedBoundaryOptions();
-        testUnsignedSignedBoundary(options, "unsignedDownSignedBoundarySnippet");
-        testUnsignedSignedBoundary(new OptionValues(options, AggressivePartialUnrollPhase.Options.InsertPreMainPostOnly, true), "unsignedDownSignedBoundarySnippet");
+        testUnsignedMainLoop(options, "unsignedDownSignedBoundarySnippet");
+        testUnsignedMainLoop(new OptionValues(options, AggressivePartialUnrollPhase.Options.InsertPreMainPostOnly, true), "unsignedDownSignedBoundarySnippet");
     }
 
     /** The positive Pi is valid for every tested value, including the first wrapped update. */

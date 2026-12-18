@@ -897,7 +897,7 @@ public class CountedLoopInfo {
             // interpreting an entry test such as start < limit.
             Stamp limitStamp = getTripCountLimit().stamp(NodeView.DEFAULT);
             limitStamp = refineLimitStampFromOverflowGuard(limitStamp);
-            initStamp = refineInitialStampFromEntryTests(iv.initNode(), initStamp, limitStamp);
+            initStamp = refineInitialStampFromEntryTests(loop, iv.initNode(), initStamp, getTripCountLimit(), limitStamp);
         }
         return !IntegerStamp.addCanOverflow(initStamp, strideStamp);
     }
@@ -971,7 +971,7 @@ public class CountedLoopInfo {
      * supplied refined stamp. Ignore successors absent from the current CFG and retain the initial range when
      * no useful comparison is found. The graph is unchanged.
      */
-    private IntegerStamp refineInitialStampFromEntryTests(ValueNode initialValue, IntegerStamp originalInitStamp, Stamp limitStamp) {
+    static IntegerStamp refineInitialStampFromEntryTests(Loop loop, ValueNode initialValue, IntegerStamp originalInitStamp, ValueNode limit, Stamp limitStamp) {
         IntegerStamp initStamp = originalInitStamp;
         ControlFlowGraph cfg = loop.loopsData().getCFG();
         HIRBlock header = cfg.blockFor(loop.loopBegin());
@@ -984,9 +984,9 @@ public class CountedLoopInfo {
                 }
                 Stamp refined = null;
                 if (compare.getX() == initialValue) {
-                    refined = compare.getSucceedingStampForX(!onTrue, initStamp, compare.getY() == getTripCountLimit() ? limitStamp : compare.getY().stamp(NodeView.DEFAULT));
+                    refined = compare.getSucceedingStampForX(!onTrue, initStamp, compare.getY() == limit ? limitStamp : compare.getY().stamp(NodeView.DEFAULT));
                 } else if (compare.getY() == initialValue) {
-                    refined = compare.getSucceedingStampForY(!onTrue, compare.getX() == getTripCountLimit() ? limitStamp : compare.getX().stamp(NodeView.DEFAULT), initStamp);
+                    refined = compare.getSucceedingStampForY(!onTrue, compare.getX() == limit ? limitStamp : compare.getX().stamp(NodeView.DEFAULT), initStamp);
                 }
                 if (refined != null) {
                     initStamp = (IntegerStamp) initStamp.improveWith(refined);
