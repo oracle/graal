@@ -648,9 +648,9 @@ public class BinaryParser extends BinaryStreamParser {
             } else {
                 subTypeCount = 1;
             }
+            module.limits().checkTypeCount(typeIndex + subTypeCount);
             module.declareRecursiveTypeGroup(subTypeCount);
             for (int subTypeIndex = 0; subTypeIndex < subTypeCount; subTypeIndex++) {
-                module.limits().checkTypeCount(typeIndex + 1);
                 module.registerFinalType(typeIndex, peek1() != 0x50);
                 if (peek1() == 0x4f || peek1() == 0x50) {
                     offset++;
