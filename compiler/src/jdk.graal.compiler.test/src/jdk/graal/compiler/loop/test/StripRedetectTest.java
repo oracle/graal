@@ -28,6 +28,7 @@ import org.junit.Assert;
 import org.junit.Assume;
 import org.junit.Test;
 
+import jdk.graal.compiler.api.directives.GraalDirectives;
 import jdk.graal.compiler.core.common.GraalOptions;
 import jdk.graal.compiler.core.phases.MidTier;
 import jdk.graal.compiler.core.test.GraalCompilerTest;
@@ -191,6 +192,10 @@ public class StripRedetectTest extends GraalCompilerTest {
         }
     }
 
+    /**
+     * Use explicit branch probabilities so the default strip-mining heuristic sees the same
+     * producer and consumer loop shapes regardless of how the VM profiles the test.
+     */
     public static long exposedHeadAfterProxyRemoval(int[] array, int seed, int stop, int start, int limit, long tailLimit) {
         if (tailLimit <= 0 || array == null) {
             return -1;
@@ -202,15 +207,15 @@ public class StripRedetectTest extends GraalCompilerTest {
         for (;;) {
             warm = (warm + 1) & 7;
             sum += warm;
-            if (warm == stop) {
+            if (GraalDirectives.injectBranchProbability(0.045, warm == stop)) {
                 return -sum;
             }
-            if ((warm & 1) != 0) {
+            if (GraalDirectives.injectBranchProbability(0.43, (warm & 1) != 0)) {
                 continue;
             }
             lengthAtExit = array.length;
             nextLengthAtExit = lengthAtExit + 1;
-            if (warm == 0) {
+            if (GraalDirectives.injectBranchProbability(0.25, warm == 0)) {
                 break;
             }
         }
@@ -219,14 +224,14 @@ public class StripRedetectTest extends GraalCompilerTest {
         int i = start;
         do {
             // Removing the producer's exit proxies exposes the identity and then the head exit.
-            if ((nextLengthAtExit - lengthAtExit - 1) * i != 0) {
+            if (GraalDirectives.injectBranchProbability(GraalDirectives.SLOWPATH_PROBABILITY, (nextLengthAtExit - lengthAtExit - 1) * i != 0)) {
                 return -1;
             }
-            if (i >= limit) {
+            if (GraalDirectives.injectBranchProbability(0.001, i >= limit)) {
                 return sum;
             }
             sum += i++;
-        } while (++trips < tailLimit);
+        } while (GraalDirectives.injectIterationCount(2_000, ++trips < tailLimit));
         return sum;
     }
 
@@ -242,11 +247,6 @@ public class StripRedetectTest extends GraalCompilerTest {
         Assume.assumeTrue("Use the default strip-mining frequency threshold", minFrequency == CountedStripMiningPhase.Options.CountedStripMiningMinFrequency.getDefaultValue());
 
         int[] array = new int[4];
-        // Populate ordinary branch profiles so the default frequency heuristic selects the consumer.
-        for (int warmup = 0; warmup < 100; warmup++) {
-            int stop = warmup % 4 == 0 ? 2 : 9;
-            exposedHeadAfterProxyRemoval(array, 1, stop, 0, 1_000, 2_000);
-        }
         StructuredGraph graph = parseEager("exposedHeadAfterProxyRemoval", StructuredGraph.AllowAssumptions.YES, options);
         MidTierContext context = getDefaultMidTierContext();
         CountedStripMiningPhase phase = advanceToStripMining(graph, context);
