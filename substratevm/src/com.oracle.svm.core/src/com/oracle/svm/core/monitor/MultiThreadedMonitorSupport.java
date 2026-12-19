@@ -224,7 +224,7 @@ public class MultiThreadedMonitorSupport extends MonitorSupport {
      */
     private static final class MonitorMapStripe {
         /** The monitors of the objects that map to this stripe, guarded by {@link #lock}. */
-        final Map<Object, JavaMonitor> monitors = new WeakIdentityHashMap<>();
+        final WeakIdentityHashMap<Object, JavaMonitor> monitors = new WeakIdentityHashMap<>();
         /** Guards {@link #monitors}. */
         final ReentrantLock lock = new ReentrantLock();
     }
@@ -636,11 +636,13 @@ public class MultiThreadedMonitorSupport extends MonitorSupport {
          * Lock the stripe of the object and maybe add a monitor for this object. Only objects that
          * map to the same stripe contend for the lock.
          */
-        MonitorMapStripe stripe = stripes[stripeIndex(System.identityHashCode(obj))];
+        int identityHashCode = System.identityHashCode(obj);
+        MonitorMapStripe stripe = stripes[stripeIndex(identityHashCode)];
         stripe.lock.lock();
         stripeLockedTL.set(thread, 1);
         try {
-            JavaMonitor existingMonitor = stripe.monitors.get(obj);
+            /* The map does not compute the identity hash code again. */
+            JavaMonitor existingMonitor = stripe.monitors.getWithIdentityHashCode(obj, identityHashCode);
             if (existingMonitor != null || !createIfNotExisting) {
                 return existingMonitor;
             }
