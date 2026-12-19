@@ -46,7 +46,7 @@ public final class GlobUtils {
     public static final String SAME_LEVEL_IDENTIFIER = "#";
     private static final Pattern threeConsecutiveStarsRegex = Pattern.compile(".*[*]{3,}.*");
     private static final Pattern emptyLevelsRegex = Pattern.compile(".*/{2,}.*");
-    private static final String ALL_UNNAMED = "ALL_UNNAMED";
+    public static final String ALL_UNNAMED = "ALL_UNNAMED";
 
     public static String transformToTriePath(String resource, String module) {
         String resolvedModuleName;

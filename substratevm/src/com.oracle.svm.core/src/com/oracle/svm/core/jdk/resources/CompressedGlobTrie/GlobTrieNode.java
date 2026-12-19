@@ -50,6 +50,10 @@ public class GlobTrieNode<C> {
     @UnknownPrimitiveField(availability = AfterAnalysis.class) //
     private boolean isNewLevel;
 
+    /** Computed by {@link #trim()}: whether any child is a {@link StarTrieNode} or {@link DoubleStarNode}. */
+    @UnknownPrimitiveField(availability = AfterAnalysis.class) //
+    private boolean hasWildcardChild;
+
     /*
      * While the Trie data structure is general-purpose, this field is used to store information
      * that we know must not leak into an image for the only current use case of the Trie: this
@@ -167,6 +171,14 @@ public class GlobTrieNode<C> {
                         .toList();
     }
 
+    /**
+     * Whether a {@code *} or {@code **} child follows this node; see
+     * {@link CompressedGlobTrie#mayMatchModule}. Valid once {@link #trim()} has run.
+     */
+    protected boolean hasWildcardChild() {
+        return hasWildcardChild;
+    }
+
     protected DoubleStarNode<C> getDoubleStarNode() {
         return (DoubleStarNode<C>) getChild(GlobUtils.STAR_STAR);
     }
@@ -177,8 +189,10 @@ public class GlobTrieNode<C> {
      * the structure.
      */
     protected void trim() {
+        hasWildcardChild = false;
         for (GlobTrieNode<C> child : children.values()) {
             child.trim();
+            hasWildcardChild |= child instanceof StarTrieNode || child instanceof DoubleStarNode;
         }
 
         hostedOnlyContent = Set.copyOf(hostedOnlyContent);

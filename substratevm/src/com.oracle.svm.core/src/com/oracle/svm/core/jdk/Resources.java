@@ -883,8 +883,19 @@ public final class Resources {
     }
 
     private static ResourceStorageEntryBase getAtRuntimeImpl(String loaderKey, Module module, String resourceName, boolean probe) {
+        return getAtRuntimeImpl(loaderKey, module, resourceName, NativeImageResourcePathRepresentation.toCanonicalForm(resourceName), probe);
+    }
+
+    /**
+     * Same as {@link #getAtRuntime(Module, String, boolean)}, for callers that look up one resource
+     * name in many modules and canonicalize it only once.
+     */
+    private static ResourceStorageEntryBase getAtRuntime(Module module, String resourceName, String canonicalResourceName, boolean probe) {
+        return getAtRuntimeImpl(null, module, resourceName, canonicalResourceName, probe);
+    }
+
+    private static ResourceStorageEntryBase getAtRuntimeImpl(String loaderKey, Module module, String resourceName, String canonicalResourceName, boolean probe) {
         VMError.guarantee(ImageInfo.inImageRuntimeCode(), "This function should be used only at runtime.");
-        String canonicalResourceName = NativeImageResourcePathRepresentation.toCanonicalForm(resourceName);
         String moduleName = moduleName(module);
         ConditionalRuntimeValue<ResourceStorageEntryBase> entry = loaderKey == null ? getEntry(module, canonicalResourceName) : getEntry(loaderKey, module, canonicalResourceName);
         if (entry == null) {
@@ -992,7 +1003,7 @@ public final class Resources {
      */
     private static boolean missingResourceMatchesIncludePattern(String resourceName, String moduleName) {
         VMError.guarantee(MissingRegistrationUtils.throwMissingRegistrationErrors(), "include patterns are only stored in the image with exact reachability metadata");
-        String glob = GlobUtils.transformToTriePath(resourceName, moduleName);
+        String glob = null;
         for (var r : layeredSingletons()) {
             MapCursor<RequestedPattern, RuntimeDynamicAccessMetadata> cursor = r.requestedPatterns.getEntries();
             while (cursor.advance()) {
@@ -1002,8 +1013,18 @@ public final class Resources {
                 }
             }
 
-            if (CompressedGlobTrie.match(r.getResourcesTrieRoot(), glob)) {
-                return true;
+            /*
+             * Most missing-resource lookups come from createURLs, which asks every boot module. Skip
+             * the full glob match (and building its path) for modules no glob is registered for.
+             */
+            GlobTrieNode<ConditionWithOrigin> root = r.getResourcesTrieRoot();
+            if (CompressedGlobTrie.mayMatchModule(root, moduleName)) {
+                if (glob == null) {
+                    glob = GlobUtils.transformToTriePath(resourceName, moduleName);
+                }
+                if (CompressedGlobTrie.match(root, glob)) {
+                    return true;
+                }
             }
         }
         return false;
@@ -1126,8 +1147,9 @@ public final class Resources {
              * If module is not specified or is an unnamed module and entry was not found as
              * classpath-resource we have to search for the resource in all modules in the image.
              */
+            String canonicalResourceName = NativeImageResourcePathRepresentation.toCanonicalForm(resourceName);
             for (Module m : ModuleLayer.boot().modules()) {
-                ResourceStorageEntryBase entry = getAtRuntime(m, resourceName, true);
+                ResourceStorageEntryBase entry = getAtRuntime(m, resourceName, canonicalResourceName, true);
                 if (entry != MISSING_METADATA_MARKER) {
                     if (entry != null) {
                         // resource found
@@ -1155,7 +1177,8 @@ public final class Resources {
         boolean missingMetadata = true;
 
         List<URL> resourcesURLs = new ArrayList<>();
-        String canonicalResourceName = NativeImageResourcePathRepresentation.toCanonicalForm(resourceName);
+        String lookupName = NativeImageResourcePathRepresentation.toCanonicalForm(resourceName);
+        String canonicalResourceName = lookupName;
         if (hasTrailingSlash(resourceName)) {
             canonicalResourceName += "/";
         }
@@ -1163,14 +1186,14 @@ public final class Resources {
         /* If moduleName was unspecified we have to consider all modules in the image */
         if (moduleName(module) == null) {
             for (Module m : ModuleLayer.boot().modules()) {
-                ResourceStorageEntryBase entry = getAtRuntime(m, resourceName, true);
+                ResourceStorageEntryBase entry = getAtRuntime(m, resourceName, lookupName, true);
                 if (entry != MISSING_METADATA_MARKER) {
                     missingMetadata = false;
                     addURLEntries(resourcesURLs, (ResourceStorageEntry) entry, m, canonicalResourceName);
                 }
             }
         }
-        ResourceStorageEntryBase explicitEntry = getAtRuntime(module, resourceName, true);
+        ResourceStorageEntryBase explicitEntry = getAtRuntime(module, resourceName, lookupName, true);
         if (explicitEntry != MISSING_METADATA_MARKER) {
             missingMetadata = false;
             addURLEntries(resourcesURLs, (ResourceStorageEntry) explicitEntry, module, canonicalResourceName);
