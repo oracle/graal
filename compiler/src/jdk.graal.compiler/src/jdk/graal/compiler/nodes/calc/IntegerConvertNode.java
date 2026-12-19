@@ -90,9 +90,14 @@ public abstract class IntegerConvertNode<OP> extends UnaryNode implements Arithm
         return reverse.foldConstant(getResultBits(), getInputBits(), c);
     }
 
+    /**
+     * Computes the result stamp for a replacement input stamp. The replacement must be compatible
+     * with the original input, including its SIMD lane count and component kinds.
+     */
     @Override
     public Stamp foldStamp(Stamp newStamp) {
-        assert newStamp.isCompatible(getValue().stamp(NodeView.DEFAULT));
+        Stamp inputStamp = getValue().stamp(NodeView.DEFAULT);
+        GraalError.guarantee(newStamp.isCompatible(inputStamp), "Integer conversion requires a compatible input stamp: %s versus %s", newStamp, inputStamp);
         return getArithmeticOp().foldStamp(inputBits, resultBits, newStamp);
     }
 

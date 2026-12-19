@@ -80,7 +80,7 @@ public final class FusedMultiplyAddNode extends TernaryArithmeticNode<FMA> {
 
     @Override
     public ValueNode canonical(CanonicalizerTool tool, ValueNode forX, ValueNode forY, ValueNode forZ) {
-        if (forX.isConstant() && forY.isConstant() && forZ.isConstant()) {
+        if (forX.isJavaConstant() && forY.isJavaConstant() && forZ.isJavaConstant()) {
             JavaConstant constantX = forX.asJavaConstant();
             JavaConstant constantY = forY.asJavaConstant();
             JavaConstant constantZ = forZ.asJavaConstant();

@@ -127,7 +127,7 @@ public final class UnsignedRightShiftNode extends ShiftNode<UShr> {
             int bits = stamp instanceof SimdStamp simdStamp ? PrimitiveStamp.getBits(simdStamp.getComponent(0)) : PrimitiveStamp.getBits(stamp);
             if (bits >= Integer.SIZE && forX instanceof ShiftNode) {
                 ShiftNode<?> other = (ShiftNode<?>) forX;
-                if (other.getY().isConstant()) {
+                if (other.getY().isJavaConstant()) {
                     int otherAmount = other.getConstantShiftAmount();
                     if (other instanceof UnsignedRightShiftNode) {
                         int total = amount + otherAmount;

@@ -48,6 +48,11 @@ public class SimdConstant implements SerializableConstant {
     private final boolean allSame;
     private final boolean isMask;
 
+    /**
+     * Creates a constant using the given lane array without copying it. Callers must never modify
+     * the array's contents after this call, as doing so invalidates cached flags, equality and hash
+     * codes.
+     */
     public SimdConstant(Constant[] values) {
         this.values = values;
 
@@ -70,6 +75,10 @@ public class SimdConstant implements SerializableConstant {
         return new SimdConstant(values);
     }
 
+    /**
+     * Creates a constant node using the given lane array without copying it. Callers must never
+     * modify the array's contents after this call.
+     */
     public static ConstantNode constantNodeForConstants(JavaConstant[] values) {
         return new ConstantNode(new SimdConstant(values), SimdStamp.forConstants(values));
     }

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2013, 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2013, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -293,11 +293,16 @@ public class VectorSimplificationPhase extends PostRunCanonicalizationPhase<Core
             return simplifyLengthHint(node, null);
         }
 
+        /**
+         * Only propagate a consumer's length hint through nodes with a single usage. Simplification
+         * can mutate a node's inputs, so both those mutations and cached results must be valid for
+         * every consumer of a shared node.
+         */
         @Override
         public VectorNode simplifyLengthHint(VectorNode node, ValueNode lengthHint) {
             VectorNode ret = simplifyCache.getAndGrow(node.asNode());
             if (ret == null) {
-                ret = simplifyImpl(node, lengthHint);
+                ret = simplifyImpl(node, node.asNode().hasExactlyOneUsage() ? lengthHint : null);
                 if (node.asNode().isAlive()) {
                     simplifyCache.set(node.asNode(), ret);
                 }
