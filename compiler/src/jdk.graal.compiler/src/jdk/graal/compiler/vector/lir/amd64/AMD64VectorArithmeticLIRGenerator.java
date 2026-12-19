@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2013, 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2013, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -190,6 +190,10 @@ public abstract class AMD64VectorArithmeticLIRGenerator extends AMD64ArithmeticL
         return super.emitBinary(resultKind, op, a, b);
     }
 
+    public Variable emitVectorUnsignedMultiply(LIRKind resultKind, Value a, Value b) {
+        return emitVectorBinary(resultKind, VexRVMOp.VPMULUDQ.encoding(getSimdEncoding()), a, b);
+    }
+
     public Variable emitVectorPairwiseMultiplyAdd(LIRKind resultKind, AMD64SimdPairwiseMultiplyAddNode.OpKind opKind, Value a, Value b) {
         VexRVMOp opcode = switch (opKind) {
             case SIGNED_SHORTS_TO_INTS -> VPMADDWD.encoding(getSimdEncoding());
@@ -249,6 +253,21 @@ public abstract class AMD64VectorArithmeticLIRGenerator extends AMD64ArithmeticL
             default -> throw GraalError.shouldNotReachHereUnexpectedValue(kind); // ExcludeFromJacocoGeneratedReport
         };
         return emitVectorBinary(op.encoding(simdEncoding), a, b);
+    }
+
+    protected Variable emitVectorShlWithScalarCount(Value a, Value b) {
+        if (isConstantValue(b) && asConstant(b) instanceof PrimitiveConstant count && count.asInt() == 1) {
+            // Doubling each lane needs no immediate byte, at any supported vector width.
+            return emitAdd(LIRKind.combine(a), a, a, false);
+        }
+        AMD64Kind kind = (AMD64Kind) a.getPlatformKind();
+        VexShiftOp op = switch (kind.getScalar()) {
+            case WORD -> VexShiftOp.VPSLLW;
+            case DWORD -> VexShiftOp.VPSLLD;
+            case QWORD -> VexShiftOp.VPSLLQ;
+            default -> throw GraalError.shouldNotReachHereUnexpectedValue(kind); // ExcludeFromJacocoGeneratedReport
+        };
+        return emitShift(op.encoding(simdEncoding), a, b);
     }
 
     protected Variable emitShift(VexShiftOp op, Value a, Value b) {

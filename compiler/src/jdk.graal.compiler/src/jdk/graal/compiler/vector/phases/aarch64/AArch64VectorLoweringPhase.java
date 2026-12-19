@@ -33,15 +33,21 @@ import jdk.graal.compiler.nodes.NodeView;
 import jdk.graal.compiler.nodes.StructuredGraph;
 import jdk.graal.compiler.nodes.ValueNode;
 import jdk.graal.compiler.nodes.calc.FloatEqualsNode;
+import jdk.graal.compiler.nodes.calc.LeftShiftNode;
 import jdk.graal.compiler.nodes.calc.NarrowNode;
 import jdk.graal.compiler.nodes.calc.NotNode;
+import jdk.graal.compiler.nodes.calc.OrNode;
 import jdk.graal.compiler.nodes.calc.ReinterpretNode;
+import jdk.graal.compiler.nodes.calc.UnsignedRightShiftNode;
+import jdk.graal.compiler.nodes.calc.XorNode;
+import jdk.graal.compiler.nodes.util.GraphUtil;
 import jdk.graal.compiler.phases.tiers.LowTierContext;
 import jdk.graal.compiler.vector.architecture.VectorArchitecture;
 import jdk.graal.compiler.vector.architecture.VectorLoweringProvider;
 import jdk.graal.compiler.vector.architecture.aarch64.VectorAArch64;
 import jdk.graal.compiler.vector.nodes.aarch64.AArch64AcrossVectorNode;
 import jdk.graal.compiler.vector.nodes.aarch64.AArch64PermuteNode;
+import jdk.graal.compiler.vector.nodes.aarch64.AArch64XorRotateNode;
 import jdk.graal.compiler.vector.nodes.simd.SimdCutNode;
 import jdk.graal.compiler.vector.nodes.simd.SimdMaskLogicNode;
 import jdk.graal.compiler.vector.nodes.simd.SimdPermuteNode;
@@ -163,6 +169,54 @@ public class AArch64VectorLoweringPhase extends TargetVectorLoweringPhase {
     private static void lowerSimdNode(ValueNode node, SimdStamp stamp, LowTierContext context, VectorAArch64 vectorArch) {
         if (node instanceof ConstantNode) {
             TargetVectorLoweringUtils.uniqueSimdConstant((ConstantNode) node, stamp, context, vectorArch);
+        } else if (node instanceof OrNode or && vectorArch.supportsSHA3() && isLongVector128(stamp)) {
+            tryLowerXorRotate(or);
         }
+    }
+
+    /**
+     * Fuses a vector XOR and a constant lane-wise rotate-right into {@code XAR}. For example,
+     * {@code ((a ^ b) >>> 24) | ((a ^ b) << 40)} becomes {@code xar vD.2d, vA.2d, vB.2d, #24}.
+     * <p>
+     * The shifts must operate on two 64-bit lanes: {@code XAR} would rotate bits across lane
+     * boundaries for narrower shifts. The XOR may use a different lane type (e.g., bytes) with a
+     * reinterpret before the shifts. Unlike the general rotate matcher, this rule targets the OR
+     * form used by GraalWasm and the Vector API, not the ADD form. Requires FEAT_SHA3.
+     * <p>
+     * Both shifts read the same value. This shared input is why the pattern is recognized here
+     * rather than by a single-user LIR match rule. Fuse only when the XOR, shifts, and intervening
+     * reinterpret have no uses outside the rotate. Target vector lowering runs after the last
+     * canonicalization, so {@link AArch64XorRotateNode} needs no canonicalization of its own.
+     */
+    private static void tryLowerXorRotate(OrNode or) {
+        assert or.stamp(NodeView.DEFAULT) instanceof SimdStamp stamp && isLongVector128(stamp) : or.stamp(NodeView.DEFAULT);
+        ValueNode x = or.getX();
+        ValueNode y = or.getY();
+        if (x instanceof UnsignedRightShiftNode) {
+            ValueNode tmp = x;
+            x = y;
+            y = tmp;
+        }
+        if (!(x instanceof LeftShiftNode left && y instanceof UnsignedRightShiftNode right &&
+                        left.getX() == right.getX() &&
+                        left.getY().isJavaConstant() && right.getY().isJavaConstant())) {
+            return;
+        }
+        ValueNode src = left.getX();
+        ValueNode input = src instanceof ReinterpretNode reinterpret ? reinterpret.getValue() : src;
+        if (!(left.getConstantShiftAmount() + right.getConstantShiftAmount() == Long.SIZE && input instanceof XorNode xor)) {
+            return;
+        }
+        // Only fuse if the standalone XOR and both shifts disappear.
+        if (!(src.getUsageCount() == 2 && (src == xor || xor.hasExactlyOneUsage()) &&
+                        left.hasExactlyOneUsage() && right.hasExactlyOneUsage())) {
+            return;
+        }
+        or.replaceAtUsages(or.graph().unique(new AArch64XorRotateNode(or.stamp(NodeView.DEFAULT), xor.getX(), xor.getY(), right.getConstantShiftAmount())));
+        GraphUtil.killWithUnusedFloatingInputs(or);
+    }
+
+    private static boolean isLongVector128(SimdStamp stamp) {
+        return stamp.getVectorLength() == 2 && stamp.getComponent(0) instanceof IntegerStamp lane && lane.getBits() == Long.SIZE;
     }
 }

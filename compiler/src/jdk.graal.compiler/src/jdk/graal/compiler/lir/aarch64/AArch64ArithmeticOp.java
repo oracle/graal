@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2013, 2022, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2013, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -24,6 +24,7 @@
  */
 package jdk.graal.compiler.lir.aarch64;
 
+import static jdk.graal.compiler.lir.LIRInstruction.OperandFlag.HINT;
 import static jdk.graal.compiler.lir.LIRInstruction.OperandFlag.REG;
 import static jdk.graal.compiler.lir.aarch64.AArch64ArithmeticOp.ARMv8ConstantCategory.ADDSUBTRACT;
 import static jdk.graal.compiler.lir.aarch64.AArch64ArithmeticOp.ARMv8ConstantCategory.LOGICAL;
@@ -43,6 +44,7 @@ import jdk.graal.compiler.debug.GraalError;
 import jdk.graal.compiler.lir.LIRInstructionClass;
 import jdk.graal.compiler.lir.Opcode;
 import jdk.graal.compiler.lir.asm.CompilationResultBuilder;
+import jdk.vm.ci.aarch64.AArch64.CPUFeature;
 import jdk.vm.ci.code.Register;
 import jdk.vm.ci.meta.AllocatableValue;
 import jdk.vm.ci.meta.JavaConstant;
@@ -63,6 +65,7 @@ public enum AArch64ArithmeticOp {
     SMULH,
     UMULH,
     SMULL,
+    UMULL,
     SMNEGL,
     MADD,
     MSUB,
@@ -89,6 +92,9 @@ public enum AArch64ArithmeticOp {
     LSR(SHIFT),
     ASR(SHIFT),
     ROR(SHIFT),
+    REV16,
+    REV32,
+    REV64,
     ABS,
     FADD,
     FSUB,
@@ -334,6 +340,7 @@ public enum AArch64ArithmeticOp {
             switch (op) {
                 case SMNEGL:
                 case SMULL:
+                case UMULL:
                     assert dstSize == 64 && src1Size == 32 && src2Size == 32 : Assertions.errorMessageContext("a", a, "b", b, "dstSize", dstSize, "src2Size", src2Size);
                     break;
                 case FADD:
@@ -397,6 +404,9 @@ public enum AArch64ArithmeticOp {
                     break;
                 case SMULL:
                     masm.smull(dst, src1, src2);
+                    break;
+                case UMULL:
+                    masm.umull(dst, src1, src2);
                     break;
                 case SMNEGL:
                     masm.smnegl(dst, src1, src2);
@@ -781,12 +791,23 @@ public enum AArch64ArithmeticOp {
         private static final LIRInstructionClass<ASIMDUnaryOp> TYPE = LIRInstructionClass.create(ASIMDUnaryOp.class);
 
         @Opcode private final AArch64ArithmeticOp opcode;
+        private final ElementSize eSize;
+
         @Def({REG}) protected AllocatableValue result;
         @Use({REG}) protected AllocatableValue x;
 
         public ASIMDUnaryOp(AArch64ArithmeticOp opcode, AllocatableValue result, AllocatableValue x) {
+            this(opcode, ElementSize.fromKind(result.getPlatformKind()), result, x);
+        }
+
+        /**
+         * Uses {@code eSize} as the instruction element size even when the result has been
+         * reinterpreted with a different lane type.
+         */
+        public ASIMDUnaryOp(AArch64ArithmeticOp opcode, ElementSize eSize, AllocatableValue result, AllocatableValue x) {
             super(TYPE);
             this.opcode = opcode;
+            this.eSize = eSize;
             this.result = result;
             this.x = x;
         }
@@ -794,7 +815,6 @@ public enum AArch64ArithmeticOp {
         @Override
         public void emitCode(CompilationResultBuilder crb, AArch64MacroAssembler masm) {
             ASIMDSize size = ASIMDSize.fromVectorKind(result.getPlatformKind());
-            ElementSize eSize = ElementSize.fromKind(result.getPlatformKind());
 
             Register dst = asRegister(result);
             Register src = asRegister(x);
@@ -817,6 +837,16 @@ public enum AArch64ArithmeticOp {
                     break;
                 case FSQRT:
                     masm.neon.fsqrtVV(size, eSize, dst, src);
+                    break;
+                case REV16:
+                    assert eSize == ElementSize.Byte : eSize;
+                    masm.neon.rev16VV(size, dst, src);
+                    break;
+                case REV32:
+                    masm.neon.rev32VV(size, eSize, dst, src);
+                    break;
+                case REV64:
+                    masm.neon.rev64VV(size, eSize, dst, src);
                     break;
                 default:
                     throw GraalError.shouldNotReachHere("op=" + opcode.name()); // ExcludeFromJacocoGeneratedReport
@@ -940,6 +970,12 @@ public enum AArch64ArithmeticOp {
                     break;
                 case MUL:
                     masm.neon.mulVVV(size, eSize, dst, src1, src2);
+                    break;
+                case SMULL:
+                    masm.neon.smullVVV(ElementSize.fromKind(a.getPlatformKind()), dst, src1, src2);
+                    break;
+                case UMULL:
+                    masm.neon.umullVVV(ElementSize.fromKind(a.getPlatformKind()), dst, src1, src2);
                     break;
                 case TST:
                     masm.neon.cmtstVVV(size, eSize, dst, src1, src2);
@@ -1099,6 +1135,89 @@ public enum AArch64ArithmeticOp {
                 default:
                     throw GraalError.shouldNotReachHereUnexpectedValue(op); // ExcludeFromJacocoGeneratedReport
             }
+        }
+    }
+
+    /**
+     * NEON shift left and insert ({@code SLI}) preserves the low {@code shift} bits of each base
+     * lane and fills the remaining bits from {@code src << shift}.
+     */
+    @Opcode("SLI")
+    public static final class ASIMDShiftLeftInsertOp extends AArch64LIRInstruction {
+        private static final LIRInstructionClass<ASIMDShiftLeftInsertOp> TYPE = LIRInstructionClass.create(ASIMDShiftLeftInsertOp.class);
+
+        // SLI reads the base from its destination. Prefer the base register to avoid a copy.
+        @Def({REG, HINT}) protected AllocatableValue result;
+        @Use(REG) protected AllocatableValue base;
+        // Copying base into result must not overwrite src before SLI reads it.
+        @Alive(REG) protected AllocatableValue src;
+        private final int shift;
+
+        public ASIMDShiftLeftInsertOp(AllocatableValue result, AllocatableValue base, AllocatableValue src, int shift) {
+            super(TYPE);
+            this.result = result;
+            this.base = base;
+            this.src = src;
+            this.shift = shift;
+            assert checkParameters(result, base, src, shift);
+        }
+
+        private static boolean checkParameters(AllocatableValue result, AllocatableValue base, AllocatableValue src, int shift) {
+            assert base.getPlatformKind() == src.getPlatformKind() : Assertions.errorMessageContext("base", base, "src", src);
+            assert result.getPlatformKind().getSizeInBytes() == src.getPlatformKind().getSizeInBytes() : Assertions.errorMessageContext("result", result, "src", src);
+            assert shift > 0 && shift < ElementSize.fromKind(src.getPlatformKind()).bits() : Assertions.errorMessageContext("shift", shift, "src", src);
+            return true;
+        }
+
+        @Override
+        public void emitCode(CompilationResultBuilder crb, AArch64MacroAssembler masm) {
+            ASIMDSize size = ASIMDSize.fromVectorKind(src.getPlatformKind());
+            Register dst = asRegister(result);
+            masm.neon.moveVV(size, dst, asRegister(base));
+            masm.neon.sliVVI(size, ElementSize.fromKind(src.getPlatformKind()), dst, asRegister(src), shift);
+        }
+    }
+
+    /**
+     * Emits {@code XAR} (FEAT_SHA3): XORs two 128-bit vectors, then rotates each 64-bit lane of the
+     * XOR result right by an immediate distance. For example, {@code xar v0.2d, v1.2d, v2.2d, #24}
+     * computes {@code Long.rotateRight(x ^ y, 24)} for each pair of input lanes. The instruction
+     * does not read the old destination, so the result can use either input register.
+     */
+    @Opcode("XAR")
+    public static final class ASIMDXorRotateOp extends AArch64LIRInstruction {
+        private static final LIRInstructionClass<ASIMDXorRotateOp> TYPE = LIRInstructionClass.create(ASIMDXorRotateOp.class);
+
+        @Def(REG) protected AllocatableValue result;
+        @Use(REG) protected AllocatableValue x;
+        @Use(REG) protected AllocatableValue y;
+        private final int distance;
+
+        /**
+         * Computes {@code Long.rotateRight(x ^ y, distance)} independently for each of the two
+         * 64-bit lanes.
+         */
+        public ASIMDXorRotateOp(AllocatableValue result, AllocatableValue x, AllocatableValue y, int distance) {
+            super(TYPE);
+            this.result = result;
+            this.x = x;
+            this.y = y;
+            this.distance = distance;
+            assert checkParameters(result, x, y, distance);
+        }
+
+        private static boolean checkParameters(AllocatableValue result, AllocatableValue x, AllocatableValue y, int distance) {
+            assert ASIMDSize.fromVectorKind(result.getPlatformKind()) == ASIMDSize.FullReg : result;
+            assert ASIMDSize.fromVectorKind(x.getPlatformKind()) == ASIMDSize.FullReg : x;
+            assert x.getPlatformKind() == y.getPlatformKind() : Assertions.errorMessageContext("x", x, "y", y);
+            assert distance >= 0 && distance < Long.SIZE : distance;
+            return true;
+        }
+
+        @Override
+        protected void emitCode(CompilationResultBuilder crb, AArch64MacroAssembler masm) {
+            assert masm.supports(CPUFeature.SHA3);
+            masm.neon.xarVVVI(asRegister(result), asRegister(x), asRegister(y), distance);
         }
     }
 }

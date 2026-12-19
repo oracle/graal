@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2019, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2019, 2026, Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2019, Arm Limited. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
@@ -55,6 +55,34 @@ public class AArch64MultiplyLongTest extends AArch64MatchRuleTest {
         checkLIR("signedMulLongFromChar", op -> op.name().equals("SMULL"), 1);
         test("signedMulLongFromByte", (byte) 10, (byte) -256);
         checkLIR("signedMulLongFromByte", op -> op.name().equals("SMULL"), 1);
+    }
+
+    public long unsignedMulLong(int a, int b) {
+        return Integer.toUnsignedLong(a) * Integer.toUnsignedLong(b);
+    }
+
+    @Test
+    public void testUnsignedMulLong() {
+        test("unsignedMulLong", -1, -1);
+        test("unsignedMulLong", Integer.MIN_VALUE, 3);
+        test("unsignedMulLong", 0x12345678, 0x87654321);
+        checkLIR("unsignedMulLong", op -> op.name().equals("UMULL"), 1);
+    }
+
+    public long signedUnsignedMulLong(int a, int b) {
+        return a * Integer.toUnsignedLong(b);
+    }
+
+    public long unsignedMulLongFromShort(int a, int b) {
+        return Integer.toUnsignedLong(a) * Short.toUnsignedLong((short) b);
+    }
+
+    @Test
+    public void testMixedMulLong() {
+        test("signedUnsignedMulLong", -1, Integer.MIN_VALUE);
+        checkLIR("signedUnsignedMulLong", op -> op.name().equals("SMULL") || op.name().equals("UMULL"), 0);
+        test("unsignedMulLongFromShort", -1, 0x1234ffff);
+        checkLIR("unsignedMulLongFromShort", op -> op.name().equals("UMULL"), 0);
     }
 
     public long signedMNegLong1(int a, int b) {

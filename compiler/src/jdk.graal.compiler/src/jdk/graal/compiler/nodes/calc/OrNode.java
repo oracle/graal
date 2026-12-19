@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2011, 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2011, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -39,6 +39,7 @@ import jdk.graal.compiler.nodes.spi.Canonicalizable;
 import jdk.graal.compiler.nodes.spi.CanonicalizerTool;
 import jdk.graal.compiler.nodes.spi.NodeLIRBuilderTool;
 import jdk.graal.compiler.nodes.util.GraphUtil;
+import jdk.graal.compiler.vector.nodes.simd.SimdStamp;
 import jdk.vm.ci.meta.Constant;
 
 @NodeInfo(shortName = "|")
@@ -130,6 +131,18 @@ public final class OrNode extends BinaryArithmeticNode<Or> implements Canonicali
             // (x | y) | y |-> x | y
             return innerOr;
         }
+
+        if (self != null && rawXStamp instanceof SimdStamp && forX instanceof ReinterpretNode x && forY instanceof ReinterpretNode y &&
+                        x.hasExactlyOneUsage() && y.hasExactlyOneUsage() && x.getValue().stamp(view) instanceof SimdStamp input &&
+                        input.isIntegerStamp() && input.isCompatible(y.getValue().stamp(view))) {
+            /*
+             * Bitwise OR does not depend on lane boundaries. Reinterpret the result once instead of
+             * both inputs. This exposes complementary shifts as a rotate when, for example,
+             * GraalWasm reinterprets both shift results as bytes for v128.or.
+             */
+            return ReinterpretNode.create(self.stamp(view), new OrNode(x.getValue(), y.getValue()), view);
+        }
+
         return self != null ? self : new OrNode(forX, forY).maybeCommuteInputs();
     }
 
