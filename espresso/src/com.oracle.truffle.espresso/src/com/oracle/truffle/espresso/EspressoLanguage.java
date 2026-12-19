@@ -421,6 +421,8 @@ public final class EspressoLanguage extends TruffleLanguage<EspressoContext> imp
     protected boolean areOptionsCompatible(OptionValues oldOptions, OptionValues newOptions) {
         return isOptionCompatible(newOptions, oldOptions, EspressoOptions.JavaHome) &&
                         isOptionCompatible(newOptions, oldOptions, EspressoOptions.BootClasspath) &&
+                        isOptionCompatible(newOptions, oldOptions, EspressoOptions.BootClasspathAppend) &&
+                        isOptionCompatible(newOptions, oldOptions, EspressoOptions.BootClasspathPrepend) &&
                         isOptionCompatible(newOptions, oldOptions, EspressoOptions.Verify) &&
                         isOptionCompatible(newOptions, oldOptions, EspressoOptions.EagerFrameAnalysis) &&
                         isOptionCompatible(newOptions, oldOptions, EspressoOptions.SpecCompliance) &&
