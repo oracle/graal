@@ -24,9 +24,8 @@
  */
 package com.oracle.svm.core.jdk;
 
-import java.util.HashMap;
 import java.util.HashSet;
-import java.util.List;
+import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -88,7 +87,7 @@ public final class ModuleNative {
             throw new IllegalArgumentException("Class loader is an invalid delegating class loader");
         }
 
-        boolean javaPkgDisallowed = !Objects.isNull(loader) && !Objects.equals(loader, ClassLoader.getPlatformClassLoader());
+        boolean javaPkgDisallowed = loader != null && loader != ClassLoader.getPlatformClassLoader();
         for (Object pn : pns) {
             checkPackageNameForModule(pn, module.getName());
             if (javaPkgDisallowed && isPackageNameForbidden(pn.toString())) {
@@ -97,34 +96,16 @@ public final class ModuleNative {
             }
         }
 
-        String definedPackage = null;
-        boolean moduleAlreadyDefined;
         synchronized (moduleLock) {
-            moduleAlreadyDefined = isModuleDefinedToLoader(loader, module.getName());
-            if (!moduleAlreadyDefined) {
-                List<String> definedPackages = getPackagesDefinedToLoader(loader);
-                for (Object pn : pns) {
-                    String pnString = pn.toString();
-                    if (definedPackages.contains(pnString)) {
-                        definedPackage = pnString;
-                        break;
-                    }
+            if (isModuleDefinedToLoader(loader, module.getName())) {
+                throw new IllegalStateException("Module " + module.getName() + " is already defined");
+            }
+            for (Object pn : pns) {
+                String packageName = pn.toString();
+                if (getModuleContainingPackage(loader, packageName) != null) {
+                    throw new IllegalStateException("Package " + packageName + " is already in another module, " + module.getName() + ", defined to the class loader");
                 }
             }
-        }
-
-        if (moduleAlreadyDefined) {
-            throw new IllegalStateException("Module " + module.getName() + " is already defined");
-        } else if (Objects.nonNull(definedPackage)) {
-            Module moduleContainingDefinedPackage = SubstrateUtil.cast(getModuleContainingPackage(loader, definedPackage), Module.class);
-            if (moduleContainingDefinedPackage.isNamed()) {
-                throw new IllegalStateException("Package " + definedPackage + " is already in another module, " + moduleContainingDefinedPackage.getName() + ", defined to the class loader");
-            } else {
-                throw new IllegalStateException("Package " + definedPackage + " is already in the unnamed module defined to the class loader");
-            }
-        }
-
-        synchronized (moduleLock) {
             addDefinedModule(loader, module);
         }
     }
@@ -171,20 +152,17 @@ public final class ModuleNative {
     private static final String FROM_MODULE_TAG = "from_" + MODULE_TAG;
     private static final String TO_MODULE_TAG = "to_" + MODULE_TAG;
     private static final Object moduleLock = new Object();
-    private static final Map<ClassLoader, Set<Module>> definedModules = new HashMap<>(); // noEconomicMap(streaming)
+    // Use an IdentityHashMap for two reasons.
+    // 1. Distinct loader instances own separate module sets, even if they compare equal.
+    // 2. A loader's equals or hashCode could reenter class loading while the VM holds a definition claim.
+    private static final Map<ClassLoader, Set<Module>> definedModules = new IdentityHashMap<>();
 
     private static Map<ClassLoader, Set<Module>> getDefinedModules() {
         SubstrateUtil.guaranteeRuntimeOnly();
+        assert Thread.holdsLock(moduleLock);
         if (definedModules.isEmpty()) {
             for (Module module : ModuleLayer.boot().modules()) {
-                Set<Module> modules = definedModules.get(module.getClassLoader());
-                if (Objects.isNull(modules)) {
-                    modules = new HashSet<>(); // noEconomicSet(streaming)
-                    modules.add(module);
-                    definedModules.put(module.getClassLoader(), modules);
-                } else {
-                    modules.add(module);
-                }
+                definedModules.computeIfAbsent(module.getClassLoader(), _ -> new HashSet<>()).add(module);
             }
         }
         return definedModules;
@@ -221,14 +199,7 @@ public final class ModuleNative {
     }
 
     private static void addDefinedModule(ClassLoader loader, Module module) {
-        Set<Module> modules = getDefinedModules().get(loader);
-        if (Objects.isNull(modules)) {
-            modules = new HashSet<>(); // noEconomicSet(streaming)
-            modules.add(module);
-            getDefinedModules().put(loader, modules);
-        } else {
-            modules.add(module);
-        }
+        getDefinedModules().computeIfAbsent(loader, _ -> new HashSet<>()).add(module);
     }
 
     private static void checkIsPackageContainedInModule(String pn, Module module, String tag) {
@@ -241,18 +212,10 @@ public final class ModuleNative {
         }
     }
 
-    private static List<String> getPackagesDefinedToLoader(ClassLoader loader) {
+    private static Module getModuleContainingPackage(ClassLoader loader, String pn) {
         return getDefinedModules().getOrDefault(loader, Set.of())
                         .stream()
-                        .flatMap(m -> getPackages(m).stream())
-                        .toList();
-    }
-
-    private static Object getModuleContainingPackage(ClassLoader loader, String pn) {
-        SubstrateUtil.guaranteeRuntimeOnly();
-        return getDefinedModules().getOrDefault(loader, Set.of())
-                        .stream()
-                        .filter(m -> getPackages(m).contains(pn))
+                        .filter(module -> getPackages(module).contains(pn))
                         .findFirst().orElse(null);
     }
 
@@ -264,7 +227,9 @@ public final class ModuleNative {
                 return module;
             }
         }
-        return SubstrateUtil.cast(getModuleContainingPackage(loader, pkgName), Module.class);
+        synchronized (moduleLock) {
+            return getModuleContainingPackage(loader, pkgName);
+        }
     }
 
     public static boolean bootLayerContainsModule(String name) {

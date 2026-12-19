@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2018, 2020, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2018, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -24,6 +24,9 @@
  */
 package com.oracle.svm.hosted;
 
+import java.util.Collections;
+import java.util.Set;
+import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
 
 import com.oracle.graal.pointsto.ObjectScanner.OtherReason;
@@ -34,11 +37,14 @@ import com.oracle.svm.core.feature.InternalFeature;
 import com.oracle.svm.core.fieldvaluetransformer.FieldValueTransformerWithAvailability;
 import com.oracle.svm.core.fieldvaluetransformer.JavaConstantWrapper;
 import com.oracle.svm.core.imagelayer.ImageLayerBuildingSupport;
+import com.oracle.svm.core.hub.RuntimeClassLoading;
 import com.oracle.svm.core.jdk.ResourceLoaderKeys;
 import com.oracle.svm.hosted.imagelayer.CrossLayerConstantRegistry;
 import com.oracle.svm.hosted.jdk.HostedClassLoaderPackageManagement;
 import com.oracle.svm.shared.feature.AutomaticallyRegisteredFeature;
 import com.oracle.svm.shared.util.VMError;
+import com.oracle.svm.shared.util.BasedOnJDKFile;
+import com.oracle.svm.shared.util.ReflectionUtil;
 import com.oracle.svm.util.GuestAccess;
 import com.oracle.svm.util.JVMCIFieldValueTransformer;
 import com.oracle.svm.util.JVMCIReflectionUtil;
@@ -144,6 +150,10 @@ public class ClassLoaderFeature implements InternalFeature {
     @Override
     public void beforeAnalysis(BeforeAnalysisAccess access) {
         var config = (FeatureImpl.BeforeAnalysisAccessImpl) access;
+        var parallelLoaders = new ParallelLoaderTypesTransformer(config.getHostVM());
+        parallelLoaders.reachableTypes.add(ClassLoader.class);
+        access.registerFieldValueTransformer(ReflectionUtil.lookupField(ReflectionUtil.lookupClass("java.lang.ClassLoader$ParallelLoaders"), "loaderTypes"), parallelLoaders);
+        access.registerSubtypeReachabilityHandler((_, type) -> parallelLoaders.reachableTypes.add(type), ClassLoader.class);
         var packagesField = JVMCIReflectionUtil.getUniqueDeclaredField(GuestAccess.get().lookupType(ClassLoader.class), "packages");
         if (!ImageLayerBuildingSupport.buildingImageLayer()) {
             config.registerFieldValueTransformer(packagesField, new TraditionalPackageMapTransformer());
@@ -191,6 +201,39 @@ public class ClassLoaderFeature implements InternalFeature {
             registry.finalizeFutureHeapConstant(APP_PACKAGE_KEY_NAME, HostedClassLoaderPackageManagement.singleton().getAppClassLoaderPackages());
             registry.finalizeFutureHeapConstant(PLATFORM_PACKAGE_KEY_NAME, HostedClassLoaderPackageManagement.singleton().getPlatformClassLoaderPackages());
             registry.finalizeFutureHeapConstant(BOOT_PACKAGE_KEY_NAME, HostedClassLoaderPackageManagement.singleton().getBootClassLoaderPackages());
+        }
+    }
+
+    /// Preserve registrations for image-resident classes without retaining the builder's loaders.
+    /// Runtime-initialized classes register when their class initializer runs in the image.
+    @BasedOnJDKFile("https://github.com/graalvm/labs-openjdk/blob/jvmci-25.6-b27/src/java.base/share/classes/java/lang/ClassLoader.java#L247-L287")
+    private static final class ParallelLoaderTypesTransformer implements FieldValueTransformerWithAvailability {
+        private final SVMHost hostVM;
+        private final Set<Class<?>> reachableTypes = ConcurrentHashMap.newKeySet();
+
+        private ParallelLoaderTypesTransformer(SVMHost hostVM) {
+            this.hostVM = hostVM;
+        }
+
+        @Override
+        public boolean isAvailable() {
+            return !RuntimeClassLoading.isSupported() || BuildPhaseProvider.isHostedUniverseBuilt();
+        }
+
+        @Override
+        public Object transform(Object receiver, Object originalValue) {
+            Set<Class<?>> result = Collections.newSetFromMap(new WeakHashMap<>());
+            if (RuntimeClassLoading.isSupported()) {
+                Set<?> registeredTypes = (Set<?>) originalValue;
+                synchronized (registeredTypes) {
+                    for (Class<?> type : reachableTypes) {
+                        if (registeredTypes.contains(type) && hostVM.dynamicHub(type).getClassInitializationInfo().isBuildTimeInitialized()) {
+                            result.add(type);
+                        }
+                    }
+                }
+            }
+            return result;
         }
     }
 

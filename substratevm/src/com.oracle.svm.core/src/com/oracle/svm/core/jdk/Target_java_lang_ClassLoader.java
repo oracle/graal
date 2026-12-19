@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2018, 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2018, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -29,11 +29,8 @@ import java.lang.ref.WeakReference;
 import java.net.URL;
 import java.security.ProtectionDomain;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.Enumeration;
 import java.util.Map;
-import java.util.Set;
-import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Stream;
 
@@ -66,18 +63,9 @@ import jdk.internal.loader.ClassLoaderValue;
 import jdk.internal.loader.NativeLibrary;
 
 /**
- * Note that we currently disable parallel class loading at image run time because the
- * {@linkplain RuntimeClassLoading runtime class loading} implementation doesn't support parallel
- * class loading (GR-62338). In particular this means:
- * <ul>
- * <li>{@code ClassLoader.parallelLockMap} is reset to null for class loaders that are part of the
- * image heap.</li>
- * <li>{@code ClassLoader.assertionLock} is reset to "this" for class loaders that are part of the
- * image heap.</li>
- * <li>{@code ClassLoader.ParallelLoaders.loaderTypes} is reset to an empty set.</li>
- * <li>Class loaders created at runtime will also have parallel class loading disabled since a class
- * loader can only be parallel if their superclass is parallel.</li>
- * </ul>
+ * Runtime class loading preserves the parallel capability of image-resident class loaders.
+ * Their per-name lock maps start empty, and assertion locks are recreated independently of the
+ * loader monitor. Closed-world images retain their existing loader-wide locking behavior.
  * <p>
  * Depending on the value of the {@code ClassForNameRespectsClassLoader} flag, methods that lookup
  * classes by name (such as {@code ClassLoader#findLoadedClass},
@@ -103,7 +91,7 @@ public final class Target_java_lang_ClassLoader {
     @Alias @RecomputeFieldValue(kind = Kind.Reset)//
     private ArrayList<Class<?>> classes;
 
-    @Alias @RecomputeFieldValue(kind = Kind.Reset, isFinal = true)// GR-62338
+    @Alias @RecomputeFieldValue(kind = Kind.Custom, declClass = ParallelLockMapComputer.class, isFinal = true)// GR-62338
     public ConcurrentHashMap<String, Object> parallelLockMap;
 
     @Alias @RecomputeFieldValue(kind = Kind.Custom, declClass = AssertionLockComputer.class, isFinal = true) // GR-62338
@@ -500,19 +488,22 @@ final class Target_java_lang_AssertionStatusDirectives {
 final class Target_java_lang_NamedPackage {
 }
 
-@TargetClass(className = "java.lang.ClassLoader", innerClass = "ParallelLoaders")
-final class Target_java_lang_ClassLoader_ParallelLoaders {
-
-    @Alias //
-    @RecomputeFieldValue(kind = Kind.FromAlias) // GR-62338
-    private static Set<Class<? extends ClassLoader>> loaderTypes = Collections.newSetFromMap(new WeakHashMap<>());
+final class ParallelLockMapComputer implements FieldValueTransformer {
+    @Override
+    public Object transform(Object receiver, Object originalValue) {
+        // ClassLoader.getClassLoadingLock uses the loader monitor when parallelLockMap is null.
+        // A non-null map enables per-name locks, even when it starts empty.
+        return RuntimeClassLoading.isSupported() && originalValue != null ? new ConcurrentHashMap<>() : null;
+    }
 }
 
 final class AssertionLockComputer implements FieldValueTransformer {
     @Override
     public Object transform(Object receiver, Object originalValue) {
         assert receiver != null;
-        return receiver;
+        // Recreate the JDK's separate assertion monitor for parallel-capable loaders
+        // when runtime class loading is enabled. Otherwise use the loader monitor.
+        return RuntimeClassLoading.isSupported() && originalValue != receiver ? new Object() : receiver;
     }
 }
 
