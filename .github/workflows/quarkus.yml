@@ -54,4 +54,5 @@ permissions:
 
 jobs:
   call-template:
+    if: github.event_name != 'schedule' || github.repository == 'oracle/graal'
     uses: './.github/workflows/quarkus-template.yml'

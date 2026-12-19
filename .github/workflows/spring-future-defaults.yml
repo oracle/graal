@@ -54,6 +54,7 @@ permissions:
 
 jobs:
   call-template:
+    if: github.event_name != 'schedule' || github.repository == 'oracle/graal'
     uses: './.github/workflows/spring-template.yml'
     with:
       NATIVE_IMAGE_OPTIONS: '--future-defaults=all'
