@@ -136,6 +136,38 @@ public class CountedLoopTest extends GraalCompilerTest {
         Assert.assertEquals(5, code.executeVarargs(0, 5, new int[8]));
     }
 
+    public static int unsignedMixedLimitUp(int p) {
+        int i = -9;
+        while (Integer.compareUnsigned(i, (p & 1023) - 1) <= 0) {
+            i++;
+        }
+        return i;
+    }
+
+    public static int unsignedMixedLimitDown(int p) {
+        int i = 9;
+        while (Integer.compareUnsigned(i, -(p & 1023)) >= 0) {
+            i--;
+        }
+        return i;
+    }
+
+    @Test
+    public void testUnsignedMixedLimitOverflow() {
+        // These loops can wrap forever. Check the overflow proof without executing them.
+        for (String snippet : new String[]{"unsignedMixedLimitUp", "unsignedMixedLimitDown"}) {
+            StructuredGraph graph = parseEager(snippet, AllowAssumptions.YES);
+            createCanonicalizerPhase().apply(graph, getDefaultHighTierContext());
+            LoopsData loops = getDefaultHighTierContext().getLoopsDataProvider().getLoopsData(graph);
+            Assert.assertEquals(1, loops.loops().size());
+            Loop loop = loops.loops().get(0);
+            Assert.assertTrue(loop.detectCounted());
+            Assert.assertTrue(loop.counted().isUnsignedCheck());
+            Assert.assertFalse("A limit stamp crossing zero must not hide unsigned wraparound", loop.counted().counterNeverOverflows());
+            Assert.assertTrue(graph.verify());
+        }
+    }
+
     public static int negatedIntCounter(int start, int stride, int lowBit) {
         int result = 0;
         int step = stride | Integer.MIN_VALUE | lowBit;

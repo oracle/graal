@@ -1272,10 +1272,10 @@ public class CountedLoopInfo {
             long max = integerHelper.maxValue();
             // Negating MIN_VALUE can produce a mathematical step above the signed stride stamp's upper bound.
             return strideStamp.lowerBound() >= 0 &&
-                            integerHelper.compare(endStamp.upperBound(), max - (strideStamp.upperBound() - 1) - (isLimitIncluded ? 1 : 0)) <= 0;
+                            integerHelper.compare(integerHelper.upperBound(endStamp), max - (strideStamp.upperBound() - 1) - (isLimitIncluded ? 1 : 0)) <= 0;
         } else if (getDirection() == InductionVariable.Direction.Down) {
             long min = integerHelper.minValue();
-            return integerHelper.compare(min + (1 - strideStamp.lowerBound()) + (isLimitIncluded ? 1 : 0), endStamp.lowerBound()) <= 0;
+            return integerHelper.compare(min + (1 - strideStamp.lowerBound()) + (isLimitIncluded ? 1 : 0), integerHelper.lowerBound(endStamp)) <= 0;
         }
         return false;
     }
