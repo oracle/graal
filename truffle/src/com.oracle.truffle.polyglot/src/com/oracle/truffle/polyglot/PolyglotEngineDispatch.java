@@ -116,6 +116,9 @@ final class PolyglotEngineDispatch extends AbstractEngineDispatch {
     @Override
     public void close(Object oreceiver, Object apiObject, boolean cancelIfExecuting) {
         PolyglotEngineImpl receiver = (PolyglotEngineImpl) oreceiver;
+        if (receiver.isPreparingExplicitEngine()) {
+            throw new IllegalStateException("The engine supplied to the preinitialization callback cannot be closed.");
+        }
         try {
             receiver.ensureClosed(cancelIfExecuting, false);
         } catch (Throwable t) {

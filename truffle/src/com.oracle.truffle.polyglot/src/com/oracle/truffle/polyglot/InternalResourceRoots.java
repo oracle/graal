@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023, 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2023, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -99,6 +99,22 @@ final class InternalResourceRoots {
     private InternalResourceRoots() {
     }
 
+    static void resetNativeImageState() {
+        // Prepared engines may already reference these containers. Clearing runtimeCaches would
+        // leave those engines with stale roots, so invalidate the existing containers in place.
+        for (InternalResourceRoots resourceRoots : runtimeCaches.values()) {
+            List<Root> currentRoots = resourceRoots.roots;
+            if (currentRoots != null) {
+                for (Root root : currentRoots) {
+                    for (InternalResourceCache cache : root.resources()) {
+                        cache.clearCache();
+                    }
+                }
+                resourceRoots.roots = null;
+            }
+        }
+    }
+
     static InternalResourceRoots getInstance() {
         AbstractClassLoaderSupplier classLoaderSupplier = TruffleOptions.AOT ? AOT_SUPPLIER : EngineAccessor.loader();
         InternalResourceRoots instance = runtimeCaches.computeIfAbsent(classLoaderSupplier, (k) -> new InternalResourceRoots());
@@ -144,7 +160,7 @@ final class InternalResourceRoots {
         return result[0];
     }
 
-    private synchronized void ensureInitialized() {
+    synchronized void ensureInitialized() {
         if (roots == null) {
             if (InternalResourceCache.usesInternalResources()) {
                 roots = computeRoots(findDefaultRoot());

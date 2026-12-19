@@ -132,7 +132,6 @@ import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.nodes.RootNode;
 import com.oracle.truffle.api.source.Source;
 import com.oracle.truffle.api.source.SourceSection;
-import com.oracle.truffle.polyglot.FileSystems.ResetablePath;
 import com.oracle.truffle.polyglot.PolyglotContextConfig.FileSystemConfig;
 import com.oracle.truffle.polyglot.PolyglotEngineImpl.FinalizationResult;
 import com.oracle.truffle.polyglot.PolyglotEngineImpl.LogConfig;
@@ -802,12 +801,16 @@ final class EngineAccessor extends Accessor {
         public boolean inContextPreInitialization(Object polyglotObject) {
             if (polyglotObject instanceof PolyglotLanguageContext languageContext) {
                 PolyglotContextImpl polyglotContext = languageContext.context;
-                return polyglotContext.getEngine().inEnginePreInitialization && polyglotContext.parent == null;
+                return polyglotContext.getEngine().isPreinitializingContext() && polyglotContext.parent == null;
             } else if (polyglotObject instanceof EmbedderFileSystemContext) {
                 return false;
-            } else {
-                throw shouldNotReachHere();
             }
+            throw shouldNotReachHere();
+        }
+
+        @Override
+        public Supplier<Path> getPreinitializedSourcePath(TruffleFile file) {
+            return FileSystems.getPreinitializedSourcePath(file);
         }
 
         @Override
@@ -1351,6 +1354,11 @@ final class EngineAccessor extends Accessor {
         }
 
         @Override
+        public boolean isPreparingExplicitEngine(Object polyglotEngine) {
+            return ((PolyglotEngineImpl) polyglotEngine).isPreparingExplicitEngine();
+        }
+
+        @Override
         public void preinitializeContext(Object polyglotEngine) {
             ((PolyglotEngineImpl) polyglotEngine).preInitialize();
         }
@@ -1668,32 +1676,12 @@ final class EngineAccessor extends Accessor {
         }
 
         @Override
-        public void onSourceCreated(Source source) {
-            PolyglotContextImpl currentContext = PolyglotFastThreadLocals.getContext(null);
-            if (currentContext != null && currentContext.sourcesToInvalidate != null) {
-                currentContext.sourcesToInvalidate.add(source);
-            }
-        }
-
-        @Override
         public void registerOnDispose(Object engineObject, Closeable closeable) {
             if (engineObject instanceof PolyglotLanguageContext) {
                 ((PolyglotLanguageContext) engineObject).context.registerOnDispose(closeable);
             } else {
                 throw CompilerDirectives.shouldNotReachHere("EngineObject must be PolyglotLanguageContext.");
             }
-        }
-
-        @Override
-        public String getReinitializedPath(TruffleFile truffleFile) {
-            Path path = EngineAccessor.LANGUAGE.getPath(truffleFile);
-            return ((ResetablePath) path).getReinitializedPath();
-        }
-
-        @Override
-        public URI getReinitializedURI(TruffleFile truffleFile) {
-            Path path = EngineAccessor.LANGUAGE.getPath(truffleFile);
-            return ((ResetablePath) path).getReinitializedURI();
         }
 
         @Override
@@ -2206,11 +2194,17 @@ final class EngineAccessor extends Accessor {
             if (owner instanceof PolyglotLanguageContext) {
                 languageContext = (PolyglotLanguageContext) owner;
                 LanguageCache cache = languageContext.language.cache;
+                if (ImageInfo.inImageRuntimeCode()) {
+                    cache = LanguageCache.languages().get(cache.getId());
+                }
                 resourceCache = cache.getResourceCache(resourceId);
                 componentId = cache.getId();
                 supportedResourceIds = cache::getResourceIds;
             } else if (owner instanceof PolyglotInstrument polyglotInstrument) {
                 InstrumentCache cache = polyglotInstrument.cache;
+                if (ImageInfo.inImageRuntimeCode()) {
+                    cache = InstrumentCache.load().get(cache.getId());
+                }
                 resourceCache = cache.getResourceCache(resourceId);
                 componentId = cache.getId();
                 supportedResourceIds = cache::getResourceIds;
@@ -2448,6 +2442,19 @@ final class EngineAccessor extends Accessor {
         @Override
         public boolean isUntrustedCodeMitigationPolicySoftware(Enum<?> policy) {
             return policy == PolyglotEngineOptions.UntrustedCodeMitigationPolicy.SOFTWARE;
+        }
+
+        @Override
+        public Object prepareForNativeImage(Object object) {
+            if (object instanceof InternalResourceCache resourceCache) {
+                return resourceCache.canonicalizeForNativeImage();
+            } else if (object instanceof TruffleFile file && !(LANGUAGE.getFileSystem(file) instanceof FileSystems.PreInitializeContextFileSystem)) {
+                Object owner = LANGUAGE.getFileSystemEngineObject(LANGUAGE.getFileSystemContext(file));
+                if (owner instanceof PolyglotLanguageContext languageContext && languageContext.getEngine().preinitialization == PolyglotEngineImpl.Preinitialization.PREPARED) {
+                    throw new IllegalStateException("A TruffleFile from an engine preparation callback cannot be retained in a native executable. Retain the Source instead.");
+                }
+            }
+            return object;
         }
 
         @Override

@@ -118,6 +118,11 @@ The accepted values are:
 
 These are internal options for debugging language implementations and tools.
 
+For both automatic and explicit preinitialization, you can set `engine.UsePreInitializedContext` and
+`engine.RequirePreinitializedContext` on an engine or a context. Context values override engine defaults.
+With `engine.RequirePreinitializedContext=true`, context creation fails if no compatible context is
+available, the pool is exhausted, or patching fails. Reusing only a sharing layer is not sufficient.
+
 <!-- BEGIN: internal-engine-options -->
 ```shell
 - `--engine.AssertProbes=true|false` : Asserts that enter and return are always called in pairs on ProbeNode, verifies correct behavior of wrapper nodes. Java asserts need to be turned on for this option to have an effect. (default: false)
@@ -136,6 +141,7 @@ These are internal options for debugging language implementations and tools.
 - `--engine.TraceThreadLocalActions` : Traces thread local events and when they are processed on the individual threads. Prints messages with the [engine] [tl] prefix.
 - `--engine.TriggerUncaughtExceptionHandlerForCancel` : Propagates cancel execution exception into UncaughtExceptionHandler. For testing purposes only.
 - `--engine.UseConservativeContextReferences` : Enables conservative context references. This allows invalid sharing between contexts. For testing purposes only.
+- `--engine.RequirePreinitializedContext=true|false` : Require successful reuse of a pre-initialized context instead of falling back to a fresh context. For runtime testing only; cannot be enabled during native image building. A context value overrides the engine default.
 - `--engine.UsePreInitializedContext=true|false` : Use pre-initialized context when it's available (default: true).
 - `--engine.DebugCacheCompile=none|compiled|hot|aot|executed` : Compilation policy to apply before persisting the engine. Possible values are:
   - 'none':     Invalidate existing compilations and persist no compiled code.

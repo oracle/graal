@@ -43,13 +43,15 @@ package com.oracle.truffle.api.source;
 import java.net.MalformedURLException;
 import java.net.URI;
 import java.net.URL;
+import java.nio.file.Path;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.Supplier;
 
+import org.graalvm.nativeimage.ImageInfo;
 import org.graalvm.polyglot.io.ByteSequence;
 
 import com.oracle.truffle.api.CompilerDirectives;
-import com.oracle.truffle.api.TruffleFile;
 
 final class SourceImpl extends Source {
 
@@ -257,6 +259,15 @@ final class SourceImpl extends Source {
                 return false;
             }
             Key other = (Key) obj;
+            if (ImageInfo.inImageBuildtimeCode() &&
+                            ((this instanceof ReinitializableKey key && key.hasInvalidMetadata()) ||
+                                            (other instanceof ReinitializableKey otherKey && otherKey.hasInvalidMetadata()))) {
+                /*
+                 * A completed preparation can leave sources in the global interning table. They
+                 * must not match new sources until runtime, when their metadata can be restored.
+                 */
+                return false;
+            }
             /*
              * Compare characters last as it is likely the most expensive comparison in the worst
              * case.
@@ -273,9 +284,6 @@ final class SourceImpl extends Source {
                             cached == other.cached &&
                             embedderSource == other.embedderSource &&
                             compareContent(other);
-        }
-
-        void invalidateAfterPreinitialiation() {
         }
 
         private boolean compareContent(Key other) {
@@ -364,13 +372,16 @@ final class SourceImpl extends Source {
      * A {@link Key} used for files under the language homes in the time of context
      * pre-initialization. The {@code uri}, {@code url} and {@code path} of the
      * {@link ReinitializableKey} are reset at the end of the context pre-initialization and
-     * recomputed from the given {@link TruffleFile} in image execution time.
+     * recomputed from the retained path at image execution time.
      */
     static final class ReinitializableKey extends Key {
 
         private static final Object INVALID = new Object();
 
-        private TruffleFile truffleFile;
+        private final Supplier<Path> filePath;
+        private final boolean reinitializeURI;
+        private final boolean reinitializeURL;
+        private final boolean reinitializePath;
         private Object uri;
         private Object url;
         private Object path;
@@ -380,65 +391,69 @@ final class SourceImpl extends Source {
          * is based on the relative path in language home and does not include {@code url} nor
          * {@code uri} as they contain absolute paths.
          */
-        ReinitializableKey(TruffleFile truffleFile, Object content, String mimeType, String languageId, URL url, URI uri, String name, String path, boolean internal, boolean interactive,
-                        boolean cached, String relativePathInLanguageHome, boolean embedderSource, Map<String, String> options) {
+        ReinitializableKey(Supplier<Path> filePath, Object content, String mimeType, String languageId, URL url, URI uri, String name, String path, boolean internal, boolean interactive,
+                        boolean cached, String relativePathInLanguageHome, boolean embedderSource, Map<String, String> options, boolean reinitializeURI, boolean reinitializeURL,
+                        boolean reinitializePath) {
             super(content, mimeType, languageId, name, internal, interactive, cached, embedderSource, options);
-            Objects.requireNonNull(truffleFile, "TruffleFile must be non null.");
-            this.truffleFile = truffleFile;
+            this.filePath = filePath;
+            this.reinitializeURI = reinitializeURI;
+            this.reinitializeURL = reinitializeURL;
+            this.reinitializePath = reinitializePath;
             this.uri = uri;
             this.url = url;
             this.path = path;
             this.cachedHashCode = hashCodeImpl(content, mimeType, language, null, null, name, relativePathInLanguageHome, internal, interactive, cached, embedderSource, options);
         }
 
-        @Override
-        void invalidateAfterPreinitialiation() {
-            if (path != INVALID && Objects.equals(path, SourceAccessor.getReinitializedPath(truffleFile))) {
+        private synchronized boolean hasInvalidMetadata() {
+            return path == INVALID || uri == INVALID || url == INVALID;
+        }
+
+        synchronized void invalidateMetadata() {
+            if (reinitializePath) {
                 path = INVALID;
             }
-            if (uri != INVALID && Objects.equals(uri, SourceAccessor.getReinitializedURI(truffleFile))) {
-                this.uri = INVALID;
+            if (reinitializeURI) {
+                uri = INVALID;
             }
+            if (reinitializeURL) {
+                url = INVALID;
+            }
+        }
+
+        @SuppressWarnings("deprecation")
+        private static URL createReinitializedURL(URI uri) {
             try {
-                if (url != null && url != INVALID && SourceAccessor.getReinitializedURI(truffleFile).toURL().toExternalForm().equals(((URL) url).toExternalForm())) {
-                    this.url = INVALID;
-                }
+                return new URL(uri.getScheme(), uri.getHost(), uri.getPort(), uri.getRawPath());
             } catch (MalformedURLException mue) {
-                // Should never be thrown as the truffleFile.toUri() returns absolute URI
+                // Should never be thrown because the restored URI is absolute.
                 throw new AssertionError(mue);
             }
         }
 
         @Override
         @CompilerDirectives.TruffleBoundary
-        String getPath() {
+        synchronized String getPath() {
             if (path == INVALID) {
-                path = SourceAccessor.getReinitializedPath(truffleFile);
+                path = filePath.get().toString();
             }
             return (String) path;
         }
 
         @Override
         @CompilerDirectives.TruffleBoundary
-        URI getURI() {
+        synchronized URI getURI() {
             if (uri == INVALID) {
-                uri = SourceAccessor.getReinitializedURI(truffleFile);
+                uri = filePath.get().toUri();
             }
             return (URI) uri;
         }
 
-        @SuppressWarnings("deprecation")
         @Override
         @CompilerDirectives.TruffleBoundary
-        URL getURL() {
+        synchronized URL getURL() {
             if (url == INVALID) {
-                try {
-                    URI localUri = getURI();
-                    url = new URL(localUri.getScheme(), localUri.getHost(), localUri.getPort(), localUri.getRawPath());
-                } catch (MalformedURLException e) {
-                    // Never thrown
-                    throw new AssertionError(e);
-                }
+                url = createReinitializedURL(filePath.get().toUri());
             }
             return (URL) url;
         }

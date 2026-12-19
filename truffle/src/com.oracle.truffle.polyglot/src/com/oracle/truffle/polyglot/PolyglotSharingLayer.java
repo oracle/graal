@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2018, 2023, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2018, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -40,9 +40,11 @@
  */
 package com.oracle.truffle.polyglot;
 
+import java.util.ArrayDeque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Objects;
@@ -109,7 +111,7 @@ final class PolyglotSharingLayer {
          * Configuration that is common to all contexts created from this layer.
          */
         volatile PreinitConfig preinitConfig;
-        volatile PolyglotContextImpl preInitializedContext;
+        ArrayDeque<PolyglotContextImpl> preInitializedContexts;
         volatile Object bytecodeData;
 
         int claimedCount;
@@ -158,7 +160,7 @@ final class PolyglotSharingLayer {
         assert Thread.holdsLock(engine.lock);
         assert !isClaimed() : "already claimed";
         assert sharableLayer == null || (sharableLayer.isClaimed() && sharableLayer.getContextPolicy() != ContextPolicy.EXCLUSIVE);
-        assert hostLanguage != null || engine.inEnginePreInitialization;
+        assert hostLanguage != null || engine.isPreinitializingContext();
 
         Shared s = sharableLayer != null ? sharableLayer.shared : null;
 
@@ -283,26 +285,49 @@ final class PolyglotSharingLayer {
         return (s == null || s.contextPolicy == ContextPolicy.EXCLUSIVE) && !engine.isStoreEngine();
     }
 
-    public void preInitialize() {
+    void bindToSingleContext(PolyglotContextImpl context) {
+        assert Thread.holdsLock(engine.lock);
+        assert shared.claimedCount == 1;
+        shared.contextPolicy = ContextPolicy.EXCLUSIVE;
+        shared.singleContextValue.reset();
+        shared.singleContextValue.update(context);
+        for (PolyglotLanguageInstance instance : shared.instances) {
+            if (instance != null && !instance.language.isHost()) {
+                instance.singleLanguageContext.reset();
+                EngineAccessor.LANGUAGE.initializeSingleContext(instance.spi);
+            }
+        }
+    }
+
+    PolyglotContextImpl preInitializeBound() {
+        assert Thread.holdsLock(engine.lock);
+        assert shared.claimedCount == 0;
+        PolyglotContextImpl context = PolyglotContextImpl.preinitialize(engine, shared.preinitConfig, this, getInitializedLanguages(), false);
+        if (context == null) {
+            throw PolyglotEngineException.illegalState("The prepared layer is incompatible with the bound context.");
+        }
+        return context;
+    }
+
+    public void preInitialize(int contextCount) {
         assert Thread.holdsLock(engine.lock);
         assert engine.isSharingEnabled(null);
-        if (!isClaimed()) {
-            // preinitialization does not make sense for layers without initialized languages.
+        assert contextCount >= 0 : "invalid context count";
+        if (contextCount == 0 || !isClaimed()) {
             return;
         }
         Shared s = this.shared;
         PreinitConfig preinitConfig = s.preinitConfig;
         assert preinitConfig != null : "preinit config must be initialized";
+        assert s.preInitializedContexts == null : "sharing layer already contains preinitialized contexts";
+        s.preInitializedContexts = new ArrayDeque<>();
 
-        // deterministic iteration order
-        Set<PolyglotLanguage> toInitialize = new LinkedHashSet<>();
-        for (PolyglotLanguageInstance instance : s.instances) {
-            if (instance != null && !instance.language.isHost()) {
-                toInitialize.add(instance.language);
-            }
+        Set<PolyglotLanguage> toInitialize = getInitializedLanguages();
+        for (int i = 0; i < contextCount; i++) {
+            PolyglotContextImpl context = PolyglotContextImpl.preinitialize(engine, preinitConfig, this, toInitialize, false);
+            assert context.layer.equals(this) : "invalid resulting layer";
+            s.preInitializedContexts.addLast(context);
         }
-        s.preInitializedContext = PolyglotContextImpl.preinitialize(engine, preinitConfig, this, toInitialize, false);
-        assert s.preInitializedContext.layer.equals(this) : "invalid resulting layer";
     }
 
     public PolyglotContextImpl loadPreinitializedContext(PolyglotContextConfig config) {
@@ -310,41 +335,58 @@ final class PolyglotSharingLayer {
         assert engine.isSharingEnabled(null);
 
         Shared s = this.shared;
-        if (s == null) {
+        if (s == null || s.preInitializedContexts == null) {
+            return null;
+        }
+        PolyglotContextImpl preinitContext = s.preInitializedContexts.getFirst();
+
+        if (!arePreinitializedContextOptionsCompatible(config, preinitContext)) {
             return null;
         }
 
-        PolyglotContextImpl preinitContext = s.preInitializedContext;
-        if (preinitContext == null) {
-            return null;
+        s.preInitializedContexts.removeFirst();
+        if (s.preInitializedContexts.isEmpty()) {
+            s.preInitializedContexts = null;
         }
-
-        Set<PolyglotLanguage> usedLanguages = new LinkedHashSet<>();
-        for (PolyglotLanguageInstance instance : s.instances) {
-            if (instance != null && !instance.language.isHost()) {
-                usedLanguages.add(instance.language);
-            }
-        }
-
-        Map<PolyglotLanguage, OptionValuesImpl> newLanguageOptions = collectLanguageOptions(config, usedLanguages);
-        // we eagerly check options to avoid that patching later on fails.
-        if (!areLanguageOptionsCompatible(s, s.previousLanguageOptions, newLanguageOptions)) {
-
-            if (engine.getEngineOptionValues().get(PolyglotEngineOptions.TraceCodeSharing)) {
-                traceContextPreinit(false, s, preinitContext, s.previousLanguageOptions, newLanguageOptions);
-            }
-
-            return null;
-        }
-
-        if (engine.getEngineOptionValues().get(PolyglotEngineOptions.TraceCodeSharing)) {
-            traceContextPreinit(true, s, preinitContext, s.previousLanguageOptions, newLanguageOptions);
-        }
-
-        assert s.preInitializedContext == preinitContext : "must only be mutated while engine lock is held";
-        // a context can only be used once.
-        s.preInitializedContext = null;
         return preinitContext;
+    }
+
+    boolean arePreinitializedContextOptionsCompatible(PolyglotContextConfig config, PolyglotContextImpl context) {
+        Map<PolyglotLanguage, OptionValuesImpl> options = collectLanguageOptions(config, getInitializedLanguages());
+        boolean compatible = areLanguageOptionsCompatible(shared, shared.previousLanguageOptions, options);
+        if (engine.getEngineOptionValues().get(PolyglotEngineOptions.TraceCodeSharing)) {
+            traceContextPreinit(compatible, shared, context, shared.previousLanguageOptions, options);
+        }
+        return compatible;
+    }
+
+    Set<PolyglotLanguage> getInitializedLanguages() {
+        assert Thread.holdsLock(engine.lock);
+        Set<PolyglotLanguage> languages = new LinkedHashSet<>();
+        Shared s = shared;
+        if (s != null) {
+            for (PolyglotLanguageInstance instance : s.instances) {
+                if (instance != null && !instance.language.isHost()) {
+                    languages.add(instance.language);
+                }
+            }
+        }
+        return languages;
+    }
+
+    boolean arePreinitializedEngineLanguageOptionsCompatible(PolyglotLanguage language, OptionValuesImpl newOptions) {
+        assert Thread.holdsLock(engine.lock);
+        // Context-specific options are checked when claiming a sharing layer, not the engine.
+        return areOptionsCompatible(shared, language, language.getOptionValues(), newOptions);
+    }
+
+    void drainPreinitializedContexts(List<PolyglotContextImpl> target) {
+        assert Thread.holdsLock(engine.lock);
+        Shared s = shared;
+        if (s != null && s.preInitializedContexts != null) {
+            target.addAll(s.preInitializedContexts);
+            s.preInitializedContexts = null;
+        }
     }
 
     public void freeSharingLayer(PolyglotContextImpl context) {
@@ -450,6 +492,13 @@ final class PolyglotSharingLayer {
         return shared.sourceCache;
     }
 
+    void invalidateSourcesAfterPreinitialization() {
+        Shared s = shared;
+        if (s != null) {
+            s.sourceCache.invalidateSourcesAfterPreinitialization();
+        }
+    }
+
     public PolyglotLanguageInstance getInstance(PolyglotLanguage language) {
         Shared s = this.shared;
         if (s == null) {
@@ -539,6 +588,7 @@ final class PolyglotSharingLayer {
         if (s == null) {
             return;
         }
+        s.sourceCache.close();
         PolyglotInstructionTracers tracers = s.instructionTracers;
         if (tracers != null) {
             tracers.onLayerClose();

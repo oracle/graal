@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2021, 2024, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2021, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -88,10 +88,12 @@ public abstract class ThreadLocalHandshake {
     private static final Map<Thread, TruffleSafepointImpl> SAFEPOINTS = Collections.synchronizedMap(new WeakHashMap<>());
 
     static void resetNativeImageState() {
-        for (TruffleSafepointImpl impl : SAFEPOINTS.values()) {
-            impl.verifyUnused();
+        synchronized (SAFEPOINTS) {
+            for (TruffleSafepointImpl impl : SAFEPOINTS.values()) {
+                impl.verifyUnused();
+            }
+            SAFEPOINTS.clear();
         }
-        SAFEPOINTS.clear();
     }
 
     protected ThreadLocalHandshake() {
@@ -564,6 +566,10 @@ public abstract class ThreadLocalHandshake {
         return SAFEPOINTS.computeIfAbsent(thread, (t) -> new TruffleSafepointImpl(this));
     }
 
+    protected static final TruffleSafepointImpl getThreadStateIfPresent(Thread thread) {
+        return SAFEPOINTS.get(thread);
+    }
+
     protected static boolean isCurrentPolyglotContextEntered() {
         return DefaultRuntimeAccessor.ENGINE.getCurrentPolyglotEngine() != null;
     }
@@ -609,7 +615,7 @@ public abstract class ThreadLocalHandshake {
                 }
 
                 if (!this.recurringActionsEnabled) {
-                    throw new AssertionError("Invalid recuring actions disabled state");
+                    throw new AssertionError("Invalid recurring actions disabled state");
                 }
 
                 if (!this.enabled) {
