@@ -88,6 +88,7 @@ import com.oracle.svm.core.interpreter.InterpreterSupport;
 import com.oracle.svm.core.jni.CallVariant;
 import com.oracle.svm.core.meta.CompressedNullConstant;
 import com.oracle.svm.core.meta.MethodRefSupport;
+import com.oracle.svm.core.pgo.IntrinsicInliningPolicy;
 import com.oracle.svm.core.meta.SubstrateMethodOffsetConstant;
 import com.oracle.svm.core.meta.SubstrateMethodPointerConstant;
 import com.oracle.svm.core.meta.SubstrateMethodRefConstant;
@@ -1130,6 +1131,10 @@ public class SubstrateAArch64Backend extends SubstrateBackendWithAssembler<Subst
             SharedMethod method = (SharedMethod) valueNode.graph().method();
             if (method != null && method.isForeignCallTarget()) {
                 // Emit assembly for snippet stubs
+                return null;
+            }
+            if (SubstrateUtil.HOSTED && method != null && IntrinsicInliningPolicy.emitInline(valueNode, gen.target().arch, method)) {
+                // Emit the intrinsic inline instead of calling the stub.
                 return null;
             }
             // Assume the SVM ForeignCallSignature are identical to the Graal ones.

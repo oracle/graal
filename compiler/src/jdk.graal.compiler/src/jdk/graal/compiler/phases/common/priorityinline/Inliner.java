@@ -35,13 +35,20 @@ import java.util.PriorityQueue;
 import java.util.Queue;
 import java.util.function.Consumer;
 
+import org.graalvm.collections.EconomicMap;
 import org.graalvm.collections.EconomicSet;
+import org.graalvm.collections.Equivalence;
+import org.graalvm.collections.MapCursor;
 
 import jdk.graal.compiler.debug.DebugContext;
 import jdk.graal.compiler.graph.Node;
 import jdk.graal.compiler.nodes.InliningLog;
+import jdk.graal.compiler.nodes.Invoke;
 import jdk.graal.compiler.nodes.StructuredGraph;
+import jdk.graal.compiler.nodes.ValueNode;
+import jdk.graal.compiler.nodes.ValuePhiNode;
 import jdk.graal.compiler.nodes.spi.CoreProviders;
+import jdk.graal.compiler.nodes.util.GraphUtil;
 import jdk.graal.compiler.phases.common.inlining.InliningUtil;
 import jdk.graal.compiler.phases.common.priorityinline.data.BenefitCostTuple;
 import jdk.graal.compiler.phases.common.priorityinline.nodes.CallTreeNode;
@@ -64,6 +71,12 @@ public class Inliner {
 
     private final Inliner.Policy policy;
     private final TuningPolicy tuning;
+
+    /**
+     * What {@link #markClusters} charged to the call tree in the current round, per node, so that a
+     * node that is marked and then postponed can be refunded.
+     */
+    private final EconomicMap<CallTreeNode, BenefitCostTuple> charged = EconomicMap.create(Equivalence.IDENTITY);
 
     public Inliner(Policy policy, TuningPolicy tuning) {
         this.policy = policy;
@@ -115,11 +128,17 @@ public class Inliner {
      * and the total priority.
      */
     private void markClusters(CallTree callTree, int expansionRound) {
+        charged.clear();
+        boolean recordCharges = policy.postponeForReceiverProducers(callTree);
         callTree.priorityOrder(getTuplePriorityComparator(), node -> {
             if (policy.shouldInline(node, expansionRound)) {
                 node.markInlined();
-                callTree.addSpending(node.getCostBenefit().getCost());
-                callTree.addBenefit(node.getCostBenefit().getBenefit());
+                BenefitCostTuple tuple = node.getCostBenefit();
+                callTree.addSpending(tuple.getCost());
+                callTree.addBenefit(tuple.getBenefit());
+                if (recordCharges) {
+                    charged.put(node, tuple);
+                }
                 return node.getNonInlinedDescendants();
             }
             return Collections.emptyList();
@@ -145,7 +164,7 @@ public class Inliner {
             }
         }
         inlineQueuedRootChildren(callTree, front, child -> {
-            if (child.isMarkedInlined()) {
+            if (child.isMarkedInlined() && !postponedForReceiverProducer(callTree, child, root)) {
                 assert child instanceof ParentNode : "Child must be a ParentNode but is " + child;
                 front.add(child);
             } else {
@@ -155,17 +174,75 @@ public class Inliner {
     }
 
     /**
+     * An inline cache whose receiver comes from a call that is still a cutoff (or an expanded but
+     * not inlined body) among the root children waits for that call, at most two rounds (see
+     * {@link InlineCacheNode#waitForReceiverProducer}). Once the producer is inlined, the receiver
+     * is usually a merge of allocations with known types and the cache can be refined to fewer cases
+     * without a fallback. Only done when {@link Policy#postponeForReceiverProducers} allows it.
+     * <p>
+     * The postponed cache and the nodes below it that {@link #markClusters} charged in this round
+     * are refunded, because none of them is inlined now; they are charged again when a later round
+     * selects them.
+     */
+    private boolean postponedForReceiverProducer(CallTree callTree, CallTreeNode child, SubgraphNode root) {
+        if (!policy.postponeForReceiverProducers(callTree) || !(child instanceof InlineCacheNode cache)) {
+            return false;
+        }
+        CallTreeNode producer = receiverProducer(cache, root.children());
+        if (producer == null || !(producer instanceof CutoffNode || (producer instanceof SubgraphNode && !producer.isMarkedInlined()))) {
+            return false;
+        }
+        if (!cache.waitForReceiverProducer()) {
+            return false;
+        }
+        InliningUtil.logInliningDecision(cache.getDebug(), "postponing %s until its receiver producer %s is inlined", cache, producer);
+        cache.markNotInlined();
+        refundCharges(callTree, cache);
+        return true;
+    }
+
+    private void refundCharges(CallTree callTree, CallTreeNode postponed) {
+        MapCursor<CallTreeNode, BenefitCostTuple> entries = charged.getEntries();
+        while (entries.advance()) {
+            CallTreeNode node = entries.getKey();
+            while (node != null && node != postponed) {
+                node = node.parent();
+            }
+            if (node != null) {
+                callTree.addSpending(-entries.getValue().getCost());
+                callTree.addBenefit(-entries.getValue().getBenefit());
+                entries.remove();
+            }
+        }
+    }
+
+    /**
      * Inlines root children from {@code front}. The {@code handleInlinedChild} callback is called
      * for each child invoke exposed by an inline, allowing callers to decide how to process it,
      * such as enqueueing it for the current inlining cluster or reattaching it as a root child.
      */
-    private static void inlineQueuedRootChildren(CallTree callTree, Queue<CallTreeNode> front, Consumer<CallTreeNode> handleInlinedChild) {
+    private void inlineQueuedRootChildren(CallTree callTree, Queue<CallTreeNode> front, Consumer<CallTreeNode> handleInlinedChild) {
         SubgraphNode root = callTree.root();
         StructuredGraph compilerGraph = root.getReadonlySubgraph();
         HighTierContext context = callTree.getContext();
         EconomicSet<Node> canonicalizableNodes = EconomicSet.create();
+        boolean reorder = policy.postponeForReceiverProducers(callTree);
+        EconomicSet<CallTreeNode> deferred = EconomicSet.create();
         while (!front.isEmpty()) {
             CallTreeNode node = front.poll();
+            if (reorder && node instanceof InlineCacheNode cache && front instanceof ArrayDeque<CallTreeNode> deque && deferred.add(node)) {
+                /*
+                 * Inline the call that produces the receiver first: afterwards the receiver is
+                 * often a merge of allocations with known types and the cache needs fewer cases.
+                 */
+                CallTreeNode producer = receiverProducer(cache, deque);
+                if (producer != null) {
+                    deque.remove(producer);
+                    deque.addFirst(node);
+                    deque.addFirst(producer);
+                    continue;
+                }
+            }
             if (node.invoke().asNode().isAlive()) {
                 if (node.parent() != null) {
                     callTree.snapshotDirectedInliningCallsites(node);
@@ -200,6 +277,38 @@ public class Inliner {
         }
 
         callTree.getCanonicalizer().applyIncremental(compilerGraph, context, canonicalizableNodes);
+    }
+
+    /**
+     * The queued node whose invoke produces the receiver of {@code cache} (through merges and
+     * proxies), or {@code null}.
+     */
+    private static CallTreeNode receiverProducer(InlineCacheNode cache, Iterable<CallTreeNode> candidates) {
+        Invoke invoke = cache.invoke();
+        if (invoke == null || !invoke.asNode().isAlive() || invoke.callTarget().arguments().isEmpty()) {
+            return null;
+        }
+        EconomicSet<ValueNode> seen = EconomicSet.create();
+        ArrayDeque<ValueNode> work = new ArrayDeque<>();
+        work.add(invoke.callTarget().arguments().get(0));
+        while (!work.isEmpty()) {
+            ValueNode value = GraphUtil.unproxify(work.poll());
+            if (!seen.add(value)) {
+                continue;
+            }
+            if (value instanceof ValuePhiNode phi) {
+                for (ValueNode input : phi.values()) {
+                    work.add(input);
+                }
+            } else if (value instanceof Invoke producer) {
+                for (CallTreeNode candidate : candidates) {
+                    if (candidate != null && candidate != cache && candidate.invoke() == producer) {
+                        return candidate;
+                    }
+                }
+            }
+        }
+        return null;
     }
 
     void inlineForceInlinedRootChildAndRestoreInvariants(CallTree callTree, ParentNode child) {
@@ -365,6 +474,17 @@ public class Inliner {
 
         @SuppressWarnings("unused")
         public void beforeRound(CallTree callTree, Optimizer optimizer, CoreProviders coreProviders) {
+        }
+
+        /**
+         * Whether an inline cache whose receiver is produced by a call that is not inlined yet
+         * waits for that call, for at most two rounds, and the queued producer is inlined before
+         * the cache. Off by default, which keeps the order of inlining that the priority inliner
+         * had without it; a policy turns it on when the producer's inlining refines the cache.
+         */
+        @SuppressWarnings("unused")
+        public boolean postponeForReceiverProducers(CallTree callTree) {
+            return false;
         }
     }
 

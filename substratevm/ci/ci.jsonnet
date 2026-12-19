@@ -135,7 +135,7 @@
     "style-fullbuild": mxgate("fullbuild,style,nativeimagehelp,check_libcontainer_annotations,check_libcontainer_namespace") + jdt + spotbugs + maven + mx_build_exploded + gdb("14.2") + platform_spec(no_jobs) + platform_spec({
       "linux:amd64:jdk-latest": tier1 + t("30:00"),
     }),
-    "basics": mxgate("build,helloworld,all_native_unittests,hosted_unittests,check_svm_invariants,truffle_unittests,debuginfotest,hellomodule,java_agent,condconfig,java_desktop_integration") + maven + jsonschema + platform_spec(no_jobs) + platform_spec({
+    "basics": mxgate("build,helloworld,all_native_unittests,hosted_unittests,check_svm_invariants,truffle_unittests,debuginfotest,hellomodule,java_agent,condconfig,java_desktop_integration,pgo") + maven + jsonschema + platform_spec(no_jobs) + platform_spec({
       "linux:amd64:jdk-latest": tier2 + partial(2) + gdb("14.2") + t("40:00"),
       "windows:amd64:jdk-latest": tier3 + partial(2) + t("1:00:00"),
     }) + variants({
@@ -148,6 +148,14 @@
       "java-compiler:ecj": {
         "linux:amd64:jdk-latest": tier2 + partial(2) + gdb("14.2") + t("40:00"),
       },
+    }),
+    // 'basics' runs the pgo tag on linux-amd64, so this job adds only pgo_unittests there.
+    "pgo-unittests": mxgate("build,pgo_unittests") + platform_spec(no_jobs) + platform_spec({
+      "linux:amd64:jdk-latest": tier2 + t("40:00"),
+    }),
+    // No job in this file runs on linux-aarch64, so this one runs the pgo tag as well as pgo_unittests.
+    "pgo-all": mxgate("build,pgo,pgo_unittests") + platform_spec(no_jobs) + platform_spec({
+      "linux:aarch64:jdk-latest": tier3 + t("1:00:00"),
     }),
     "standalone-pointsto-unittests": mxgate("build,standalone_pointsto_unittests") + standalone_pointsto_deps + platform_spec(no_jobs) + platform_spec({
       "linux:amd64:jdk-latest": tier2 + t("20:00"),

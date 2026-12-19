@@ -22,7 +22,7 @@ The following table provides an overview of the different optimization levels an
 | `-O0` | None | Typically used together with `-g` to improve the debugging experience. |
 | `-O1` | Basic | Trades performance for reduced file size and build time. Oracle GraalVM's `-O1` is somewhat comparable to `-O2` in GraalVM Community Edition. |
 | `-O2` | Advanced | **Default:** Aims for good performance at a reasonable file size. |
-| `-O3` | All | Aims for the best performance at the cost of longer build times. Used automatically by Oracle GraalVM for [PGO builds](guides/optimize-native-executable-with-pgo.md) (`--pgo` option). `-O3` and `-O2` are identical in GraalVM Community Edition. |
+| `-O3` | All | Aims for the best performance at the cost of longer build times. Used automatically for [PGO builds](guides/optimize-native-executable-with-pgo.md) (`--pgo-instrument` and `--pgo` options), unless another level is given after the option. In GraalVM Community Edition, `-O3` lets the inliner explore more than `-O2`, which reduces inliner exploration to keep build time and image size low. |
 
 ### Profile-Guided Optimization for Improved Throughput
 
@@ -33,8 +33,6 @@ For this, perform the following steps:
 1. Build your application with `--pgo-instrument`.
 2. Run your instrumented application with a representative workload to generate profiling information. Profiles collected from this run are stored by default in the _default.iprof_ file.
 3. Rebuild your application with the `--pgo` option. You can pass a custom _.iprof_ file with `--pgo=<your>.iprof`, otherwise _default.iprof_ is used. This will rebuild your image and generate an optimized version of your application.
-
-> Note: Not available in GraalVM Community Edition.
 
 Find more information on this topic in [Basic Usage of Profile-Guided Optimization](PGO-Basic-Usage.md).
 

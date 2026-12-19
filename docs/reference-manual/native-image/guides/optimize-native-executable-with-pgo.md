@@ -22,7 +22,27 @@ You can also collect multiple profile files by specifying different filenames, a
 
 Note that executing all relevant application code paths and giving the application enough time to collect profiles are essential for having complete profiling information and therefore the best performance.
 
-> Note: PGO is not available in GraalVM Community Edition.
+### Monitor Field Profiles
+
+GraalVM Community Edition records the runtime types used for synchronization in `monitorProfiles` when building with `--pgo-instrument`. Recording is enabled by default so a profile contains the information needed to evaluate monitor-field optimization. To omit this category and its instrumentation, use the experimental opt-out on the instrumented build:
+
+```bash
+native-image --pgo-instrument \
+    -H:+UnlockExperimentalVMOptions -H:-PGOProfileMonitors -H:-UnlockExperimentalVMOptions \
+    -cp . MyApplication
+```
+
+With `--pgo`, Native Image uses monitor profiles to omit inline monitor fields from types that were not observed synchronizing during training. Types that the runtime itself locks, such as exceptions, keep their field. This shrinks the other objects; for example, a node of a Scala `TreeMap` goes from 32 to 24 bytes. To keep every statically required monitor field, disable it on the optimized build:
+
+```bash
+native-image --pgo=myprofile.iprof \
+    -H:+UnlockExperimentalVMOptions -H:-PGOUseMonitorProfiles -H:-UnlockExperimentalVMOptions \
+    -cp . MyApplication
+```
+
+Runtime synchronization remains correct for a type without an inline monitor field because Native Image uses secondary monitor storage. However, synchronizing on such a type at run time goes through one process-wide lock, which is slow and does not scale with threads. Train with a workload that exercises the synchronization the application relies on, or disable the option if a type that never locked during training locks frequently in production.
+
+A missing `monitorProfiles` section means monitor behavior was not recorded, and Native Image retains the statically required monitor fields. An explicitly empty section means recording was enabled but observed no synchronization. When several profiles are merged on the `--pgo` command line, monitor fields are omitted only if every input contains the monitor category; this avoids interpreting an uninstrumented input as a zero-event training run.
 
 Find more information on this topic in the [Profile-Guided Optimization reference documentation](../PGO.md).
 
