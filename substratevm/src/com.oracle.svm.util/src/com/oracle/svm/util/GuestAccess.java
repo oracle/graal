@@ -330,7 +330,11 @@ public final class GuestAccess implements VMAccess {
     }
 
     public ResolvedJavaType lookupType(Class<?> cls) {
-        return typeCache.computeIfAbsent(cls, metaAccess::lookupJavaType);
+        if (isFullyIsolated()) {
+            return typeCache.computeIfAbsent(cls, metaAccess::lookupJavaType);
+        }
+        // HotSpot JVMCI already caches types for as long as they remain strongly reachable.
+        return metaAccess.lookupJavaType(cls);
     }
 
     public ResolvedJavaMethod lookupMethod(Executable exe) {

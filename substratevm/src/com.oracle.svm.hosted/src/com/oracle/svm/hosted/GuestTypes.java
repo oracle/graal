@@ -94,44 +94,48 @@ public final class GuestTypes {
     final EconomicSet<URI> builderURILocations = EconomicSet.create();
 
     /**
-     * Types discovered in containers that belong to the Native Image implementation rather than
-     * the application class path or module path.
-     */
-    private final Set<ResolvedJavaType> builderTypes = ConcurrentHashMap.newKeySet();
-
-    /**
      * The platform of the target image being built.
      */
     private final Platform platform;
-
-    /**
-     * The set of types compatible with the {@linkplain #platform target platform} that will
-     * potentially end up in the image.
-     */
-    private final EconomicSet<ResolvedJavaType> applicationTypes = EconomicSet.create();
-
-    /**
-     * The set of methods declared by {@link #applicationTypes} that are compatible with the
-     * {@linkplain #platform target platform}.
-     */
-    private final EconomicSet<ResolvedJavaMethod> applicationMethods = EconomicSet.create();
-
-    /**
-     * The set of fields declared by {@link #applicationTypes} that are compatible with the
-     * {@linkplain #platform target platform}.
-     */
-    private final EconomicSet<ResolvedJavaField> applicationFields = EconomicSet.create();
-
-    /**
-     * The set of hosted-only types loaded from the Native Image class-path and module-path.
-     */
-    private final EconomicSet<ResolvedJavaType> hostedOnlyTypes = EconomicSet.create();
 
     private final Set<ResolvedJavaType> typesToPreserve = Collections.newSetFromMap(new ConcurrentHashMap<>());
     private final Set<String> classNamesToPreserve = Collections.newSetFromMap(new ConcurrentHashMap<>());
 
     private final Set<ResolvedJavaType> typesToIncludeUnconditionally = ConcurrentHashMap.newKeySet();
     private final Set<String> includedJavaPackages = ConcurrentHashMap.newKeySet();
+
+    private volatile ScannedElements scannedElements = new ScannedElements();
+
+    private static final class ScannedElements {
+        /**
+         * Types discovered in containers that belong to the Native Image implementation rather than
+         * the application class path or module path.
+         */
+        private final Set<ResolvedJavaType> builderTypes = ConcurrentHashMap.newKeySet();
+
+        /**
+         * The set of types compatible with the {@linkplain GuestTypes#platform target platform} that will
+         * potentially end up in the image.
+         */
+        private final EconomicSet<ResolvedJavaType> applicationTypes = EconomicSet.create();
+
+        /**
+         * The set of methods declared by {@link #applicationTypes} that are compatible with the
+         * {@linkplain GuestTypes#platform target platform}.
+         */
+        private final EconomicSet<ResolvedJavaMethod> applicationMethods = EconomicSet.create();
+
+        /**
+         * The set of fields declared by {@link #applicationTypes} that are compatible with the
+         * {@linkplain GuestTypes#platform target platform}.
+         */
+        private final EconomicSet<ResolvedJavaField> applicationFields = EconomicSet.create();
+
+        /**
+         * The set of hosted-only types loaded from the Native Image class-path and module-path.
+         */
+        private final EconomicSet<ResolvedJavaType> hostedOnlyTypes = EconomicSet.create();
+    }
 
     public GuestTypes(GuestAccess guestAccess, Platform platform) {
         this.guestAccess = guestAccess;
@@ -243,10 +247,11 @@ public final class GuestTypes {
     }
 
     public List<ResolvedJavaType> findSubtypes(ResolvedJavaType baseType, boolean includeHostedOnly) {
+        ScannedElements elements = requireScannedElements();
         ArrayList<ResolvedJavaType> subtypes = new ArrayList<>();
-        addSubtypes(applicationTypes, baseType, subtypes);
+        addSubtypes(elements.applicationTypes, baseType, subtypes);
         if (includeHostedOnly) {
-            addSubtypes(hostedOnlyTypes, baseType, subtypes);
+            addSubtypes(elements.hostedOnlyTypes, baseType, subtypes);
         }
 
         return subtypes;
@@ -280,7 +285,8 @@ public final class GuestTypes {
     }
 
     public EconomicSet<ResolvedJavaType> getApplicationTypes() {
-        return applicationTypes;
+        ScannedElements elements = requireScannedElements();
+        return elements.applicationTypes;
     }
 
     /**
@@ -288,7 +294,8 @@ public final class GuestTypes {
      * rather than from a Native Image builder container.
      */
     public boolean isUserType(ResolvedJavaType type) {
-        return !builderTypes.contains(type);
+        ScannedElements elements = requireScannedElements();
+        return !elements.builderTypes.contains(type);
     }
 
     /**
@@ -303,8 +310,9 @@ public final class GuestTypes {
      * {@link Class} mirror for the annotation.
      */
     public List<ResolvedJavaMethod> findAnnotatedMethods(ResolvedJavaType annotationType) {
+        ScannedElements elements = requireScannedElements();
         ArrayList<ResolvedJavaMethod> result = new ArrayList<>();
-        for (ResolvedJavaMethod method : applicationMethods) {
+        for (ResolvedJavaMethod method : elements.applicationMethods) {
             if (GuestAnnotationAccess.getAnnotationValue(method, annotationType, false) != null) {
                 result.add(method);
             }
@@ -375,6 +383,7 @@ public final class GuestTypes {
      * @param type a type that must be {@link VMAccess#owns owned} by the guest VM
      */
     void registerType(ResolvedJavaType type) {
+        ScannedElements elements = requireScannedElements();
         assert guestAccess.owns(type) : type;
         ImageClassLoader.PlatformSupportResult res;
         try {
@@ -385,14 +394,14 @@ public final class GuestTypes {
         }
 
         if (res == ImageClassLoader.PlatformSupportResult.HOSTED) {
-            synchronized (hostedOnlyTypes) {
-                hostedOnlyTypes.add(type);
+            synchronized (elements.hostedOnlyTypes) {
+                elements.hostedOnlyTypes.add(type);
             }
         } else if (res == ImageClassLoader.PlatformSupportResult.YES) {
-            synchronized (applicationTypes) {
-                applicationTypes.add(type);
+            synchronized (elements.applicationTypes) {
+                elements.applicationTypes.add(type);
             }
-            registerFieldsAndMethods(type);
+            registerFieldsAndMethods(type, elements);
         }
     }
 
@@ -400,7 +409,7 @@ public final class GuestTypes {
      * Registers the fields and methods declared by {@code applicationType} that are compatible with
      * the {@linkplain #platform target platform}.
      */
-    private void registerFieldsAndMethods(ResolvedJavaType applicationType) {
+    private void registerFieldsAndMethods(ResolvedJavaType applicationType, ScannedElements elements) {
         List<ResolvedJavaMethod> declaredMethods = null;
         try {
             declaredMethods = applicationType.getAllMethods(true);
@@ -410,8 +419,8 @@ public final class GuestTypes {
         if (declaredMethods != null) {
             for (ResolvedJavaMethod systemMethod : declaredMethods) {
                 if (isInPlatform(systemMethod)) {
-                    synchronized (applicationMethods) {
-                        applicationMethods.add(systemMethod);
+                    synchronized (elements.applicationMethods) {
+                        elements.applicationMethods.add(systemMethod);
                     }
                 }
             }
@@ -426,8 +435,8 @@ public final class GuestTypes {
         if (declaredFields != null) {
             for (ResolvedJavaField systemField : declaredFields) {
                 if (isInPlatform(systemField)) {
-                    synchronized (applicationFields) {
-                        applicationFields.add(systemField);
+                    synchronized (elements.applicationFields) {
+                        elements.applicationFields.add(systemField);
                     }
                 }
             }
@@ -457,6 +466,7 @@ public final class GuestTypes {
                     boolean isBuilderContainer,
                     NativeImageClassLoaderSupport.PackageRequest includePackages,
                     NativeImageClassLoaderSupport.PackageRequest preservePackages) {
+        ScannedElements elements = requireScannedElements();
         recordDiscoveredClassName(container, className, packageName);
 
         ResolvedJavaType type = null;
@@ -474,7 +484,7 @@ public final class GuestTypes {
 
         if (type != null) {
             if (isBuilderContainer) {
-                builderTypes.add(type);
+                elements.builderTypes.add(type);
             }
             includedJavaPackages.add(packageName);
             if (includeUnconditionally || includePackages.shouldInclude(packageName)) {
@@ -508,9 +518,24 @@ public final class GuestTypes {
         }
     }
 
+    /**
+     * Detaches the scan tables after analysis. Any existing references retain their contents.
+     */
+    public void releaseScannedElements() {
+        requireScannedElements();
+        scannedElements = null;
+    }
+
+    private ScannedElements requireScannedElements() {
+        ScannedElements elements = scannedElements;
+        VMError.guarantee(elements != null, "The scanned guest types, methods and fields were already released after analysis.");
+        return elements;
+    }
+
     public List<ResolvedJavaField> findAnnotatedFields(Class<? extends Annotation> annotationClass) {
+        ScannedElements elements = requireScannedElements();
         ArrayList<ResolvedJavaField> result = new ArrayList<>();
-        for (ResolvedJavaField field : applicationFields) {
+        for (ResolvedJavaField field : elements.applicationFields) {
             if (GuestAnnotationAccess.getAnnotationValue(field, annotationClass) != null) {
                 result.add(field);
             }
@@ -519,10 +544,11 @@ public final class GuestTypes {
     }
 
     public List<ResolvedJavaType> findAnnotatedTypes(Class<? extends Annotation> annotationClass, boolean includeHostedOnly) {
+        ScannedElements elements = requireScannedElements();
         ArrayList<ResolvedJavaType> types = new ArrayList<>();
-        addAnnotatedClasses(applicationTypes, annotationClass, types);
+        addAnnotatedClasses(elements.applicationTypes, annotationClass, types);
         if (includeHostedOnly) {
-            addAnnotatedClasses(hostedOnlyTypes, annotationClass, types);
+            addAnnotatedClasses(elements.hostedOnlyTypes, annotationClass, types);
         }
 
         return types;
