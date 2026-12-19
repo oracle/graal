@@ -1042,6 +1042,7 @@ suite = {
                                              org.graalvm.extraimage.builder,
                                              org.graalvm.truffle.runtime.svm,
                                              com.oracle.svm.enterprise.truffle,
+                                             jdk.graal.compiler.libgraal,
                                              org.graalvm.nativeimage.foreign""",
           "org.graalvm.nativeimage.impl.clinit to org.graalvm.nativeimage.builder",
         ],
