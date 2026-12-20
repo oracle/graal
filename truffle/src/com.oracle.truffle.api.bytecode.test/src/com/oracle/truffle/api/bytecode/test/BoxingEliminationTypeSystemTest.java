@@ -204,6 +204,29 @@ public class BoxingEliminationTypeSystemTest extends AbstractInstructionTest {
     }
 
     @Test
+    public void testMixedImplicitCastQuickening() {
+        BoxingEliminationTypeSystemRootNode node = parse(b -> {
+            b.beginRoot();
+            b.beginReturn();
+            b.beginAddLongs();
+            b.emitLoadArgument(0);
+            b.emitLoadArgument(1);
+            b.endAddLongs();
+            b.endReturn();
+            b.endRoot();
+        });
+        node.getBytecodeNode().setUncachedThreshold(0);
+
+        // Prefer the fully unboxed signature over one accepting a boxed operand.
+        assertEquals(5L, node.getCallTarget().call(3L, 2L));
+        assertInstructions(node, "load.argument$Long", "load.argument$Long", "c.AddLongs$Default$long$long", "return");
+
+        // Only the left operand becomes polymorphic. The right operand can stay unboxed.
+        assertEquals(BoxingEliminationTypeSystem.INT_AS_LONG_VALUE + 2L, node.getCallTarget().call(3, 2L));
+        assertInstructions(node, "load.argument", "load.argument$Long", "c.AddLongs$Default$Object$long", "return");
+    }
+
+    @Test
     public void testCastConstantIntToLong() {
         BoxingEliminationTypeSystemRootNode node = (BoxingEliminationTypeSystemRootNode) parse(b -> {
             b.beginRoot();
@@ -267,6 +290,14 @@ public class BoxingEliminationTypeSystemTest extends AbstractInstructionTest {
             @Specialization
             public static int doDefault() {
                 return 1;
+            }
+        }
+
+        @Operation
+        public static final class AddLongs {
+            @Specialization
+            public static long doDefault(long a, long b) {
+                return a + b;
             }
         }
 

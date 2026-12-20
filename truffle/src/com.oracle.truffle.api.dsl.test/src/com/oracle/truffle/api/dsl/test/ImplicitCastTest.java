@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2012, 2024, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2012, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -59,6 +59,7 @@ import com.oracle.truffle.api.dsl.Specialization;
 import com.oracle.truffle.api.dsl.TypeSystem;
 import com.oracle.truffle.api.dsl.TypeSystemReference;
 import com.oracle.truffle.api.dsl.UnsupportedSpecializationException;
+import com.oracle.truffle.api.dsl.test.ImplicitCastTestFactory.DuplicateCastNodeGen;
 import com.oracle.truffle.api.dsl.test.ImplicitCastTestFactory.ExecuteChildWithImplicitCast1NodeGen;
 import com.oracle.truffle.api.dsl.test.ImplicitCastTestFactory.ImplicitCast0NodeFactory;
 import com.oracle.truffle.api.dsl.test.ImplicitCastTestFactory.ImplicitCast1NodeFactory;
@@ -70,6 +71,7 @@ import com.oracle.truffle.api.dsl.test.ImplicitCastTestFactory.ImplicitCastExecu
 import com.oracle.truffle.api.dsl.test.ImplicitCastTestFactory.StringEquals1NodeGen;
 import com.oracle.truffle.api.dsl.test.ImplicitCastTestFactory.StringEquals2NodeGen;
 import com.oracle.truffle.api.dsl.test.ImplicitCastTestFactory.StringEquals3NodeGen;
+import com.oracle.truffle.api.dsl.test.ImplicitCastTestFactory.SubtractWithImplicitCastNodeGen;
 import com.oracle.truffle.api.dsl.test.ImplicitCastTestFactory.TestImplicitCastWithCacheNodeGen;
 import com.oracle.truffle.api.dsl.test.ImplicitCastTestFactory.TestUnusedImplicitCast1NodeGen;
 import com.oracle.truffle.api.dsl.test.ImplicitCastTestFactory.TestUnusedImplicitCast2NodeGen;
@@ -463,6 +465,90 @@ public class ImplicitCastTest {
          * verifies that this particular case does not happen.
          */
         Assert.assertEquals(2L, node.executeLong(Truffle.getRuntime().createVirtualFrame(new Object[]{2L}, new FrameDescriptor())));
+    }
+
+    @Test
+    public void testUnsetImplicitCastStatePreservesOperand() {
+        ExampleNode left = new ExampleNode() {
+            @Override
+            public Object execute(VirtualFrame frame) {
+                return 5;
+            }
+
+            @Override
+            public long executeLong(VirtualFrame frame) {
+                return 5L;
+            }
+        };
+        ExampleNode right = createArguments(1)[0];
+        ExampleNode node = SubtractWithImplicitCastNodeGen.create(new ExampleNode[]{left, right});
+        VirtualFrame frame = Truffle.getRuntime().createVirtualFrame(new Object[]{2}, new FrameDescriptor());
+
+        // Activate only the int specialization, leaving the implicit cast state for long unset.
+        assertEquals(3, node.execute(frame));
+        // The right operand cannot execute as long. Recovery must preserve the left operand.
+        try {
+            assertEquals(3L, node.executeLong(frame));
+        } catch (UnexpectedResultException e) {
+            assertEquals(3, e.getResult());
+        }
+    }
+
+    @TypeSystemReference(ImplicitCast4Types.class)
+    public abstract static class SubtractWithImplicitCastNode extends ExampleNode {
+        @Specialization(guards = "b > 0")
+        static int doInts(int a, int b) {
+            return a - b;
+        }
+
+        @Specialization(replaces = "doInts")
+        static long doLongs(long a, long b) {
+            return a - b;
+        }
+    }
+
+    @Test
+    public void testDuplicateImplicitCastSource() {
+        ExampleNode node = DuplicateCastNodeGen.create(createArguments(2));
+        FrameDescriptor descriptor = new FrameDescriptor();
+        // Profile long as the source for both double operands.
+        assertEquals(3.0, node.execute(Truffle.getRuntime().createVirtualFrame(new Object[]{5L, 2L}, descriptor)));
+
+        // When the right operand changes to int, recovery must keep the original long on the left.
+        VirtualFrame frame = Truffle.getRuntime().createVirtualFrame(new Object[]{5L, 2}, descriptor);
+        UnexpectedResultException ex = Assert.assertThrows(UnexpectedResultException.class, () -> node.executeDouble(frame));
+        assertEquals(7, ex.getResult());
+    }
+
+    @TypeSystem
+    static class DuplicateCastTypes {
+        @ImplicitCast
+        static double fromInt(int value) {
+            return value;
+        }
+
+        @ImplicitCast
+        static double alsoFromInt(int value) {
+            return value;
+        }
+
+        @ImplicitCast
+        static double fromLong(long value) {
+            return value;
+        }
+    }
+
+    @TypeSystemReference(DuplicateCastTypes.class)
+    public abstract static class DuplicateCastNode extends ExampleNode {
+        @Specialization
+        static int doMixed(long a, int b) {
+            return (int) a + b;
+        }
+
+        @Specialization
+        static double doDoubles(double a, double b) {
+            return a - b;
+        }
     }
 
     @TypeSystemReference(ImplicitCast4Types.class)

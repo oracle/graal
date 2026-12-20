@@ -267,6 +267,10 @@ public class BytecodeDSLNodeGeneratorPlugs implements NodeGeneratorPlugs {
             Signature specializationSignature = quickening.getCustomSpecializationSignature();
             for (int dynamicValueIndex : boxingEliminated) {
                 Operand quickeningOperand = quickening.signature.dynamicOperands().get(dynamicValueIndex);
+                if (!model.isBoxingEliminated(quickeningOperand.type())) {
+                    // A boxed operand does not require a particular implicit cast source.
+                    continue;
+                }
                 Operand specializationOperand = specializationSignature.dynamicOperands().get(dynamicValueIndex);
                 CodeTree check = factory.createIsImplicitTypeStateCheck(frameState,
                                 quickeningOperand.type(),
