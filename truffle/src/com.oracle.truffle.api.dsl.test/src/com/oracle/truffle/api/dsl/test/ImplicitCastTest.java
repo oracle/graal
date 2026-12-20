@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2012, 2024, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2012, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -60,6 +60,7 @@ import com.oracle.truffle.api.dsl.TypeSystem;
 import com.oracle.truffle.api.dsl.TypeSystemReference;
 import com.oracle.truffle.api.dsl.UnsupportedSpecializationException;
 import com.oracle.truffle.api.dsl.test.ImplicitCastTestFactory.ExecuteChildWithImplicitCast1NodeGen;
+import com.oracle.truffle.api.dsl.test.ImplicitCastTestFactory.ExecuteDoubleWithImplicitCastNodeGen;
 import com.oracle.truffle.api.dsl.test.ImplicitCastTestFactory.ImplicitCast0NodeFactory;
 import com.oracle.truffle.api.dsl.test.ImplicitCastTestFactory.ImplicitCast1NodeFactory;
 import com.oracle.truffle.api.dsl.test.ImplicitCastTestFactory.ImplicitCast2NodeFactory;
@@ -463,6 +464,39 @@ public class ImplicitCastTest {
          * verifies that this particular case does not happen.
          */
         Assert.assertEquals(2L, node.executeLong(Truffle.getRuntime().createVirtualFrame(new Object[]{2L}, new FrameDescriptor())));
+    }
+
+    public abstract static class ExecuteDoubleWithImplicitCastNode extends ExampleNode {
+
+        @Specialization
+        int doInt(int a, int b) {
+            return a - b;
+        }
+
+        @Specialization
+        double doDouble(double a, double b) {
+            return a - b;
+        }
+
+    }
+
+    @Test
+    public void testExecuteDoubleWithImplicitCast() throws UnexpectedResultException {
+        /*
+         * Only the int specialization is active, so no implicit cast state is set yet. In this
+         * state executeDouble executes the children with executeDouble. If the double
+         * specialization is not active, executeAndSpecialize must be called with the values the
+         * children actually returned and not with the unassigned int locals.
+         */
+        FrameDescriptor descriptor = new FrameDescriptor();
+        ExecuteDoubleWithImplicitCastNode node = ExecuteDoubleWithImplicitCastNodeGen.create(createArguments(2));
+        Assert.assertEquals(482, node.execute(Truffle.getRuntime().createVirtualFrame(new Object[]{512, 30}, descriptor)));
+        Assert.assertEquals(482d, node.executeDouble(Truffle.getRuntime().createVirtualFrame(new Object[]{512d, 30d}, descriptor)), 0d);
+
+        // the second child returns an int and fails executeDouble
+        node = ExecuteDoubleWithImplicitCastNodeGen.create(createArguments(2));
+        Assert.assertEquals(482, node.execute(Truffle.getRuntime().createVirtualFrame(new Object[]{512, 30}, descriptor)));
+        Assert.assertEquals(482d, node.executeDouble(Truffle.getRuntime().createVirtualFrame(new Object[]{512d, 30}, descriptor)), 0d);
     }
 
     @TypeSystemReference(ImplicitCast4Types.class)

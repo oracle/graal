@@ -3565,11 +3565,18 @@ public class FlatNodeGenFactory {
                 CodeTree access = var.createReference();
                 boolean first = true;
                 for (TypeMirror sType : sourceTypes) {
+                    String localName;
                     if (typeEquals(sType, targetType)) {
-                        continue;
+                        /*
+                         * The child is executed with the target type first, also if no implicit
+                         * cast state is set yet. The source type locals are not assigned in that
+                         * case, so the target type must be checked first here too.
+                         */
+                        localName = var.getName();
+                    } else {
+                        localName = createSourceTypeLocalName(var, sType);
+                        builder.declaration(sType, localName, CodeTreeBuilder.createBuilder().defaultValue(sType).build());
                     }
-                    String localName = createSourceTypeLocalName(var, sType);
-                    builder.declaration(sType, localName, CodeTreeBuilder.createBuilder().defaultValue(sType).build());
 
                     CodeTreeBuilder accessBuilder = builder.create();
                     accessBuilder.startParentheses();
