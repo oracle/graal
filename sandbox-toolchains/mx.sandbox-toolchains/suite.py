@@ -13,7 +13,7 @@ suite = {
             {
                 "name" : "build-sandbox-llvm",
                 "subdir" : True,
-                "version" : "3711a202a431d1417eddc824b1bf1a0780b731bd",
+                "version" : "eafa088f571ff83f8dcc375c384623a3f9f7137f",
                 "urls" : [
                     {"url" : "https://github.com/graalvm/llvm-project.git", "kind" : "git"},
                 ],
