@@ -34,6 +34,7 @@ import jdk.graal.compiler.nodes.ConstantNode;
 import jdk.graal.compiler.nodes.ParameterNode;
 import jdk.graal.compiler.nodes.StructuredGraph;
 import jdk.graal.compiler.nodes.ValueNode;
+import jdk.graal.compiler.nodes.calc.MaxNode;
 import jdk.graal.compiler.nodes.calc.SqrtNode;
 import jdk.graal.compiler.replacements.nodes.BinaryMathIntrinsicNode;
 import jdk.graal.compiler.replacements.nodes.BinaryMathIntrinsicNode.BinaryOperation;
@@ -80,7 +81,10 @@ public class MathPowHalfTest extends GraalCompilerTest {
 
     @Override
     protected void checkHighTierGraph(StructuredGraph graph) {
-        Assert.assertEquals(1, graph.getNodes().filter(SqrtNode.class).count());
+        // The Math.max intrinsic gives the base of Math.pow its nonnegative stamp.
+        if (MaxNode.floatingPointSupportAvailable(getTarget().arch)) {
+            Assert.assertEquals(1, graph.getNodes().filter(SqrtNode.class).count());
+        }
     }
 
     @Test
