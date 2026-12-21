@@ -1287,15 +1287,6 @@ suite = {
                 "./toolchains/sysroot/x86_64-unknown-linux-musl/lib/cmake/Modules/": [
                     "file:src/scripts/cmake/Modules/GraalOSToolchainPaths.cmake",
                 ],
-                "./toolchains/sysroot/x86_64-unknown-linux-musl_swcfi/lib/cmake/Modules/Platform/": [
-                    "file:src/scripts/cmake/Modules/Platform/Generic-Clang-C-x86_64-GraalOS.cmake",
-                ],
-                "./toolchains/sysroot/x86_64-unknown-linux-musl_hwcfi/lib/cmake/Modules/Platform/": [
-                    "file:src/scripts/cmake/Modules/Platform/Generic-Clang-C-x86_64-GraalOS.cmake",
-                ],
-                "./toolchains/sysroot/x86_64-unknown-linux-musl/lib/cmake/Modules/Platform/": [
-                    "file:src/scripts/cmake/Modules/Platform/Generic-Clang-C-x86_64-GraalOS.cmake",
-                ],
 
                 # some tools insist on <sysroot>/usr/... instead of just <sysroot>/...
                 # we don't symlink ./usr -> ., to prevent searches from discovering infinite paths
