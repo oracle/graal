@@ -1346,6 +1346,8 @@ public class SubstrateGraphBuilderPlugins {
         boolean extensionLayer = ImageLayerBuildingSupport.buildingExtensionLayer();
         LayeredImageSingletonSupport layeredSingletonSupport = LayeredImageSingletonSupport.singleton();
 
+        // GR-83041: Resolve guest-owned singletons in the guest registry for both contains and lookup.
+        // These plugins run in the builder, whose registry is separate in isolated builds.
         Registration r = new Registration(plugins, ImageSingletons.class);
         r.register(new RequiredInvocationPlugin("contains", Class.class) {
             @Override

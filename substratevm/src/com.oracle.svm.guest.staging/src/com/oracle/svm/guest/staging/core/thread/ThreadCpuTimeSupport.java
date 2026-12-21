@@ -30,9 +30,6 @@ import org.graalvm.nativeimage.ImageSingletons;
 import org.graalvm.nativeimage.IsolateThread;
 
 import com.oracle.svm.shared.Uninterruptible;
-import com.oracle.svm.shared.imagelayer.LayeredGuestFoldResolver;
-import com.oracle.svm.shared.meta.GuestFold;
-import com.oracle.svm.shared.singletons.LayeredImageSingletonSupport;
 
 /**
  * Support for getting thread execution time.
@@ -61,14 +58,12 @@ public interface ThreadCpuTimeSupport {
     long getThreadCpuTime(IsolateThread isolateThread, boolean includeSystemTime);
 
     /** Returns whether the target supplies a thread CPU clock in the initial layer. */
-    @GuestFold(resolver = LayeredGuestFoldResolver.INITIAL_LAYER)
     static boolean isSupported() {
         return ImageSingletons.contains(ThreadCpuTimeSupport.class);
     }
 
-    @GuestFold(resolver = LayeredGuestFoldResolver.INITIAL_LAYER)
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
     static ThreadCpuTimeSupport getInstance() {
-        return LayeredImageSingletonSupport.singleton().lookup(ThreadCpuTimeSupport.class, true, false);
+        return ImageSingletons.lookup(ThreadCpuTimeSupport.class);
     }
 }
