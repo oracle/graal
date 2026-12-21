@@ -1024,6 +1024,9 @@ public class BytecodeDSLParser extends AbstractParser<BytecodeDSLModels> {
         for (var entry : decisionsBySpecializations.entrySet()) {
             List<SpecializationData> includedSpecializations = entry.getKey().specializations();
             List<ResolvedQuickenDecision> decisions = entry.getValue();
+            // For the same specializations, try more unboxed operands first. A boxed operand
+            // also accepts the inputs of its unboxed variants and would otherwise shadow them.
+            decisions.sort(Comparator.comparingLong((ResolvedQuickenDecision d) -> countBoxingEliminatedTypes(model, d.types())).reversed());
 
             for (ResolvedQuickenDecision quickening : decisions) {
                 if (includedSpecializations.isEmpty()) {

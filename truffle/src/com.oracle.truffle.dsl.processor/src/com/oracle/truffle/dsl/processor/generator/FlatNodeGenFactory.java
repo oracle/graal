@@ -3553,10 +3553,8 @@ public class FlatNodeGenFactory {
             var = frameState.createValue(execution, targetType).nextName();
 
             LocalVariable fallbackVar;
-            List<TypeMirror> originalSourceTypes = new ArrayList<>(typeSystem.lookupSourceTypes(targetType));
             List<TypeMirror> sourceTypes = resolveOptimizedImplicitSourceTypes(execution, targetType);
             if (sourceTypes.size() > 1) {
-                TypeGuard typeGuard = new TypeGuard(typeSystem, targetType, execution.getIndex());
                 TypeMirror generic = node.getPolymorphicExecutable().getParameterTypeOrDie(execution);
                 fallbackVar = originalFrameState.createValue(execution, generic);
 
@@ -3574,13 +3572,8 @@ public class FlatNodeGenFactory {
                     CodeTreeBuilder accessBuilder = builder.create();
                     accessBuilder.startParentheses();
 
-                    CodeTree containsOnly = multiState.createContainsOnly(frameState, originalSourceTypes.indexOf(sType), 1,
-                                    StateQuery.create(ImplicitCastState.class, typeGuard),
-                                    StateQuery.create(ImplicitCastState.class, typeGuard));
-                    if (!containsOnly.isEmpty()) {
-                        accessBuilder.tree(containsOnly);
-                        accessBuilder.string(" && ");
-                    }
+                    accessBuilder.tree(createIsImplicitTypeStateCheck(frameState, sType, targetType, execution.getIndex()));
+                    accessBuilder.string(" && ");
                     accessBuilder.tree(multiState.createIsNotAny(frameState, StateQuery.create(SpecializationActive.class, node.getReachableSpecializations())));
 
                     accessBuilder.string(" ? ");
@@ -7614,7 +7607,6 @@ public class FlatNodeGenFactory {
 
     private ChildExecutionResult createExecuteChildImplicitCast(CodeTreeBuilder parent, FrameState originalFrameState, FrameState frameState, NodeExecutionData execution, LocalVariable target) {
         CodeTreeBuilder builder = parent.create();
-        List<TypeMirror> originalSourceTypes = new ArrayList<>(typeSystem.lookupSourceTypes(target.getTypeMirror()));
         List<TypeMirror> sourceTypes = resolveOptimizedImplicitSourceTypes(execution, target.getTypeMirror());
         StateQuery implicitTypeGuardQuery = StateQuery.create(ImplicitCastState.class, new TypeGuard(typeSystem, target.getTypeMirror(), execution.getIndex()));
         boolean throwsUnexpected = false;
@@ -7624,11 +7616,8 @@ public class FlatNodeGenFactory {
             elseIf = builder.startIf(elseIf);
             throwsUnexpected |= executableType.hasUnexpectedValue();
             builder.startGroup();
-            CodeTree tree = multiState.createContainsOnly(frameState, originalSourceTypes.indexOf(sourceType), 1, implicitTypeGuardQuery, implicitTypeGuardQuery);
-            if (!tree.isEmpty()) {
-                builder.tree(tree);
-                builder.string(" && ");
-            }
+            builder.tree(createIsImplicitTypeStateCheck(frameState, sourceType, target.getTypeMirror(), execution.getIndex()));
+            builder.string(" && ");
             builder.tree(multiState.createIsNotAny(frameState, StateQuery.create(SpecializationActive.class, node.getReachableSpecializations())));
             builder.end();
             builder.end();
@@ -8189,25 +8178,24 @@ public class FlatNodeGenFactory {
     }
 
     public CodeTree createIsImplicitTypeStateCheck(FrameState frameState, TypeMirror targetType, TypeMirror specializationType, int signatureIndex) {
-        List<ImplicitCastData> casts = typeSystem.lookupByTargetType(specializationType);
-        if (casts.isEmpty()) {
+        // The state has one bit per distinct source type, not per implicit cast declaration.
+        Collection<TypeMirror> sourceTypes = typeSystem.lookupSourceTypes(specializationType);
+        if (sourceTypes.size() == 1) {
             return null;
         }
 
         long mask = 1;
-        if (!ElementUtils.typeEquals(targetType, specializationType)) {
-            for (ImplicitCastData cast : casts) {
-                mask = mask << 1;
-                if (ElementUtils.typeEquals(cast.getSourceType(), targetType)) {
-                    break;
-                }
+        for (TypeMirror sourceType : sourceTypes) {
+            if (ElementUtils.typeEquals(sourceType, targetType)) {
+                CodeTreeBuilder b = new CodeTreeBuilder(null);
+                b.tree(multiState.createExtractInteger(frameState, StateQuery.create(ImplicitCastState.class, new TypeGuard(typeSystem, specializationType, signatureIndex))));
+                b.string(" == ");
+                b.string(BitSet.formatMask(mask, sourceTypes.size()));
+                return b.build();
             }
+            mask <<= 1;
         }
-        CodeTreeBuilder b = new CodeTreeBuilder(null);
-        b.tree(multiState.createExtractInteger(frameState, StateQuery.create(ImplicitCastState.class, new TypeGuard(typeSystem, specializationType, signatureIndex))));
-        b.string(" == ");
-        b.string(BitSet.formatMask(mask, casts.size() + 1));
-        return b.build();
+        throw new AssertionError("Not an implicit source type: " + targetType);
     }
 
     public void addQuickeningStateParametersTo(CodeExecutableElement method, FrameState frameState, Collection<SpecializationData> specializations) {
