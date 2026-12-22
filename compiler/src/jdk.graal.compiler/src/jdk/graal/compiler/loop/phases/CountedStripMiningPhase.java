@@ -340,7 +340,7 @@ public class CountedStripMiningPhase extends BasePhase<MidTierContext> {
         }
     }
 
-    /** The exit test selected before preparation replaces the loop phis. */
+    /** The exit test selected before graph preparation. */
     private record SelectedExit(IfNode limitTest, boolean inverted) {
         boolean matches(Loop loop) {
             return loop != null && loop.isCounted() && loop.counted().getLimitTest() == limitTest && loop.counted().isInverted() == inverted;
@@ -353,7 +353,7 @@ public class CountedStripMiningPhase extends BasePhase<MidTierContext> {
      * loops, and try to create {@link LoopExitNode} for deopt counted loops.
      */
     @SuppressWarnings({"try"})
-    private static EconomicMap<ValuePhiNode, ValuePhiNode> prepareGraphForStripMining(StructuredGraph graph, MidTierContext context, EconomicMap<LoopBeginNode, SelectedExit> stripMiningCandidates,
+    private static void prepareGraphForStripMining(StructuredGraph graph, MidTierContext context, EconomicMap<LoopBeginNode, SelectedExit> stripMiningCandidates,
                     CanonicalizerPhase canonicalizer, LoopsData computedData) {
 
         CFGTouchedListener cfgValid = new CFGTouchedListener();
@@ -477,31 +477,29 @@ public class CountedStripMiningPhase extends BasePhase<MidTierContext> {
                 }
             }
         }
-        /**
-         * Loop phis, inject loop counter stamps and strip mining: Graal uses
-         * InjectLoopCounterStamps to create better stamps for loop phis during compilation. In
-         * strip mining we re-use many nodes of the original loop, some of which are the loop phis
-         * with the better counter stamps. Since strip mining rewrites all loops to be upcounted
-         * loops we need to ensure no wrong transformations happen because of the old out-dated hand
-         * set stamps of loop phis. Since we are dealing with cycles here we need to rewrite all the
-         * loop phis and their backedge values to have clean, unoptimized stamps.
-         */
-        EconomicMap<ValuePhiNode, ValuePhiNode> newPhisToOriginalOnes = EconomicMap.create();
-        for (LoopBeginNode lb : stripMiningCandidates.getKeys()) {
-            for (ValuePhiNode phi : lb.valuePhis().snapshot()) {
-                assert phi.valueCount() == 2 : Assertions.errorMessage(phi, phi.values());
-                ValuePhiNode copy = graph.addWithoutUnique(new ValuePhiNode(phi.stamp(NodeView.DEFAULT).unrestricted(), lb));
-                copy.addInput(phi.valueAt(0));
-                copy.addInput(phi.valueAt(1));
-                phi.replaceAtUsagesAndDelete(copy);
-                copy.valueAt(1).inferStamp();
-                newPhisToOriginalOnes.put(copy, phi);
+        graph.getDebug().dump(DebugContext.VERY_DETAILED_LEVEL, graph, "Counted strip mining after graph preparation");
+    }
+
+    /**
+     * Clear the accepted loop's phi stamps before rewriting its inputs. Keep the phis themselves so
+     * counted-loop analysis still refers to live nodes. Remember the original bounds for values
+     * that continue to represent the original loop's counter or other loop-carried values.
+     */
+    private static EconomicMap<ValuePhiNode, Stamp> widenPhisForStripMining(LoopBeginNode loopBegin) {
+        EconomicMap<ValuePhiNode, Stamp> originalStamps = EconomicMap.create();
+        for (ValuePhiNode phi : loopBegin.valuePhis()) {
+            assert phi.valueCount() == 2 : Assertions.errorMessage(phi, phi.values());
+            originalStamps.put(phi, phi.stamp(NodeView.DEFAULT));
+            phi.resetStampToUnrestricted();
+        }
+        for (ValuePhiNode phi : loopBegin.valuePhis()) {
+            ValueNode backedge = phi.valueAt(1);
+            // A header phi used as a backedge must stay unrestricted while it still has its old inputs.
+            if (!loopBegin.isPhiAtMerge(backedge)) {
+                backedge.inferStamp();
             }
         }
-
-        graph.getDebug().dump(DebugContext.VERY_DETAILED_LEVEL, graph, "Counted strip mining after graph preparation");
-
-        return newPhisToOriginalOnes;
+        return originalStamps;
     }
 
     private static LazyValue<ScheduleResult> lazyEarliestSchedule(StructuredGraph graph) {
@@ -520,7 +518,7 @@ public class CountedStripMiningPhase extends BasePhase<MidTierContext> {
         final LazyValue<ScheduleResult> lazySched = lazyEarliestSchedule(graph);
         final LazyValue<LoopSafepointPlan> lazySafepointPlan = lazySafepointPlan(graph, context, loopsData);
         for (Loop loop : loopsData.countedLoops()) {
-            if (!canStripMine(loop, graph, lazySched, context)) {
+            if (!canStripMine(loop, graph, lazySched, context, false)) {
                 FailedCanStripMine.increment(debug);
                 continue;
             }
@@ -637,8 +635,8 @@ public class CountedStripMiningPhase extends BasePhase<MidTierContext> {
      * Actually perform the strip mining optimization on all candidate loops that satisfy any
      * heuristical or structural preconditions.
      */
-    private EconomicSet<LoopBeginNode> stripMineCandidateLoops(StructuredGraph graph, MidTierContext context, EconomicMap<LoopBeginNode, SelectedExit> stripMiningCandidates, NodeBitMap obsoleteGuards,
-                    EconomicMap<ValuePhiNode, ValuePhiNode> newUnrestrictedToOldPhis) {
+    private EconomicSet<LoopBeginNode> stripMineCandidateLoops(StructuredGraph graph, MidTierContext context, EconomicMap<LoopBeginNode, SelectedExit> stripMiningCandidates,
+                    NodeBitMap obsoleteGuards) {
         EconomicSet<LoopBeginNode> stripMined = EconomicSet.create();
         outer: while (true) { // TERMINATION ARGUMENT: each restart prepares or removes a candidate in a fixed set
             CompilationAlarm.checkProgress(graph);
@@ -680,7 +678,7 @@ public class CountedStripMiningPhase extends BasePhase<MidTierContext> {
                 if (TTY_PRINT_STRIP_MINING) {
                     TTY.println("Strip mining %s in %s, %s with counted exit %s", lex, graph.method(), graph.compilationId(), counted.getCountedExit());
                 }
-                performStripMiningTransformationForLoop(lex, graph, obsoleteGuards, newUnrestrictedToOldPhis);
+                performStripMiningTransformationForLoop(lex, graph, obsoleteGuards);
                 graph.getOptimizationLog().report(CountedStripMiningPhase.class, "LoopStripMining", lex.loopBegin());
                 stripMiningCandidates.removeKey(lex.loopBegin());
                 stripMined.add(lex.loopBegin());
@@ -698,8 +696,8 @@ public class CountedStripMiningPhase extends BasePhase<MidTierContext> {
     private boolean canStripMineAfterPreparation(Loop lex, StructuredGraph graph, LazyValue<ScheduleResult> lazySchedule,
                     LazyValue<LoopSafepointPlan> lazySafepointPlan, MidTierContext context) {
         CountedLoopInfo counted = lex.counted();
-        return counted.getCountedExit() instanceof LoopExitNode && canStripMine(lex, graph, lazySchedule, context) && (!counted.isInverted() || shouldStripMine(lex, lazySafepointPlan, lazySchedule,
-                        graph, context));
+        return counted.getCountedExit() instanceof LoopExitNode && canStripMine(lex, graph, lazySchedule, context, true) && lex.hasStableCountedExitWithUnrestrictedCounter() &&
+                        (!counted.isInverted() || shouldStripMine(lex, lazySafepointPlan, lazySchedule, graph, context));
     }
 
     private LazyValue<LoopSafepointPlan> lazySafepointPlan(StructuredGraph graph, MidTierContext context, LoopsData loopsData) {
@@ -729,8 +727,8 @@ public class CountedStripMiningPhase extends BasePhase<MidTierContext> {
 
             if (!candidateLoops.isEmpty()) {
                 obsoleteGuards = graph.createNodeBitMap();
-                EconomicMap<ValuePhiNode, ValuePhiNode> newUnrestrictedToOldPhis = prepareGraphForStripMining(graph, context, candidateLoops, canonicalizer, loopsData);
-                stripMinedLoops = stripMineCandidateLoops(graph, context, candidateLoops, obsoleteGuards, newUnrestrictedToOldPhis);
+                prepareGraphForStripMining(graph, context, candidateLoops, canonicalizer, loopsData);
+                stripMinedLoops = stripMineCandidateLoops(graph, context, candidateLoops, obsoleteGuards);
             }
         }
         if (!ec.getNodes().isEmpty()) {
@@ -1222,11 +1220,9 @@ public class CountedStripMiningPhase extends BasePhase<MidTierContext> {
     /**
      * Actually perform a strip mining of the given {@code loop}. The loop needs to have a
      * {@link LoopExitNode} as its counted exit and a single loop end.
-     *
-     * @param newUnrestrictedToOldPhis
      */
     @SuppressWarnings("fallthrough")
-    private static void performStripMiningTransformationForLoop(Loop loop, StructuredGraph graph, NodeBitMap obsoleteGuards, EconomicMap<ValuePhiNode, ValuePhiNode> newUnrestrictedToOldPhis) {
+    private static void performStripMiningTransformationForLoop(Loop loop, StructuredGraph graph, NodeBitMap obsoleteGuards) {
         assert loop.isCounted() : "Loop must be counted " + loop;
         assert loop.counted().getCountedExit() instanceof LoopExitNode : "Must be a loop exit " + loop.counted().getCountedExit();
         assert loop.loopBegin().getLoopEndCount() == 1 : "Loop ends should have been merged";
@@ -1258,6 +1254,8 @@ public class CountedStripMiningPhase extends BasePhase<MidTierContext> {
         final boolean inverted = countedLoop.isInverted();
         final Stamp counterStamp = countedLoop.getLimitCheckedIV().initNode().stamp(NodeView.DEFAULT);
         final boolean falseSuccIsLexSucc = loop.isCfgLoopExit(countedLoop.getLimitTest().falseSuccessor());
+
+        EconomicMap<ValuePhiNode, Stamp> originalPhiStamps = widenPhisForStripMining(loop.loopBegin());
 
         // Duplicate the loop (the duplicate will become the outer loop)
         LoopFragmentWhole outer = loop.whole().duplicate();
@@ -1487,8 +1485,8 @@ public class CountedStripMiningPhase extends BasePhase<MidTierContext> {
             PhiNode newInner = stampsToFix.getKey();
             PhiNode outerPhi = stampsToFix.getValue();
             if (newInner instanceof ValuePhiNode vp) {
-                assert newUnrestrictedToOldPhis.containsKey(vp) : Assertions.errorMessage("Must have entries for phis", newInner);
-                final Stamp oldStamp = newUnrestrictedToOldPhis.get(vp).stamp(NodeView.DEFAULT);
+                final Stamp oldStamp = originalPhiStamps.get(vp);
+                assert oldStamp != null : Assertions.errorMessage("Must have entries for phis", newInner);
                 if (newInner == innerCounterPhi) {
                     /*
                      * The original counter usages go to the other stride phi now, use the stamp of
@@ -2034,7 +2032,7 @@ public class CountedStripMiningPhase extends BasePhase<MidTierContext> {
      * Determine if, based on the shape of the loop, the given loop can structurally be stripped
      * mined with the algorithms implemented in this phase.
      */
-    private static boolean canStripMine(Loop loop, StructuredGraph graph, LazyValue<ScheduleResult> lazySchedule, MidTierContext context) {
+    private static boolean canStripMine(Loop loop, StructuredGraph graph, LazyValue<ScheduleResult> lazySchedule, MidTierContext context, boolean preparingRewrite) {
         DebugContext debug = graph.getDebug();
         CountedLoopInfo countedLoop = loop.counted();
         LoopBeginNode loopBegin = loop.loopBegin();
@@ -2196,6 +2194,9 @@ public class CountedStripMiningPhase extends BasePhase<MidTierContext> {
              */
             IntegerStamp limitStamp = (IntegerStamp) countedLoop.getTripCountLimit().stamp(NodeView.DEFAULT);
             IntegerStamp counterStamp = (IntegerStamp) countedLoop.getLimitCheckedIV().valueNode().stamp(NodeView.DEFAULT);
+            if (preparingRewrite) {
+                counterStamp = counterStamp.unrestricted();
+            }
             if (limitStamp.asConstant() != null && limitStamp.asConstant().asLong() == counterStamp.unsignedLowerBound()) {
                 return false;
             }

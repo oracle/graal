@@ -83,6 +83,11 @@ public class ValuePhiNode extends PhiNode {
         return values;
     }
 
+    /// Clears range information before a transformation changes the values entering this phi.
+    public void resetStampToUnrestricted() {
+        updateStamp(stamp.unrestricted());
+    }
+
     @Override
     public boolean inferStamp() {
         /*

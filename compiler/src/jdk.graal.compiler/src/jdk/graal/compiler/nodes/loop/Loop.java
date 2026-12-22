@@ -1018,6 +1018,12 @@ public class Loop {
         }
     }
 
+    /// Reads the live stamp or projects the counter stamp after strip-mining preparation.
+    private static IntegerStamp countedCounterStamp(InductionVariable counter, boolean unrestricted) {
+        IntegerStamp stamp = (IntegerStamp) counter.valueNode().stamp(NodeView.DEFAULT);
+        return unrestricted ? stamp.unrestricted() : stamp;
+    }
+
     public boolean detectCounted() {
         if (detectCounted(false)) {
             assert counted.assertUnsignedIVsAreSane();
@@ -1028,6 +1034,20 @@ public class Loop {
 
     public CountedLoopInfo detectCountedLoopIf(IfNode ifNode, IfPosition ifPosition, boolean ignoreProtection) {
         return detectCountedLoopIf(ifNode, ifPosition, ignoreProtection, null);
+    }
+
+    /// Checks whether an equality-based counted exit keeps its interpretation when strip mining
+    /// clears the counter stamp. The stride and loop-invariant bounds are unchanged.
+    public boolean hasStableCountedExitWithUnrestrictedCounter() {
+        CountedLoopInfo current = counted();
+        IfNode test = current.getLimitTest();
+        if (!(test.condition() instanceof CompareNode compare) || compare.condition().asCondition() != Condition.EQ) {
+            return true;
+        }
+        IfPosition position = current.isInverted() ? IfPosition.LoopEnd : IfPosition.LoopStart;
+        boolean exitOnTrue = current.getCountedExit() == test.trueSuccessor();
+        CountedLoopConditionData widened = detectCountedLoopIfFromCondition(this, compare, exitOnTrue, position, false, null, true);
+        return widened != null && widened.unsigned() == current.isUnsignedCheck() && widened.isLimitIncluded() == current.isLimitIncluded();
     }
 
     /**
@@ -1156,9 +1176,14 @@ public class Loop {
 
     }
 
-    @SuppressWarnings("fallthrough")
     public static CountedLoopConditionData detectCountedLoopIfFromCondition(Loop loop, LogicNode ifTest, boolean negated, IfPosition ifPosition, boolean ignoreProtection,
                     NodeBitMap knownToBeInvariantNodesAfter) {
+        return detectCountedLoopIfFromCondition(loop, ifTest, negated, ifPosition, ignoreProtection, knownToBeInvariantNodesAfter, false);
+    }
+
+    @SuppressWarnings("fallthrough")
+    private static CountedLoopConditionData detectCountedLoopIfFromCondition(Loop loop, LogicNode ifTest, boolean negated, IfPosition ifPosition, boolean ignoreProtection,
+                    NodeBitMap knownToBeInvariantNodesAfter, boolean unrestrictedCounter) {
         if (!(ifTest instanceof CompareNode)) {
             return null;
         }
@@ -1244,13 +1269,11 @@ public class Loop {
             case NE: {
                 IntegerStamp initStamp = (IntegerStamp) limitCheckedIV.initNode().stamp(NodeView.DEFAULT);
                 IntegerStamp limitStamp = (IntegerStamp) tripCountLimit.stamp(NodeView.DEFAULT);
-                ValueNode limitCheckedIVValueNode = limitCheckedIV.valueNode();
-                IntegerStamp counterStamp = (IntegerStamp) limitCheckedIVValueNode.stamp(NodeView.DEFAULT);
+                IntegerStamp counterStamp = countedCounterStamp(limitCheckedIV, unrestrictedCounter);
                 if (limitCheckedIVDirection == Direction.Up) {
                     if (limitStamp.asConstant() != null && (limitStamp.asConstant().asLong() == counterStamp.upperBound() ||
                                     ifPosition == IfPosition.LoopEnd &&
-                                                    limitStamp.asConstant().asLong() == ((IntegerStamp) InductionVariableHelper.nextIteration(limitCheckedIV).valueNode().stamp(
-                                                                    NodeView.DEFAULT)).upperBound())) {
+                                                    limitStamp.asConstant().asLong() == countedCounterStamp(InductionVariableHelper.nextIteration(limitCheckedIV), unrestrictedCounter).upperBound())) {
                         // signed: i < MAX_INT
                     } else if (limitStamp.asConstant() != null && limitStamp.asConstant().asLong() == counterStamp.unsignedUpperBound() && IntegerStamp.sameSign(initStamp, limitStamp)) {
                         unsigned = true;
@@ -1307,7 +1330,7 @@ public class Loop {
                     }
                 } else if (limitCheckedIVDirection == Direction.Down) {
                     if (limitStamp.asConstant() != null && (limitStamp.asConstant().asLong() == counterStamp.lowerBound() || ifPosition == IfPosition.LoopEnd &&
-                                    limitStamp.asConstant().asLong() == ((IntegerStamp) InductionVariableHelper.previousIteration(limitCheckedIV).valueNode().stamp(NodeView.DEFAULT)).lowerBound())) {
+                                    limitStamp.asConstant().asLong() == countedCounterStamp(InductionVariableHelper.previousIteration(limitCheckedIV), unrestrictedCounter).lowerBound())) {
                         // signed: i > MIN_INT
                     } else if (limitStamp.asConstant() != null && limitStamp.asConstant().asLong() == counterStamp.unsignedLowerBound() && IntegerStamp.sameSign(initStamp, limitStamp)) {
                         unsigned = true;

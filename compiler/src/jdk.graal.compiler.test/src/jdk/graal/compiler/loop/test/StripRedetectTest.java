@@ -24,19 +24,28 @@
  */
 package jdk.graal.compiler.loop.test;
 
+import java.lang.reflect.Method;
+
 import org.junit.Assert;
 import org.junit.Assume;
 import org.junit.Test;
 
 import jdk.graal.compiler.api.directives.GraalDirectives;
 import jdk.graal.compiler.core.common.GraalOptions;
+import jdk.graal.compiler.core.common.type.IntegerStamp;
 import jdk.graal.compiler.core.phases.MidTier;
 import jdk.graal.compiler.core.test.GraalCompilerTest;
 import jdk.graal.compiler.loop.phases.CountedStripMiningPhase;
 import jdk.graal.compiler.loop.phases.LoopInversionPhase;
 import jdk.graal.compiler.loop.phases.LoopRotationPhase;
+import jdk.graal.compiler.nodes.ConstantNode;
+import jdk.graal.compiler.nodes.EndNode;
 import jdk.graal.compiler.nodes.LoopBeginNode;
+import jdk.graal.compiler.nodes.LoopEndNode;
+import jdk.graal.compiler.nodes.NodeView;
 import jdk.graal.compiler.nodes.StructuredGraph;
+import jdk.graal.compiler.nodes.ValuePhiNode;
+import jdk.graal.compiler.nodes.calc.AddNode;
 import jdk.graal.compiler.nodes.loop.Loop;
 import jdk.graal.compiler.nodes.loop.LoopsData;
 import jdk.graal.compiler.nodes.util.GraphUtil;
@@ -69,8 +78,10 @@ public class StripRedetectTest extends GraalCompilerTest {
         return loopWithTailExit(Integer.MIN_VALUE | offset, 0, 2);
     }
 
-    public static long headAtCounterUpperBound(int start) {
-        return loopWithTailExit(start & ~1, Integer.MAX_VALUE - 1, 6);
+    public static long mixedHeadLoops(int start, int offset) {
+        long skipped = loopWithTailExit(start & ~1, Integer.MAX_VALUE - 1, 6);
+        long accepted = loopWithTailExit(Integer.MIN_VALUE | (offset & 0x7fff_fffe), 0, 2);
+        return skipped + accepted;
     }
 
     private OptionValues options() {
@@ -132,22 +143,30 @@ public class StripRedetectTest extends GraalCompilerTest {
     @Test
     public void testSkipChangedExit() {
         OptionValues options = options();
-        StructuredGraph graph = parseEager("headAtCounterUpperBound", StructuredGraph.AllowAssumptions.YES, options);
+        StructuredGraph graph = parseEager("mixedHeadLoops", StructuredGraph.AllowAssumptions.YES, options);
         MidTierContext context = getDefaultMidTierContext();
         CountedStripMiningPhase phase = advanceToStripMining(graph, context);
         // The even counter's upper bound proves the head test before widening. Stride six
         // alone cannot establish that it hits the limit. The count-based tail is a different exit.
         LoopsData loops = context.getLoopsDataProvider().getLoopsData(graph);
-        Assert.assertEquals("Expected the two-exit loop at strip mining", 1, loops.loops().size());
-        Loop loop = loops.loops().getFirst();
-        Assert.assertTrue("Expected a counted head", loop.detectCounted() && !loop.counted().isInverted());
-        Assert.assertEquals(Integer.MAX_VALUE - 1, loop.counted().getLimit().asJavaConstant().asInt());
+        loops.detectCountedLoops();
+        Assert.assertEquals("Expected both loops at strip mining", 2, loops.countedLoops().size());
+        Loop loop = loops.countedLoops().stream().filter(candidate -> candidate.counted().getLimit().isJavaConstant() &&
+                        candidate.counted().getLimit().asJavaConstant().asInt() == Integer.MAX_VALUE - 1).findFirst().orElseThrow(() -> new AssertionError(
+                                        "Expected the loop with the upper-bound exit"));
+        Assert.assertFalse("Expected a counted head", loop.counted().isInverted());
         // Strip mining reuses the original header for the inner loop.
         LoopBeginNode originalHeader = loop.loopBegin();
+        var originalPhi = loop.counted().getBodyIV().valueNode();
+        var originalStamp = originalPhi.stamp(NodeView.DEFAULT);
+        Assert.assertTrue("Expected a loop-carried counter: " + originalPhi, originalHeader.isPhiAtMerge(originalPhi));
         phase.apply(graph, context);
         Assert.assertFalse("A changed exit must be skipped", originalHeader.isCountedStripMinedInner());
-        test(options, "headAtCounterUpperBound", Integer.MAX_VALUE - 7);
-        test(options, "headAtCounterUpperBound", Integer.MAX_VALUE - 3);
+        Assert.assertTrue("Skipping the loop must preserve its original phi: " + originalPhi, originalPhi.isAlive());
+        Assert.assertEquals("Skipping the loop must preserve its counter stamp", originalStamp, originalPhi.stamp(NodeView.DEFAULT));
+        Assert.assertEquals("The other loop must still strip-mine", 1L, graph.getNodes(LoopBeginNode.TYPE).stream().filter(LoopBeginNode::isCountedStripMinedInner).count());
+        test(options, "mixedHeadLoops", Integer.MAX_VALUE - 7, 0);
+        test(options, "mixedHeadLoops", Integer.MAX_VALUE - 3, 0x7fff_fffc);
     }
 
     public static long headWithBasicTailCounter(int unused) {
@@ -160,6 +179,35 @@ public class StripRedetectTest extends GraalCompilerTest {
             }
         }
         return sum * 31 + count;
+    }
+
+    @Test
+    public void testWidenLoopCarriedCounter() throws ReflectiveOperationException {
+        StructuredGraph graph = new StructuredGraph.Builder(getInitialOptions(), getDebugContext()).build();
+        LoopBeginNode loop = graph.add(new LoopBeginNode());
+        EndNode entry = graph.add(new EndNode());
+        graph.start().setNext(entry);
+        loop.addForwardEnd(entry);
+        loop.setNext(graph.add(new LoopEndNode(loop)));
+
+        IntegerStamp bounded = IntegerStamp.create(32, 0, 7);
+        ValuePhiNode previous = graph.addWithoutUnique(new ValuePhiNode(bounded, loop));
+        ValuePhiNode counter = graph.addWithoutUnique(new ValuePhiNode(bounded, loop));
+        ConstantNode zero = ConstantNode.forInt(0, graph);
+        AddNode next = graph.addWithoutUnique(new AddNode(counter, ConstantNode.forInt(1, graph)));
+        previous.addInput(zero);
+        previous.addInput(counter);
+        counter.addInput(zero);
+        counter.addInput(next);
+        Assert.assertSame("Visit the previous-value phi first", previous, loop.valuePhis().first());
+
+        Method widen = CountedStripMiningPhase.class.getDeclaredMethod("widenPhisForStripMining", LoopBeginNode.class);
+        widen.setAccessible(true);
+        widen.invoke(null, loop);
+
+        IntegerStamp unrestricted = bounded.unrestricted();
+        Assert.assertEquals("A phi used as a backedge must stay unrestricted until the rewrite", unrestricted, counter.stamp(NodeView.DEFAULT));
+        Assert.assertEquals("Re-infer arithmetic backedges using the unrestricted counter", unrestricted, next.stamp(NodeView.DEFAULT));
     }
 
     @Test
