@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2017, 2022, Oracle and/or its affiliates.
+ * Copyright (c) 2017, 2026, Oracle and/or its affiliates.
  *
  * All rights reserved.
  *
@@ -1035,6 +1035,18 @@ public abstract class LLVMToVectorNode extends LLVMExpressionNode {
         }
 
         @Specialization
+        @TruffleBoundary
+        protected LLVMI32Vector doIVarBit(LLVMIVarBit from) {
+            assert from.getBitSize() == getVectorLength() * Integer.SIZE;
+            ByteBuffer buffer = ByteBuffer.wrap(from.getBytes());
+            final int[] vector = new int[getVectorLength()];
+            for (int i = getVectorLength() - 1; i >= 0; i--) {
+                vector[i] = buffer.getInt();
+            }
+            return LLVMI32Vector.create(vector);
+        }
+
+        @Specialization
         protected LLVMI32Vector doDouble(double from) {
             return doI64(Double.doubleToRawLongBits(from));
         }
@@ -1138,6 +1150,18 @@ public abstract class LLVMToVectorNode extends LLVMExpressionNode {
         @Specialization
         protected LLVMI64Vector doI64(long from) {
             long[] vector = new long[]{from};
+            return LLVMI64Vector.create(vector);
+        }
+
+        @Specialization
+        @TruffleBoundary
+        protected LLVMI64Vector doIVarBit(LLVMIVarBit from) {
+            assert from.getBitSize() == getVectorLength() * Long.SIZE;
+            ByteBuffer buffer = ByteBuffer.wrap(from.getBytes());
+            final long[] vector = new long[getVectorLength()];
+            for (int i = getVectorLength() - 1; i >= 0; i--) {
+                vector[i] = buffer.getLong();
+            }
             return LLVMI64Vector.create(vector);
         }
 

@@ -1131,6 +1131,39 @@ public abstract class LLVMCMathsIntrinsics {
 
     @NodeChild(type = LLVMExpressionNode.class)
     @NodeChild(type = LLVMExpressionNode.class)
+    public abstract static class LLVMLdexpVectorNode extends LLVMBuiltin {
+
+        private final int vectorLength;
+
+        LLVMLdexpVectorNode(int vectorLength) {
+            this.vectorLength = vectorLength;
+        }
+
+        @Specialization
+        @ExplodeLoop
+        protected LLVMFloatVector doVector(LLVMFloatVector value, LLVMI32Vector exp) {
+            assert value.getLength() == vectorLength && exp.getLength() == vectorLength;
+            float[] result = new float[vectorLength];
+            for (int i = 0; i < vectorLength; i++) {
+                result[i] = Math.scalb(value.getValue(i), exp.getValue(i));
+            }
+            return LLVMFloatVector.create(result);
+        }
+
+        @Specialization
+        @ExplodeLoop
+        protected LLVMDoubleVector doVector(LLVMDoubleVector value, LLVMI32Vector exp) {
+            assert value.getLength() == vectorLength && exp.getLength() == vectorLength;
+            double[] result = new double[vectorLength];
+            for (int i = 0; i < vectorLength; i++) {
+                result[i] = Math.scalb(value.getValue(i), exp.getValue(i));
+            }
+            return LLVMDoubleVector.create(result);
+        }
+    }
+
+    @NodeChild(type = LLVMExpressionNode.class)
+    @NodeChild(type = LLVMExpressionNode.class)
     public abstract static class LLVMModf extends LLVMIntrinsic {
 
         @Specialization

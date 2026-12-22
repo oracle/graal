@@ -1893,6 +1893,16 @@ public class BasicNodeFactory implements NodeFactory {
                     return LLVMCountTrailingElementsNodeGen.create(args[1], args[2], 4);
                 case "llvm.fptosi.sat.v2i9.v2f64":
                     return LLVMSaturatingFptoSINodeGen.create(args[1], 2, 9);
+                case "llvm.ldexp.f32.i32":
+                case "llvm.ldexp.f64.i32":
+                    return LLVMCMathsIntrinsicsFactory.LLVMLdexpNodeGen.create(args[1], args[2]);
+                case "llvm.ldexp.v2f64.v2i32":
+                    return LLVMCMathsIntrinsicsFactory.LLVMLdexpVectorNodeGen.create(2, args[1], args[2]);
+                case "llvm.ldexp.v4f32.v4i32":
+                case "llvm.ldexp.v4f64.v4i32":
+                    return LLVMCMathsIntrinsicsFactory.LLVMLdexpVectorNodeGen.create(4, args[1], args[2]);
+                case "llvm.ldexp.v8f32.v8i32":
+                    return LLVMCMathsIntrinsicsFactory.LLVMLdexpVectorNodeGen.create(8, args[1], args[2]);
                 case "llvm.frexp.f32.i32":
                 case "llvm.frexp.f64.i32":
                 case "llvm.frexp.v8f32.v8i32":
