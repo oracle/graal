@@ -1970,15 +1970,13 @@ public class AsmFactory {
                     } else if (type instanceof VectorType) {
                         arguments.add(LLVMWriteNodeFactory.LLVMWriteVectorNodeGen.create(slot, argnode));
                     } else {
-                        LLVMExpressionNode node = CommonNodeFactory.createSignedCast(argnode, PrimitiveType.I64);
-                        arguments.add(LLVMWriteI64NodeGen.create(slot, node));
+                        arguments.add(LLVMWriteI64NodeGen.create(slot, toRegister(argnode, type)));
                     }
                 }
                 slot = getArgumentSlot(arg.getIndex(), argTypes.get(arg.getInIndex()));
                 LLVMExpressionNode argnode = LLVMArgNodeGen.create(arg.getInIndex());
                 if (arg.getType() instanceof PrimitiveType) {
-                    LLVMExpressionNode node = CommonNodeFactory.createSignedCast(argnode, PrimitiveType.I64);
-                    arguments.add(LLVMWriteI64NodeGen.create(slot, node));
+                    arguments.add(LLVMWriteI64NodeGen.create(slot, toRegister(argnode, arg.getType())));
                 } else if (arg.getType() instanceof VectorType) {
                     arguments.add(LLVMWriteNodeFactory.LLVMWriteVectorNodeGen.create(slot, argnode));
                 } else if (arg.getType() instanceof PointerType || arg.getType() instanceof FunctionType) {
@@ -2028,7 +2026,36 @@ public class AsmFactory {
         if (retType instanceof PointerType) {
             return LLVMToAddressNodeGen.create(register);
         }
-        return CommonNodeFactory.createSignedCast(register, retType);
+        return fromRegister(register, retType);
+    }
+
+    /**
+     * Converts an operand to the 64-bit representation it has in a register. Integers are sign
+     * extended. Floating-point values are reinterpreted rather than converted: a register holds the
+     * bit pattern of the value, which is what instructions like {@code pmovmskb} operate on, and
+     * which has to survive unchanged if the value is only passed through.
+     */
+    private static LLVMExpressionNode toRegister(LLVMExpressionNode value, Type type) {
+        if (PrimitiveType.FLOAT.equals(type)) {
+            LLVMExpressionNode bits = CommonNodeFactory.createBitcast(value, PrimitiveType.I32, type);
+            return CommonNodeFactory.createUnsignedCast(bits, PrimitiveType.I64);
+        } else if (PrimitiveType.DOUBLE.equals(type)) {
+            return CommonNodeFactory.createBitcast(value, PrimitiveType.I64, type);
+        }
+        return CommonNodeFactory.createSignedCast(value, PrimitiveType.I64);
+    }
+
+    /**
+     * Reads a value of the given type from a register. This is the inverse of {@link #toRegister}.
+     */
+    private static LLVMExpressionNode fromRegister(LLVMExpressionNode register, Type type) {
+        if (PrimitiveType.FLOAT.equals(type)) {
+            LLVMExpressionNode bits = CommonNodeFactory.createSignedCast(register, PrimitiveType.I32);
+            return CommonNodeFactory.createBitcast(bits, type, PrimitiveType.I32);
+        } else if (PrimitiveType.DOUBLE.equals(type)) {
+            return CommonNodeFactory.createBitcast(register, type, PrimitiveType.I64);
+        }
+        return CommonNodeFactory.createSignedCast(register, type);
     }
 
     private boolean isLeaPointer(AsmOperand operand) {
@@ -2207,14 +2234,13 @@ public class AsmFactory {
                     return LLVMAMD64ReadAddressNodeGen.create(frame);
                 }
                 LLVMExpressionNode register = LLVMAMD64ReadRegisterNodeGen.create(frame);
-                return CommonNodeFactory.createSignedCast(register, type);
+                return fromRegister(register, type);
             } else { // constraint "0"-"9"
                 if (type instanceof PointerType) {
                     return LLVMAMD64ReadAddressNodeGen.create(frame);
                 }
                 LLVMExpressionNode register = LLVMAMD64ReadRegisterNodeGen.create(frame);
-                PrimitiveType primitiveType = (PrimitiveType) type;
-                return CommonNodeFactory.createSignedCast(register, primitiveType);
+                return fromRegister(register, type);
             }
         } else if (operand instanceof AsmMemoryOperand) {
             LLVMExpressionNode address = getOperandAddress(operand);
