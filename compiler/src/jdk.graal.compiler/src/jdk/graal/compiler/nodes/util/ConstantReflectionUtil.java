@@ -113,7 +113,7 @@ public final class ConstantReflectionUtil {
      */
     public static int readTypePunned(ConstantReflectionProvider provider, JavaConstant array, JavaKind arrayKind, Stride stride, int index) {
         assert arrayKind == JavaKind.Byte || arrayKind == JavaKind.Char || arrayKind == JavaKind.Int : arrayKind;
-        assert stride.value <= 4 : stride.value;
+        assert stride.value <= Integer.BYTES : stride.value;
         assert stride.value >= arrayKind.getByteCount() : Assertions.errorMessageContext("stride.val", stride.value, "arrayKind", arrayKind);
         if (arrayKind == JavaKind.Byte) {
             int i = index * stride.value;
@@ -176,7 +176,7 @@ public final class ConstantReflectionUtil {
             ResolvedJavaType arrayType = array.stamp(NodeView.DEFAULT).javaType(tool.getMetaAccess());
             if (arrayType.isArray()) {
                 JavaKind arrayKind = arrayType.getComponentType().getJavaKind();
-                if ((arrayKind != JavaKind.Byte && arrayKind != JavaKind.Char && arrayKind != JavaKind.Int) || stride.value < arrayKind.getByteCount()) {
+                if ((arrayKind != JavaKind.Byte && arrayKind != JavaKind.Char && arrayKind != JavaKind.Int) || stride.value < arrayKind.getByteCount() || stride.value > Integer.BYTES) {
                     return false;
                 }
                 Integer arrayLength = tool.getConstantReflection().readArrayLength(array.asJavaConstant());

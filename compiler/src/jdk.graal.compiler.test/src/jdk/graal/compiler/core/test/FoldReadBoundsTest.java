@@ -114,6 +114,7 @@ public class FoldReadBoundsTest extends GraalCompilerTest {
     public void unsupportedReads() {
         Assert.assertFalse(canFold(new Object[1], BASE, Stride.S1, 1));
         Assert.assertFalse(canFold(new long[1], BASE, Stride.S4, 1));
+        Assert.assertFalse(canFold(new byte[8], BASE, Stride.S8, 1));
         Assert.assertFalse(canFold(new char[2], BASE, Stride.S1, 1));
     }
 }
