@@ -485,6 +485,12 @@ def truffle_unittest_task(extra_build_args=None):
                            ['-Dpolyglot.ConstantOptionKeyPartialEvaluationLanguage.ConstantOption1=true'])
         native_unittest(tests + truffle_args(test_build_args))
 
+        if mx.get_arch() == 'amd64':
+            # The Truffle native API suite tests FMA at the default target. Use a separate
+            # compatibility image to exercise the software fallback without retargeting other tests.
+            fma_build_args = [arg for arg in extra_build_args if not arg.startswith('-march=')] + ['-march=compatibility']
+            native_unittest(['com.oracle.truffle.api.test.polyglot.MathFmaPartialEvaluationTest'] + truffle_args(fma_build_args))
+
     with tempfile.NamedTemporaryFile(mode='w', delete=False) as logfile:
         logfile_name = logfile.name
     success = False
