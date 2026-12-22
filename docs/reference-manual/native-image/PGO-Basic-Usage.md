@@ -128,10 +128,10 @@ To see the difference in performance, you can run the application in two differe
 
 ## Building the Application
 
-The prerequisite is to install Oracle GraalVM. The easiest way to get started is with [SDKMAN!](https://sdkman.io/jdks#graal).
+The prerequisite is to install Oracle GraalVM or GraalVM Community Edition. The easiest way to get started is with [SDKMAN!](https://sdkman.io/jdks#graal).
 For other installation options, visit the [Downloads section](https://www.graalvm.org/downloads/).
 
-> Note: PGO is not available in GraalVM Community Edition.
+> Note: Both editions support the steps on this page. Sampling-based profiling (`--pgo-sampling`), ML-powered profile inference, LCOV coverage reports and build reports are only available in Oracle GraalVM.
 
 The first step is to compile _GameOfLife.java_ to a class file:
 ```bash
@@ -165,12 +165,39 @@ With all this in place, you can move on to the evaluating the runtime performanc
 
 ### Instrumenting a Shared Library
 
-When you build an instrumented shared library with `--shared --pgo-instrument`, profile dumping is disabled by default.
+In Oracle GraalVM, when you build an instrumented shared library with `--shared --pgo-instrument`, profile dumping is disabled by default.
 To enable the profile dump hook, add `-H:+ProfilingEnableProfileDumpHooks` to the `native-image` build command.
 This option is experimental, so you might need to unlock experimental options when setting this flag.
+In GraalVM Community Edition, an instrumented shared library writes its profile when its isolate is torn down, and that option does not exist.
 Unlike a native executable, a shared library runs inside a host process.
 Returning from a C host's `main` without tearing down the isolate does not write a profile.
 Calling `System.exit` from the shared library runs the dump hook but also terminates the host process.
+
+Only the first isolate that a process creates is profiled and writes a profile.
+The recorders keep their counters and tables in global data of the process, so a later isolate, in a host that creates one isolate per request, for example, records nothing, takes no stack samples and writes no profile.
+It prints `[PGO] warning: another isolate of this process records the profile, so this isolate is not profiled` once when it starts.
+To profile a workload, run it in the first isolate of the process.
+
+### Stack Samples and Other Recurring Callbacks
+
+The stack sampler of an instrumented image (`-XX:PGOSamplingIntervalMillis`, `0` turns it off and then allocates no sample tables) uses the recurring callback of each thread, and a thread has only one.
+JFR execution sampling, or a callback registered with `Threading.registerRecurringCallback`, takes that callback from the sampler: the sampler then takes no samples of that thread while the other callback is installed.
+The image prints `[PGO] warning` when the next thread starts after this happened, and the dump prints it again, so that the `samplingProfiles` of the profile are not mistaken for a full picture.
+Do not turn on JFR execution sampling in a training run.
+
+### Options in GraalVM Community Edition
+
+| Option | Where | Effect |
+|---|---|---|
+| `--pgo-instrument` | build | Builds an instrumented image that records branches, switches, receiver types, call edges, monitors and stack samples. Raises `-O2`, the default, to `-O3`, also when `-O2` is given before this option; an `-O` given after it wins. |
+| `--pgo=<entries>` | build | Builds an image optimized with profiles. Each comma-separated entry is a file or a directory (every _.iprof_ file in it), optionally followed by `:<weight>` (default 1). Compressed files are not read. Without a value, `--pgo` reads _default.iprof_ in the working directory. Raises `-O2`, the default, to `-O3`, also when `-O2` is given before this option; an `-O` given after it wins. |
+| `-H:-PGOUseMonitorProfiles` | build, with `--pgo` | Keeps the inline monitor field of every synchronized type. By default, a type that the training run never locked loses that field; exceptions always keep it. |
+| `-H:-PGOSampleStacks` | build, with `--pgo-instrument` | Leaves out the stack sampler. |
+| `-XX:ProfilesDumpFile=<path>` | run | Where the instrumented image writes its profile, by default _default.iprof_. `%p` is replaced by the process id and `%t` by the time in milliseconds. A file that another process wrote after this process started is not replaced: the profile then goes to _&lt;name&gt;-&lt;pid&gt;.iprof_. |
+| `-XX:PGOSamplingIntervalMillis=<ms>` | run | The stack sampling interval, by default 10; `0` turns sampling off. |
+| `-XX:-ProfilesDumpStatistics` | run | Does not print the `[PGO]` summary lines at exit. |
+
+The `-H:` options are experimental, so add `-H:+UnlockExperimentalVMOptions` before them.
 
 ## Evaluating Performance
 

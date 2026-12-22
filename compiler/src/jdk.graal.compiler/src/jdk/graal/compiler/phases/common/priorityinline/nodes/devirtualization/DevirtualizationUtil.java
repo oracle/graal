@@ -216,7 +216,7 @@ public class DevirtualizationUtil {
         double totalProbability = 1.0;
         for (Devirtualization devirtualization : devirtualizations) {
             double invokeRelativeProbability = devirtualization.probability();
-            double trueSuccessorProbability = Math.min(1.0, invokeRelativeProbability / totalProbability);
+            double trueSuccessorProbability = caseCheckProbability(invokeRelativeProbability, totalProbability);
             totalProbability -= invokeRelativeProbability;
             devirtualizeAndCreateBranch(coreProviders, inliningProvider, graph, invoke, returnMerge, returnValuePhi, exceptionMerge, exceptionObjectPhi, trueSuccessorProbability,
                             devirtualization);
@@ -253,6 +253,22 @@ public class DevirtualizationUtil {
             }
             trackCanonicalizable.accept(newNodes);
         }
+    }
+
+    /**
+     * The probability that the type or method check of one case of a devirtualization cascade
+     * succeeds, given the probability of the case and what is left for it and the later cases.
+     * Rounding can make the case probabilities add up to a little more than 1, for example after an
+     * inline cache scaled its cases back to the call's frequency. Then nothing is left for the last
+     * cases, and dividing by what is left would give a negative or infinite branch probability: the
+     * check then counts as always taken, which leaves no flow for the later cases and the fallback.
+     *
+     * @param caseProbability the probability of the case among all calls
+     * @param remainingProbability one minus the probabilities of the earlier cases
+     * @return the probability of the check's true successor, between 0 and 1
+     */
+    public static double caseCheckProbability(double caseProbability, double remainingProbability) {
+        return remainingProbability <= 0.0 ? 1.0 : Math.max(0.0, Math.min(1.0, caseProbability / remainingProbability));
     }
 
     /// Finds an adjacent membership check that every exact receiver dispatch case proves. The

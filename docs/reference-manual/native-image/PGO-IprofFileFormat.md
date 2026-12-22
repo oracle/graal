@@ -654,6 +654,12 @@ The `records` on the other hand are similar to the format used for virtual invok
 an array of type ID and count pairs.
 This means that, as with virtual invoke profiles, the length of `records` array has to be a multiple of 2.
 
+The `monitorProfiles` value must be an array with at most one entry, whose context must be exactly `0:0`.
+An absent section means that monitor behavior was not recorded. An empty array instead means that
+monitor recording was enabled but observed no synchronization. Readers must preserve this
+distinction because treating an absent section as an empty recording could incorrectly omit monitor
+fields.
+
 The first two values of the array indicate that the type with ID `9` (`java.lang.Object`) has been used 4 times for synchronization.
 Since the example does only one synchronization on the instance of `Fib` (the `fibonacci` method is `synchronized`)
 the next two values indicate that the type with ID `10` (`Fib`) has been used once for synchronization
@@ -669,6 +675,13 @@ with no need for instrumentation.
 This also means that the contexts contained in the sampling profiles are not partial,
 but are in fact the entire call stack at the moment of sampling.
 This means that it is normal and expected to see much longer contexts in the sampling profiles when compared to the other profiles.
+Not every sampled stack can be recorded in full, so a context is not always the entire stack.
+A stack is cut if it is deeper than the 512 physical frames that the sampler records,
+if it decodes to more than the 4096 frames that `--pgo` accepts in a sampled stack,
+or if it passes through code that is not in the image.
+An entry for such a stack has the optional field `"truncated": true`.
+The outermost frame of its context is then not the entry point of the stack, and `--pgo` does not use it as one.
+Files without the field hold complete stacks.
 
 The sampling profiles are stored in a very similar manner to call-count profiles -
 an array of objects with a `ctx` and `records` field whose values are a string and array of integers respectively.

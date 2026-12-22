@@ -281,7 +281,9 @@ GraalTags = Tags([
     'check_libcontainer_annotations',
     'check_libcontainer_namespace',
     'check_svm_invariants',
-    'java_agent'
+    'java_agent',
+    'pgo',
+    'pgo_unittests'
 ])
 
 NATIVE_UNITTEST_CUSTOM_BATCHES = ('1/2', '2/2')
@@ -400,6 +402,7 @@ def native_image_context(common_args=None, hosted_assertions=True, native_image_
         return path, name
 
     def native_image_func(args, **kwargs):
+        return_exit_code = kwargs.pop('_return_exit_code', False)
         all_args = base_args + common_args + args
         # Information-only options terminate before an image path is available.
         info_only_options = {
@@ -420,8 +423,8 @@ def native_image_context(common_args=None, hosted_assertions=True, native_image_
             return _native_image(all_args, **kwargs)
         path, name = query_native_image(all_args)
         image = join(path, name)
-        _native_image(all_args, **kwargs)
-        return image
+        exit_code = _native_image(all_args, **kwargs)
+        return exit_code if return_exit_code else image
 
     yield native_image_func
 
@@ -510,6 +513,19 @@ def truffle_unittest_task(extra_build_args=None):
             os.unlink(logfile_name)
 
 
+def _gate_runs_tag(tag):
+    """
+    Whether this gate surely runs the tasks tagged `tag`: it selects them by tag, or it selects
+    every task. A task filter, an excluded tag or a tag range gives no such certainty, so the
+    answer is then no, which at worst runs a task twice.
+    """
+    if Task.filters or Task.strict_filters or Task.startAtFilter:
+        return False
+    if Task.tags is None:
+        return True
+    return not Task.tagsExclude and tag in Task.tags and tag not in Task.tags_range # pylint: disable=unsupported-membership-test
+
+
 def svm_gate_body(args, tasks):
     with Task('module build demo', tasks, tags=[GraalTags.hellomodule]) as t:
         if t:
@@ -593,6 +609,61 @@ def svm_gate_body(args, tasks):
     with Task('runtime assertions', tasks, tags=runtime_assertions_tags) as t:
         if t:
             runtime_assertions_test_task(args.extra_image_builder_arguments)
+
+    # The tasks with the pgo tag below that build --pgo-instrument images skip Windows, where such images are not tested.
+    with Task('pgo end-to-end', tasks, tags=[GraalTags.pgo]) as t:
+        if t:
+            if mx.is_windows():
+                mx.warn('Skipping the PGO end-to-end check on Windows.')
+            else:
+                pgo_e2e_test_task(args.extra_image_builder_arguments)
+
+    with Task('pgo super calls', tasks, tags=[GraalTags.pgo]) as t:
+        if t:
+            if mx.is_windows():
+                mx.warn('Skipping the PGO super call check on Windows.')
+            else:
+                pgo_super_calls_task(args.extra_image_builder_arguments)
+
+    with Task('pgo unit tests', tasks, tags=[GraalTags.pgo]) as t:
+        if t:
+            if _gate_runs_tag(GraalTags.hosted_unittests):
+                mx.log('Skipping the PGO unit tests: the hosted unit tests of this gate run them.')
+            else:
+                _hosted_unittests(['com.oracle.svm.core.pgo', 'com.oracle.svm.hosted.pgo', 'com.oracle.svm.hosted.phases.priorityinline'])
+
+    with Task('pgo recorder native tests', tasks, tags=[GraalTags.pgo]) as t:
+        if t:
+            if mx.is_windows():
+                mx.warn('Skipping the PGO recorder native tests on Windows.')
+            else:
+                with native_image_context(IMAGE_ASSERTION_FLAGS) as native_image:
+                    pgo_recorder_native_tests_task(native_image, args.extra_image_builder_arguments)
+
+    with Task('pgo profile counts', tasks, tags=[GraalTags.pgo]) as t:
+        if t:
+            if mx.is_windows():
+                mx.warn('Skipping the PGO profile counts check on Windows.')
+            else:
+                pgo_profile_counts_task(args.extra_image_builder_arguments)
+
+    with Task('pgo dump file', tasks, tags=[GraalTags.pgo]) as t:
+        if t:
+            if mx.is_windows():
+                mx.warn('Skipping the PGO dump file check on Windows.')
+            else:
+                pgo_dump_file_task(args.extra_image_builder_arguments)
+
+    with Task('pgo recurring callbacks', tasks, tags=[GraalTags.pgo]) as t:
+        if t:
+            if mx.is_windows():
+                mx.warn('Skipping the PGO recurring callbacks check on Windows.')
+            else:
+                pgo_recurring_callbacks_task(args.extra_image_builder_arguments)
+
+    with Task('pgo native unittests', tasks, tags=[GraalTags.pgo_unittests]) as t:
+        if t:
+            pgo_native_unittests_task(args.extra_image_builder_arguments)
 
     with Task('runtime classpath resource lookup', tasks, tags=[GraalTags.native_unittests]) as t:
         if t:
@@ -927,6 +998,1072 @@ def generic_field_type_test_task(extra_build_args=None):
         ]
         if field_output != expected_field_output:
             mx.abort('Unexpected generic field types: ' + str(field_output) + ' != ' + str(expected_field_output))
+
+
+# The node classes that IntrinsicInliningPolicy.isInlineable accepts: the array and string intrinsics, and ArrayFillNode on AArch64.
+INLINEABLE_INTRINSICS = {'ArrayCompareToNode', 'ArrayCopyWithConversionsNode', 'ArrayCopyWithConversionsSingleKillNode', 'ArrayEqualsNode', 'ArrayIndexOfNode', 'ArrayRegionCompareToNode',
+                         'ArrayRegionEqualsNode', 'ArrayRegionEqualsWithMaskNode', 'CalcStringAttributesNode', 'CountPositivesNode', 'EncodeArrayNode', 'IndexOfZeroNode',
+                         'StringCodepointIndexToByteIndexNode', 'StringLatin1InflateNode', 'StringUTF16CompressNode', 'VectorizedHashCodeNode', 'VectorizedMismatchNode', 'ArrayFillNode'}
+# The ones that the workload's string operations (indexOf, hashCode, equals) reach.
+INLINE_STRING_INTRINSICS = {'ArrayIndexOfNode', 'VectorizedHashCodeNode', 'ArrayEqualsNode'}
+# The compiler's debug counters of the graphs with a profile that method duplication skipped as cold, ran on, and completed.
+DUPLICATION_COUNTERS = ['MethodDuplication_ProfiledColdSkipped', 'MethodDuplication_ProfiledHotRun', 'MethodDuplication_ProfiledCompleted']
+
+
+def pgo_e2e_test_task(extra_image_args=None):
+    """
+    Instrument, train, optimize and run a deterministic workload end to end, under hosted assertions
+    and graph verification. Every optimized variant must print exactly what the JDK and the
+    instrumented image print, on the training input and on an input the profile never saw; the
+    build summaries must show that the profile resolved completely and that the optional mechanisms
+    did engage; and the graph dumps of the instrumented, unprofiled and profiled builds must show
+    the effects PGO is supposed to have (PgoEffectsCheck: counters on every branch and indirect
+    call, profiled probabilities equal to the recorded counts on the right successor, recorded
+    counts equal to what the program itself counted, the monomorphic interface call devirtualized,
+    the switch distribution applied, and nothing profiled without a profile). The profile-guided
+    optimizations must show their effect in the counters of -H:+PGOPrintStatistics and in the compiler's
+    method duplication counters, and none when they are switched off: the code layout, intrinsics emitted
+    inline in hot roots (the array and string intrinsics only, not the Base64 and CRC32 stubs that the
+    workload also runs), the hot-root inlining boost, method duplication skipped in cold code (which
+    must also change the graphs) and monitor fields omitted for types no training run locked. Last,
+    builds that cannot work must fail with a user error that names the cause: a merge of profiles
+    one of which has a methods table that the merge cannot read (the error names that file), an
+    instrumented layered image, --pgo-monitor-fields without --pgo, and tuning options out of range.
+    """
+    test_dir = join(suite.dir, 'src', 'native-image-tests', 'pgo')
+    output_dir = join(svmbuild_dir(), 'pgo-e2e-test')
+    if exists(output_dir):
+        mx.rmtree(output_dir)
+    mx_util.ensure_dir_exists(output_dir)
+    mx.run([mx.get_jdk().javac, '-d', output_dir, join(test_dir, 'PgoWorkload.java')])
+    main_class = 'pgoworkload.PgoWorkload'
+    # The effects checker reads graph dumps with the compiler's own graph-file reader.
+    checker_classpath = mx.classpath(['compiler:GRAAL_IGVUTIL', 'compiler:GRAAL'], unique=True)
+    checker_dir = join(output_dir, 'effects-check')
+    mx_util.ensure_dir_exists(checker_dir)
+    # The checker uses compile-time constants of the compiler and of JVMCI, whose module is not visible to it by default.
+    mx.run([mx.get_jdk().javac, '--add-modules=jdk.internal.vm.ci', '--add-exports=jdk.internal.vm.ci/jdk.vm.ci.code=ALL-UNNAMED', '-cp', checker_classpath, '-d', checker_dir,
+            join(test_dir, 'PgoEffectsCheck.java')])
+
+    train_a = ['1', '200000']
+    train_b = ['2', '200000']
+    # An odd record count sends the other receiver through the monomorphic site's guard fallback.
+    unseen = ['3', '70001']
+    inputs = [train_a, train_b, unseen]
+
+    def dump_options(name, levels=':1'):
+        """The options that dump the workload's graphs at `levels` into the dump directory of build `name`."""
+        # At -O3 the optimized build inlines main into the Native Image method that calls it; dump that method too.
+        return svm_experimental_options(['-H:Dump=' + levels, '-H:MethodFilter=PgoWorkload.*,PgoWorkload$Reader.*,JavaMainWrapper.*,IsolateEnterStub.*',
+                                         '-H:DumpPath=' + join(output_dir, 'dump-' + name), '-H:PrintGraph=File'])
+
+    def check_effects(mode, name, *checker_args):
+        """Runs PgoEffectsCheck in `mode` on the graph dumps of build `name`, passing it `checker_args`."""
+        mx.run_java(['-cp', checker_classpath + os.pathsep + checker_dir, 'pgoworkload.PgoEffectsCheck', mode, join(output_dir, 'dump-' + name)] + list(checker_args), jdk=mx.get_jdk())
+
+    def check_effects_between(left, right, description):
+        """Runs PgoEffectsCheck to check that the graph dumps of builds `left` and `right` differ in at least one method."""
+        mx.run_java(['-cp', checker_classpath + os.pathsep + checker_dir, 'pgoworkload.PgoEffectsCheck', 'different-graphs',
+                     join(output_dir, 'dump-' + left), join(output_dir, 'dump-' + right), description], jdk=mx.get_jdk())
+
+    def run_lines(cmd, args):
+        """Runs `cmd` with the workload arguments `args` and returns its output lines."""
+        lines = []
+        mx.run(cmd + args, out=lambda line: lines.append(line.rstrip()))
+        return lines
+
+    def outputs_of(cmd):
+        """The output lines of `cmd` for each of the inputs, keyed by the input as a tuple."""
+        return {tuple(a): run_lines(cmd, a) for a in inputs}
+
+    expected = outputs_of([mx.get_jdk().java, '-cp', output_dir, main_class])
+    for args, lines in expected.items():
+        if len(lines) != 4 or not lines[0].startswith('records=' + args[1] + ' '):
+            mx.abort('PGO workload reference output is malformed for ' + str(args) + ': ' + str(lines))
+
+    def check_output(name, cmd):
+        """Aborts unless `cmd`, called `name` in messages, prints what the JDK prints on every input."""
+        actual = outputs_of(cmd)
+        for args in expected:
+            if actual[args] != expected[args]:
+                mx.abort(name + ' differs from the JDK on input ' + ' '.join(args) + ':\n  ' + '\n  '.join(actual[args]) + '\nexpected:\n  ' + '\n  '.join(expected[args]))
+        mx.log(name + ': output identical to the JDK on ' + str(len(inputs)) + ' inputs')
+
+    with native_image_context(IMAGE_ASSERTION_FLAGS) as native_image:
+        def counters_file(name):
+            """The file to which the build of the image `name` writes the debug counters that it turns on."""
+            return join(output_dir, name + '-counters.txt')
+
+        def counter(name, key):
+            """The debug counter `key` of the build of `name`; 0 if it has none, as the compiler writes no file when every counter is 0."""
+            if exists(counters_file(name)):
+                with open(counters_file(name), encoding='utf-8') as fp:
+                    for line in fp:
+                        if line.startswith(key + '='):
+                            return int(line.strip()[len(key) + 1:])
+            return 0
+
+        def build(name, image_args, cwd=None):
+            """
+            Builds the workload image `name` with `image_args` in the working directory `cwd`,
+            adding the PGO statistics and the counters of the profile-guided optimizations for an
+            optimized build; the debug counters go to `counters_file(name)`. Returns the image path
+            and the build output lines.
+            """
+            build_log = []
+            build_args = ['-cp', output_dir, '-o', join(output_dir, name)] + image_args + [main_class]
+            if any(arg == '--pgo' or arg.startswith('--pgo=') for arg in image_args):
+                build_args += svm_experimental_options(['-H:+PGOPrintStatistics', '-H:Counters=' + ','.join(DUPLICATION_COUNTERS), '-H:AggregatedMetricsFile=' + counters_file(name)])
+            if extra_image_args is not None:
+                build_args += extra_image_args
+            native_image(build_args, out=lambda line: build_log.append(line.rstrip()), nonZeroIsFatal=False, cwd=cwd)
+            image = join(output_dir, name)
+            if not exists(image):
+                mx.abort('building ' + name + ' failed:\n' + '\n'.join(build_log))
+            return image, build_log
+
+        def summary(build_log, needle):
+            """The last line of `build_log` that contains `needle`; aborts when there is none."""
+            found = [line for line in build_log if needle in line]
+            if not found:
+                mx.abort('build summary lacks "' + needle + '":\n' + '\n'.join(build_log[-40:]))
+            return found[-1]
+
+        def summary_int(line, pattern):
+            """The number that the first group of `pattern` matches in `line`, spaces removed; aborts on no match."""
+            match = re.search(pattern, line)
+            if not match:
+                mx.abort('cannot parse "' + pattern + '" from: ' + line)
+            return int(match.group(1).replace(' ', ''))
+
+        def expect(condition, message):
+            """Aborts the check with `message` unless `condition` holds."""
+            if not condition:
+                mx.abort('PGO end-to-end check failed: ' + message)
+
+        # 1. Instrumented images. The default one trains on two inputs, the variants on one.
+        # These builds also check the producer's own options (stack sampling, branch and monitor
+        # recording switched off, monitor recording on its own, %p/%t dump paths, samples from
+        # joined and live threads), because those checks need the same training runs as the
+        # optimized builds below.
+        # Instrumented images write a profile on every run; functional runs direct it to a scratch file.
+        scratch_profile = '-XX:ProfilesDumpFile=' + join(output_dir, 'scratch.iprof')
+        lifecycle_options = svm_experimental_options(['-H:NeverInline=' + main_class + '.threadedBranch,' + main_class + '.liveSnapshotBranch,' + main_class +
+                                                      '.threadedReceiver,' + main_class + '.sampleJoinedThread,' + main_class + '.sampleLiveThread'])
+        # The effects checker reads the graphs right after the instrumentation phases (level 3).
+        instrumented, _ = build('pgo-instrumented', ['--pgo-instrument'] + lifecycle_options + dump_options('instrumented', ':1,ProfileInstrumentation:3'))
+        check_output('instrumented image', [instrumented, scratch_profile])
+        check_effects('instrumented', 'instrumented')
+        profile_a = join(output_dir, 'train-a.iprof')
+        profile_b = join(output_dir, 'train-b.iprof')
+        training_output = []
+        training_log = []
+        mx.run([instrumented, '-XX:ProfilesDumpFile=' + profile_a] + train_a,
+               out=lambda line: training_output.append(line.rstrip()), err=lambda line: training_log.append(line.rstrip()))
+        mx.run([instrumented, '-XX:ProfilesDumpFile=' + profile_b] + train_b, out=lambda _: None)
+        for telemetry_prefix in ('stack samples=', 'dynamic type profiles:', 'call counts:'):
+            line = next((entry for entry in training_log if telemetry_prefix in entry), None)
+            expect(line is not None, 'training run lacks ' + telemetry_prefix + ' telemetry: ' + str(training_log))
+            expect(summary_int(line, r'dropped=(\d+)') == 0, 'training run dropped recorder events: ' + line)
+            if telemetry_prefix == 'stack samples=':
+                expect(summary_int(line, r'threads=(\d+)') >= 10, 'sampler did not sample the joined and live lifecycle threads: ' + line)
+                expect(summary_int(line, r'stack samples=(\d+)') > 0, 'sampler recorded no runtime stacks: ' + line)
+        pattern_dir = join(output_dir, 'pattern-profiles')
+        mx_util.ensure_dir_exists(pattern_dir)
+        pattern_output = run_lines([instrumented, '-XX:ProfilesDumpFile=' + join(pattern_dir, '%p', 'run-%t.iprof')], train_a)
+        expect(pattern_output == training_output, 'patterned profile dump changed workload output')
+        patterned_profiles = glob(join(pattern_dir, '*', 'run-*.iprof'))
+        expect(len(patterned_profiles) == 1 and re.fullmatch(r'\d+', os.path.basename(os.path.dirname(patterned_profiles[0]))) and
+               re.fullmatch(r'run-\d+\.iprof', os.path.basename(patterned_profiles[0])),
+               'runtime did not create and expand nested %p/%t profile path: ' + str(patterned_profiles))
+        with open(patterned_profiles[0], encoding='utf-8') as fp:
+            patterned_data = json.load(fp)
+        expect(len(patterned_data.get('conditionalProfiles', [])) > 0, 'pattern-expanded profile is empty or malformed')
+        profile_dir = join(output_dir, 'profile-directory')
+        mx_util.ensure_dir_exists(profile_dir)
+        shutil.copyfile(profile_a, join(profile_dir, 'a.iprof'))
+        shutil.copyfile(profile_b, join(profile_dir, 'b.iprof'))
+        # A --pgo without a value reads default.iprof in the working directory, as in Oracle GraalVM.
+        bare_pgo_dir = join(output_dir, 'bare-pgo')
+        mx_util.ensure_dir_exists(bare_pgo_dir)
+        shutil.copyfile(profile_a, join(bare_pgo_dir, 'default.iprof'))
+        # What the program counted while training, passed to the effects checker as name=count; the
+        # profile must record exactly these.
+        effect_counts = [name + '=' + value for name, value in re.findall(r'(\w+)=(\S+)', training_output[-1])]
+        expect(effect_counts, 'the training run did not print its counts: ' + str(training_output))
+        sampling_disabled, _ = build('pgo-instrumented-without-sampling', ['--pgo-instrument'] + svm_experimental_options(['-H:-PGOSampleStacks']))
+        check_output('sampling-disabled instrumented image', [sampling_disabled, scratch_profile])
+        profile_without_sampling = join(output_dir, 'train-without-sampling.iprof')
+        sampling_disabled_log = []
+        mx.run([sampling_disabled, '-XX:ProfilesDumpFile=' + profile_without_sampling] + train_a, out=lambda _: None,
+               err=lambda line: sampling_disabled_log.append(line.rstrip()))
+        with open(profile_without_sampling, encoding='utf-8') as fp:
+            sampling_disabled_data = json.load(fp)
+        expect('samplingProfiles' not in sampling_disabled_data, '-H:-PGOSampleStacks still emitted samplingProfiles')
+        expect(not any('[PGO] stack samples=' in line for line in sampling_disabled_log), '-H:-PGOSampleStacks still reported stack sampling activity')
+        # Without branch instrumentation the image still records every other kind, switches included.
+        branches_disabled, branches_disabled_build_log = build('pgo-instrumented-without-branches',
+                                                               ['--pgo-instrument'] + svm_experimental_options(['-H:-PGOProfileBranches']))
+        branches_disabled_instrumentation = summary(branches_disabled_build_log, 'IfNodes instrumented')
+        expect(summary_int(branches_disabled_instrumentation, r'(\d+) IfNodes instrumented') == 0 and
+               summary_int(branches_disabled_instrumentation, r'branch sites=(\d+)') == 0,
+               '-H:-PGOProfileBranches still instrumented branches: ' + branches_disabled_instrumentation)
+        check_output('branch-disabled instrumented image', [branches_disabled, scratch_profile])
+        branches_disabled_log = []
+        mx.run([branches_disabled, '-XX:ProfilesDumpFile=' + join(output_dir, 'train-without-branches.iprof')] + train_a, out=lambda _: None,
+               err=lambda line: branches_disabled_log.append(line.rstrip()))
+        branches_disabled_dump = summary(branches_disabled_log, 'wrote profile')
+        branches_disabled_switches = summary_int(branches_disabled_dump, r'switch contexts=(\d+)')
+        expect(summary_int(branches_disabled_dump, r'branch events=(\d+)') == 0, '-H:-PGOProfileBranches still counted branches: ' + branches_disabled_dump)
+        expect(summary_int(branches_disabled_dump, r'conditional contexts=(\d+)') == branches_disabled_switches and branches_disabled_switches > 0,
+               '-H:-PGOProfileBranches wrote branch entries or lost the switch entries: ' + branches_disabled_dump)
+        expect(summary_int(branches_disabled_dump, r'call-count contexts=(\d+)') > 0 and summary_int(branches_disabled_dump, r'receiver contexts=(\d+)') > 0,
+               '-H:-PGOProfileBranches also dropped other profiles: ' + branches_disabled_dump)
+        # An instrumented image that compiles the workload's interface-call wrappers standalone
+        # records their receivers under a one-frame context; optimized images inline the wrappers,
+        # so the same sites are queried under deeper contexts and exercise the context fallback.
+        shallow_options = svm_experimental_options(['-H:NeverInline=' + main_class + '.areaOf', '-H:NeverInline=' + main_class + '.kindOf', '-H:-PGOProfileMonitors'])
+        shallow_instrumented, _ = build('pgo-instrumented-shallow', ['--pgo-instrument'] + shallow_options)
+        check_output('shallow instrumented image', [shallow_instrumented, scratch_profile])
+        profile_shallow = join(output_dir, 'train-shallow.iprof')
+        mx.run([shallow_instrumented, '-XX:ProfilesDumpFile=' + profile_shallow] + train_a, out=lambda _: None)
+        for profile in (profile_a, profile_b, profile_shallow):
+            expect(exists(profile) and os.path.getsize(profile) > 1000, 'profile not written: ' + profile)
+        with open(profile_a, encoding='utf-8') as fp:
+            default_profile_data = json.load(fp)
+        expect(len(default_profile_data.get('samplingProfiles', [])) > 0, 'default --pgo-instrument profile lacks runtime stack samples')
+        expect('monitorProfiles' in default_profile_data, 'default --pgo-instrument profile lacks monitorProfiles')
+        sampled_method_names = {entry['id']: entry['name'] for entry in default_profile_data['methods']}
+        sampled_frames = {sampled_method_names.get(int(frame.split(':', 1)[0]))
+                          for entry in default_profile_data['samplingProfiles'] for frame in entry['ctx'].split('<')}
+        expect('sampleJoinedThread' in sampled_frames, 'stack profile contains no sample from a joined lifecycle worker: ' + str(sorted(str(name) for name in sampled_frames)))
+        expect('sampleLiveThread' in sampled_frames, 'stack profile contains no sample from the live daemon worker: ' + str(sorted(str(name) for name in sampled_frames)))
+        call_count_only_profile = join(output_dir, 'train-call-count-only.iprof')
+        call_count_only_data = dict(default_profile_data)
+        call_count_only_data.pop('samplingProfiles', None)
+        with open(call_count_only_profile, 'w', encoding='utf-8') as fp:
+            json.dump(call_count_only_data, fp, separators=(',', ':'))
+        monitor_missing_profile = join(output_dir, 'train-without-monitors.iprof')
+        monitor_missing_data = dict(default_profile_data)
+        monitor_missing_data.pop('monitorProfiles', None)
+        with open(monitor_missing_profile, 'w', encoding='utf-8') as fp:
+            json.dump(monitor_missing_data, fp, separators=(',', ':'))
+        with open(profile_shallow, encoding='utf-8') as fp:
+            monitor_opt_out_data = json.load(fp)
+        expect('monitorProfiles' not in monitor_opt_out_data, '-H:-PGOProfileMonitors did not omit monitorProfiles')
+        # Train the monitor producer on its own, on an even record count: the workload then locks
+        # ProfiledLock but never FallbackLock. The optimized image later runs an odd input, which
+        # locks FallbackLock through the secondary monitor map, to check that this stays correct.
+        monitor_instrumented, monitor_build_log = build('pgo-instrumented-monitors', ['--pgo-instrument'] + svm_experimental_options(['-H:+PGOProfileMonitors', '-H:-PGOProfileReceivers']))
+        monitor_instrumentation = summary(monitor_build_log, 'monitor enters=')
+        expect(summary_int(monitor_instrumentation, r'monitor enters=(\d+)') > 0, 'monitor producer instrumented no monitor enters: ' + monitor_instrumentation)
+        check_output('monitor-instrumented image', [monitor_instrumented, scratch_profile])
+        monitor_profile = join(output_dir, 'train-monitor.iprof')
+        monitor_run_log = []
+        mx.run([monitor_instrumented, '-XX:ProfilesDumpFile=' + monitor_profile] + train_a, out=lambda _: None, err=lambda line: monitor_run_log.append(line.rstrip()))
+        expect(exists(monitor_profile) and os.path.getsize(monitor_profile) > 1000, 'monitor profile not written: ' + monitor_profile)
+        with open(monitor_profile, encoding='utf-8') as fp:
+            monitor_data = json.load(fp)
+        monitor_entries = monitor_data.get('monitorProfiles')
+        expect(isinstance(monitor_entries, list) and len(monitor_entries) == 1, 'producer did not emit one global monitorProfiles entry')
+        expect(monitor_entries[0].get('ctx') == '0:0', 'monitorProfiles does not use the standard global 0:0 context')
+        monitor_records = monitor_entries[0].get('records', [])
+        expect(len(monitor_records) > 0 and len(monitor_records) % 2 == 0, 'monitorProfiles records are not non-empty type/count pairs')
+        monitor_type_names = {entry['id']: entry['name'] for entry in monitor_data['types']}
+        monitor_counts = {monitor_type_names[monitor_records[i]]: monitor_records[i + 1] for i in range(0, len(monitor_records), 2)}
+        profiled_lock = main_class + '$ProfiledLock'
+        fallback_lock = main_class + '$FallbackLock'
+        expect(monitor_counts.get(profiled_lock, 0) > 0, 'producer did not observe ProfiledLock: ' + str(monitor_counts))
+        expect(fallback_lock not in monitor_counts, 'producer observed unexecuted FallbackLock: ' + str(monitor_counts))
+        monitor_dump = summary(monitor_run_log, 'monitor types=')
+        expect(summary_int(monitor_dump, r'monitor events=(\d+)') > 0, 'producer reported no monitor events: ' + monitor_dump)
+        missing_monitors_image, missing_monitors_log = build('pgo-monitor-fields-missing', ['--pgo=' + monitor_missing_profile, '--pgo-monitor-fields'])
+        missing_warning = '--pgo-monitor-fields requested but the profile contains no monitorProfiles'
+        expect(any(missing_warning in line for line in missing_monitors_log), 'profile without monitorProfiles did not trigger the fail-safe warning')
+        expect(not any('monitor profiles:' in line for line in missing_monitors_log), 'incomplete monitor profile unexpectedly enabled field omission')
+        check_output('missing-monitor-metadata image', [missing_monitors_image])
+
+        # 2. Reference without a profile.
+        plain, _ = build('pgo-none', dump_options('none'))
+        check_output('image without profile', [plain])
+        check_effects('unprofiled', 'none')
+
+        # 3. Optimized variants. Each must resolve the whole profile and reproduce the JDK output.
+        variants = [
+            ('pgo-default', ['--pgo=' + profile_a] + dump_options('default'), {'effects': 'profiled', 'intrinsics': True, 'affinity': True, 'conditional_hits': True, 'raised_roots': True}),
+            ('pgo-bare', ['--pgo'], {'cwd': bare_pgo_dir, 'conditional_hits': True}),
+            ('pgo-receivers-disabled', ['--pgo=' + profile_a] + svm_experimental_options(['-H:-PGOUseReceiverProfiles', '-H:-PGOSamplingMethodProfiles']) +
+             dump_options('receivers-disabled'), {'effects': 'profiled-receivers-disabled', 'receivers': False}),
+            ('pgo-switches-disabled', ['--pgo=' + profile_a] + svm_experimental_options(['-H:-PGOUseSwitchProfiles']) + dump_options('switches-disabled'),
+             {'effects': 'profiled-switches-disabled'}),
+            ('pgo-branches-disabled', ['--pgo=' + profile_a] + svm_experimental_options(['-H:-PGOUseBranchProfiles']) + dump_options('branches-disabled'),
+             {'effects': 'profiled-branches-disabled'}),
+            # Without the stack samples the build behaves as for a profile without them: no hot roots,
+            # no intrinsics policy, and the code layout uses the call counts alone.
+            ('pgo-samples-disabled', ['--pgo=' + profile_a] + svm_experimental_options(['-H:-PGOUseStackSamples']),
+             {'samples': False, 'hot_root': False, 'intrinsics': False, 'layout': 'call-count'}),
+            ('pgo-merged', ['--pgo=' + profile_a + ',' + profile_b + ':2'], {}),
+            ('pgo-directory', ['--pgo=' + profile_dir], {'merged_profile_count': 2}),
+            # A profile with call counts but no stack samples orders the code by the call counts.
+            ('pgo-call-layout', ['--pgo=' + call_count_only_profile], {'layout': 'call-count'}),
+            ('pgo-intrinsics-disabled', ['--pgo=' + profile_a] + svm_experimental_options(['-H:-PGOInlineIntrinsicsInHotRoots']), {'intrinsics': False}),
+            ('pgo-shallow-fallback', ['--pgo=' + profile_shallow], {'receiver_fallback': True}),
+            ('pgo-shallow-no-fallback', ['--pgo=' + profile_shallow] + svm_experimental_options(['-H:-PGOReceiverContextFallback']), {'receiver_fallback': False}),
+            ('pgo-hot-root-boost', ['--pgo=' + profile_a] + svm_experimental_options(['-H:PGOHotRootInliningBoost=16']), {'hot_root': True}),
+            ('pgo-hot-root-disabled', ['--pgo=' + profile_a] + svm_experimental_options(['-H:PGOHotRootInliningBoost=1']), {'hot_root': False}),
+            # At -O3 the duplication phase still runs on the hot roots but changes no dumped graph;
+            # the pair compares at -O2 (given after --pgo, so it wins), where it does.
+            ('pgo-duplication', ['--pgo=' + profile_a] + svm_experimental_options(['-H:+OptMethodDuplication']) + dump_options('duplication') + ['-O2'], {'duplication': True}),
+            ('pgo-no-duplication', ['--pgo=' + profile_a] + svm_experimental_options(['-H:-OptMethodDuplication']) + dump_options('no-duplication') + ['-O2'], {'duplication': False}),
+            # A profile without stack samples gives no self time. Duplication, which skips a unit whose self time is
+            # known to be small, then still runs on every unit, so that the pair differs in its graphs.
+            ('pgo-call-duplication', ['--pgo=' + call_count_only_profile] + svm_experimental_options(['-H:+OptMethodDuplication']) + dump_options('call-duplication') + ['-O2'], {}),
+            ('pgo-call-no-duplication', ['--pgo=' + call_count_only_profile] + svm_experimental_options(['-H:-OptMethodDuplication']) + dump_options('call-no-duplication') + ['-O2'], {}),
+            ('pgo-monitor-fields', ['--pgo=' + monitor_profile, '--pgo-monitor-fields'] + svm_experimental_options(['-H:+PGOReportMonitorFields']), {'monitors': True}),
+        ]
+        for name, image_args, checks in variants:
+            image, build_log = build(name, image_args, checks.get('cwd'))
+            conditional_resolution = summary(build_log, 'iprof conditionalProfiles')
+            expect(summary_int(conditional_resolution, r'(\d+) unresolved') == 0, name + ': unresolved conditional contexts: ' + conditional_resolution)
+            if checks.get('merged_profile_count'):
+                merge_summary = summary(build_log, 'merging ' + str(checks['merged_profile_count']) + ' profiles')
+                expect('sampling overlap' in merge_summary, name + ': directory profiles were not merged with overlap diagnostics: ' + merge_summary)
+            if checks.get('samples') is False:
+                expect(any('not used, as options say:' in line and 'stack samples' in line for line in build_log), name + ': the build does not report the unused stack samples')
+            if checks.get('conditional_hits'):
+                conditional_application = [line for line in build_log if re.search(r'PGO: branches and switches: \d+ queries, \d+ hits', line)]
+                expect(len(conditional_application) == 1, name + ': missing branch and switch application summary: ' + str(conditional_application))
+                expect(summary_int(conditional_application[0], r'\d+ queries, (\d+) hits') > 0,
+                       name + ': no branch or switch profile matched a compiler query: ' + conditional_application[0])
+            if checks.get('raised_roots'):
+                raised = summary(build_log, 'roots whose self time counts inlined callees')
+                expect(summary_int(raised, r'(\d+) roots whose self time counts inlined callees') > 0,
+                       name + ': no compilation unit has a self time that counts its inlined callees: ' + raised)
+            if checks.get('affinity'):
+                layout = summary(build_log, 'PGO: layout:')
+                expect(summary_int(layout, r'affinity placements=(\d+)') > 0, name + ': sampled-hot callers pulled no direct callees into final layout: ' + layout)
+            if checks.get('layout'):
+                layout = summary(build_log, 'PGO: layout:')
+                expect('samples=false' in layout and 'call-counts=true' in layout, name + ': layout did not use call counts alone: ' + layout)
+                expect(summary_int(layout, r'positions changed=(\d+)') > 0, name + ': call-count profile changed no final code positions: ' + layout)
+            if 'duplication' in checks:
+                cold_skipped, hot_run, completed = (counter(name, key) for key in DUPLICATION_COUNTERS)
+                duplication = 'profiled-cold skipped=' + str(cold_skipped) + ', profiled-hot run=' + str(hot_run) + ', completed=' + str(completed)
+                if checks['duplication']:
+                    expect(cold_skipped > 0 and hot_run > 0 and completed > 0,
+                           name + ': sampling profile did not gate and complete actual duplication transformations: ' + duplication)
+                else:
+                    expect(cold_skipped == 0 and hot_run == 0 and completed == 0, name + ': disabled duplication phase still executed: ' + duplication)
+            if 'hot_root' in checks:
+                hot_root = summary(build_log, 'hot-root policy:')
+                boosted = summary_int(hot_root, r'hot-root policy: (\d+) boosted')
+                if checks['hot_root']:
+                    expect(boosted > 0, name + ': enabled hot-root policy boosted no actual inlining decisions: ' + hot_root)
+                else:
+                    expect(boosted == 0, name + ': disabled hot-root policy still boosted inlining decisions: ' + hot_root)
+            if 'intrinsics' in checks:
+                intrinsics = summary(build_log, 'intrinsic inlining:')
+                queries = summary_int(intrinsics, r'intrinsic inlining: (\d+) hosted roots queried')
+                selected = summary_int(intrinsics, r'(\d+) selected for inline emission')
+                kinds = summary(build_log, 'intrinsic inlining kinds:')
+                queried_kinds = set(re.search(r'queried=\[([^\]]*)\]', kinds).group(1).split(', ')) - {''}
+                selected_kinds = set(re.search(r'selected=\[([^\]]*)\]', kinds).group(1).split(', ')) - {''}
+                if checks['intrinsics']:
+                    expect(queries > 0 and selected > 0, name + ': sampled-hot intrinsic policy changed no backend emission decisions: ' + intrinsics)
+                    # The backend asks the policy only about the intrinsics that the shared rule accepts. The workload's
+                    # hot roots also run the Base64 and CRC32 stub intrinsics, which must keep calling their stubs.
+                    expect(INLINE_STRING_INTRINSICS & selected_kinds, name + ': no string intrinsic was emitted inline in a hot root: ' + kinds)
+                    expect(selected_kinds <= INLINEABLE_INTRINSICS, name + ': the backend emitted intrinsics outside the shared rule inline: ' + kinds)
+                    expect(queried_kinds <= INLINEABLE_INTRINSICS, name + ': the backend asked the policy about intrinsics outside the shared rule: ' + kinds)
+                else:
+                    expect(queries == 0 and selected == 0, name + ': disabled intrinsic policy was still consulted: ' + intrinsics)
+            # The monitor profile was trained without receiver recording.
+            if not checks.get('monitors'):
+                virtual_invoke_lines = [line for line in build_log if 'virtual invokes:' in line]
+                expect(virtual_invoke_lines, name + ': build emitted no receiver-profile summary')
+                virtual_invoke_hits = max(summary_int(line, r'(\d+) hits') for line in virtual_invoke_lines)
+                virtual_invoke_shortened_hits = max(summary_int(line, r'\((\d+) via shortened context') for line in virtual_invoke_lines)
+                virtual_invoke_summary = '; '.join(virtual_invoke_lines)
+                if checks.get('receivers', True):
+                    expect(virtual_invoke_hits > 0, name + ': no receiver profile was applied: ' + virtual_invoke_summary)
+                else:
+                    expect(virtual_invoke_hits == 0, name + ': receiver profile applied although consumption is disabled: ' + virtual_invoke_summary)
+                receiver_fallback = checks.get('receiver_fallback')
+                if receiver_fallback is True:
+                    expect(virtual_invoke_shortened_hits > 0, name + ': the receiver context fallback never engaged: ' + virtual_invoke_summary)
+                elif receiver_fallback is False:
+                    expect(virtual_invoke_shortened_hits == 0, name + ': fallback disabled but shortened-context hits reported: ' + virtual_invoke_summary)
+            if checks.get('monitors'):
+                monitors = summary(build_log, 'monitor profiles:')
+                expect(summary_int(monitors, r'observed types=(\d+)') >= 1, name + ': produced observed monitor types missing: ' + monitors)
+                expect(summary_int(monitors, r'retained fields=(\d+)') > 0, name + ': no observed monitor field retained: ' + monitors)
+                expect(summary_int(monitors, r'omitted fields=(\d+)') > 0, name + ': no unobserved monitor field omitted: ' + monitors)
+                # The default report line, and the list behind -H:+PGOReportMonitorFields.
+                report_line = summary(build_log, 'PGO: monitor fields: omitted for')
+                expect(summary_int(report_line, r'omitted for (\d+) of') == summary_int(monitors, r'omitted fields=(\d+)'), name + ': report line and statistics disagree: ' + report_line)
+                report_files = list(pathlib.Path(output_dir, 'reports').glob('pgo_monitor_fields_*.txt'))
+                expect(len(report_files) == 1, name + ': expected one monitor field report, found ' + str(report_files))
+                with open(report_files[0], encoding='utf-8') as fp:
+                    omitted_part, kept_part = fp.read().split('Types that keep it because')
+                # FallbackLock is locked only outside training and has no special status: it loses its field.
+                # FallbackFailure is thrown only outside training, but the runtime locks every Throwable: it keeps its field.
+                expect(main_class + '$FallbackLock' in omitted_part, name + ': FallbackLock not in the omitted list')
+                expect(main_class + '$FallbackFailure' not in omitted_part, name + ': FallbackFailure lost its monitor field')
+                expect(main_class + '$FallbackFailure' in kept_part, name + ': FallbackFailure not in the runtime-locked list')
+            check_output(name, [image])
+            effects_mode = checks.get('effects')
+            if effects_mode:
+                check_effects(effects_mode, name.replace('pgo-', ''), profile_a, *effect_counts)
+
+        check_effects_between('duplication', 'no-duplication', 'profile-gated method duplication')
+        check_effects_between('call-duplication', 'call-no-duplication', 'method duplication of a profile without stack samples')
+
+        # 4. Builds that must fail with a user error, not with an internal error.
+        def build_error(name, image_args, message):
+            """Builds `name` with `image_args`, which must fail with a user error that contains `message`."""
+            build_log = []
+            exit_code = native_image(['-o', join(output_dir, name)] + image_args + (extra_image_args or []), out=lambda line: build_log.append(line.rstrip()),
+                                     err=lambda line: build_log.append(line.rstrip()), nonZeroIsFatal=False, _return_exit_code=True)
+            expect(exit_code != 0, name + ': the build succeeded')
+            expect(any(line.startswith('Error: ') and message in line for line in build_log) and not any(line.startswith('Fatal error') for line in build_log),
+                   name + ': the build did not fail with a user error that says "' + message + '":\n' + '\n'.join(build_log[-40:]))
+            mx.log(name + ': the build fails with a user error: ' + message)
+
+        # The parser accepts a method whose declaring type is not in the types table; the merge cannot name it. On a stack
+        # sample, the sampling overlap of the merged inputs, which the merge reports before it merges, reads it first.
+        bad_methods_profile = join(output_dir, 'bad-methods-table.iprof')
+        bad_methods_data = json.loads(json.dumps(default_profile_data))
+        undeclared_type = max(t['id'] for t in bad_methods_data['types']) + 1
+        bad_method = max(m['id'] for m in bad_methods_data['methods']) + 1
+        bad_methods_data['methods'].append({'id': bad_method, 'name': 'undeclared', 'signature': [undeclared_type, undeclared_type]})
+        bad_methods_data['samplingProfiles'].append({'ctx': str(bad_method) + ':0', 'records': [1]})
+        with open(bad_methods_profile, 'w', encoding='utf-8') as fp:
+            json.dump(bad_methods_data, fp, separators=(',', ':'))
+        build_error('pgo-bad-methods-table', ['-cp', output_dir, '--pgo=' + profile_a + ',' + bad_methods_profile, main_class],
+                    'cannot be merged: ' + bad_methods_profile + ': Method table refers to undeclared type id ' + str(undeclared_type))
+        build_error('libpgo-instrumented-layer', ['--pgo-instrument'] + svm_experimental_options(['-H:LayerCreate=libpgo-instrumented-layer.nil,module=java.base']),
+                    '--pgo-instrument cannot be used to build a layered image')
+        build_error('pgo-monitor-fields-without-profile', ['-cp', output_dir, '--pgo-monitor-fields', main_class], '--pgo-monitor-fields requires --pgo')
+        # The tuning options reject values outside their range.
+        for option, value in [('PGOHotInliningBonus', '-1'), ('PGOEscapeInlineMaxCodeSize', '-1'), ('PGOReceiverSpecializationMinProbability', '1.5')]:
+            build_error('pgo-invalid-' + option, ['-cp', output_dir, '--pgo=' + profile_a] + svm_experimental_options(['-H:' + option + '=' + value]) + [main_class],
+                        "Invalid option '-H:" + option + '=' + value + "'")
+
+
+# The native tests of the recorders, which skip the checks that need recording in an image without --pgo-instrument.
+PGO_RECORDER_NATIVE_TESTS = ['com.oracle.svm.core.pgo.RecorderTableNativeTest', 'com.oracle.svm.core.pgo.ProfileRecordingIsolateNativeTest',
+                             'com.oracle.svm.core.pgo.ProfileSnapshotNativeTest', 'com.oracle.svm.core.pgo.StackSamplerNativeTest',
+                             'com.oracle.svm.core.thread.RecurringCallbackTakeoverNativeTest']
+
+
+def pgo_super_calls_task(extra_image_args=None):
+    """
+    Builds SuperCallProbe and InterfaceSuperCallProbe, whose super.run2(x) and I.super.run2(x) run
+    on receivers of two subclasses that override run2, as --pgo-instrument images, trains each with
+    receivers of one subclass only, and builds each again with its profile. That build specializes
+    the super call for the trained subclass, and the other subclass must still run the method that
+    the super call names: given receivers of both subclasses, the optimized image must print what
+    the JDK prints.
+    """
+    test_dir = join(suite.dir, 'src', 'native-image-tests', 'pgo')
+    output_dir = join(svmbuild_dir(), 'pgo-super-calls')
+    if exists(output_dir):
+        mx.rmtree(output_dir)
+    mx_util.ensure_dir_exists(output_dir)
+    probes = ['SuperCallProbe', 'InterfaceSuperCallProbe']
+    mx.run([mx.get_jdk().javac, '-d', output_dir] + [join(test_dir, probe + '.java') for probe in probes])
+    # One subclass only, and long enough for the loop to be a hot root in the stack samples.
+    training = ['0', '3000000', '10']
+    both_subclasses = ['1', '1000', '1']
+
+    def output_lines(cmd):
+        """The output lines of `cmd`."""
+        lines = []
+        mx.run(cmd, out=lambda line: lines.append(line.rstrip()))
+        return lines
+
+    with native_image_context(IMAGE_ASSERTION_FLAGS) as native_image:
+        for probe in probes:
+            main_class = 'pgosupercalls.' + probe
+            instrumented = join(output_dir, probe + '-instrumented')
+            optimized = join(output_dir, probe + '-optimized')
+            profile = join(output_dir, probe + '.iprof')
+            native_image(['-cp', output_dir, '-o', instrumented, '--pgo-instrument', main_class] + (extra_image_args or []))
+            mx.run([instrumented, '-XX:ProfilesDumpFile=' + profile] + training, out=lambda _: None)
+            native_image(['-cp', output_dir, '-o', optimized, '--pgo=' + profile, main_class] + (extra_image_args or []))
+            expected = output_lines([mx.get_jdk().java, '-cp', output_dir, main_class] + both_subclasses)
+            actual = output_lines([optimized] + both_subclasses)
+            if actual != expected:
+                mx.abort('PGO super call check failed: ' + probe + ' built with its profile prints ' + str(actual) + ', the JDK prints ' + str(expected))
+            mx.log(probe + ': the image built with its profile prints what the JDK prints')
+
+
+def pgo_native_unittests_task(extra_image_args=None):
+    """
+    Runs the native unit test corpus three times: as a plain image, as a --pgo-instrument image
+    (which also trains), and as an image optimized with the profile of that training run. PGO must
+    not change which tests pass: the instrumented and the optimized image may fail only tests the
+    plain image fails too. Then runs the recorder native tests (RecorderTableNativeTest,
+    ProfileRecordingIsolateNativeTest, ProfileSnapshotNativeTest, StackSamplerNativeTest and
+    RecurringCallbackTakeoverNativeTest) the same three ways,
+    with a safepoint promptness limit; they must pass in all three images.
+    """
+    output_dir = join(svmbuild_dir(), 'pgo-native-unittests')
+    if exists(output_dir):
+        mx.rmtree(output_dir)
+    mx_util.ensure_dir_exists(output_dir)
+    profile = join(output_dir, 'tests.iprof')
+
+    def run_corpus(name, build_args, run_args, selectors=None):
+        """
+        Runs the native unit tests chosen by `selectors` (all when None) in an image built with
+        `build_args` and run with `run_args`, and returns the Class#method names of the failing
+        tests. `name` labels the run in messages. Aborts when no tests ran, when the failures
+        cannot all be named, or when the run failed without failing tests. Tests with custom
+        @NativeImageBuildArgs are left out, because each set of those arguments builds one more image.
+        """
+        lines = []
+        # One --build-args group: native-unittest keeps only the last one, which would drop the PGO option.
+        all_build_args = build_args + (extra_image_args or [])
+        cmd = ['native-unittest', '--exclude-custom'] + (selectors or []) + (['--build-args'] + all_build_args if all_build_args else []) + (['--run-args'] + run_args if run_args else [])
+        exit_code = mx.run_mx(cmd, suite=suite, nonZeroIsFatal=False, out=lambda line: lines.append(line.rstrip()), err=lambda line: lines.append(line.rstrip()))
+        summaries = []
+        for line in lines:
+            failed_summary = re.match(r'Tests run: (\d+),\s+Failures: (\d+)', line)
+            passed_summary = re.match(r'OK \((\d+) tests?\)', line)
+            if failed_summary:
+                summaries.append((int(failed_summary.group(1)), int(failed_summary.group(2))))
+            elif passed_summary:
+                summaries.append((int(passed_summary.group(1)), 0))
+        if not summaries:
+            mx.abort(name + ': the native unit tests did not run:\n' + '\n'.join(lines[-60:]))
+        failure_identities = [m.group(1) for m in (re.match(r'\d+\) ([\w.$]+#[\w$]+)', line) for line in lines) if m]
+        reported_failures = sum(failures for _, failures in summaries)
+        if len(failure_identities) != reported_failures:
+            mx.abort(name + ': parsed ' + str(len(failure_identities)) + ' Class#method identities for ' + str(reported_failures) +
+                     ' reported failures; refusing a partial failure set:\n' + '\n'.join(lines[-80:]))
+        failed = set(failure_identities)
+        if exit_code != 0 and reported_failures == 0:
+            mx.abort(name + ': native unit tests exited nonzero without reporting test failures:\n' + '\n'.join(lines[-60:]))
+        tests_run = sum(tests for tests, _ in summaries)
+        mx.log(name + ': ' + str(tests_run) + ' tests run, ' + str(reported_failures) + ' failing tests' + (': ' + ', '.join(sorted(failed)) if failed else ''))
+        return failed
+
+    plain = run_corpus('plain image', [], [])
+    instrumented = run_corpus('instrumented image', ['--pgo-instrument'], ['-XX:ProfilesDumpFile=' + profile])
+    if not exists(profile):
+        mx.abort('the instrumented test image wrote no profile to ' + profile)
+    optimized = run_corpus('optimized image', ['--pgo=' + profile], [])
+
+    regressions = instrumented - plain
+    if regressions:
+        mx.abort('tests that pass in the plain image fail in the instrumented image: ' + ', '.join(sorted(regressions)))
+    regressions = optimized - plain
+    if regressions:
+        mx.abort('tests that pass in the plain image fail in the profile-optimized image: ' + ', '.join(sorted(regressions)))
+    fixed = plain - optimized
+    if fixed:
+        mx.log('note: tests failing in the plain image but passing with the profile: ' + ', '.join(sorted(fixed)))
+
+    recorder_selector = PGO_RECORDER_NATIVE_TESTS
+    recorder_profile = join(output_dir, 'recorder-tables.iprof')
+    # A snapshot that holds a lock across a safepoint hangs the image; a safepoint that takes more than a minute fails the run instead.
+    promptness = ['-XX:SafepointPromptnessFailureNanos=60000000000']
+    recorder_plain = run_corpus('recorder tables plain image', [], promptness, recorder_selector)
+    recorder_instrumented = run_corpus('recorder tables instrumented image', ['--pgo-instrument'], promptness + ['-XX:ProfilesDumpFile=' + recorder_profile], recorder_selector)
+    if not exists(recorder_profile):
+        mx.abort('the instrumented recorder-table image wrote no profile to ' + recorder_profile)
+    recorder_optimized = run_corpus('recorder tables optimized image', ['--pgo=' + recorder_profile], promptness, recorder_selector)
+    if recorder_plain or recorder_instrumented or recorder_optimized:
+        mx.abort('recorder native tests must pass in plain, instrumented, and optimized images')
+
+
+def pgo_recorder_native_tests_task(native_image, extra_build_args=None):
+    """
+    Runs the recorder native tests in a --pgo-instrument image, where every thread has its recorder
+    tables and the stack sampler runs: RecorderTableNativeTest, ProfileRecordingIsolateNativeTest,
+    ProfileSnapshotNativeTest, StackSamplerNativeTest and RecurringCallbackTakeoverNativeTest. A snapshot that holds a lock
+    across a safepoint hangs
+    the image, so a safepoint that takes more than a minute fails the run instead.
+    """
+    _native_unittest(native_image, PGO_RECORDER_NATIVE_TESTS + ['--build-args', '--pgo-instrument'] + (extra_build_args or []) +
+                     ['--run-args', '-XX:SafepointPromptnessFailureNanos=60000000000', '--verbose'])
+    # With sampling off, no thread, the main thread included, may allocate a sample table.
+    _native_unittest(native_image, ['com.oracle.svm.core.pgo.StackSamplerOffNativeTest', '--build-args', '--pgo-instrument'] + (extra_build_args or []) +
+                     ['--run-args', '-XX:PGOSamplingIntervalMillis=0', '--verbose'])
+
+
+def pgo_profile_counts_task(extra_image_args=None):
+    """
+    Builds ProfileCountsWorkload as a --pgo-instrument image, runs it once and checks that the
+    profile holds exactly what the program counted itself: both outcomes of a branch, of a loop
+    condition and of a branch that only a second thread runs, every successor of a switch, two
+    call edges, the receiver types of an interface call for each calling context, and the types of
+    the locked objects. It checks that the types and methods tables spell the signature of every
+    workload method as its bytecode does, and that the stack samples show the sampled call chain,
+    with the right call sites, on both threads, and a spin in a loop over an int range, whose
+    safepoint polls a sampling image keeps. It also checks what the profile must not hold: entries
+    in the collector other than on the System.gc path, where at most one event per full collection
+    is allowed, a stack sample inside ProfileDumper, or a profiled type of com.oracle.svm.core.pgo,
+    which only the dump puts into JDK collections.
+
+    It then does the same for SmallMainWorkload, whose main is so small that Native Image inlines it
+    into its caller in JavaMainWrapper, which is Native Image code: the profile must hold the
+    branches and the call of main, and the entries of the callee, which is a compilation root.
+
+    The workload's own ProfileCountsWorkload.Bytecode reads its class file and tells the check the
+    descriptor and the calls of each method and which counter the code at each successor of a branch
+    or switch updates, so the check does not depend on how javac lays out the code. The stack samples
+    of a spin depend on how much time the machine gives it, so a run with too few is repeated, up to
+    three runs; the other counts are exact.
+    """
+    test_dir = join(suite.dir, 'src', 'native-image-tests', 'pgo')
+    output_dir = join(svmbuild_dir(), 'pgo-profile-counts')
+    if exists(output_dir):
+        mx.rmtree(output_dir)
+    mx_util.ensure_dir_exists(output_dir)
+    mx.run([mx.get_jdk().javac, '-d', output_dir, join(test_dir, 'ProfileCountsWorkload.java'), join(test_dir, 'SmallMainWorkload.java')])
+    workload = 'pgocounts.ProfileCountsWorkload'
+    image = join(output_dir, 'profile-counts')
+    profile_path = join(output_dir, 'profile-counts.iprof')
+    small_main = 'pgocounts.SmallMainWorkload'
+    small_main_image = join(output_dir, 'small-main')
+    small_main_profile_path = join(output_dir, 'small-main.iprof')
+
+    def fail(message):
+        mx.abort('PGO profile counts check failed: ' + message)
+
+    # The workload's methods as its class file has them: each descriptor, the bcis of the calls to each method of the same class,
+    # and, by the bci of each branch and switch, the counter that the code at each of its successors updates first.
+    bytecode = {}
+    successor_counters = {}
+
+    def bytecode_line(line):
+        parts = line.split()
+        if not parts:
+            return
+        if parts[0] == 'method':
+            bytecode[parts[1]] = {'descriptor': parts[2], 'calls': {}}
+        elif parts[0] == 'call':
+            bytecode[parts[1]]['calls'].setdefault(parts[2], []).append(int(parts[3]))
+        elif parts[0] == 'successor':
+            successor_counters.setdefault(parts[1], {}).setdefault(int(parts[2]), {})[int(parts[3])] = parts[4]
+    mx.run([mx.get_jdk().java, '-cp', output_dir, workload + '$Bytecode'], out=bytecode_line)
+
+    def small_main_successor_line(line, result):
+        parts = line.split()
+        if parts and parts[0] == 'successor':
+            result.setdefault(parts[1], {}).setdefault(int(parts[2]), {})[int(parts[3])] = parts[4]
+
+    with native_image_context(IMAGE_ASSERTION_FLAGS) as native_image:
+        native_image(['-cp', output_dir, '-o', image, '--pgo-instrument', workload] + (extra_image_args or []))
+        # Never inlining the callee and the printing keeps main small, and makes the callee a compilation root.
+        native_image(['-cp', output_dir, '-o', small_main_image, '--pgo-instrument'] +
+                     svm_experimental_options(['-H:NeverInline=' + small_main + '.work,' + small_main + '.report']) + [small_main] + (extra_image_args or []))
+
+    def samples_in_spins(profile):
+        """The stack samples of each spin by name, whatever their callers: in sampleLeaf under main and under threadWork, and in spinIntLoop."""
+        type_names = {t['id']: t['name'] for t in profile['types']}
+        names = {m['id']: m['name'] for m in profile['methods'] if type_names.get(m['signature'][0]) == workload}
+        samples = {'main': 0, 'threadWork': 0, 'spinIntLoop': 0}
+        for entry in profile.get('samplingProfiles', []):
+            frame_names = [names.get(int(frame.split(':')[0])) for frame in entry['ctx'].split('<')]
+            if 'spinIntLoop' in frame_names:
+                samples['spinIntLoop'] += entry['records'][0]
+            elif 'sampleLeaf' in frame_names:
+                samples['threadWork' if 'threadWork' in frame_names else 'main'] += entry['records'][0]
+        return samples
+
+    # One sample a millisecond would give each spin spinMillis samples, but a busy machine runs a spin for less time than that.
+    # Two samples are enough: a spin in a loop without safepoint polls gets at most one, at the first poll after the loop.
+    # A run whose spins have fewer is repeated, up to three runs, and the checks below read the profile of the last run.
+    minimum = 2
+    runs = 3
+    for run in range(1, runs + 1):
+        lines = []
+        # Sampling every millisecond gives the spin many samples, and makes a dump that samples itself show up.
+        mx.run([image, '-XX:ProfilesDumpFile=' + profile_path, '-XX:PGOSamplingIntervalMillis=1'], out=lines.append)
+        counted = {parts[1]: int(parts[2]) for parts in (line.split() for line in lines) if len(parts) == 3 and parts[0] == 'count'}
+        with open(profile_path, encoding='utf-8') as fp:
+            profile = json.load(fp)
+        spins = samples_in_spins(profile)
+        if min(spins.values()) >= minimum:
+            break
+        mx.log('pgo profile counts: run ' + str(run) + ' of ' + str(runs) + ' has fewer than ' + str(minimum) + ' stack samples in a spin: ' + str(spins))
+
+    def expect(what, found, expected):
+        if found != expected:
+            fail(what + ': the profile has ' + str(found) + ', the program counted ' + str(expected))
+        mx.log('pgo profile counts: ' + what + ': ' + str(found))
+
+    types = {t['id']: t['name'] for t in profile['types']}
+    if len(types) != len(profile['types']) or len(set(types.values())) != len(types):
+        fail('the types table repeats an id or a name')
+    monitor_records = [record for entry in profile.get('monitorProfiles', []) for record in entry['records']]
+    used_type_ids = {type_id for m in profile['methods'] for type_id in m['signature']}
+    used_type_ids.update(type_id for entry in profile['virtualInvokeProfiles'] for type_id in entry['records'][0::2])
+    used_type_ids.update(monitor_records[0::2])
+    expect('type ids missing from the types table', sorted(used_type_ids - set(types)), [])
+    methods = {m['id']: (types[m['signature'][0]], m['name']) for m in profile['methods']}
+    if len(methods) != len(profile['methods']):
+        fail('the methods table repeats an id')
+
+    primitive_names = {'Z': 'boolean', 'B': 'byte', 'C': 'char', 'S': 'short', 'I': 'int', 'J': 'long', 'F': 'float', 'D': 'double', 'V': 'void'}
+
+    def descriptor_types(descriptor):
+        """The return type, then the parameter types, of a method descriptor, named as the types table names them."""
+        def split(part):
+            tokens = []
+            index = 0
+            while index < len(part):
+                start = index
+                while part[index] == '[':
+                    index += 1
+                index = part.index(';', index) + 1 if part[index] == 'L' else index + 1
+                tokens.append(part[start:index])
+            return tokens
+
+        def name(token):
+            if token.startswith('['):
+                return token.replace('/', '.')
+            return token[1:-1].replace('/', '.') if token.startswith('L') else primitive_names[token]
+        parameters, result = descriptor[1:].split(')')
+        return [name(token) for token in split(result) + split(parameters)]
+
+    signatures = {m['name']: [types[type_id] for type_id in m['signature']] for m in profile['methods'] if types[m['signature'][0]] == workload}
+    expect('signatures of the workload methods in the methods table', signatures,
+           {name: [workload] + descriptor_types(bytecode[name]['descriptor']) for name in signatures if name in bytecode})
+
+    def frames(entry):
+        """The calling context of a profile entry, innermost frame first, as ((type, method), bci) pairs."""
+        result = []
+        for frame in entry['ctx'].split('<'):
+            method_id, bci = frame.split(':')
+            result.append((methods[int(method_id)], int(bci)))
+        return result
+
+    def readable(context):
+        return ' <- '.join(type_name.rsplit('.', 1)[-1] + '.' + name + ':' + str(bci) for (type_name, name), bci in context)
+
+    def workload_method(name):
+        return (workload, name)
+
+    def only_conditional(name):
+        """The one branch or switch of a workload method: its bci, and the count of each successor bci summed over all calling contexts."""
+        sites = {}
+        for entry in profile['conditionalProfiles']:
+            (method, bci) = frames(entry)[0]
+            if method == workload_method(name):
+                successors = sites.setdefault(bci, {})
+                records = entry['records']
+                for i in range(0, len(records), 3):
+                    successors[records[i]] = successors.get(records[i], 0) + records[i + 2]
+        if len(sites) != 1:
+            fail(name + ' must have one profiled branch or switch, the profile has ' + str(sites))
+        return next(iter(sites.items()))
+
+    def counts_by_counter(name):
+        """The counts of the one branch or switch of a workload method, by the counter that the code at each successor updates first."""
+        bci, successors = only_conditional(name)
+        counters = successor_counters.get(name, {}).get(bci, {})
+        if set(successors) != set(counters) or len(set(counters.values())) != len(counters):
+            fail(name + ': the profile has successors ' + str(successors) + ' at bci ' + str(bci) + ', the bytecode has ' + str(successor_counters.get(name)))
+        return {counters[successor]: count for successor, count in successors.items()}
+
+    def counted_runs(*counters):
+        return {counter: counted[counter] for counter in counters}
+
+    expect('branch, then and else', counts_by_counter('branch'), counted_runs('thenRuns', 'elseRuns'))
+    expect('branch on the second thread, then and else', counts_by_counter('threadBranch'), counted_runs('threadThenRuns', 'threadElseRuns'))
+    # The exit of the loop updates no counter: it leaves the method, once per call.
+    expect('loop condition, body and exit', counts_by_counter('loop'), {**counted_runs('loopBodyRuns'), '-': counted['loopCalls']})
+    expect('switch successors', counts_by_counter('choose'), counted_runs('case0Runs', 'case1Runs', 'case2Runs', 'defaultRuns'))
+
+    calls = {}
+    for entry in profile['callCountProfiles']:
+        context = frames(entry)
+        if len(context) >= 2 and context[0] == (workload_method('callee'), 0) and context[1][0] == workload_method('caller'):
+            calls[context[1][1]] = calls.get(context[1][1], 0) + entry['records'][0]
+    expect('calls of callee from its two call sites', [calls[bci] for bci in sorted(calls)], [counted['firstSiteCalls'], counted['secondSiteCalls']])
+
+    # Where countSides is inlined, its receiver profile names the caller; where it is not, it holds the receivers of every such caller.
+    expected_receivers = {
+        'sidesOfFirstCaller': {workload + '$Circle': counted['firstCallerCircles'], workload + '$Square': counted['firstCallerSquares']},
+        'sidesOfSecondCaller': {workload + '$Circle': counted['secondCallerCircles'], workload + '$Square': counted['secondCallerSquares'],
+                                workload + '$Triangle': counted['secondCallerTriangles']},
+    }
+    receivers = {}
+    for entry in profile['virtualInvokeProfiles']:
+        context = frames(entry)
+        if context[0][0] == workload_method('countSides'):
+            caller = context[1][0][1] if len(context) > 1 and context[1][0][0] == workload else None
+            if caller is not None and caller not in expected_receivers:
+                fail('the receiver profile of countSides has an unknown caller: ' + readable(context))
+            counts = receivers.setdefault(caller, {})
+            records = entry['records']
+            for i in range(0, len(records), 2):
+                counts[types[records[i]]] = counts.get(types[records[i]], 0) + records[i + 1]
+    for caller, expected in expected_receivers.items():
+        if caller in receivers:
+            expect('receiver types of countSides inlined into ' + caller, receivers[caller], expected)
+    not_inlined = {}
+    for caller, expected in expected_receivers.items():
+        if caller not in receivers:
+            for type_name, count in expected.items():
+                not_inlined[type_name] = not_inlined.get(type_name, 0) + count
+    expect('receiver types of countSides where it was not inlined', receivers.get(None, {}), not_inlined)
+
+    locked = {types[monitor_records[i]]: monitor_records[i + 1] for i in range(0, len(monitor_records), 2)}
+    expect('locked-object types', {name: count for name, count in locked.items() if name.startswith(workload)},
+           {workload + '$FirstLock': counted['firstLocks'], workload + '$SecondLock': counted['secondLocks']})
+
+    def calls_to(method, target):
+        bcis = bytecode.get(method, {}).get('calls', {}).get(target, [])
+        if len(bcis) != 1:
+            fail(method + ' must call ' + target + ' once, its bytecode calls it at ' + str(bcis))
+        return bcis[0]
+
+    # Every sample in sampleLeaf must show its callers at their call sites: sampleMiddle, sampleOuter, then main or threadWork.
+    chain = [(workload_method('sampleMiddle'), calls_to('sampleMiddle', 'sampleLeaf')), (workload_method('sampleOuter'), calls_to('sampleOuter', 'sampleMiddle'))]
+    roots = {name: (workload_method(name), calls_to(name, 'sampleOuter')) for name in ('main', 'threadWork')}
+    spin_samples = dict.fromkeys(roots, 0)
+    for entry in profile.get('samplingProfiles', []):
+        context = frames(entry)
+        leaf = next((index for index, (method, _) in enumerate(context) if method == workload_method('sampleLeaf')), None)
+        if leaf is None:
+            continue
+        root = next((name for name, frame in roots.items() if context[leaf + 3:leaf + 4] == [frame]), None)
+        if context[leaf + 1:leaf + 3] != chain or root is None:
+            fail('a stack sample in sampleLeaf has the wrong callers: ' + readable(context))
+        spin_samples[root] += entry['records'][0]
+    if any(samples < minimum for samples in spin_samples.values()):
+        fail('the spin has ' + str(spin_samples) + ' stack samples with its full call chain, fewer than ' + str(minimum) + ' on a thread')
+    mx.log('pgo profile counts: stack samples of the spin with its full call chain: ' + str(spin_samples))
+
+    # A sampling image keeps the safepoint polls of loops over an int range, so the spin in spinIntLoop is sampled there.
+    int_loop_caller = (workload_method('main'), calls_to('main', 'spinIntLoop'))
+    int_loop_samples = 0
+    for entry in profile.get('samplingProfiles', []):
+        context = frames(entry)
+        frame = next((index for index, (method, _) in enumerate(context) if method == workload_method('spinIntLoop')), None)
+        if frame is None:
+            continue
+        if context[frame + 1:frame + 2] != [int_loop_caller]:
+            fail('a stack sample in spinIntLoop has the wrong caller: ' + readable(context))
+        int_loop_samples += entry['records'][0]
+    if int_loop_samples < minimum:
+        fail('the spin in an int-range loop has ' + str(int_loop_samples) + ' stack samples, fewer than ' + str(minimum))
+    mx.log('pgo profile counts: stack samples of the spin in an int-range loop: ' + str(int_loop_samples))
+
+    # A collection runs in Native Image code, which is not instrumented. Its frames may show up only where the program
+    # calls the collector (System.gc, with the collector's entry inlined), at most once per collection.
+    collector = 'com.oracle.svm.core.genscavenge.'
+    system_gc = (('java.lang.System', 'gc'), ('java.lang.Runtime', 'gc'))
+    collector_entries = []
+    for section, events in (('conditionalProfiles', lambda records: sum(records[2::3])), ('callCountProfiles', lambda records: records[0]),
+                            ('virtualInvokeProfiles', lambda records: sum(records[1::2]))):
+        for entry in profile.get(section, []):
+            context = frames(entry)
+            if any(method[0].startswith(collector) for method, _ in context):
+                collector_entries.append((section, readable(context), events(entry['records']), any(method in system_gc for method, _ in context)))
+    expect('entries in the collector after ' + str(counted['collections']) + ' full collections, other than once per System.gc call',
+           [entry for entry in collector_entries if not entry[3] or entry[2] > counted['collections']], [])
+    mx.log('pgo profile counts: entries on the System.gc path into the collector: ' + str([entry[:3] for entry in collector_entries]))
+
+    profiled_types = set(locked)
+    for entry in profile['virtualInvokeProfiles']:
+        profiled_types.update(types[type_id] for type_id in entry['records'][0::2])
+    expect('profiled types of the profiler itself', sorted(name for name in profiled_types if name.startswith('com.oracle.svm.core.pgo.')), [])
+    dumper = 'com.oracle.svm.core.pgo.ProfileDumper'
+    expect('stack samples inside the dump', [readable(frames(entry)) for entry in profile.get('samplingProfiles', []) if any(method[0] == dumper for method, _ in frames(entry))], [])
+
+    small_main_lines = []
+    mx.run([small_main_image, '-XX:ProfilesDumpFile=' + small_main_profile_path], out=lambda line: small_main_lines.append(line.rstrip()))
+    small_main_counted = {parts[1]: int(parts[2]) for parts in (line.split() for line in small_main_lines) if len(parts) == 3 and parts[0] == 'count'}
+    with open(small_main_profile_path, encoding='utf-8') as fp:
+        small_main_profile = json.load(fp)
+    small_main_types = {t['id']: t['name'] for t in small_main_profile['types']}
+    small_main_methods = {m['id']: (small_main_types[m['signature'][0]], m['name']) for m in small_main_profile['methods']}
+
+    def small_main_frames(entry):
+        """Like frames, for an entry of the profile of SmallMainWorkload."""
+        return [(small_main_methods[int(method_id)], int(bci)) for method_id, bci in (frame.split(':') for frame in entry['ctx'].split('<'))]
+
+    main = (small_main, 'main')
+    main_sites = {}
+    main_callers = set()
+    for entry in small_main_profile['conditionalProfiles']:
+        context = small_main_frames(entry)
+        if context[0][0] == main:
+            successors = main_sites.setdefault(context[0][1], {})
+            records = entry['records']
+            for i in range(0, len(records), 3):
+                successors[records[i]] = successors.get(records[i], 0) + records[i + 2]
+            main_callers.update(type_name for (type_name, _), _ in context[1:])
+    if not main_sites:
+        fail('the profile holds no branch of the main of ' + small_main + ', so main was not instrumented')
+    # The check covers instrumentation under a runtime root only if main was inlined into Native Image code.
+    if not any(type_name.startswith('com.oracle.svm.') for type_name in main_callers):
+        fail('the main of ' + small_main + ' was not inlined into Native Image code, so its check does not cover the instrumentation of code that a '
+             'Native Image compilation root inlines; its callers in the profile are ' + str(sorted(main_callers)))
+    # The class file of SmallMainWorkload tells which counter the code at each successor of a branch updates first, so the check does not depend on
+    # how javac lays out the code. The loop body starts with a branch and updates no counter first (-), and the exit of the loop calls report, once.
+    small_main_successors = {}
+    mx.run([mx.get_jdk().java, '-cp', output_dir, workload + '$Bytecode', 'SmallMainWorkload'], out=lambda line: small_main_successor_line(line, small_main_successors))
+    small_main_counts = []
+    for bci, successors in sorted(main_sites.items()):
+        counters = small_main_successors.get('main', {}).get(bci, {})
+        if set(successors) != set(counters) or len(set(counters.values())) != len(counters):
+            fail('main of ' + small_main + ': the profile has successors ' + str(successors) + ' at bci ' + str(bci) + ', the bytecode has ' + str(counters))
+        small_main_counts.append({counters[successor]: count for successor, count in successors.items()})
+    expect('loop condition and branch of the small main inlined into Native Image code, by the counter that each successor updates',
+           sorted(small_main_counts, key=sorted),
+           sorted([{'-': small_main_counted['loopTrips'], 'call:report': 1}, {'thenRuns': small_main_counted['thenRuns'], 'elseRuns': small_main_counted['elseRuns']}],
+                  key=sorted))
+    work = ((small_main, 'work'), 0)
+    work_contexts = [(small_main_frames(entry), entry['records'][0]) for entry in small_main_profile['callCountProfiles']]
+    expect('calls of work from the small main inlined into Native Image code', sum(count for context, count in work_contexts if len(context) >= 2 and context[0] == work and
+                                                                                    context[1][0] == main), small_main_counted['workCalls'])
+    # A one-frame context counts the entries of a compilation root.
+    expect('entries of work, a compilation root', sum(count for context, count in work_contexts if context == [work]), small_main_counted['workCalls'])
+
+
+def pgo_recurring_callbacks_task(extra_image_args=None):
+    """
+    Checks that a --pgo-instrument image supports recurring callbacks only if it samples stacks: the
+    sampler is their only user in such an image, and supporting them makes every safepoint poll
+    update a counter. With -H:-PGOSampleStacks, Threading.registerRecurringCallback must fail.
+    """
+    test_dir = join(suite.dir, 'src', 'native-image-tests', 'pgo')
+    output_dir = join(svmbuild_dir(), 'pgo-recurring-callbacks')
+    if exists(output_dir):
+        mx.rmtree(output_dir)
+    mx_util.ensure_dir_exists(output_dir)
+    mx.run([mx.get_jdk().javac, '-cp', mx.classpath(['sdk:NATIVEIMAGE'], unique=True), '-d', output_dir, join(test_dir, 'RecurringCallbackWorkload.java')])
+    expected = {'sampling': 'supported', 'without-sampling': 'unsupported'}
+    sampling_args = {'sampling': [], 'without-sampling': svm_experimental_options(['-H:-PGOSampleStacks'])}
+    with native_image_context(IMAGE_ASSERTION_FLAGS) as native_image:
+        for name, args in sampling_args.items():
+            native_image(['-cp', output_dir, '-o', join(output_dir, name), '--pgo-instrument'] + args + ['pgoworkload.RecurringCallbackWorkload'] + (extra_image_args or []))
+    for name in sampling_args:
+        lines = []
+        # The workload fails on its own, with a nonzero exit code, when the image does not behave as expected[name] says.
+        mx.run([join(output_dir, name), '-XX:ProfilesDumpFile=' + join(output_dir, name + '.iprof'), expected[name]], out=lambda line, lines=lines: lines.append(line.rstrip()))
+        if lines != ['recurring callbacks: ' + expected[name]]:
+            mx.abort('PGO recurring callbacks check failed: the instrumented image ' + name + ' printed ' + str(lines) + ', expected recurring callbacks ' + expected[name])
+
+
+def pgo_dump_file_task(extra_image_args=None):
+    """
+    Checks where a --pgo-instrument image writes its profile. Without -XX:ProfilesDumpFile it writes
+    default.iprof in the working directory, through a temporary file that it moves over the target.
+    Four processes that run at the same time in one directory must keep four profiles: one in
+    default.iprof and one in default-<pid>.iprof for each of the others, which each print where they
+    wrote. A default.iprof of an earlier run is replaced; one newer than the process is kept, and the
+    profile goes to default-<pid>.iprof. A %p in -XX:ProfilesDumpFile is still the process id.
+    """
+    import subprocess
+    import time
+    test_dir = join(suite.dir, 'src', 'native-image-tests', 'pgo')
+    output_dir = join(svmbuild_dir(), 'pgo-dump-file')
+    if exists(output_dir):
+        mx.rmtree(output_dir)
+    mx_util.ensure_dir_exists(output_dir)
+    mx.run([mx.get_jdk().javac, '-d', output_dir, join(test_dir, 'DumpFileWorkload.java')])
+    image = join(output_dir, 'dump-file')
+    with native_image_context(IMAGE_ASSERTION_FLAGS) as native_image:
+        native_image(['-cp', output_dir, '-o', image, '--pgo-instrument', 'pgoworkload.DumpFileWorkload'] + (extra_image_args or []))
+    processes_at_once = 4
+    moved = 'wrote the profile to'
+
+    def fail(message):
+        mx.abort('PGO dump file check failed: ' + message)
+
+    def run_directory(name):
+        directory = join(output_dir, name)
+        mx_util.ensure_dir_exists(directory)
+        return directory
+
+    def start(directory, index, options=None):
+        return subprocess.Popen([image] + (options or []) + [join(directory, 'started-' + str(index)), join(directory, 'go')], cwd=directory,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True)
+
+    def finish(processes):
+        """Waits for the processes and returns their process ids and outputs."""
+        results = []
+        for process in processes:
+            output, _ = process.communicate(timeout=600)
+            pid = re.search(r'^pid (\d+)$', output, re.MULTILINE)
+            if process.returncode != 0 or not pid:
+                fail('a workload process failed with exit code ' + str(process.returncode) + ':\n' + output)
+            results.append((pid.group(1), output))
+        return results
+
+    def run_one(directory, options=None):
+        with open(join(directory, 'go'), 'w', encoding='utf-8'):
+            pass
+        return finish([start(directory, 0, options)])[0]
+
+    def profiles(directory):
+        return sorted(name for name in os.listdir(directory) if name.endswith('.iprof'))
+
+    def is_profile(path):
+        with open(path, encoding='utf-8') as fp:
+            return 'version' in json.load(fp)
+
+    def set_modification_time(path, seconds_from_now):
+        when = time.time() + seconds_from_now
+        os.utime(path, (when, when))
+
+    # Processes that run at the same time keep one profile each.
+    concurrent = run_directory('concurrent')
+    processes = [start(concurrent, index) for index in range(processes_at_once)]
+    deadline = time.time() + 600
+    while sum(exists(join(concurrent, 'started-' + str(index))) for index in range(processes_at_once)) < processes_at_once:
+        if time.time() > deadline or any(process.poll() is not None for process in processes):
+            fail('the workload processes did not all start')
+        time.sleep(0.01)
+    with open(join(concurrent, 'go'), 'w', encoding='utf-8'):
+        pass
+    results = finish(processes)
+    moved_pids = sorted(pid for pid, output in results if moved in output)
+    if len(moved_pids) != processes_at_once - 1:
+        fail(str(len(moved_pids)) + ' of ' + str(processes_at_once) + ' processes that dumped at the same time said that they wrote to another file, not ' +
+             str(processes_at_once - 1) + ':\n' + '\n'.join(output for _, output in results))
+    expected = sorted(['default.iprof'] + ['default-' + pid + '.iprof' for pid in moved_pids])
+    if profiles(concurrent) != expected:
+        fail('processes that dumped at the same time left ' + str(profiles(concurrent)) + ', not ' + str(expected))
+    for name in expected:
+        if not is_profile(join(concurrent, name)):
+            fail(name + ' is not a complete profile')
+    if [name for name in os.listdir(concurrent) if name.endswith('.tmp')]:
+        fail('temporary files left: ' + str(os.listdir(concurrent)))
+
+    # The profile of an earlier run is replaced.
+    earlier = run_directory('earlier-run')
+    with open(join(earlier, 'default.iprof'), 'w', encoding='utf-8') as fp:
+        fp.write('{}')
+    set_modification_time(join(earlier, 'default.iprof'), -3600)
+    _, output = run_one(earlier)
+    if profiles(earlier) != ['default.iprof'] or not is_profile(join(earlier, 'default.iprof')) or moved in output:
+        fail('the profile of an earlier run was not replaced: ' + str(profiles(earlier)) + '\n' + output)
+
+    # A profile newer than the process is kept.
+    newer = run_directory('newer')
+    with open(join(newer, 'default.iprof'), 'w', encoding='utf-8') as fp:
+        fp.write('newer')
+    set_modification_time(join(newer, 'default.iprof'), 3600)
+    pid, output = run_one(newer)
+    with open(join(newer, 'default.iprof'), encoding='utf-8') as fp:
+        kept = fp.read()
+    if kept != 'newer' or profiles(newer) != sorted(['default.iprof', 'default-' + pid + '.iprof']) or moved not in output:
+        fail('a profile newer than the process was not kept: ' + str(profiles(newer)) + '\n' + output)
+
+    # %p is the process id.
+    pattern = run_directory('pattern')
+    pid, _ = run_one(pattern, ['-XX:ProfilesDumpFile=%p.iprof'])
+    if profiles(pattern) != [pid + '.iprof']:
+        fail('-XX:ProfilesDumpFile=%p.iprof wrote ' + str(profiles(pattern)) + ', not ' + pid + '.iprof')
 
 
 def runtime_assertions_test_task(extra_image_args=None):

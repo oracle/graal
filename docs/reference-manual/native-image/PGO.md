@@ -20,7 +20,7 @@ This puts an AOT compiler at a disadvantage&mdash;without profiling information,
 
 Profile-Guided Optimization (PGO) is a technique that brings profile information to an AOT compiler to improve the quality of its output in terms of performance and size.
 
-> Note: PGO is not available in GraalVM Community Edition.
+> Note: GraalVM Community Edition supports PGO with an instrumented build (`--pgo-instrument`) and an optimized build (`--pgo`). Sampling-based profiling (`--pgo-sampling`), ML-powered profile inference, LCOV coverage reports and build reports are only available in Oracle GraalVM.
 
 ### What Is a _Profile_?
 

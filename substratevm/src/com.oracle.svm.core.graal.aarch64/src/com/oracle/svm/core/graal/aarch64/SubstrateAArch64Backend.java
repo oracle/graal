@@ -94,6 +94,7 @@ import com.oracle.svm.core.meta.SubstrateMethodRefConstant;
 import com.oracle.svm.core.meta.SubstrateObjectConstant;
 import com.oracle.svm.core.nodes.SafepointCheckNode;
 import com.oracle.svm.core.nodes.SubstrateIndirectCallTargetNode;
+import com.oracle.svm.core.pgo.IntrinsicInliningPolicy;
 import com.oracle.svm.core.pltgot.GOTAccess;
 import com.oracle.svm.core.pltgot.GOTCall;
 import com.oracle.svm.core.pltgot.PLTGOTConfiguration;
@@ -1130,6 +1131,10 @@ public class SubstrateAArch64Backend extends SubstrateBackendWithAssembler<Subst
             SharedMethod method = (SharedMethod) valueNode.graph().method();
             if (method != null && method.isForeignCallTarget()) {
                 // Emit assembly for snippet stubs
+                return null;
+            }
+            if (SubstrateUtil.HOSTED && method != null && IntrinsicInliningPolicy.emitInline(valueNode, gen.target().arch, method)) {
+                // Emit the intrinsic inline instead of calling the stub.
                 return null;
             }
             // Assume the SVM ForeignCallSignature are identical to the Graal ones.
