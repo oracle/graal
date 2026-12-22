@@ -331,9 +331,7 @@ public final class SLBytecodeParser extends SLBaseParser {
         b.beginBlock();
 
         breakLabel = b.createLabel();
-        continueLabel = b.createLabel();
 
-        b.emitLabel(continueLabel);
         b.beginWhile();
 
         b.beginSLToBoolean();
@@ -342,7 +340,12 @@ public final class SLBytecodeParser extends SLBaseParser {
         endAttribution(CONDITION);
         b.endSLToBoolean();
 
+        // The DSL does not support backward branches, so continue branches to the end of the body.
+        b.beginBlock();
+        continueLabel = b.createLabel();
         visit(ctx.body);
+        b.emitLabel(continueLabel);
+        b.endBlock();
         b.endWhile();
         b.emitLabel(breakLabel);
 
