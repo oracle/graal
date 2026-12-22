@@ -4096,6 +4096,9 @@ class BaristaBenchmarkSuite(mx_benchmark.CustomHarnessBenchmarkSuite):
             # Get bench name and workload to use in the barista harness - we might have custom named benchmarks that need to be mapped
             barista_bench_name = suite.baristaHarnessBenchmarkName()
             barista_workload = suite.baristaHarnessBenchmarkWorkload()
+            if barista_bench_name == "play-scala-hello-world":
+                # Play can leave RUNNING_PID behind on Crema, preventing subsequent startups.
+                jvm_vm_options = ["-Dpidfile.path=/dev/null"] + jvm_vm_options
 
             # Construct the Barista command
             barista_cmd = [str(suite.baristaHarnessPath())]

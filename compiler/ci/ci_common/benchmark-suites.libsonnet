@@ -116,8 +116,13 @@
     local barista_version = "0.8.3",
     local barista_archive_version = "0.8.3",
     local suite_version_args = if suite_version != null then ["--bench-suite-version=" + suite_version] else [],
-    local prefix_barista_arg = if std.length(cmd_app_prefix) > 0 then [std.format("--cmd-app-prefix=%s", std.join(" ", cmd_app_prefix))] else [],
-    local all_barista_args = prefix_barista_arg + non_prefix_barista_args,
+    barista_app_prefix_args:: if std.length(cmd_app_prefix) > 0 then [std.format("--cmd-app-prefix=%s", std.join(" ", cmd_app_prefix))] else [],
+    suite_benchmarks:: "*",
+    barista_grouped_benchmarks:: self.suite_benchmarks,
+    suite_run_args:: non_prefix_barista_args,
+    // Run each interpreter workload at its configured request rate.
+    local benchmarks = if std.objectHasAll(self, "barista_latency_rates") then std.objectFields(self.barista_latency_rates) else [self.barista_grouped_benchmarks],
+    local all_barista_args = self.barista_app_prefix_args + self.suite_run_args,
     local barista_args_with_separator = if std.length(all_barista_args) > 0 then ["--"] + all_barista_args else [],
     downloads+: {
       "WRK": { "name": "wrk", "version": "a211dd5", platformspecific: true},
@@ -135,7 +140,10 @@
       ["cp", "-r", "$BARISTA_BENCHMARKS/*", "$BARISTA_HOME"] // copy the prebuilt jar/nib files
     ] + super.setup,
     run+: [
-      self.benchmark_cmd + ["barista:*"] + suite_version_args + ["--"] + self.extra_vm_args + barista_args_with_separator
+      self.benchmark_cmd + (if i == 0 then [] else ["--append-results"]) +
+      [self.suite + ":" + benchmarks[i]] + suite_version_args + ["--"] + self.extra_vm_args + barista_args_with_separator +
+      (if std.objectHasAll(self, "barista_latency_rates") then ["--latency-rate=" + self.barista_latency_rates[benchmarks[i]]] else [])
+      for i in std.range(0, std.length(benchmarks) - 1)
     ],
     notify_emails+: ["andrija.kolic@oracle.com"],
     timelimit: "2:00:00",
@@ -153,6 +161,34 @@
   },
 
   barista: self.barista_template(),
+
+  barista_interpreter_workload(extra_exclusions=[]):: {
+    // GR-82893: Interpreted similarity requests exceed the load-generator timeout,
+    // and Barista clamps throughput below 1 op/s to 1.
+    local excluded = ["micronaut-similarity"] + extra_exclusions,
+    suite_benchmarks:: "~[" + std.join(",", excluded) + "]",
+    // Use the same offered load on HotSpot and Crema interpreters.
+    local rates = {
+      "dropwizard-hello-world": "150",
+      "helidon-hello-world": "1000",
+      "ktor-hello-world": "150",
+      "micronaut-hello-world": "250",
+      "micronaut-shopcart": "450",
+      "play-scala-hello-world": "90",
+      "quarkus-hello-world": "300",
+      "quarkus-tika": "50",
+      "spring-hello-world": "225",
+      "spring-petclinic": "45",
+      "vanilla-hello-world": "900",
+      "vertx-hello-world": "400",
+    },
+    barista_latency_rates:: {
+      [b]: rates[b]
+      for b in std.objectFields(rates)
+      if !std.member(excluded, b)
+    },
+    suite_run_args+: ["--latency-iteration-count=3", "--latency-duration=60"],
+  },
 
   specjbb2015: cc.compiler_benchmark + c.heap.large_with_large_young_gen + bc.bench_no_thread_cap + {
     suite:: "specjbb2015",
