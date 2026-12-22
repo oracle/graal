@@ -681,9 +681,9 @@ public class LoopUtility {
     /**
      * Ensure that floating div nodes are correct and can be correctly verified after unrolling.
      *
-     * A loop variant floating div node means the body of the loop guarantees that the div cannot
-     * trap. This guarantee is encoded in the stamps of the div inputs. Whatever iteration space the
-     * loop has, the div will not trap.
+     * A reachable loop-variant floating div node has nontrapping inputs. The stamps of the div
+     * inputs encode this guarantee for the original iteration space. A guard may also make an
+     * operation with a zero divisor unreachable.
      *
      * Unrolling a loop does not change the iteration space of a loop nor the values used in the
      * loop body, it just affects the backedge jump frequency. Thus, any div floating and valid to
@@ -703,10 +703,12 @@ public class LoopUtility {
 
                 ValueNode divisor = idiv.getY();
                 IntegerStamp divisorStamp = (IntegerStamp) divisor.stamp(NodeView.DEFAULT);
+                if (divisorStamp.contains(0)) {
+                    GraalError.guarantee(idiv.isUnreachableByGuard(), "Divisor stamp must not contain 0 for reachable floating divs %s", idiv);
+                    continue;
+                }
                 ValueNode dividend = idiv.getX();
                 IntegerStamp dividendStamp = (IntegerStamp) dividend.stamp(NodeView.DEFAULT);
-
-                GraalError.guarantee(!divisorStamp.contains(0), "Divisor stamp must not contain 0 for floating divs - that could trap %s", idiv);
 
                 boolean xInsideLoop = !loop.isOutsideLoop(dividend);
                 boolean yInsideLoop = !loop.isOutsideLoop(divisor);
