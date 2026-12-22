@@ -43,10 +43,10 @@
 typedef float f32x8 __attribute__((vector_size(32)));
 typedef double f64x4 __attribute__((vector_size(32)));
 
-static volatile f32x8 mag_f = {3.0f, 3.0f, 0.0f, 0.0f, INFINITY, INFINITY, 5.5f, NAN};
-static volatile f32x8 sgn_f = {1.0f, -1.0f, 2.0f, -2.0f, -1.0f, 1.0f, -0.0f, -1.0f};
-static volatile f64x4 mag_d = {3.0, 3.0, 0.0, INFINITY};
-static volatile f64x4 sgn_d = {1.0, -1.0, -2.0, -1.0};
+static volatile f32x8 mag_f = { 3.0f, 3.0f, 0.0f, 0.0f, INFINITY, INFINITY, 5.5f, NAN };
+static volatile f32x8 sgn_f = { 1.0f, -1.0f, 2.0f, -2.0f, -1.0f, 1.0f, -0.0f, -1.0f };
+static volatile f64x4 mag_d = { 3.0, 3.0, 0.0, INFINITY };
+static volatile f64x4 sgn_d = { 1.0, -1.0, -2.0, -1.0 };
 
 int main() {
     f32x8 f = __builtin_elementwise_copysign(mag_f, sgn_f);

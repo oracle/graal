@@ -43,10 +43,10 @@
  * at compile time, which would make the comparison vacuous.
  */
 
-static volatile double ad[4] = {-0.5, 3.5, -2.0, 1.0};
-static volatile double bd[4] = {-0.75, 4.0, -1.0, 0.5};
-static volatile float af[8] = {-1.0f, 2.0f, -3.0f, 4.0f, -5.0f, 6.0f, -7.0f, 8.0f};
-static volatile float bf[8] = {-1.5f, 2.5f, -3.5f, 3.5f, -5.5f, 6.5f, -6.5f, 7.5f};
+static volatile double ad[4] = { -0.5, 3.5, -2.0, 1.0 };
+static volatile double bd[4] = { -0.75, 4.0, -1.0, 0.5 };
+static volatile float af[8] = { -1.0f, 2.0f, -3.0f, 4.0f, -5.0f, 6.0f, -7.0f, 8.0f };
+static volatile float bf[8] = { -1.5f, 2.5f, -3.5f, 3.5f, -5.5f, 6.5f, -6.5f, 7.5f };
 
 int main() {
     __m256d a = _mm256_set_pd(ad[3], ad[2], ad[1], ad[0]);

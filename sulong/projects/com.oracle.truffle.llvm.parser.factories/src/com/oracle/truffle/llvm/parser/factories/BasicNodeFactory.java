@@ -1589,7 +1589,7 @@ public class BasicNodeFactory implements NodeFactory {
     /**
      * Builds a length-generic factory for the saturating integer add/sub intrinsics
      * ({@code llvm.{s,u}{add,sub}.sat}). The scalar node is reused per lane by the generic
-     * {@link LLVMVectorArithmeticNode} wrapper, so every element type and vector width is covered
+     * {@link LLVMVectorArithmeticNodeGen} wrapper, so every element type and vector width is covered
      * through the single {@link #getTypedLLVMBuiltin} dispatch path.
      */
     private static TypedBuiltinFactory getSaturatingArithmeticFactory(PrimitiveKind kind, LLVMArithmetic.SaturatingArithmetic arithmetic) {

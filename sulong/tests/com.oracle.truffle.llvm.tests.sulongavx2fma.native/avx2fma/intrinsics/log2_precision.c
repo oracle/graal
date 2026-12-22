@@ -58,16 +58,16 @@ typedef double f64x4 __attribute__((vector_size(32)));
 typedef float f32x8 __attribute__((vector_size(32)));
 
 /* 2^0, 2^10, 2^-20, 2^60 */
-static volatile f64x4 pow2_d = {1.0, 1024.0, 0x1p-20, 0x1p60};
-static volatile f32x8 pow2_f = {1.0f, 2.0f, 0x1p-20f, 0x1p30f, 0.5f, 256.0f, 0x1p-10f, 8.0f};
-static const int pow2_d_exp[4] = {0, 10, -20, 60};
-static const int pow2_f_exp[8] = {0, 1, -20, 30, -1, 8, -10, 3};
+static volatile f64x4 pow2_d = { 1.0, 1024.0, 0x1p-20, 0x1p60 };
+static volatile f32x8 pow2_f = { 1.0f, 2.0f, 0x1p-20f, 0x1p30f, 0.5f, 256.0f, 0x1p-10f, 8.0f };
+static const int pow2_d_exp[4] = { 0, 10, -20, 60 };
+static const int pow2_f_exp[8] = { 0, 1, -20, 30, -1, 8, -10, 3 };
 
 /* the cancellation region: the first three doubles above 1.0, plus one below */
-static volatile f64x4 near1_d = {1.0000000000000002, 1.0000000000000004, 1.0000000000000007, 0.9999999999999999};
+static volatile f64x4 near1_d = { 1.0000000000000002, 1.0000000000000004, 1.0000000000000007, 0.9999999999999999 };
 
-static volatile f64x4 general_d = {100.0, 3.0, 0.1, 1e300};
-static volatile f32x8 general_f = {100.0f, 3.0f, 0.1f, 1e30f, 7.5f, 1023.9f, 1e-30f, 0.3333333f};
+static volatile f64x4 general_d = { 100.0, 3.0, 0.1, 1e300 };
+static volatile f32x8 general_f = { 100.0f, 3.0f, 0.1f, 1e30f, 7.5f, 1023.9f, 1e-30f, 0.3333333f };
 
 /* special values: +0, negative, +Inf, NaN */
 static volatile f64x4 special_d;

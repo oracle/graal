@@ -48,8 +48,8 @@
 typedef float f32x8 __attribute__((vector_size(32)));
 typedef double f64x4 __attribute__((vector_size(32)));
 
-static volatile f32x8 in_f = {2.5f, -2.5f, 0.5f, -0.5f, 2.3f, -2.7f, 7.5f, -8.5f};
-static volatile f64x4 in_d = {2.5, -2.5, 3.5, -0.5};
+static volatile f32x8 in_f = { 2.5f, -2.5f, 0.5f, -0.5f, 2.3f, -2.7f, 7.5f, -8.5f };
+static volatile f64x4 in_d = { 2.5, -2.5, 3.5, -0.5 };
 
 /** All eight float lanes of a result vector, in lane order. */
 static void pf32x8(const char *label, f32x8 v) {

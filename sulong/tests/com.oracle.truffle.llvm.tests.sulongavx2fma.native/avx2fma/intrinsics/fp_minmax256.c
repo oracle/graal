@@ -48,18 +48,18 @@
 typedef float f32x8 __attribute__((vector_size(32)));
 typedef double f64x4 __attribute__((vector_size(32)));
 
-static volatile f32x8 af = {1.0f, -2.0f, 3.5f, -0.5f, 5.0f, -6.0f, 7.0f, -8.0f};
-static volatile f32x8 bf = {0.5f, -1.0f, 4.0f, -0.75f, 4.0f, -7.0f, 8.0f, -9.0f};
-static volatile f64x4 ad = {1.0, -2.0, 3.5, -0.5};
-static volatile f64x4 bd = {0.5, -1.0, 4.0, -0.75};
+static volatile f32x8 af = { 1.0f, -2.0f, 3.5f, -0.5f, 5.0f, -6.0f, 7.0f, -8.0f };
+static volatile f32x8 bf = { 0.5f, -1.0f, 4.0f, -0.75f, 4.0f, -7.0f, 8.0f, -9.0f };
+static volatile f64x4 ad = { 1.0, -2.0, 3.5, -0.5 };
+static volatile f64x4 bd = { 0.5, -1.0, 4.0, -0.75 };
 
 /* NaN-vs-number lanes for the maxnum/minnum contract. */
-static volatile f32x8 nan_a = {NAN, 2.0f, NAN, -3.0f, NAN, 6.0f, NAN, -8.0f};
-static volatile f32x8 nan_b = {3.0f, NAN, -4.0f, NAN, 5.0f, NAN, -8.0f, NAN};
+static volatile f32x8 nan_a = { NAN, 2.0f, NAN, -3.0f, NAN, 6.0f, NAN, -8.0f };
+static volatile f32x8 nan_b = { 3.0f, NAN, -4.0f, NAN, 5.0f, NAN, -8.0f, NAN };
 
 /* Signed-zero and NaN lanes for the IEEE minimum/maximum contract. */
-static volatile f32x8 z_a = {-0.0f, 0.0f, NAN, 1.0f, -0.0f, 0.0f, 2.0f, NAN};
-static volatile f32x8 z_b = {0.0f, -0.0f, 1.0f, NAN, 0.0f, -0.0f, NAN, 2.0f};
+static volatile f32x8 z_a = { -0.0f, 0.0f, NAN, 1.0f, -0.0f, 0.0f, 2.0f, NAN };
+static volatile f32x8 z_b = { 0.0f, -0.0f, 1.0f, NAN, 0.0f, -0.0f, NAN, 2.0f };
 
 static void print_f32x8(const char *label, f32x8 v) {
     float tmp[8];

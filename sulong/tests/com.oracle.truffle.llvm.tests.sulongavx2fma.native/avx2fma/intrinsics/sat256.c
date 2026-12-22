@@ -41,45 +41,45 @@
  * reference run rather than from constants in the test.
  */
 
-typedef int8_t   i8x32  __attribute__((vector_size(32)));
-typedef uint8_t  u8x32  __attribute__((vector_size(32)));
-typedef int16_t  i16x16 __attribute__((vector_size(32)));
+typedef int8_t i8x32 __attribute__((vector_size(32)));
+typedef uint8_t u8x32 __attribute__((vector_size(32)));
+typedef int16_t i16x16 __attribute__((vector_size(32)));
 typedef uint16_t u16x16 __attribute__((vector_size(32)));
-typedef int32_t  i32x8  __attribute__((vector_size(32)));
-typedef uint32_t u32x8  __attribute__((vector_size(32)));
-typedef int64_t  i64x4  __attribute__((vector_size(32)));
-typedef uint64_t u64x4  __attribute__((vector_size(32)));
+typedef int32_t i32x8 __attribute__((vector_size(32)));
+typedef uint32_t u32x8 __attribute__((vector_size(32)));
+typedef int64_t i64x4 __attribute__((vector_size(32)));
+typedef uint64_t u64x4 __attribute__((vector_size(32)));
 
 /* signed i8 add_sat */
-static volatile i8x32 sa = {100, -100, 10, 127, -128, 5, -5, 0};
-static volatile i8x32 sb = {50, -50, 20, 1, -1, -10, 10, 0};
+static volatile i8x32 sa = { 100, -100, 10, 127, -128, 5, -5, 0 };
+static volatile i8x32 sb = { 50, -50, 20, 1, -1, -10, 10, 0 };
 /* signed i8 sub_sat */
-static volatile i8x32 ssa = {100, -100, -128, 127, 0};
-static volatile i8x32 ssb = {-50, 50, 1, -1, 0};
+static volatile i8x32 ssa = { 100, -100, -128, 127, 0 };
+static volatile i8x32 ssb = { -50, 50, 1, -1, 0 };
 /* unsigned u8 add_sat */
-static volatile u8x32 ua = {200, 10, 255, 0};
-static volatile u8x32 ub = {100, 20, 1, 0};
+static volatile u8x32 ua = { 200, 10, 255, 0 };
+static volatile u8x32 ub = { 100, 20, 1, 0 };
 
 /* signed i16 add_sat */
-static volatile i16x16 a16 = {30000, -30000, 100};
-static volatile i16x16 b16 = {5000, -5000, 200};
+static volatile i16x16 a16 = { 30000, -30000, 100 };
+static volatile i16x16 b16 = { 5000, -5000, 200 };
 /* unsigned u16 sub_sat */
-static volatile u16x16 ua16 = {10, 0, 65535};
-static volatile u16x16 ub16 = {20, 5, 1};
+static volatile u16x16 ua16 = { 10, 0, 65535 };
+static volatile u16x16 ub16 = { 20, 5, 1 };
 
 /* signed i32 sub_sat */
-static volatile i32x8 a32 = {2000000000, -2000000000, 5};
-static volatile i32x8 b32 = {-2000000000, 2000000000, 3};
+static volatile i32x8 a32 = { 2000000000, -2000000000, 5 };
+static volatile i32x8 b32 = { -2000000000, 2000000000, 3 };
 /* unsigned u32 add_sat */
-static volatile u32x8 ua32 = {4000000000u, 10, 0};
-static volatile u32x8 ub32 = {1000000000u, 20, 0};
+static volatile u32x8 ua32 = { 4000000000u, 10, 0 };
+static volatile u32x8 ub32 = { 1000000000u, 20, 0 };
 
 /* signed i64 add_sat */
-static volatile i64x4 a64 = {9000000000000000000LL, -9000000000000000000LL, 1};
-static volatile i64x4 b64 = {2000000000000000000LL, -2000000000000000000LL, 2};
+static volatile i64x4 a64 = { 9000000000000000000LL, -9000000000000000000LL, 1 };
+static volatile i64x4 b64 = { 2000000000000000000LL, -2000000000000000000LL, 2 };
 /* unsigned u64 sub_sat */
-static volatile u64x4 ua64 = {10, 0, 18000000000000000000ULL};
-static volatile u64x4 ub64 = {20, 5, 1};
+static volatile u64x4 ua64 = { 10, 0, 18000000000000000000ULL };
+static volatile u64x4 ub64 = { 20, 5, 1 };
 
 int main() {
     i8x32 r = __builtin_elementwise_add_sat(sa, sb);

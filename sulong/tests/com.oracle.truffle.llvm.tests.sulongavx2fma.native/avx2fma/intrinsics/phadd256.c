@@ -45,12 +45,10 @@
  * include values whose sums wrap, since the adds are modular at the lane width.
  */
 
-static volatile int16_t a16[16] = {1, 2, 3, 4, 5, 6, 7, 8,
-                                   100, 200, 300, 400, 500, 600, 700, 800};
-static volatile int16_t b16[16] = {-1, -2, -3, -4, -5, -6, -7, -8,
-                                   32767, 1, -32768, -1, 1000, 2000, 3000, 4000};
-static volatile int32_t a32[8] = {1, 2, 3, 4, 100000, 200000, 300000, 400000};
-static volatile int32_t b32[8] = {-1, -2, -3, -4, 2147483647, 1, -2147483648, -1};
+static volatile int16_t a16[16] = { 1, 2, 3, 4, 5, 6, 7, 8, 100, 200, 300, 400, 500, 600, 700, 800 };
+static volatile int16_t b16[16] = { -1, -2, -3, -4, -5, -6, -7, -8, 32767, 1, -32768, -1, 1000, 2000, 3000, 4000 };
+static volatile int32_t a32[8] = { 1, 2, 3, 4, 100000, 200000, 300000, 400000 };
+static volatile int32_t b32[8] = { -1, -2, -3, -4, 2147483647, 1, -2147483648, -1 };
 
 /*
  * Load through element-wise volatile reads. Casting the volatile arrays to (const __m128i *) and

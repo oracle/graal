@@ -46,12 +46,9 @@ static volatile double vda = 1.0 + 0x1p-52;
 static volatile double vdb = 1.0 - 0x1p-52;
 
 /* per-lane operands for the v8f32 case; lanes 0-3 are the fused-only case, 4-7 exact integers */
-static volatile float vxf[8] = {1.0f + 0x1p-23f, 1.0f + 0x1p-23f, 1.0f + 0x1p-23f, 1.0f + 0x1p-23f,
-                                1.5f, 2.0f, 3.0f, -4.0f};
-static volatile float vyf[8] = {1.0f - 0x1p-23f, 1.0f - 0x1p-23f, 1.0f - 0x1p-23f, 1.0f - 0x1p-23f,
-                                2.5f, 4.0f, 5.0f, 0.5f};
-static volatile float vzf[8] = {-1.0f, -1.0f, -1.0f, -1.0f,
-                                0.25f, 1.0f, -15.0f, 3.0f};
+static volatile float vxf[8] = { 1.0f + 0x1p-23f, 1.0f + 0x1p-23f, 1.0f + 0x1p-23f, 1.0f + 0x1p-23f, 1.5f, 2.0f, 3.0f, -4.0f };
+static volatile float vyf[8] = { 1.0f - 0x1p-23f, 1.0f - 0x1p-23f, 1.0f - 0x1p-23f, 1.0f - 0x1p-23f, 2.5f, 4.0f, 5.0f, 0.5f };
+static volatile float vzf[8] = { -1.0f, -1.0f, -1.0f, -1.0f, 0.25f, 1.0f, -15.0f, 3.0f };
 
 int main() {
     /* scalar: float fma is exactly representable through double arithmetic */

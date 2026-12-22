@@ -48,8 +48,8 @@
  */
 #define RSQRT_TOL 0x1.8p-12f
 
-static volatile float in128[4] = {0.25f, 1.0f, 4.0f, 16.0f};
-static volatile float in256[8] = {0.0625f, 0.25f, 1.0f, 2.25f, 4.0f, 9.0f, 16.0f, 64.0f};
+static volatile float in128[4] = { 0.25f, 1.0f, 4.0f, 16.0f };
+static volatile float in256[8] = { 0.0625f, 0.25f, 1.0f, 2.25f, 4.0f, 9.0f, 16.0f, 64.0f };
 
 /* +0, -0, +FLT_TRUE_MIN, -FLT_TRUE_MIN, +Inf, -Inf, NaN, -1 */
 static volatile float special[8];
@@ -64,13 +64,12 @@ int main() {
 
     __m128 a = _mm_set_ps(in128[3], in128[2], in128[1], in128[0]);
     _mm_storeu_ps(out, _mm_rsqrt_ps(a));
-    pb("m128_lane0_tol", within_tol(out[0], 2.0f));    /* 1/sqrt(0.25) */
+    pb("m128_lane0_tol", within_tol(out[0], 2.0f)); /* 1/sqrt(0.25) */
     pb("m128_lane1_tol", within_tol(out[1], 1.0f));
     pb("m128_lane2_tol", within_tol(out[2], 0.5f));
     pb("m128_lane3_tol", within_tol(out[3], 0.25f));
 
-    __m256 b = _mm256_set_ps(in256[7], in256[6], in256[5], in256[4],
-                             in256[3], in256[2], in256[1], in256[0]);
+    __m256 b = _mm256_set_ps(in256[7], in256[6], in256[5], in256[4], in256[3], in256[2], in256[1], in256[0]);
     _mm256_storeu_ps(out, _mm256_rsqrt_ps(b));
     pb("m256_lane0_tol", within_tol(out[0], 4.0f));
     pb("m256_lane1_tol", within_tol(out[1], 2.0f));
@@ -83,15 +82,14 @@ int main() {
 
     special[0] = 0.0f;
     special[1] = -0.0f;
-    special[2] = 0x1p-149f;  /* FLT_TRUE_MIN, subnormal */
+    special[2] = 0x1p-149f; /* FLT_TRUE_MIN, subnormal */
     special[3] = -0x1p-149f;
     special[4] = __builtin_inff();
     special[5] = -__builtin_inff();
     special[6] = __builtin_nanf("");
     special[7] = -1.0f;
 
-    __m256 s = _mm256_set_ps(special[7], special[6], special[5], special[4],
-                             special[3], special[2], special[1], special[0]);
+    __m256 s = _mm256_set_ps(special[7], special[6], special[5], special[4], special[3], special[2], special[1], special[0]);
     _mm256_storeu_ps(out, _mm256_rsqrt_ps(s));
     pfv("special", out, 8);
     /* the same expectations as predicates, so the intent stays readable in a diff */
