@@ -55,6 +55,7 @@ import jdk.graal.compiler.nodes.spi.ArithmeticLIRLowerable;
 import jdk.graal.compiler.nodes.spi.Canonicalizable;
 import jdk.graal.compiler.nodes.spi.CanonicalizerTool;
 import jdk.graal.compiler.nodes.spi.NodeValueMap;
+import jdk.graal.compiler.nodes.type.StampTool;
 import jdk.graal.compiler.vector.nodes.simd.SimdBroadcastNode;
 import jdk.graal.compiler.vector.nodes.simd.SimdStamp;
 import jdk.vm.ci.meta.Constant;
@@ -74,6 +75,16 @@ public abstract class BinaryArithmeticNode<OP> extends BinaryNode implements Ari
 
     public static ArithmeticOpTable getArithmeticOpTable(ValueNode forValue) {
         return ArithmeticOpTable.forStamp(forValue.stamp(NodeView.DEFAULT));
+    }
+
+    /// Verifies matching int or long inputs for scalar operations. SIMD lanes may be narrower.
+    protected final boolean verifyIntOrLongInputs() {
+        Stamp xStamp = x.stamp(NodeView.DEFAULT);
+        if (!(xStamp instanceof SimdStamp)) {
+            assert StampTool.verifyIntOrLong(x);
+            assert xStamp.isCompatible(y.stamp(NodeView.DEFAULT)) : Assertions.errorMessageContext("x", x, "y", y);
+        }
+        return true;
     }
 
     protected abstract BinaryOp<OP> getOp(ArithmeticOpTable table);

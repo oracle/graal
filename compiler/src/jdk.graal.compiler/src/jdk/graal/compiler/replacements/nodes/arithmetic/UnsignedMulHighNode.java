@@ -30,8 +30,6 @@ import static jdk.graal.compiler.nodeinfo.NodeSize.SIZE_2;
 import jdk.graal.compiler.core.common.type.ArithmeticOpTable;
 import jdk.graal.compiler.core.common.type.ArithmeticOpTable.BinaryOp;
 import jdk.graal.compiler.core.common.type.ArithmeticOpTable.BinaryOp.UMulHigh;
-import jdk.graal.compiler.core.common.type.IntegerStamp;
-import jdk.graal.compiler.debug.Assertions;
 import jdk.graal.compiler.graph.NodeClass;
 import jdk.graal.compiler.nodes.spi.Canonicalizable;
 import jdk.graal.compiler.nodes.spi.CanonicalizerTool;
@@ -60,15 +58,12 @@ public final class UnsignedMulHighNode extends BinaryArithmeticNode<UMulHigh> im
 
     public UnsignedMulHighNode(ValueNode x, ValueNode y) {
         super(TYPE, getArithmeticOpTable(x).getUMulHigh(), x, y);
-        assert !(x.stamp(NodeView.DEFAULT) instanceof IntegerStamp integerStamp) ||
-                        (integerStamp.getBits() == 32 || integerStamp.getBits() == 64) && integerStamp.isCompatible(y.stamp(NodeView.DEFAULT)) : Assertions.errorMessageContext("x", x, "y", y);
+        assert verifyIntOrLongInputs();
     }
 
     @Override
     protected BinaryOp<UMulHigh> getOp(ArithmeticOpTable table) {
-        assert !(getX().stamp(NodeView.DEFAULT) instanceof IntegerStamp integerStamp) ||
-                        (integerStamp.getBits() == 32 || integerStamp.getBits() == 64) && integerStamp.isCompatible(getY().stamp(NodeView.DEFAULT)) : Assertions.errorMessageContext("x", getX(), "y",
-                                        getY());
+        assert verifyIntOrLongInputs();
         return table.getUMulHigh();
     }
 

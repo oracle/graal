@@ -31,8 +31,6 @@ import static jdk.graal.compiler.nodeinfo.NodeSize.SIZE_2;
 import jdk.graal.compiler.core.common.type.ArithmeticOpTable;
 import jdk.graal.compiler.core.common.type.ArithmeticOpTable.BinaryOp;
 import jdk.graal.compiler.core.common.type.ArithmeticOpTable.BinaryOp.Compress;
-import jdk.graal.compiler.core.common.type.IntegerStamp;
-import jdk.graal.compiler.debug.Assertions;
 import jdk.graal.compiler.debug.GraalError;
 import jdk.graal.compiler.graph.NodeClass;
 import jdk.graal.compiler.lir.gen.ArithmeticLIRGeneratorTool;
@@ -62,16 +60,12 @@ public final class CompressBitsNode extends BinaryArithmeticNode<Compress> {
 
     public CompressBitsNode(ValueNode value, ValueNode mask) {
         super(TYPE, getArithmeticOpTable(value).getCompress(), value, mask);
-        assert !(value.stamp(NodeView.DEFAULT) instanceof IntegerStamp integerStamp) ||
-                        (integerStamp.getBits() == 32 || integerStamp.getBits() == 64) && integerStamp.isCompatible(mask.stamp(NodeView.DEFAULT)) : Assertions.errorMessageContext("value", value,
-                                        "mask", mask);
+        assert verifyIntOrLongInputs();
     }
 
     @Override
     protected BinaryOp<Compress> getOp(ArithmeticOpTable table) {
-        assert !(getX().stamp(NodeView.DEFAULT) instanceof IntegerStamp integerStamp) ||
-                        (integerStamp.getBits() == 32 || integerStamp.getBits() == 64) && integerStamp.isCompatible(getY().stamp(NodeView.DEFAULT)) : Assertions.errorMessageContext("x", getX(), "y",
-                                        getY());
+        assert verifyIntOrLongInputs();
         return table.getCompress();
     }
 
