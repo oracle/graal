@@ -842,6 +842,14 @@ public class TruffleFeature implements InternalFeature {
         tempTargetAllowlistMethod(metaAccess, Object.class, "equals", Object.class);
         tempTargetAllowlistMethod(metaAccess, Object.class, "hashCode");
 
+        /*
+         * The software implementations of Math.fma use blocklisted BigDecimal methods. Keep
+         * those bodies out of partial evaluation while still allowing the invocation plugins to
+         * replace the calls when the target supports FMA.
+         */
+        markTruffleBoundary(metaAccess, Math.class, "fma", float.class, float.class, float.class);
+        markTruffleBoundary(metaAccess, Math.class, "fma", double.class, double.class, double.class);
+
         if (VectorAPIEnabled.getValue()) {
             Class<?> abstractMaskClass = ReflectionUtil.lookupClass("jdk.incubator.vector.AbstractMask");
             Class<?> abstractSpeciesClass = ReflectionUtil.lookupClass("jdk.incubator.vector.AbstractSpecies");
