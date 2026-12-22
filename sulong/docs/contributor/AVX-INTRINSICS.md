@@ -75,6 +75,7 @@ length-generic.
 | Fused multiply-add | `llvm.fma.*` | Fused single rounding via `Math.fma` per lane — bit-exact vs native. |
 | Multiply-add | `llvm.fmuladd.*` | Decomposed mul+add (fusion is optional for `fmuladd`; see note). |
 | Square root | `llvm.sqrt.*` | `Math.sqrt` per lane. |
+| Exponent | **(new)** `llvm.frexp.*`, `llvm.ldexp.*` | Exact, including subnormal numbers and signed zeros. Unlike the other families, only the scalar, `v4f32`, `v8f32`, `v2f64`, and `v4f64` forms are supported. |
 | Absolute value | `llvm.fabs.*`, `llvm.abs.*` | Sign-bit clear / integer abs. |
 | Rounding | `llvm.ceil/floor/rint.*`, **(width)** `llvm.trunc.*`, `llvm.nearbyint.*`, `llvm.roundeven.*`, `llvm.round.*` | See "Rounding contracts". |
 | IEEE min/max | **(width)** `llvm.minimum.*` / `llvm.maximum.*` | IEEE-754-2019: propagate NaN, order −0<+0. `Math.min`/`Math.max` match exactly. |
@@ -85,6 +86,7 @@ length-generic.
 | Integer min/max | `llvm.smax/smin/umax/umin.*` | Already length-generic. |
 | Funnel shift | `llvm.fshl/fshr.*` | Already length-generic. |
 | FP classification | `llvm.is.fpclass.*` | Already length-generic (`vector2`). |
+| Masked memory access | **(new)** `llvm.masked.load.*`, `llvm.masked.store.*` | `i32`, `float`, and `double` elements. The memory behind a disabled lane is not accessed. |
 | Reductions | `llvm.vector.reduce.{add,mul,and,or,xor,fadd,fmax,smax,smin,umax,umin}.*`, **(new)** `.fmin`, `.fmul` | `matchVectorOp`; fmin mirrors fmax (NaN-skipping), fmul is the ordered product with a start operand. |
 
 ### Rounding contracts
@@ -119,8 +121,9 @@ implemented with `Math.fma` so that it is bit-identical to native.
   tests for these two intrinsics deliberately avoid ±0-only and NaN-vs-NaN lanes. (The IEEE
   `minimum`/`maximum` intrinsics have no such divergence and *are* tested on those edges.)
 - **`llvm.x86.*.rsqrt.*`** is an *approximation*: hardware guarantees only
-  |relative error| ≤ 1.5×2⁻¹². It is implemented as `(float)(1.0 / Math.sqrt(x))` and tested
-  with epsilon asserts, never by exact-output comparison against native.
+  |relative error| ≤ 1.5×2⁻¹². It is implemented as `(float)(1.0 / Math.sqrt(x))`.
+  The tests print whether a finite result is within this bound instead of printing the result.
+  Only the special cases, such as zeros and infinities, are compared with native bit for bit.
 
 ## `llvm.x86.*` residue
 
@@ -131,23 +134,40 @@ These have no generic-IR equivalent and are implemented as dedicated nodes:
 | `llvm.x86.{sse,sse2,avx}.{min,max}.{ps,pd}[.256]` | `LLVMX86_VectorMathNode` (128- and 256-bit min/max with the x86 second-operand NaN rule). |
 | `llvm.x86.{sse41,avx}.round.{ps,pd}[.256]` | round with 4-bit rounding-mode immediate (`_MM_FROUND_*`: nearest/floor/ceil/trunc). |
 | `llvm.x86.{sse,avx}.rsqrt.ps[.256]` | approximate reciprocal square root (see divergence note). |
+| `llvm.x86.sse41.blendv{ps,pd}`, `llvm.x86.avx.blendv.{ps,pd}.256`, `llvm.x86.{sse41,avx2}.pblendvb` | `LLVMX86_VectorBlendvNode` and `LLVMX86_VectorPblendvbNode` (select by the sign bit of each mask lane). |
+| `llvm.x86.{sse41,avx2}.packusdw` | `LLVMX86_VectorPackusdwNode` (unsigned saturation, separately for each 128-bit lane). |
+| `llvm.x86.{sse3,avx}.addsub.{ps,pd}[.256]` | `LLVMX86_VectorAddSubNode` (subtract in the even lanes, add in the odd lanes). |
+| `llvm.x86.{sse3,avx}.hadd.{ps,pd}[.256]`, `llvm.x86.{ssse3,avx2}.phadd.{d,w}[.128]` | `LLVMX86_VectorHorizontalAddFloatNode` and `LLVMX86_VectorHorizontalAddNode` (separately for each 128-bit lane). |
+| `llvm.x86.sse2.cvt[t]{ps,pd}2dq`, `llvm.x86.avx.cvt[t].{ps,pd}2dq.256`, `llvm.x86.sse2.cvtpd2ps`, `llvm.x86.avx.cvt.pd2.ps.256` | `LLVMX86_ConversionNode` (packed conversions; an `i32` result that is out of range is `0x80000000`). |
 
 ## Differential test methodology
 
-Coverage is verified by self-checking C programs under
-`sulong/tests/com.oracle.truffle.llvm.tests.sulongavx2fma.native/avx2fma/intrinsics/`, compiled
-with `-mavx2 -mfma` at `-O1`/`-O2`/`-O3`. Each is run natively to produce a reference
-(`ref.out`) and under Sulong; the exit code and stdout must match bit-for-bit.
+Coverage is verified by differential tests.
+Each test is run natively to produce a reference (`ref.out`), and under Sulong.
+The exit code and stdout must be identical.
+The tests print raw bit patterns instead of checking their results, so that a different sign of a zero or a different NaN is visible too.
 
-To exercise a specific generic intrinsic at a chosen width **at every optimization level**, the
+There are two groups of tests:
+
+- C programs in _sulong/tests/com.oracle.truffle.llvm.tests.sulongavx2fma.native/avx2fma/intrinsics/_.
+  They are compiled with `-mavx2 -mfma` at `-O1`, `-O2`, and `-O3`.
+- LLVM IR in _sulong/tests/com.oracle.truffle.llvm.tests.bitcode.amd64.native/amd64/_.
+  It covers operations that clang does not reliably emit from C: masked loads and stores, bitcasts to wide integers, `llvm.frexp` and `llvm.ldexp`, constrained FMA, vector `llvm.ctlz` and `llvm.cttz`, and `llvm.vector.reduce.fmul`.
+
+To exercise a specific generic intrinsic at a chosen width **at every optimization level**, the C
 tests prefer clang's `__builtin_elementwise_*` / `__builtin_reduce_*` builtins on
 `vector_size(32)` types (e.g. `__builtin_elementwise_roundeven`,
 `__builtin_elementwise_add_sat`, `__builtin_reduce_min`). Unlike loop-vectorizer pragmas, these
-emit the exact intrinsic at the exact width regardless of `-O` level. Inputs are `volatile` to
-block constant folding, edge values (NaN, ±0, ±∞, saturation boundaries, exact halves) are
-checked via `isnan`/`signbit`/exact comparison as appropriate, and the programs print nothing
-and `return 0`. Builtins whose availability is version-dependent are guarded with
-`__has_builtin`.
+emit the exact intrinsic at the exact width regardless of `-O` level.
+Inputs are `volatile` to block constant folding, and include edge values: NaN, ±0, ±∞, saturation boundaries, and exact halves.
+Builtins whose availability is version-dependent are guarded with `__has_builtin`.
+
+When you add a C test, check that the intrinsic is in the output of `clang -mavx2 -mfma -S -emit-llvm` at every level.
+Clang replaces many `_mm256_*` intrinsics with generic IR, and vectorizes a loop only if it is profitable.
+If the intrinsic is missing, write the test in LLVM IR.
+
+These tests cover individual operations.
+They do not replace running a complete library that is compiled with `-mavx2 -mfma`, such as Eigen.
 
 ## Related runtime gaps
 
@@ -171,6 +191,6 @@ Executing AVX bitcode also requires several non-intrinsic pieces, implemented al
   as the `llvm.x86.avx.vzeroupper` / `vzeroall` intrinsics. There is no YMM register state to
   clear and no SSE/AVX transition penalty to avoid, but guests emit them on the way out of AVX
   code, so they must execute rather than abort.
-- The Sulong toolchain launcher passes `-mno-sse3 -mno-avx` (`ClangLikeBase`), so
-  toolchain-built bitcode cannot contain these intrinsics regardless of runtime support; gated
-  relaxation is part of this effort.
+- By default, the Sulong toolchain launcher passes `-mno-sse3 -mno-avx` (`ClangLikeBase`), so that code is not compiled to these intrinsics unintentionally.
+  An explicit option, such as `-mavx2`, overrides this because it follows the default options.
+  To remove the default options, for example when you use `-march`, set the `SULONG_VECTORIZATION` environment variable to `avx2`, or to `sse4` to keep only `-mno-avx`.

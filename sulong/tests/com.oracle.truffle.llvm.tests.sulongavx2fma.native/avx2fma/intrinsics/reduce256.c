@@ -38,40 +38,21 @@
  *   __builtin_reduce_min / __builtin_reduce_max  -> llvm.vector.reduce.fmin / .fmax : emitted at
  *       the exact width. (fmax is already covered; fmin is the new path here.)
  *
- *   llvm.vector.reduce.fmul : there is no dedicated C builtin, so it is reached (at -O2/-O3, when
- *       the loop vectorizer fires with reassociation enabled) from an explicit product loop. All
- *       lane values are exact powers of two whose product is also exactly representable, so the
- *       result is bit-identical whether the reduction is ordered or reassociated, and whether or
- *       not the intrinsic is actually emitted.
+ * llvm.vector.reduce.fmul has no builtin; it is covered by reduce-fmul-vector.ll in
+ * com.oracle.truffle.llvm.tests.bitcode.amd64.native.
  */
 
 typedef float f32x8 __attribute__((vector_size(32)));
 typedef double f64x4 __attribute__((vector_size(32)));
 
-static volatile f32x8 vf = {2.0f, 0.5f, 4.0f, 0.25f, 8.0f, 0.125f, 16.0f, 1.0f};
-static volatile f64x4 vd = {3.0, -1.0, 7.0, 2.0};
+static volatile f32x8 vf = { 2.0f, 0.5f, 4.0f, 0.25f, 8.0f, 0.125f, 16.0f, 1.0f };
+static volatile f64x4 vd = { 3.0, -1.0, 7.0, 2.0 };
 
 int main() {
     pf("reduce_min_f32", __builtin_reduce_min(vf));
     pf("reduce_max_f32", __builtin_reduce_max(vf));
     pd("reduce_min_f64", __builtin_reduce_min(vd));
     pd("reduce_max_f64", __builtin_reduce_max(vd));
-
-    /* Ordered product of exact powers of two: 2*0.5*4*0.25*8*0.125*16*1 == 16. */
-    float src[8];
-    for (int i = 0; i < 8; i++) {
-        src[i] = vf[i];
-    }
-    float prod = 1.0f;
-    /* The `#pragma clang fp` must lead a compound statement (or be at file
-     * scope), so scope the reassociated reduction in its own block. */
-    {
-#pragma clang fp reassociate(on)
-        for (int i = 0; i < 8; i++) {
-            prod *= src[i];
-        }
-    }
-    pf("reduce_fmul_f32", prod);
 
     return 0;
 }

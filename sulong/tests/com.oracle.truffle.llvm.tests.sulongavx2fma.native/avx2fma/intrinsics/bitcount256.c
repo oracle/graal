@@ -32,14 +32,9 @@
 #include "printbits.h"
 
 /*
- * Vector bit-counting intrinsics at 256-bit width:
- *
- *   llvm.ctpop.v*  via __builtin_elementwise_popcount  -- always emitted at the exact width.
- *   llvm.ctlz.v* / llvm.cttz.v*  via scalar clz/ctz loops -- the loop vectorizer emits the
- *       vector intrinsic when profitable. These lower to scalar code on AVX2 hardware (there is
- *       no vector LZCNT/TZCNT below AVX-512), so the intrinsic may or may not survive in the IR;
- *       either way the differential result is identical. Inputs are strictly non-zero so the
- *       count-leading/trailing-zero results are well defined.
+ * Vector population count at 256-bit width: llvm.ctpop.v*, via __builtin_elementwise_popcount.
+ * llvm.ctlz.v* and llvm.cttz.v* are not reachable from C on a target without vector LZCNT/TZCNT; they
+ * are covered by ctlz-cttz-vector.ll in com.oracle.truffle.llvm.tests.bitcode.amd64.native.
  *
  * Every computed lane is printed; the expected counts live in the native reference run. The
  * 8- and 16-bit input vectors repeat their distinct values across the upper half of the vector,
@@ -51,14 +46,12 @@ typedef int16_t i16x16 __attribute__((vector_size(32)));
 typedef int32_t i32x8 __attribute__((vector_size(32)));
 typedef int64_t i64x4 __attribute__((vector_size(32)));
 
-static volatile i8x32 v8 = {0, 1, 2, 3, 7, 8, 15, 16, 31, 32, 63, 64, 127, -1, -2, -128,
-                            0, 1, 2, 3, 7, 8, 15, 16, 31, 32, 63, 64, 127, -1, -2, -128};
-static volatile i16x16 v16 = {0, 1, 3, 7, 0xFF, 0x100, 0x7FFF, -1,
-                              0, 1, 3, 7, 0xFF, 0x100, 0x7FFF, -1};
-static volatile i32x8 v32 = {0, 1, 3, 0xFFFF, 0x10000, 0x7FFFFFFF, -1, -256};
-static volatile i64x4 v64 = {0, 1, 0x100000000LL, -1};
-
-static volatile uint32_t clz_in[8] = {1u, 2u, 3u, 0xFFu, 0x8000u, 0x80000000u, 0x7FFFFFFFu, 0xABCDu};
+static volatile i8x32 v8 = {
+    0, 1, 2, 3, 7, 8, 15, 16, 31, 32, 63, 64, 127, -1, -2, -128, 0, 1, 2, 3, 7, 8, 15, 16, 31, 32, 63, 64, 127, -1, -2, -128
+};
+static volatile i16x16 v16 = { 0, 1, 3, 7, 0xFF, 0x100, 0x7FFF, -1, 0, 1, 3, 7, 0xFF, 0x100, 0x7FFF, -1 };
+static volatile i32x8 v32 = { 0, 1, 3, 0xFFFF, 0x10000, 0x7FFFFFFF, -1, -256 };
+static volatile i64x4 v64 = { 0, 1, 0x100000000LL, -1 };
 
 int main() {
     i8x32 p8 = __builtin_elementwise_popcount(v8);
@@ -104,30 +97,6 @@ int main() {
     pi("popcount_i64_lane1", p64[1]);
     pi("popcount_i64_lane2", p64[2]);
     pi("popcount_i64_lane3", p64[3]);
-
-    /* Count leading / trailing zeros over a non-zero array (may vectorize to llvm.ctlz/cttz). */
-    uint32_t clz[8];
-    uint32_t ctz[8];
-    for (int i = 0; i < 8; i++) {
-        clz[i] = __builtin_clz(clz_in[i]);
-        ctz[i] = __builtin_ctz(clz_in[i]);
-    }
-    pu("clz_lane0", clz[0]); /* 1 */
-    pu("ctz_lane0", ctz[0]);
-    pu("clz_lane1", clz[1]); /* 2 */
-    pu("ctz_lane1", ctz[1]);
-    pu("clz_lane2", clz[2]); /* 3 */
-    pu("ctz_lane2", ctz[2]);
-    pu("clz_lane3", clz[3]); /* 0xFF */
-    pu("ctz_lane3", ctz[3]);
-    pu("clz_lane4", clz[4]); /* 0x8000 */
-    pu("ctz_lane4", ctz[4]);
-    pu("clz_lane5", clz[5]); /* 0x80000000 */
-    pu("ctz_lane5", ctz[5]);
-    pu("clz_lane6", clz[6]); /* 0x7FFFFFFF */
-    pu("ctz_lane6", ctz[6]);
-    pu("clz_lane7", clz[7]); /* 0xABCD */
-    pu("ctz_lane7", ctz[7]);
 
     return 0;
 }
