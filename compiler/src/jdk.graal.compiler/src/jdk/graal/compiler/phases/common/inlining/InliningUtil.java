@@ -699,7 +699,7 @@ public class InliningUtil extends ValueMergeUtil {
         assert invokeNode instanceof Invoke : Assertions.errorMessage(invokeNode);
         ValueNode returnVal = origReturn;
         FixedNode anchorVal = anchorCandidate;
-        if (origReturn != null) {
+        if (origReturn != null && invokeNode.getStackKind() != JavaKind.Void) {
             Stamp currentStamp = origReturn.stamp(NodeView.DEFAULT);
             Stamp improvedStamp = currentStamp.improveWith(invokeNode.stamp(NodeView.DEFAULT));
             if (!improvedStamp.equals(currentStamp)) {
