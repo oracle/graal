@@ -54,6 +54,7 @@ import jdk.graal.compiler.nodes.ConstantNode;
 import jdk.graal.compiler.nodes.NodeView;
 import jdk.graal.compiler.nodes.ParameterNode;
 import jdk.graal.compiler.nodes.calc.CopySignNode;
+import jdk.graal.compiler.nodes.calc.FloatConvertNode;
 import jdk.graal.compiler.nodes.calc.RoundFloatToIntegerNode;
 import jdk.graal.compiler.nodes.calc.RoundNode;
 import jdk.graal.compiler.nodes.calc.SignumNode;
@@ -463,6 +464,26 @@ public class FloatStampTest extends GraphTest {
     private static ArithmeticOpTable conversionTable(FloatConvertOp... conversions) {
         return new ArithmeticOpTable(null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
                         null, null, null, null, null, conversions);
+    }
+
+    @Test
+    public void testFloatToIntegerOverflow() {
+        for (FloatConvert op : new FloatConvert[]{FloatConvert.F2I, FloatConvert.F2L, FloatConvert.F2UI, FloatConvert.F2UL,
+                        FloatConvert.D2I, FloatConvert.D2L, FloatConvert.D2UI, FloatConvert.D2UL}) {
+            FloatStamp empty = FloatStamp.createEmpty(op.getInputBits());
+            FloatConvertOp conversion = FloatStamp.OPS.getFloatConvert(op);
+            assertFalse(op.toString(), conversion.canOverflowInteger(empty));
+
+            FloatConvertNode emptyNode = new FloatConvertNode(op, new ParameterNode(0, StampPair.createSingle(empty)));
+            assertTrue(op.toString(), emptyNode.stamp(NodeView.DEFAULT).isEmpty());
+            assertFalse(op.toString(), emptyNode.canOverflow());
+
+            FloatStamp bounded = FloatStamp.create(op.getInputBits(), 1, 2, true);
+            FloatConvertNode boundedNode = new FloatConvertNode(op, new ParameterNode(0, StampPair.createSingle(bounded)));
+            assertFalse(op.toString(), boundedNode.stamp(NodeView.DEFAULT).isEmpty());
+            assertFalse(op.toString(), boundedNode.canOverflow());
+            assertTrue(op.toString(), conversion.canOverflowInteger(empty.unrestricted()));
+        }
     }
 
     @Test
