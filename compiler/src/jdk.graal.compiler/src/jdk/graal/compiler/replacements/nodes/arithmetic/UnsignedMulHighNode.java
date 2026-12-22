@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2014, 2022, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2014, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -45,16 +45,25 @@ import jdk.vm.ci.meta.Constant;
 import jdk.vm.ci.meta.PrimitiveConstant;
 import jdk.vm.ci.meta.Value;
 
+/**
+ * Computes the high half of unsigned integer multiplication.
+ *
+ * Scalar inputs must have matching 32- or 64-bit integer stamps. Narrower scalar values must be
+ * explicitly sign- or zero-extended by the caller; narrowing alone does not define the upper bits
+ * consumed by this operation.
+ */
 @NodeInfo(shortName = "|*H|", cycles = CYCLES_2, size = SIZE_2)
 public final class UnsignedMulHighNode extends BinaryArithmeticNode<UMulHigh> implements Canonicalizable.BinaryCommutative<ValueNode> {
     public static final NodeClass<UnsignedMulHighNode> TYPE = NodeClass.create(UnsignedMulHighNode.class);
 
     public UnsignedMulHighNode(ValueNode x, ValueNode y) {
         super(TYPE, getArithmeticOpTable(x).getUMulHigh(), x, y);
+        assert verifyIntOrLongInputs();
     }
 
     @Override
     protected BinaryOp<UMulHigh> getOp(ArithmeticOpTable table) {
+        assert verifyIntOrLongInputs();
         return table.getUMulHigh();
     }
 

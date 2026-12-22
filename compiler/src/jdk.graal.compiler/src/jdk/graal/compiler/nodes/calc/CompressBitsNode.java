@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023, 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2023, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -48,6 +48,10 @@ import jdk.vm.ci.meta.JavaKind;
 
 /**
  * Intrinsification for {@code Integer.compress}, {@code Long.compress}.
+ *
+ * Scalar inputs must have matching 32- or 64-bit integer stamps. Narrower scalar values must be
+ * explicitly sign- or zero-extended by the caller; narrowing alone does not define the upper bits
+ * consumed by this operation.
  */
 @NodeInfo(cycles = CYCLES_2, size = SIZE_2)
 public final class CompressBitsNode extends BinaryArithmeticNode<Compress> {
@@ -56,10 +60,12 @@ public final class CompressBitsNode extends BinaryArithmeticNode<Compress> {
 
     public CompressBitsNode(ValueNode value, ValueNode mask) {
         super(TYPE, getArithmeticOpTable(value).getCompress(), value, mask);
+        assert verifyIntOrLongInputs();
     }
 
     @Override
     protected BinaryOp<Compress> getOp(ArithmeticOpTable table) {
+        assert verifyIntOrLongInputs();
         return table.getCompress();
     }
 
