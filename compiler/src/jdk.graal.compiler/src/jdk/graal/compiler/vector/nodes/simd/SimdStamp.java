@@ -78,6 +78,11 @@ public class SimdStamp extends ArithmeticStamp {
         return new SimdStamp(components);
     }
 
+    /**
+     * Creates a stamp using the given component array without copying it. Callers must never modify
+     * the array's contents after this call, as doing so invalidates the stamp's operation table,
+     * equality and hash codes.
+     */
     public SimdStamp(Stamp[] components) {
         this(components, true);
     }
@@ -91,10 +96,18 @@ public class SimdStamp extends ArithmeticStamp {
         this.mayConstantFold = mayConstantFold;
     }
 
+    /**
+     * Creates a stamp that does not permit constant folding. The component array is not copied;
+     * callers must never modify its contents after this call.
+     */
     public static SimdStamp createWithoutConstantFolding(Stamp[] components) {
         return new SimdStamp(components, false);
     }
 
+    /**
+     * Returns the single component or creates a SIMD stamp. The component array is not copied;
+     * callers must never modify its contents after this call.
+     */
     public static Stamp create(Stamp[] stamps) {
         if (stamps.length == 1) {
             return stamps[0];
@@ -387,7 +400,19 @@ public class SimdStamp extends ArithmeticStamp {
 
     @Override
     public boolean isCompatible(Constant constant) {
-        return constant instanceof SimdConstant;
+        if (!(constant instanceof SimdConstant other) || getVectorLength() != other.getVectorLength()) {
+            return false;
+        }
+        for (int i = 0; i < getVectorLength(); i++) {
+            Constant component = other.getValue(i);
+            if (component instanceof JavaConstant javaConstant && javaConstant.getJavaKind() == JavaKind.Boolean) {
+                component = JavaConstant.forByte((byte) (javaConstant.asBoolean() ? 1 : 0));
+            }
+            if (!components[i].isCompatible(component)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     @Override

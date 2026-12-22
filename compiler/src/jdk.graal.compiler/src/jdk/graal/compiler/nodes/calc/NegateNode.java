@@ -31,7 +31,6 @@ import jdk.graal.compiler.core.common.type.ArithmeticOpTable;
 import jdk.graal.compiler.core.common.type.ArithmeticOpTable.UnaryOp;
 import jdk.graal.compiler.core.common.type.ArithmeticOpTable.UnaryOp.Neg;
 import jdk.graal.compiler.core.common.type.IntegerStamp;
-import jdk.graal.compiler.core.common.type.FloatStamp;
 import jdk.graal.compiler.core.common.type.Stamp;
 import jdk.graal.compiler.graph.NodeClass;
 import jdk.graal.compiler.nodes.NodeView;
@@ -93,7 +92,7 @@ public class NegateNode extends UnaryArithmeticNode<Neg> implements NarrowableAr
             return synonym;
         } else if (forValue instanceof NegateNode negate) {
             return negate.getValue();
-        } else if (forValue instanceof SubNode sub && !(forValue.stamp(view) instanceof FloatStamp)) {
+        } else if (forValue instanceof SubNode sub && !forValue.stamp(view).isFloatStamp()) {
             return SubNode.create(sub.getY(), sub.getX(), view);
         } else if (forValue instanceof RightShiftNode shift) {
             // e.g. -(x >> 31) => x >>> 31

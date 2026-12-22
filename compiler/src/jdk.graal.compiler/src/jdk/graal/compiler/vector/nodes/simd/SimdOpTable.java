@@ -48,6 +48,8 @@ import jdk.graal.compiler.core.common.type.PrimitiveStamp;
 import jdk.graal.compiler.core.common.type.Stamp;
 import jdk.graal.compiler.debug.GraalError;
 import jdk.vm.ci.meta.Constant;
+import jdk.vm.ci.meta.JavaKind;
+import jdk.vm.ci.meta.PrimitiveConstant;
 import jdk.vm.ci.meta.SerializableConstant;
 
 final class SimdOpTable implements ArithmeticOpWrapper {
@@ -276,11 +278,11 @@ final class SimdOpTable implements ArithmeticOpWrapper {
                 Constant[] ret = new Constant[c.getVectorLength()];
                 if (amount instanceof SimdConstant s) {
                     for (int i = 0; i < ret.length; i++) {
-                        ret[i] = scalarOp.foldConstant(c.getValue(i), s.getValue(i));
+                        ret[i] = foldLaneConstant(c.getValue(i), s.getValue(i));
                     }
                 } else {
                     for (int i = 0; i < ret.length; i++) {
-                        ret[i] = scalarOp.foldConstant(c.getValue(i), amount);
+                        ret[i] = foldLaneConstant(c.getValue(i), amount);
                     }
                 }
 
@@ -294,15 +296,44 @@ final class SimdOpTable implements ArithmeticOpWrapper {
                 ArithmeticStamp[] ret = new ArithmeticStamp[a.getVectorLength()];
                 if (amount instanceof SimdStamp s) {
                     for (int i = 0; i < ret.length; i++) {
-                        ret[i] = (ArithmeticStamp) scalarOp.foldStamp(a.getComponent(i), s.getComponent(i));
+                        ret[i] = foldLaneStamp(a.getComponent(i), s.getComponent(i));
                     }
                 } else {
                     IntegerStamp s = (IntegerStamp) amount;
                     for (int i = 0; i < ret.length; i++) {
-                        ret[i] = (ArithmeticStamp) scalarOp.foldStamp(a.getComponent(i), s);
+                        ret[i] = foldLaneStamp(a.getComponent(i), s);
                     }
                 }
                 return new SimdStamp(ret);
+            }
+
+            /**
+             * Zero-extends byte and short lane constants before logical shifting, then narrows the
+             * result. Scalar promotion would otherwise shift sign bits into the lane.
+             */
+            private Constant foldLaneConstant(Constant value, Constant amount) {
+                if (scalarOp instanceof ShiftOp.UShr && value instanceof PrimitiveConstant primitive &&
+                                (primitive.getJavaKind() == JavaKind.Byte || primitive.getJavaKind() == JavaKind.Short)) {
+                    int bits = primitive.getJavaKind().getBitCount();
+                    Constant extended = IntegerStamp.OPS.getZeroExtend().foldConstant(bits, Integer.SIZE, value);
+                    Constant shifted = scalarOp.foldConstant(extended, amount);
+                    return IntegerStamp.OPS.getNarrow().foldConstant(Integer.SIZE, bits, shifted);
+                }
+                return scalarOp.foldConstant(value, amount);
+            }
+
+            /**
+             * Models logical shifts of narrow lanes using the same zero extension and narrowing as
+             * {@link #foldLaneConstant}, without changing the scalar shift's semantics.
+             */
+            private ArithmeticStamp foldLaneStamp(Stamp value, Stamp amount) {
+                if (scalarOp instanceof ShiftOp.UShr && value instanceof IntegerStamp integerStamp && integerStamp.getBits() < Integer.SIZE) {
+                    int bits = integerStamp.getBits();
+                    Stamp extended = IntegerStamp.OPS.getZeroExtend().foldStamp(bits, Integer.SIZE, value);
+                    Stamp shifted = scalarOp.foldStamp(extended, amount);
+                    return (ArithmeticStamp) IntegerStamp.OPS.getNarrow().foldStamp(Integer.SIZE, bits, shifted);
+                }
+                return (ArithmeticStamp) scalarOp.foldStamp(value, amount);
             }
 
             private boolean assertShiftAmountMask(SimdStamp s) {
