@@ -93,8 +93,8 @@ public class SingleThreadedAtomics {
     }
 
     @SubstrateForeignCallTarget(stubCallingConvention = false)
-    private static boolean logicByteCompareAndSwap(int address, char expectedValue, char newValue) {
-        return charCompareAndSwap(address, expectedValue, newValue) == expectedValue;
+    private static boolean logicByteCompareAndSwap(int address, byte expectedValue, byte newValue) {
+        return byteCompareAndSwap(address, expectedValue, newValue) == expectedValue;
     }
 
     @SubstrateForeignCallTarget(stubCallingConvention = false)
@@ -108,8 +108,8 @@ public class SingleThreadedAtomics {
     }
 
     @SubstrateForeignCallTarget(stubCallingConvention = false)
-    private static boolean logicCharCompareAndSwap(int address, byte expectedValue, byte newValue) {
-        return byteCompareAndSwap(address, expectedValue, newValue) == expectedValue;
+    private static boolean logicCharCompareAndSwap(int address, char expectedValue, char newValue) {
+        return charCompareAndSwap(address, expectedValue, newValue) == expectedValue;
     }
 
     @SubstrateForeignCallTarget(stubCallingConvention = false)
