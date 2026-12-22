@@ -62,7 +62,6 @@ import com.oracle.svm.core.thread.ContinuationSupport;
 import com.oracle.svm.core.thread.Safepoint;
 import com.oracle.svm.core.thread.Target_jdk_internal_vm_Continuation;
 import com.oracle.svm.guest.staging.core.hub.LayoutEncoding;
-import com.oracle.svm.shared.util.UnsignedUtils;
 import com.oracle.svm.shared.AlwaysInline;
 import com.oracle.svm.shared.Uninterruptible;
 import com.oracle.svm.shared.util.VMError;
@@ -140,9 +139,14 @@ public final class StoredContinuationAccess {
     public static int allocateToYield(Target_jdk_internal_vm_Continuation c, Pointer baseSp, Pointer sp, CodePointer ip) {
         assert baseSp.isNonNull() && sp.isNonNull() && ip.isNonNull();
 
-        int framesSize = UnsignedUtils.safeToInt(baseSp.subtract(sp));
-        StoredContinuation instance = allocate(framesSize);
-        fillUninterruptibly(instance, ip, sp, framesSize);
+        UnsignedWord stackSize = baseSp.subtract(sp);
+        if (stackSize.aboveThan(Integer.MAX_VALUE)) {
+            // Stack walking and resume expect the size in bytes to fit in a signed int.
+            throw new OutOfMemoryError("Continuation stack size exceeds implementation limit");
+        }
+        int size = (int) stackSize.rawValue();
+        StoredContinuation instance = allocate(size);
+        fillUninterruptibly(instance, ip, sp, size);
         ContinuationInternals.setStoredContinuation(c, instance);
         return ContinuationSupport.FREEZE_OK;
     }
