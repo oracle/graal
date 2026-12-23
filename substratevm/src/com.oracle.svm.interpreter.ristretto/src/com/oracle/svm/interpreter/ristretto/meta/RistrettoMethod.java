@@ -715,14 +715,6 @@ public final class RistrettoMethod extends SubstrateMethod {
     }
 
     /**
-     * Returns the current live OSR entry point for {@code targetBCI}, or a null pointer when no
-     * installed code is ready to enter.
-     */
-    public CFunctionPointer getOSRInstalledCodeEntryPointIfLive(int targetBCI) {
-        return requireOSRBackedgeState(targetBCI).installedCodeEntryPointIfLive();
-    }
-
-    /**
      * Attempts the final OSR-state publication. The compile/install caller owns rejected-code
      * invalidation after it releases the runtime-assumption monitor.
      */

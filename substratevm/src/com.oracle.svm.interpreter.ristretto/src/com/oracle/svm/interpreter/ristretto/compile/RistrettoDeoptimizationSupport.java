@@ -144,6 +144,19 @@ public class RistrettoDeoptimizationSupport {
     @UnknownPrimitiveField(availability = BuildPhaseProvider.ReadyForCompilation.class)//
     private CFunctionPointer interpreterEntryChar;
 
+    @UnknownPrimitiveField(availability = BuildPhaseProvider.AfterCompilation.class) //
+    private int osrTransferFrameSize;
+
+    @Uninterruptible(reason = Uninterruptible.CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
+    public static int osrTransferFrameSize() {
+        return get().osrTransferFrameSize;
+    }
+
+    @Platforms(Platform.HOSTED_ONLY.class)
+    public static void initializeStackSizes(int transferSize) {
+        get().osrTransferFrameSize = transferSize;
+    }
+
     @Platforms(Platform.HOSTED_ONLY.class)
     public RistrettoDeoptimizationSupport() {
     }
@@ -631,4 +644,15 @@ public class RistrettoDeoptimizationSupport {
         }
         return heldMonitorObjects;
     }
+
+    public static final class TestingBackdoor {
+        /** Constructs materialized recovery state for native tests. */
+        public static RistrettoVirtualInterpreterFrame createVirtualFrame(FrameInfoQueryResult info, InterpreterFrame frame, RistrettoMethod method, int currentBci, int targetBci,
+                        RistrettoVirtualInterpreterFrame callee) {
+            boolean afterPop = currentBci != targetBci;
+            JavaKind returnKind = afterPop && callee == null ? method.getSignature().getReturnKind() : JavaKind.Illegal;
+            return new RistrettoVirtualInterpreterFrame(info, frame, method, null, currentBci, targetBci, afterPop ? StackState.AfterPop : StackState.BeforePop, 0, returnKind, callee);
+        }
+    }
+
 }

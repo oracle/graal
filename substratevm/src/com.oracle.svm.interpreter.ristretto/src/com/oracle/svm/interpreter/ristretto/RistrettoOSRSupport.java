@@ -24,7 +24,14 @@
  */
 package com.oracle.svm.interpreter.ristretto;
 
-import org.graalvm.nativeimage.c.function.CFunctionPointer;
+import org.graalvm.word.impl.Word;
+import org.graalvm.word.UnsignedWord;
+import com.oracle.svm.shared.Uninterruptible;
+import com.oracle.svm.interpreter.ristretto.compile.RistrettoDeoptimizationSupport;
+import com.oracle.svm.interpreter.ristretto.compile.RistrettoInstalledCode;
+import com.oracle.svm.guest.staging.core.graal.KnownIntrinsics;
+import com.oracle.svm.guest.staging.core.stack.StackOverflowCheck;
+import com.oracle.svm.core.graal.snippets.StackOverflowCheckImpl;
 
 import com.oracle.svm.guest.staging.core.threadlocal.FastThreadLocalFactory;
 import com.oracle.svm.guest.staging.core.threadlocal.FastThreadLocalObject;
@@ -63,14 +70,14 @@ import com.oracle.svm.shared.util.VMError;
  *
  * OSR is attempted just before the interpreter jumps back to BCI 12. At that point the interpreter
  * records the current {@link InterpreterFrame} in {@link #CURRENT_OSR_FRAME}; the OSR graph starts at BCI
- * 12, calls {@code getIntLocal(1)} and {@code getIntLocal(2)} to materialize {@code i} and {@code sum},
- * and then executes the rest of the loop in compiled code. Monitor entries remain on that frame, so
+ * 12, reads interpreter locals 1 and 2 to materialize {@code i} and {@code sum}, and then executes
+ * the rest of the loop in compiled code. Monitor entries remain on that frame, so
  * compiled code can reload the active lock objects while unwinding synchronized regions that were
  * entered by the interpreter.
  */
 @InternalVMMethod
 public final class RistrettoOSRSupport {
-    private static final FastThreadLocalObject<InterpreterFrame> CURRENT_OSR_FRAME = FastThreadLocalFactory.createObject(InterpreterFrame.class,
+    static final FastThreadLocalObject<InterpreterFrame> CURRENT_OSR_FRAME = FastThreadLocalFactory.createObject(InterpreterFrame.class,
                     "RistrettoOSRSupport.CURRENT_OSR_FRAME");
 
     /**
@@ -122,6 +129,11 @@ public final class RistrettoOSRSupport {
              */
             return;
         }
+        if (!frame.isEligibleForOSR()) {
+            // Reject sparse/unbalanced lock storage before compilation or installed-code polling.
+            // The interpreter retains execution and monitor-cleanup ownership for this activation.
+            return;
+        }
         // Recover the method here so backedge handlers need not keep it live across counting.
         InterpreterResolvedJavaMethod method = frame.getMethod();
         RistrettoMethod rMethod = RistrettoMethod.getOrCreate(method);
@@ -138,104 +150,102 @@ public final class RistrettoOSRSupport {
             }
         }
 
-        // Installed OSR code can be entered independently of the current compilation threshold.
-        CFunctionPointer entryPoint = rMethod.getOSRInstalledCodeEntryPointIfLive(targetBCI);
-        if (entryPoint.isNull()) {
-            /*
-             * Invalidated or unpublished OSR code is still an interpreter miss at this point: the
-             * frame has not been hidden yet, and Interpreter.execute0 keeps normal monitor-cleanup
-             * ownership for the current activation.
-             */
+        // Hold the installed artifact, not a raw pointer across interruptible preparation.
+        if (!(rMethod.getOSRInstalledCode(targetBCI) instanceof RistrettoInstalledCode code)) {
             return;
         }
-        /*
-         * The compiled OSR body has now produced the logical Java method result, or threw out of the
-         * compiled continuation. The interpreter owns the control-flow mechanism that leaves the
-         * current bytecode dispatch frame.
-         */
-        throw enterOSR(method, frame, entryPoint).asControlTransferException();
+        OSRResult result = enterOSR(method, frame, code);
+        if (result != null) {
+            throw result.asControlTransferException();
+        }
     }
 
-    private static OSRResult enterOSR(InterpreterResolvedJavaMethod method, InterpreterFrame frame, CFunctionPointer entryPoint) {
-        InterpreterFrame previousOSRFrame = CURRENT_OSR_FRAME.get();
-        CURRENT_OSR_FRAME.set(frame);
-        try {
-            /*
-             * The compiled or deoptimized continuation owns the live logical Java frame after OSR. Keep
-             * the replaced interpreter frame hidden from stack walking until it leaves the interpreter.
-             * This is intentionally not undone locally: tryOSRSlowPath converts the result into an
-             * OSRReturn/OSRException marker after this method restores the current OSR frame, and
-             * Interpreter.execute0 is the boundary that unwinds the old activation with
-             * interpreter-frame lock cleanup disabled. If OSR deoptimizes and resumes interpretation,
-             * InterpreterDeoptEntryPoints resumes through a new interpreter frame that is visible to
-             * Java stack walking.
-             */
-            frame.hideFromStackWalking();
+    public static final class TestingBackdoor {
+        public static InterpreterFrame getPublishedFrame() {
+            return CURRENT_OSR_FRAME.get();
+        }
+
+        /** Runs the actual transfer admission with no normal headroom, restoring the boundary before returning. */
+        @NeverInline("Set the temporary boundary after allocating the test helper frame")
+        @Uninterruptible(reason = "Keep the temporary boundary confined to the uninterruptible transfer check.")
+        public static Object transferWithNoStackHeadroom(InterpreterResolvedJavaMethod method, InterpreterFrame frame, RistrettoInstalledCode code) {
+            UnsignedWord boundary = StackOverflowCheckImpl.stackBoundaryTL.get();
+            StackOverflowCheckImpl.stackBoundaryTL.set(KnownIntrinsics.readStackPointer());
             try {
-                Object result = InterpreterStubSection.leaveInterpreterOSR(entryPoint, method);
-                /*
-                 * Once we leave the interpreter through a live OSR entry point, any non-fatal return
-                 * or rethrown guest exception belongs to the compiled continuation or its deoptimized
-                 * replacement. The old interpreter frame must therefore skip lock cleanup on every
-                 * normal exit from this helper.
-                 */
-                return OSRResult.forValue(result);
-            } catch (SemanticJavaException e) {
-                throw VMError.shouldNotReachHere("Unexpected SemanticJavaException escaping compiled OSR entry", e);
-            } catch (Throwable e) {
-                /*
-                 * Only exceptions thrown after control transferred into the compiled continuation are
-                 * converted into an OSRResult. Transfer-state setup and teardown failures should still
-                 * surface as internal VM failures instead of being normalized into guest exceptions.
-                 */
-                return OSRResult.forException(e);
+                return transferOSR(method, frame, code);
+            } finally {
+                StackOverflowCheckImpl.stackBoundaryTL.set(boundary);
             }
+        }
+
+        /** Checks whether enough stack space remains for OSR at the supplied stack pointer. */
+        public static boolean hasOSREntryStackHeadroom(UnsignedWord sp, InterpreterResolvedJavaMethod method, RistrettoInstalledCode code) {
+            return RistrettoOSRSupport.hasEnoughStackSpaceForOSR(sp, method, code);
+        }
+    }
+
+    private static OSRResult enterOSR(InterpreterResolvedJavaMethod method, InterpreterFrame frame, RistrettoInstalledCode code) {
+        InterpreterFrame previousOSRFrame = CURRENT_OSR_FRAME.get();
+        VMError.guarantee(previousOSRFrame != frame, "A transferred interpreter activation must not enter OSR again");
+        try {
+            Object result = transferOSR(method, frame, code);
+            // A declined transfer leaves TLS unchanged; a compiled null result still owns frame.
+            return CURRENT_OSR_FRAME.get() == frame ? OSRResult.forValue(result) : null;
+        } catch (SemanticJavaException e) {
+            throw VMError.shouldNotReachHere("Compiled OSR must not return an interpreter exception wrapper", e);
+        } catch (Throwable e) {
+            if (CURRENT_OSR_FRAME.get() != frame) {
+                throw e;
+            }
+            return OSRResult.forException(e);
         } finally {
-            if (previousOSRFrame == null) {
-                CURRENT_OSR_FRAME.set(null);
-            } else {
-                CURRENT_OSR_FRAME.set(previousOSRFrame);
-            }
+            CURRENT_OSR_FRAME.set(previousOSRFrame);
         }
     }
 
-    /*
-     * These helpers are resolved by name and descriptor in RistrettoUtils and invoked from generated
-     * OSR graphs; ordinary Java call-site searches only see the lookup strings.
+    /**
+     * Check that enough stack space remains to enter this installed OSR code. The required space
+     * covers the compiled frame, the interpreter leave frames, and the outgoing ABI area. The
+     * check reserves the yellow zone even if it is already available. Deoptimization uses the
+     * ordinary interpreter recovery path, which makes the yellow zone available during recovery.
+     * If there is too little space, execution continues in the interpreter.
      */
-    public static int getIntLocal(int slot) {
-        return currentFrame().getLocalInt(slot);
-    }
-
-    public static float getFloatLocal(int slot) {
-        return currentFrame().getLocalFloat(slot);
-    }
-
-    public static long getLongLocal(int slot) {
-        return currentFrame().getLocalLong(slot);
-    }
-
-    public static double getDoubleLocal(int slot) {
-        return currentFrame().getLocalDouble(slot);
-    }
-
-    public static Object getObjectLocal(int slot) {
-        return currentFrame().getLocalObject(slot);
-    }
-
-    public static Object getLockObject(int index) {
-        Object lock = currentFrame().getLock(index);
-        if (lock == null) {
-            throw VMError.shouldNotReachHere("No active Ristretto OSR lock at index " + index);
+    @NeverInline("Read the stack pointer for the OSR stack check after allocating this frame")
+    @Uninterruptible(reason = "Keep the OSR entry checks and transfer atomic with respect to safepoints.")
+    private static Object transferOSR(InterpreterResolvedJavaMethod method, InterpreterFrame frame, RistrettoInstalledCode code) {
+        if (!RistrettoOptions.useDeoptimization() || !frame.hasOSRLockCount(code.getOSRMonitorCount())) {
+            return null;
         }
-        return lock;
+        long entry = code.getEntryPoint();
+        if (entry == 0) {
+            return null;
+        }
+        if (!hasEnoughStackSpaceForOSR(KnownIntrinsics.readStackPointer(), method, code)) {
+            return null;
+        }
+        CURRENT_OSR_FRAME.set(frame);
+        frame.markTransferredToOSR();
+        return InterpreterStubSection.leaveInterpreterOSR(Word.pointer(entry), method);
     }
 
-    private static InterpreterFrame currentFrame() {
-        InterpreterFrame frame = CURRENT_OSR_FRAME.get();
-        if (frame == null) {
-            throw VMError.shouldNotReachHere("No current Ristretto OSR frame");
+    @AlwaysInline("Check the remaining stack space without adding a frame")
+    @Uninterruptible(reason = Uninterruptible.CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
+    private static boolean hasEnoughStackSpaceForOSR(UnsignedWord sp, InterpreterResolvedJavaMethod method, RistrettoInstalledCode code) {
+        long transferSize = (long) RistrettoDeoptimizationSupport.osrTransferFrameSize() + InterpreterStubSection.getStackSize(method.getPreparedSignature());
+        UnsignedWord boundary = StackOverflowCheckImpl.stackBoundaryTL.get();
+        if (StackOverflowCheck.singleton().isYellowZoneAvailable()) {
+            boundary = boundary.add(StackOverflowCheck.Options.StackYellowZoneSize.getValue());
         }
-        return frame;
+        return hasOSRStackHeadroom(sp, boundary, transferSize, code.getOSRStackRequirement());
+    }
+
+    /** Checks whether the stack space above the boundary covers the transfer and installed code. */
+    @AlwaysInline("Avoid an extra frame while checking the remaining stack space")
+    @Uninterruptible(reason = Uninterruptible.CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
+    public static boolean hasOSRStackHeadroom(UnsignedWord sp, UnsignedWord boundary, long transferSize, long installedRequirement) {
+        long required = transferSize + installedRequirement;
+        // The sum of two nonnegative signed longs can only overflow to a negative value.
+        return transferSize >= 0 && installedRequirement >= 0 && required >= 0 &&
+                        sp.aboveThan(boundary) && sp.subtract(boundary).aboveThan(Word.unsigned(required));
     }
 }

@@ -35,6 +35,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 import java.util.function.Predicate;
 
 import org.graalvm.collections.EconomicMap;
@@ -71,6 +72,7 @@ import com.oracle.svm.interpreter.metadata.InterpreterResolvedJavaMethod;
 import com.oracle.svm.interpreter.metadata.InterpreterResolvedJavaType;
 import com.oracle.svm.interpreter.metadata.InterpreterResolvedObjectType;
 import com.oracle.svm.interpreter.metadata.RuntimeLoadedClassHierarchy;
+import com.oracle.svm.interpreter.ristretto.compile.OSRTransitionNode;
 import com.oracle.svm.interpreter.ristretto.compile.RistrettoGraphBuilderPhase;
 import com.oracle.svm.interpreter.ristretto.compile.RistrettoGraphBuilderPlugins;
 import com.oracle.svm.interpreter.ristretto.compile.RistrettoInstalledCode;
@@ -99,7 +101,6 @@ import jdk.graal.compiler.core.CompilationWatchDog;
 import jdk.graal.compiler.core.CompilationWrapper;
 import jdk.graal.compiler.core.GraalCompiler;
 import jdk.graal.compiler.core.ProfileReplaySupport;
-import jdk.graal.compiler.core.common.PermanentBailoutException;
 import jdk.graal.compiler.core.target.Backend;
 import jdk.graal.compiler.debug.DebugContext;
 import jdk.graal.compiler.debug.GraalError;
@@ -137,7 +138,6 @@ import jdk.vm.ci.meta.Assumptions.ConcreteMethod;
 import jdk.vm.ci.meta.Assumptions.ConcreteSubtype;
 import jdk.vm.ci.meta.Assumptions.CallSiteTargetValue;
 import jdk.vm.ci.meta.Assumptions.LeafType;
-import jdk.vm.ci.meta.JavaKind;
 import jdk.vm.ci.meta.ResolvedJavaField;
 import jdk.vm.ci.meta.ResolvedJavaMethod;
 import jdk.vm.ci.meta.ResolvedJavaType;
@@ -151,8 +151,6 @@ public class RistrettoUtils {
      * jdk.vm.ci.runtime package into the interpreter module.
      */
     public static final int INVOCATION_ENTRY_BCI = -1;
-
-    private static OSRGetters osrGetters;
 
     /**
      * Forces the given type to be preserved in the native image and registered for runtime
@@ -252,65 +250,6 @@ public class RistrettoUtils {
             return DynamicHub.toClass(DynamicHubUtils.getHub(sharedType));
         }
         throw VMError.shouldNotReachHere("Unexpected declaring class for runtime Java declaring-class lookup: " + declaringClass);
-    }
-
-    /**
-     * Returns the preserved Ristretto OSR helper method that loads one interpreter local or lock
-     * object from the active OSR transfer state.
-     *
-     * The lookup is cached in {@link RistrettoUtils} instead of the OSR graph phase so the preserved
-     * helper API has a single owner. The cache is initialized lazily: resolving the helpers touches
-     * {@link DynamicHub#fromClass(Class)}, which must only happen when runtime compilation actually
-     * needs OSR helper methods.
-     */
-    public static ResolvedJavaMethod lookupOSRGetter(JavaKind kind, boolean lock) {
-        OSRGetters getters = osrGetters();
-        if (lock) {
-            return getters.lockObject();
-        }
-        switch (kind) {
-            case Int:
-                return getters.intLocal();
-            case Float:
-                return getters.floatLocal();
-            case Long:
-                return getters.longLocal();
-            case Double:
-                return getters.doubleLocal();
-            case Object:
-                return getters.objectLocal();
-            default:
-                throw new PermanentBailoutException("Unsupported Ristretto OSR local kind: %s", kind);
-        }
-    }
-
-    private static synchronized OSRGetters osrGetters() {
-        if (osrGetters == null) {
-            osrGetters = new OSRGetters(resolveOSRGetter("getIntLocal", "(I)I"),
-                            resolveOSRGetter("getFloatLocal", "(I)F"),
-                            resolveOSRGetter("getLongLocal", "(I)J"),
-                            resolveOSRGetter("getDoubleLocal", "(I)D"),
-                            resolveOSRGetter("getObjectLocal", "(I)Ljava/lang/Object;"),
-                            resolveOSRGetter("getLockObject", "(I)Ljava/lang/Object;"));
-        }
-        return osrGetters;
-    }
-
-    private static ResolvedJavaMethod resolveOSRGetter(String methodName, String descriptor) {
-        InterpreterResolvedObjectType osrSupportType = (InterpreterResolvedObjectType) DynamicHubUtils.getInterpreterType(DynamicHub.fromClass(RistrettoOSRSupport.class));
-        if (osrSupportType == null) {
-            throw VMError.shouldNotReachHere("Ristretto OSR support type is not preserved for runtime compilation.");
-        }
-        for (InterpreterResolvedJavaMethod method : osrSupportType.getAllDeclaredMethods()) {
-            if (method.getName().equals(methodName) && method.getSignature().toMethodDescriptor().equals(descriptor)) {
-                return RistrettoMethod.getOrCreate(method);
-            }
-        }
-        throw VMError.shouldNotReachHere("Could not find Ristretto OSR local getter " + methodName + descriptor + ".");
-    }
-
-    private record OSRGetters(ResolvedJavaMethod intLocal, ResolvedJavaMethod floatLocal, ResolvedJavaMethod longLocal,
-                    ResolvedJavaMethod doubleLocal, ResolvedJavaMethod objectLocal, ResolvedJavaMethod lockObject) {
     }
 
     /** Profile capture may resolve class names and requires a thread that permits class loading. */
@@ -430,7 +369,11 @@ public class RistrettoUtils {
         SnippetReflectionProvider snippetReflection = runtimeConfiguration.getProviders().getSnippetReflection();
         Assumption[] runtimeAssumptions = useDeoptimization ? copyRuntimeAssumptions(compilationResult, snippetReflection) : new Assumption[0];
         EconomicMap<Integer, Infopoint> relativeIpToInfopoint = collectInfopointsForDeopt(rMethod, compilationResult);
-        RistrettoInstalledCode installedCode = new RistrettoInstalledCode(rMethod, relativeIpToInfopoint, methodSpeculationLog);
+        SubstrateCompilationResult substrateResult = (SubstrateCompilationResult) compilationResult;
+        int osrMonitorCount = substrateResult.getOSRMonitorCount();
+        GraalError.guarantee(entryBCI < 0 || osrMonitorCount >= 0, "Missing OSR monitor count before installation");
+        RistrettoInstalledCode installedCode = new RistrettoInstalledCode(rMethod, entryBCI, compilationResult.getTotalFrameSize(), osrMonitorCount, relativeIpToInfopoint,
+                        methodSpeculationLog);
         if (compilationSpeculationLog.hasFailedSpeculation()) {
             return logDiscardedCompiledCode(rMethod, "because a speculation failed before installation");
         }
@@ -802,6 +745,13 @@ public class RistrettoUtils {
                     if (profileReplay != null && !hasUnsupportedRuntimeAssumption(result)) {
                         profileReplay.profileReplayEpilogue(debug, result, graph, profileProvider, compilationId, entryBCI, method);
                     }
+                    if (entryBCI >= 0 && RistrettoOptions.useDeoptimization()) {
+                        var transitions = graph.getNodes(OSRTransitionNode.TYPE);
+                        GraalError.guarantee(transitions.count() == 1, "Expected one OSR completion for stack admission");
+                        int monitorCount = transitions.first().getExpectedMonitorCount();
+                        GraalError.guarantee(monitorCount >= 0, "Missing OSR monitor count");
+                        result.setOSRMonitorCount(monitorCount);
+                    }
                     return result;
                 }
             }
@@ -1038,6 +988,9 @@ public class RistrettoUtils {
         /** Counts actual injections, excluding the assumptions-disabled retry. */
         public static final ThreadLocal<Integer> ForcedAssumptionInjectionCount = ThreadLocal.withInitial(() -> 0);
 
+        /** Adds test phases to the private compiler suites when graph preservation is enabled. */
+        public static final ThreadLocal<Consumer<Suites>> CustomizeCompilerSuites = new ThreadLocal<>();
+
         public static boolean shouldRememberGraph() {
             String prop = System.getProperty("com.oracle.svm.interpreter.ristretto.RistrettoUtils.PreserveLastCompiledGraph", "false");
             return Boolean.parseBoolean(prop);
@@ -1105,6 +1058,10 @@ public class RistrettoUtils {
                     TestingBackdoor.LastCompiledGraphAfterLowTierLowering.set((StructuredGraph) graph.copy(graph.getDebug()));
                 }
             });
+            Consumer<Suites> customizer = CustomizeCompilerSuites.get();
+            if (customizer != null) {
+                customizer.accept(suites);
+            }
         }
     }
 

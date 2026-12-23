@@ -130,6 +130,14 @@ public abstract class InterpreterSupport {
     }
 
     /**
+     * Whether the OSR transfer will check the remaining stack space for {@code method}. The
+     * compiler uses this to select where to emit the stack check for OSR entry.
+     */
+    public boolean hasOSRStackAdmission(@SuppressWarnings("unused") ResolvedJavaMethod method) {
+        return false;
+    }
+
+    /**
      * Returns whether {@code frameInfo} is a physical interpreter root that must be replaced with
      * source information for the interpreted guest method.
      */

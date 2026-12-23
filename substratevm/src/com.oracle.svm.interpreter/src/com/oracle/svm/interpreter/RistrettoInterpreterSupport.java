@@ -43,6 +43,8 @@ import com.oracle.svm.interpreter.metadata.profile.MethodProfile;
 
 import jdk.graal.compiler.api.replacements.Fold;
 
+import jdk.vm.ci.meta.ResolvedJavaMethod;
+
 /**
  * Communication boundary for the optional Ristretto JIT compiler.
  *
@@ -108,6 +110,9 @@ public interface RistrettoInterpreterSupport {
      * additionally have a method profile and allow leaving the interpreter before attempting OSR.
      */
     boolean useOSR();
+
+    /** Whether the OSR transfer checks the remaining stack space before entering this method. */
+    boolean hasOSRStackAdmission(ResolvedJavaMethod method);
 
     /**
      * Performs back-edge profiling and may divert execution to OSR-compiled code. The caller must

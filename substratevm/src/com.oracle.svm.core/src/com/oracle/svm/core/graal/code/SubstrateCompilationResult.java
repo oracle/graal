@@ -32,6 +32,15 @@ import jdk.graal.compiler.graph.NodeSourcePosition;
 public final class SubstrateCompilationResult extends SharedCompilationResult {
 
     private List<NodeSourcePosition> deoptimizationSourcePositions;
+    private int osrMonitorCount = -1;
+
+    public int getOSRMonitorCount() {
+        return osrMonitorCount;
+    }
+
+    public void setOSRMonitorCount(int count) {
+        osrMonitorCount = count;
+    }
 
     public SubstrateCompilationResult(CompilationIdentifier compilationId, String name) {
         super(compilationId, name);
@@ -51,5 +60,6 @@ public final class SubstrateCompilationResult extends SharedCompilationResult {
     public void resetForEmittingCode() {
         super.resetForEmittingCode();
         deoptimizationSourcePositions = null;
+        osrMonitorCount = -1;
     }
 }

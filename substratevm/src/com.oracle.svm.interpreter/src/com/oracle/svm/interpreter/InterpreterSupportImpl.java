@@ -440,6 +440,14 @@ public final class InterpreterSupportImpl extends InterpreterSupport {
     }
 
     @Override
+    public boolean hasOSRStackAdmission(ResolvedJavaMethod method) {
+        if (SubstrateOptions.useRistretto()) {
+            return RistrettoInterpreterSupport.singleton().hasOSRStackAdmission(method);
+        }
+        return super.hasOSRStackAdmission(method);
+    }
+
+    @Override
     public DeoptimizedFrame createInterpreterDeoptimizedFrame(SubstrateInstalledCode installedCode, Deoptimizer deoptimizer, CodePointer pc, FrameInfoQueryResult frameInfo,
                     CodeInfoQueryResult physicalFrame, boolean eager) {
         /*
@@ -734,7 +742,7 @@ public final class InterpreterSupportImpl extends InterpreterSupport {
             sb.append(") at ").append(frameInfo.getSourceReference());
             VMError.shouldNotReachHere(sb.toString());
         }
-        if (interpreterFrame.isHiddenFromStackWalking()) {
+        if (interpreterFrame.isTransferredToOSR()) {
             /*
              * A compiled OSR continuation leaves its replaced interpreter activation on the
              * physical stack. While that compiled continuation is the live logical frame, hide the

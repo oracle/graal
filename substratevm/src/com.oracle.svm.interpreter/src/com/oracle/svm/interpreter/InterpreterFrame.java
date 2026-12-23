@@ -73,11 +73,14 @@ import jdk.vm.ci.meta.JavaKind;
 public abstract class InterpreterFrame {
     private static final Unsafe UNSAFE = Unsafe.getUnsafe();
 
+    /** The concrete storage type whose arrays the compiled OSR entry reads by field offset. */
+    public static final Class<? extends InterpreterFrame> OSR_STORAGE_TYPE = HeapInterpreterFrame.class;
+
     // region Execution flag constants
 
     private static final int FORCE_STAY_IN_INTERPRETER = 1;
     private static final int USE_OSR = 1 << 1;
-    private static final int HIDDEN_FROM_STACK_WALKING = 1 << 2;
+    private static final int TRANSFERRED_TO_OSR = 1 << 2;
 
     // endregion Execution flag constants
 
@@ -538,6 +541,39 @@ public abstract class InterpreterFrame {
         return getLocalReference(localSlot);
     }
 
+    /** Checks compatibility with one compiled entry after storage eligibility was established. */
+    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
+    public boolean hasOSRLockCount(int expectedCount) {
+        return expectedCount >= 0 && getLockCount() == expectedCount;
+    }
+
+    /**
+     * Checks that compiled OSR can read this frame's storage and map its locks to monitor depths.
+     * Balanced and recursive acquisitions use a dense prefix. Frames with a different storage
+     * type or an unbalanced lock layout remain interpreted.
+     */
+    public boolean isEligibleForOSR() {
+        if (getClass() != OSR_STORAGE_TYPE) {
+            return false;
+        }
+        int activeLockCount = getLockCount();
+        Object[] locks = getLocks();
+        if (activeLockCount < 0 || activeLockCount > locks.length) {
+            return false;
+        }
+        for (int i = 0; i < activeLockCount; i++) {
+            if (locks[i] == null) {
+                return false;
+            }
+        }
+        for (int i = activeLockCount; i < locks.length; i++) {
+            if (locks[i] != null) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     int getLocalReturnAddress(long localSlot) {
         Object result = getLocalReference(localSlot);
         assert result != null;
@@ -763,20 +799,22 @@ public abstract class InterpreterFrame {
 
     // endregion Lock accessors
 
-    // region Stack walking
+    // region OSR handoff
 
     /**
-     * Marks this frame so that stack walking omits it.
+     * Marks this frame as retired for a committed OSR transfer. The OSR continuation owns
+     * monitor cleanup, and stack walking omits this frame.
      */
-    public void hideFromStackWalking() {
-        setFlags((byte) (getFlags() | HIDDEN_FROM_STACK_WALKING));
+    @Uninterruptible(reason = Uninterruptible.CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
+    public void markTransferredToOSR() {
+        setFlags((byte) (getFlags() | TRANSFERRED_TO_OSR));
     }
 
-    boolean isHiddenFromStackWalking() {
-        return (getFlags() & HIDDEN_FROM_STACK_WALKING) != 0;
+    boolean isTransferredToOSR() {
+        return (getFlags() & TRANSFERRED_TO_OSR) != 0;
     }
 
-    // endregion Stack walking
+    // endregion OSR handoff
 
     // region Constant pool accessors
 

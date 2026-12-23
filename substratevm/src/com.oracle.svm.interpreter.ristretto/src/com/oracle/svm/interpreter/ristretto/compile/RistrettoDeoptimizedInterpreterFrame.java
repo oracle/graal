@@ -278,10 +278,16 @@ public class RistrettoDeoptimizedInterpreterFrame extends DeoptimizedFrame {
             case Void, Illegal -> throw VMError.shouldNotReachHere("Unexpected pending return kind: " + pendingReturnKind);
         };
 
+        discardPendingReturnValue();
+        return result;
+    }
+
+    /** A failed recovery frame cannot hand its pending call result to a caller frame. */
+    @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
+    void discardPendingReturnValue() {
         pendingReturnKind = JavaKind.Illegal;
         pendingPrimitiveReturnValue = 0;
         pendingObjectReturnValue = null;
-        return result;
     }
 
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
