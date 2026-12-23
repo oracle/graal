@@ -68,7 +68,7 @@ suite = {
             {
                 "name": "barista",
                 "subdir": False,
-                "version": "0.8.3",
+                "version": "0.8.4",
                 "foreign": True, # barista is not an mx suite
                 "dynamic": True,
                 "urls": [
