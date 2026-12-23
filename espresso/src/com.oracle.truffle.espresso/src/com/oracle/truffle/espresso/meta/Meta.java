@@ -45,7 +45,6 @@ import static com.oracle.truffle.espresso.impl.EspressoClassLoadingException.wra
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashSet;
-import java.util.Map;
 import java.util.Set;
 
 import com.oracle.truffle.api.CompilerAsserts;
@@ -71,7 +70,6 @@ import com.oracle.truffle.espresso.impl.EspressoClassLoadingException;
 import com.oracle.truffle.espresso.impl.Field;
 import com.oracle.truffle.espresso.impl.Klass;
 import com.oracle.truffle.espresso.impl.Method;
-import com.oracle.truffle.espresso.impl.ModuleTable;
 import com.oracle.truffle.espresso.impl.ObjectKlass;
 import com.oracle.truffle.espresso.impl.PrimitiveKlass;
 import com.oracle.truffle.espresso.impl.jvmci.JVMCIUtils;
@@ -79,7 +77,6 @@ import com.oracle.truffle.espresso.runtime.EspressoContext;
 import com.oracle.truffle.espresso.runtime.EspressoException;
 import com.oracle.truffle.espresso.runtime.staticobject.StaticObject;
 import com.oracle.truffle.espresso.shared.meta.KnownTypes;
-import com.oracle.truffle.espresso.substitutions.JImageExtensions;
 import com.oracle.truffle.espresso.substitutions.JavaType;
 import com.oracle.truffle.espresso.vm.InterpreterToVM;
 
@@ -855,18 +852,12 @@ public final class Meta extends ContextAccessImpl
             java_lang_Module = knownKlass(Types.java_lang_Module);
             java_lang_Module_name = java_lang_Module.requireDeclaredField(Names.name, Types.java_lang_String);
             java_lang_Module_loader = java_lang_Module.requireDeclaredField(Names.loader, Types.java_lang_ClassLoader);
-            java_lang_Module_descriptor = java_lang_Module.requireDeclaredField(Names.descriptor, Types.java_lang_module_ModuleDescriptor);
             java_lang_Module_0entry = java_lang_Module.requireHiddenField(Names.HIDDEN_entry);
-            java_lang_module_ModuleDescriptor = knownKlass(Types.java_lang_module_ModuleDescriptor);
-            java_lang_module_ModuleDescriptor_packages = java_lang_module_ModuleDescriptor.requireDeclaredField(Names.packages, Types.java_util_Set);
         } else {
             java_lang_Module = null;
             java_lang_Module_name = null;
             java_lang_Module_loader = null;
-            java_lang_Module_descriptor = null;
             java_lang_Module_0entry = null;
-            java_lang_module_ModuleDescriptor = null;
-            java_lang_module_ModuleDescriptor_packages = null;
         }
 
         java_lang_Record = diff() //
@@ -1304,30 +1295,9 @@ public final class Meta extends ContextAccessImpl
                             .requireDeclaredMethod(Names.getHostException, Signatures.Object);
         }
 
-        JImageExtensions jImageExtensions = getLanguage().getJImageExtensions();
-        if (jImageExtensions != null && getJavaVersion().java9OrLater()) {
-            for (Map.Entry<String, Set<String>> entry : jImageExtensions.getExtensions().entrySet()) {
-                Symbol<Name> name = getNames().lookup(entry.getKey());
-                if (name == null) {
-                    continue;
-                }
-                ModuleTable.ModuleEntry moduleEntry = getRegistries().findUniqueModule(name);
-                if (moduleEntry != null) {
-                    extendModulePackages(moduleEntry, entry.getValue());
-                }
-            }
-        }
-
         // Continuations
         boolean continuumSupport = getLanguage().isContinuumEnabled();
         this.continuum = continuumSupport ? new ContinuumSupport() : null;
-    }
-
-    private void extendModulePackages(ModuleTable.ModuleEntry moduleEntry, Set<String> extraPackages) {
-        StaticObject moduleDescriptor = java_lang_Module_descriptor.getObject(moduleEntry.module());
-        StaticObject origPackages = java_lang_module_ModuleDescriptor_packages.getObject(moduleDescriptor);
-        StaticObject newPackages = extendedStringSet(origPackages, extraPackages);
-        java_lang_module_ModuleDescriptor_packages.setObject(moduleDescriptor, newPackages);
     }
 
     public @JavaType(Set.class) StaticObject extendedStringSet(@JavaType(Set.class) StaticObject original, Collection<String> extraStrings) {
@@ -1484,10 +1454,7 @@ public final class Meta extends ContextAccessImpl
     public final ObjectKlass java_lang_Module;
     public final Field java_lang_Module_name;
     public final Field java_lang_Module_loader;
-    public final Field java_lang_Module_descriptor;
     public final Field java_lang_Module_0entry;
-    public final ObjectKlass java_lang_module_ModuleDescriptor;
-    public final Field java_lang_module_ModuleDescriptor_packages;
 
     public final ObjectKlass java_lang_Record;
     public final ObjectKlass java_lang_reflect_RecordComponent;

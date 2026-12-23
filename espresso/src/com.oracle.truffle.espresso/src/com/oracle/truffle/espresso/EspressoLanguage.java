@@ -90,7 +90,6 @@ import com.oracle.truffle.espresso.runtime.OS;
 import com.oracle.truffle.espresso.runtime.staticobject.StaticObject;
 import com.oracle.truffle.espresso.runtime.staticobject.StaticObject.StaticObjectFactory;
 import com.oracle.truffle.espresso.shared.meta.SymbolPool;
-import com.oracle.truffle.espresso.substitutions.JImageExtensions;
 import com.oracle.truffle.espresso.substitutions.Substitutions;
 import com.oracle.truffle.espresso.substitutions.standard.Target_sun_misc_Unsafe.CompactGuestFieldOffsetStrategy;
 import com.oracle.truffle.espresso.substitutions.standard.Target_sun_misc_Unsafe.GraalGuestFieldOffsetStrategy;
@@ -172,8 +171,6 @@ public final class EspressoLanguage extends TruffleLanguage<EspressoContext> imp
     // endregion Preinit and sharing
 
     @CompilationFinal private volatile boolean fullyInitialized;
-
-    @CompilationFinal private JImageExtensions jImageExtensions;
 
     @CompilationFinal private GuestFieldOffsetStrategy guestFieldOffsetStrategy;
 
@@ -895,10 +892,6 @@ public final class EspressoLanguage extends TruffleLanguage<EspressoContext> imp
                 getThreadLocalState().enableSingleStepping();
             }
         }
-    }
-
-    public JImageExtensions getJImageExtensions() {
-        return jImageExtensions;
     }
 
     public GuestFieldOffsetStrategy getGuestFieldOffsetStrategy() {

@@ -1089,7 +1089,6 @@ public class EspressoSymbols {
         public static final Symbol<Name> platformClassLoader = SYMBOLS.putName("platformClassLoader");
         public static final Symbol<Name> bootModules = SYMBOLS.putName("bootModules");
         public static final Symbol<Name> platformModules = SYMBOLS.putName("platformModules");
-        public static final Symbol<Name> descriptor = SYMBOLS.putName("descriptor");
         public static final Symbol<Name> ofSystem = SYMBOLS.putName("ofSystem");
         public static final Symbol<Name> defineModule = SYMBOLS.putName("defineModule");
         public static final Symbol<Name> transformedByAgent = SYMBOLS.putName("transformedByAgent");

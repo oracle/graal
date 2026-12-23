@@ -44,7 +44,6 @@ import com.oracle.truffle.espresso.classfile.descriptors.ByteSequence;
 import com.oracle.truffle.espresso.classfile.descriptors.Symbol;
 import com.oracle.truffle.espresso.classfile.descriptors.Type;
 import com.oracle.truffle.espresso.meta.EspressoError;
-import com.oracle.truffle.espresso.substitutions.JImageExtensions;
 
 public final class Classpath {
     public static final String JAVA_BASE = "java.base";
@@ -66,7 +65,7 @@ public final class Classpath {
             if (context.getJavaVersion().modulesEnabled()) {
                 JImageHelper helper = context.createJImageHelper(name);
                 if (helper != null) {
-                    return new Modules(pathFile, helper, context.getLanguage().getJImageExtensions());
+                    return new Modules(pathFile, helper);
                 }
             }
             try {
@@ -200,12 +199,10 @@ public final class Classpath {
     static final class Modules extends ClasspathEntry {
         private final File file;
         private final JImageHelper helper;
-        private final JImageExtensions extensions;
 
-        Modules(File file, JImageHelper helper, JImageExtensions extensions) {
+        Modules(File file, JImageHelper helper) {
             this.file = file;
             this.helper = helper;
-            this.extensions = extensions;
         }
 
         @Override
@@ -215,13 +212,7 @@ public final class Classpath {
 
         @Override
         public ClasspathFile readFile(ByteSequence archiveName) {
-            byte[] classBytes = null;
-            if (this.extensions != null) {
-                classBytes = extensions.getClassBytes(archiveName);
-            }
-            if (classBytes == null) {
-                classBytes = helper.getClassBytes(archiveName);
-            }
+            byte[] classBytes = helper.getClassBytes(archiveName);
             if (classBytes == null) {
                 return null;
             }
@@ -335,7 +326,7 @@ public final class Classpath {
         return null;
     }
 
-    public static byte[] readZipEntry(ZipFile zipFile, ZipEntry zipEntry) throws IOException {
+    private static byte[] readZipEntry(ZipFile zipFile, ZipEntry zipEntry) throws IOException {
         final byte[] bytes = new byte[(int) zipEntry.getSize()];
         try (InputStream zipStream = new BufferedInputStream(zipFile.getInputStream(zipEntry), bytes.length)) {
             int offset = 0;
