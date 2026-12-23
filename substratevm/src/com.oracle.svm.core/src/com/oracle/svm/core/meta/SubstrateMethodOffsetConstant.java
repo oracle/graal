@@ -33,8 +33,8 @@ import com.oracle.svm.guest.staging.core.graal.KnownIntrinsics;
 import com.oracle.svm.guest.staging.meta.MethodOffset;
 
 /**
- * Constant for the offset of a compiled method from the {@link KnownIntrinsics#codeBase()}. The
- * value is patched when writing the image.
+ * Constant for the offset of a compiled method (or its PLT stub) from the
+ * {@link KnownIntrinsics#codeBase()}. The value is patched when writing the image.
  */
 public final class SubstrateMethodOffsetConstant implements SubstrateMethodRefConstant {
 

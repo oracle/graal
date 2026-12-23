@@ -272,6 +272,11 @@ public final class CodeInfoAccess {
         return ((UnsignedWord) ip).subtract((UnsignedWord) impl.getCodeStart()).belowThan(impl.getCodeSize());
     }
 
+    /**
+     * Converts a runtime code pointer to the relative IP used by code info encodings.
+     *
+     * @see CodeInfoImpl#getRelativeIPOffset()
+     */
     @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)
     public static long relativeIP(CodeInfo info, CodePointer ip) {
         assert contains(info, ip);

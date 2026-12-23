@@ -41,8 +41,11 @@ import com.oracle.svm.shared.singletons.traits.SingletonTraits;
  * and the target has a GOT entry. This ensures calls through heap references use
  * dynamic method resolution.
  *
- * Targets without GOT entries keep direct references. Absolute pointers that prohibit
- * PLT rewriting also keep the direct method address.
+ * Targets without GOT entries keep direct references. Method pointers and offsets that
+ * prohibit PLT rewriting also keep direct references.
+ *
+ * Code compression uses the PLT stub to intercept calls to compressed code and trigger decompression.
+ * After decompression, the PLT stub jumps through the updated GOT entry to the decompressed method.
  */
 @SingletonTraits(access = BuildtimeAccessOnly.class, layeredCallbacks = NoLayeredCallbacks.class, other = DisallowLayered.class)
 class PLTGOTMethodRefTargetProvider extends MethodRefTargetProvider {

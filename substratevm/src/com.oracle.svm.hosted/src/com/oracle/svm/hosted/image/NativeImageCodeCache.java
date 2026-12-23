@@ -222,7 +222,7 @@ public abstract class NativeImageCodeCache {
     }
 
     public int getCodeAreaCompilationCount() {
-        return getOrderedCompilations().size();
+        return getCodeAreaCompilations().size();
     }
 
     public void setCodeAreaSize(int size) {
@@ -281,6 +281,10 @@ public abstract class NativeImageCodeCache {
         return orderedCompilations;
     }
 
+    public List<Pair<HostedMethod, CompilationResult>> getCodeAreaCompilations() {
+        return getOrderedCompilations();
+    }
+
     /**
      * Builds the image-wide data section's emitted-item view for resolving
      * {@link DataSectionReference data-section references} after merging all per-compilation data
@@ -294,7 +298,7 @@ public abstract class NativeImageCodeCache {
      * Returns those compilations for which the image should contain symbols.
      */
     public List<Pair<HostedMethod, CompilationResult>> getCompilationsWithSymbols() {
-        return getOrderedCompilations();
+        return getCodeAreaCompilations();
     }
 
     public abstract int codeSizeFor(HostedMethod method);
@@ -310,6 +314,11 @@ public abstract class NativeImageCodeCache {
         closeDataSection(dataSection);
     }
 
+    /**
+     * Records constant origins before the callback merges each compilation's data and empties its data section.
+     * The compression cache routes data to two sections through this single deterministic traversal.
+     * This preserves the constant origins used during image-heap discovery.
+     */
     protected final void collectConstants(List<Pair<HostedMethod, CompilationResult>> compilations, BiConsumer<HostedMethod, CompilationResult> collectData) {
         DeadlockWatchdog watchdog = ImageSingletons.lookup(DeadlockWatchdog.class);
         for (Pair<HostedMethod, CompilationResult> pair : compilations) {

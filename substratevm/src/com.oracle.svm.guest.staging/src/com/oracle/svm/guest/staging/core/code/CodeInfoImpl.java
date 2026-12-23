@@ -198,6 +198,8 @@ public interface CodeInfoImpl extends CodeInfo {
     /**
      * An offset that enables us to store code in different memory regions while keeping the code
      * info encoding as if it were part of a single continuous memory region.
+     * Code compression uses this offset to share a code info encoding between a {@link CodeInfo}
+     * for non-compressed AOT-compiled code and one for decompressed AOT-compiled code.
      */
     @RawField
     UnsignedWord getRelativeIPOffset();
@@ -354,7 +356,7 @@ public interface CodeInfoImpl extends CodeInfo {
     void setIsAOTImageCode(boolean value);
 
     /**
-     * Whether this structure represents AOT-compiled code in an image.
+     * Whether this structure represents AOT-compiled image code. This also returns true for AOT-compiled decompressed code.
      */
     @RawField
     boolean getIsAOTImageCode();
@@ -364,8 +366,9 @@ public interface CodeInfoImpl extends CodeInfo {
 
     /**
      * If this structure represents {@linkplain #getIsAOTImageCode() image code}, the successor in
-     * the linked list of such structures if any, otherwise {@code null}. A successor must use
-     * higher {@linkplain #getMethodTableFirstId() method ids} than this structure.
+     * the linked list of such structures if any, otherwise {@code null}. A successor from another
+     * image layer must use higher {@linkplain #getMethodTableFirstId() method ids}. With code
+     * compression, non-compressed and decompressed code share the same method table.
      */
     @RawField
     CodeInfo getNextImageCodeInfo();

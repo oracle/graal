@@ -714,6 +714,8 @@ public abstract class NativeImage extends AbstractImage {
      * locations. Frequent other locations to patch are in {@linkplain SubstrateAccessor reflection
      * accessors}, {@linkplain JNIAccessibleMethod JNI accessors} and in
      * {@link FunctionPointerHolder}.
+     * {@link MethodPointer}s that permit PLT rewriting can be changed to refer to their target
+     * method's PLT stub instead.
      *
      * With {@link SubstrateOptions#useRelativeCodePointers()}, virtual dispatch tables contain
      * offsets relative to a code base address and so do not need to be patched at runtime, which

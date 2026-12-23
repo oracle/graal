@@ -136,6 +136,24 @@ public class ImageCodeInfo {
     }
 
     @Platforms(Platform.HOSTED_ONLY.class)
+    public void setSharedEncodingFrom(ImageCodeInfo source) {
+        assert codeInfoIndex == null : "already initialized";
+        codeInfoIndex = source.codeInfoIndex;
+        codeInfoEncodings = source.codeInfoEncodings;
+        codeInfoIndexEntriesPerBlock = source.codeInfoIndexEntriesPerBlock;
+        codeInfoDefaultFrameInfoIndexes = source.codeInfoDefaultFrameInfoIndexes;
+        referenceMapEncoding = source.referenceMapEncoding;
+        frameInfoEncodings = source.frameInfoEncodings;
+        objectConstants = source.objectConstants;
+        classes = source.classes;
+        memberNames = source.memberNames;
+        otherStrings = source.otherStrings;
+        methodTable = source.methodTable;
+        methodTableFirstId = source.methodTableFirstId;
+        methodTableEntryCount = source.methodTableEntryCount;
+    }
+
+    @Platforms(Platform.HOSTED_ONLY.class)
     public void registerAsImmutable(Feature.AfterCompilationAccess config) {
         config.registerAsImmutable(this);
         config.registerAsImmutable(codeInfoIndex);

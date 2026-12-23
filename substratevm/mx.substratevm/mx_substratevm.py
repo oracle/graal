@@ -262,6 +262,7 @@ class Tags(set):
         raise AttributeError
 
 GraalTags = Tags([
+    'codecompression_smoketest',
     'helloworld',
     'terminus',
     'debuginfotest',
@@ -533,6 +534,18 @@ def svm_gate_body(args, tasks):
                 # GR-82520: Run-time class loading in an image without foreign function support must
                 # not touch its foreign-functions singleton when the analysis did not reach it.
                 helloworld(svm_experimental_options(['-H:+RuntimeClassLoading', '-H:-ForeignAPISupport']) + args.extra_image_builder_arguments)
+
+    if platform_name() in ('linux-amd64', 'linux-aarch64'):
+        with Task('Code Compression and PLT/GOT HelloWorld', tasks, tags=[GraalTags.codecompression_smoketest]) as t:
+            if t:
+                # Test basic PLT/GOT functionality first
+                helloworld(['--output-path', join(svmbuild_dir(suite), 'pltgot-smoketest-helloworld')]
+                           + IMAGE_ASSERTION_FLAGS + args.extra_image_builder_arguments
+                           + ['--features=com.oracle.svm.hosted.pltgot.IdentityMethodAddressResolverFeature']
+                           + svm_experimental_options(['-H:+EnablePLTGOT']))
+                helloworld(['--output-path', join(svmbuild_dir(suite), 'codecompression-smoketest-helloworld')]
+                           + IMAGE_ASSERTION_FLAGS + args.extra_image_builder_arguments
+                           + svm_experimental_options(['-H:+EnableCodeCompression']))
 
     with Task('terminus helloworld', tasks, tags=[GraalTags.terminus]) as t:
         if t: _run_terminus_gate(args)

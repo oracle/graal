@@ -149,6 +149,12 @@
         "linux:amd64:jdk-latest": tier2 + partial(2) + gdb("14.2") + t("40:00"),
       },
     }),
+    "codecompression-smoketest": mxgate("build,codecompression_smoketest") + t("45:00") + task_spec({
+      environment+: {COMPONENTS: "ni", NATIVE_IMAGES: "false", DYNAMIC_IMPORTS: "", DEFAULT_DYNAMIC_IMPORTS: ""},
+    }) + platform_spec(no_jobs) + platform_spec({
+      "linux:amd64:jdk-latest": tier3,
+      "linux:aarch64:jdk-latest": sg.daily + task_spec({notify_emails+: ["peter.hofer@oracle.com"]}),
+    }),
     "standalone-pointsto-unittests": mxgate("build,standalone_pointsto_unittests") + standalone_pointsto_deps + platform_spec(no_jobs) + platform_spec({
       "linux:amd64:jdk-latest": tier2 + t("20:00"),
     }),

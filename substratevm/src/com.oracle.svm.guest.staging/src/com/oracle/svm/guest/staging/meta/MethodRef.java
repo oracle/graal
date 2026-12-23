@@ -30,9 +30,15 @@ import org.graalvm.word.WordBase;
 
 /**
  * A reference to a method target. Subtypes are instantiated for specific target methods during the
- * image build and embedded in image heap objects, for example, in dispatch tables. For the image,
- * the references are turned into addresses or offsets which can be used to invoke the target
- * method.
+ * image build and embedded in image heap objects, for example, in dispatch tables, or wrapped in
+ * compiler constants.
+ *
+ * When a target method call is redirected through PLT/GOT (if it {@link MethodRef#permitsRewriteToPLT()}),
+ * the address or offset refers to a PLT stub instead of the target method's code.
+ * On the first call, the PLT stub calls the method resolver (unless the target was marked for direct initialization),
+ * which may update the GOT entry so that future calls bypass the resolver.
+ * The reference itself always refers to the PLT stub.
+ * See {@code com.oracle.svm.core.pltgot.MethodAddressResolver} for more information on method resolution.
  *
  * Instances are created and their target methods resolved through
  * {@code com.oracle.svm.core.meta.MethodRefSupport} at image build time.

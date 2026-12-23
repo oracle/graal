@@ -54,9 +54,8 @@ public final class AMD64CGlobalDataIndirectLoadAddressOp extends AMD64CGlobalDat
     @Override
     protected AMD64Address emitLoadAddress(AMD64MacroAssembler masm, int position) {
         /*
-         * Create a different kind of Reference compared to regular CGlobalData access because we
-         * don't want to emit a linker relocation for the address offset, but instead patch it
-         * directly.
+         * Patch the CGlobalData offset directly instead of emitting a linker relocation.
+         * Note: code compression needs this offset to be patched before the code is compressed.
          */
         var addressAnnotation = new CGlobalDataIndirectReference(dataInfo);
         return new AMD64Address(asRegister(runtimeBaseAddress), Register.None, Stride.S1, 0, addressAnnotation, position);

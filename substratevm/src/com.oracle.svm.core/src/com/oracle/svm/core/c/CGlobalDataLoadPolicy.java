@@ -36,6 +36,12 @@ import com.oracle.svm.shared.singletons.traits.SingletonTraits;
 import org.graalvm.nativeimage.Platform;
 import org.graalvm.nativeimage.Platforms;
 
+/**
+ * Selects which methods (compilation roots) should load CGlobalData via the image heap.
+ * This avoids linker relocations in their compiled code.
+ * Such relocations are not possible with code compression, for example.
+ * External symbols still require relocations in their CGlobalData slots.
+ */
 @Platforms(Platform.HOSTED_ONLY.class)
 @SingletonTraits(access = BuiltinTraits.BuildtimeAccessOnly.class, layeredCallbacks = NoLayeredCallbacks.class)
 public final class CGlobalDataLoadPolicy {

@@ -29,7 +29,8 @@ import org.graalvm.nativeimage.Platforms;
 
 /**
  * Reference to CGlobalData, accessed indirectly through the image heap. Use to avoid emitting a
- * dynamic linker relocation. Final address is computed at runtime by reading the CGlobalData base
+ * dynamic linker relocation, for example in compressed code (when code compression is enabled).
+ * Final address is computed at runtime by reading the CGlobalData base
  * address from the image heap and adding a relative offset to it.
  */
 @Platforms(Platform.HOSTED_ONLY.class)
