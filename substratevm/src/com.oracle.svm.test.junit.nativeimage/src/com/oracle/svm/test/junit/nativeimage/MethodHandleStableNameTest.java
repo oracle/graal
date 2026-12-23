@@ -38,6 +38,8 @@ import java.lang.constant.ConstantDescs;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
+import java.lang.invoke.StringConcatException;
+import java.lang.invoke.StringConcatFactory;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.Collections;
@@ -145,6 +147,7 @@ public class MethodHandleStableNameTest {
                 processor = processorClass.getMethod("singleton").invoke(null);
                 isNameAlwaysStable = processorClass.getMethod("isNameAlwaysStable", String.class);
                 testBoundConstants();
+                testStringConcat();
                 testOpaqueValues();
                 testWarmUp();
                 testDelegatingHandles();
@@ -187,6 +190,21 @@ public class MethodHandleStableNameTest {
             assertDuplicates(duplicate, copy);
             assertFalse(duplicate, isNameAlwaysStable(duplicate));
             assertFalse(copy, isNameAlwaysStable(copy));
+        }
+
+        private void testStringConcat() throws ReflectiveOperationException, StringConcatException {
+            MethodType type = MethodType.methodType(String.class, int.class, String.class, double.class);
+            String first = invokerName(concat(type, "\u0001:\u0001:\u0001"));
+            assertTrue(first, isNameAlwaysStable(first));
+            String different = invokerName(concat(type, "\u0001-\u0001-\u0001"));
+            assertTrue(different, isNameAlwaysStable(different));
+            assertNotEquals(baseName(first), baseName(different));
+            String same = invokerName(concat(type, "\u0001:\u0001:\u0001"));
+            assertDuplicates(first, same);
+        }
+
+        private static MethodHandle concat(MethodType type, String recipe) throws StringConcatException {
+            return StringConcatFactory.makeConcatWithConstants(MethodHandles.lookup(), "concat", type, recipe).dynamicInvoker();
         }
 
         /** Naming does not read values that cannot identify an invoker, and never reports them stable. */
