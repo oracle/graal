@@ -41,6 +41,8 @@ import com.oracle.svm.guest.staging.core.heap.ObjectHeader;
 import com.oracle.svm.guest.staging.core.hub.DynamicHub;
 import com.oracle.svm.guest.staging.core.hub.LayoutEncoding;
 import com.oracle.svm.core.thread.VMOperation;
+import com.oracle.svm.sdk.staging.layeredimage.LayeredCompilationBehavior;
+import com.oracle.svm.sdk.staging.layeredimage.LayeredCompilationBehavior.Behavior;
 import com.oracle.svm.shared.Uninterruptible;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.AllAccess;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.SingleLayer;
@@ -118,11 +120,15 @@ public final class PinnedObjectSupportImpl extends AbstractPinnedObjectSupport {
      * memory of unreachable objects directly, without requiring a second, deferred step like with
      * {@link Cleaner}. In order to limit heap fragmentation, objects that are allocated around the
      * same time should have similar lifetimes.
+     * <p>
+     * Compile both pinned allocation entry points in the initial layer so that the shared
+     * allocation code sees the pinned allocator's chunk allocation override.
      *
      * @see #addressOfPinnedObject
      */
     @Override
     @SuppressWarnings("unchecked")
+    @LayeredCompilationBehavior(Behavior.PINNED_TO_INITIAL_LAYER)
     public <T> T allocateInstance(Class<T> clazz) throws InstantiationException {
         if (SubstrateOptions.useEpsilonGC()) {
             return (T) Unsafe.getUnsafe().allocateInstance(clazz);
@@ -143,6 +149,7 @@ public final class PinnedObjectSupportImpl extends AbstractPinnedObjectSupport {
      * @see #addressOfPinnedArrayElement
      */
     @Override
+    @LayeredCompilationBehavior(Behavior.PINNED_TO_INITIAL_LAYER)
     public Object newArray(Class<?> componentType, int length) {
         if (SubstrateOptions.useEpsilonGC()) {
             return Array.newInstance(componentType, length);

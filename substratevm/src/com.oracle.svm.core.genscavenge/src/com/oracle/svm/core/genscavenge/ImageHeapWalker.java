@@ -41,6 +41,8 @@ import com.oracle.svm.core.genscavenge.AlignedHeapChunk.AlignedHeader;
 import com.oracle.svm.core.genscavenge.UnalignedHeapChunk.UnalignedHeader;
 import com.oracle.svm.guest.staging.core.heap.Heap;
 import com.oracle.svm.guest.staging.core.heap.ObjectVisitor;
+import com.oracle.svm.sdk.staging.layeredimage.LayeredCompilationBehavior;
+import com.oracle.svm.sdk.staging.layeredimage.LayeredCompilationBehavior.Behavior;
 import com.oracle.svm.shared.util.UnsignedUtils;
 
 public final class ImageHeapWalker {
@@ -98,6 +100,8 @@ public final class ImageHeapWalker {
         }
     }
 
+    /* An extension can pass visitors that the initial layer's own heap walks never use. */
+    @LayeredCompilationBehavior(Behavior.PINNED_TO_INITIAL_LAYER)
     @NeverInline("Not performance critical")
     @Uninterruptible(reason = "Forced inlining (StoredContinuation objects must not move).")
     static void walkPartition(Object firstObject, Object lastObject, ObjectVisitor visitor, boolean alignedChunks) {
