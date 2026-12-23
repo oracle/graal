@@ -52,6 +52,7 @@ The following language implementations exist already (in alphabetical order):
 * [TruffleMATE](https://github.com/charig/TruffleMATE), a Smalltalk with a completely reified runtime system.
 * [TrufflePascal](https://github.com/Aspect26/TrufflePascal/), a Pascal interpreter.
 * [TrufflePascal (Bytecode DSL)](https://github.com/d45h71/TrufflePascal), a Pascal implementation using the Truffle Bytecode DSL.
+* [truffle-scheme](https://github.com/omarjatoi/truffle-scheme), an implementation of R7RS-small Scheme with proper tail calls and re-entrant continuations, using the Truffle Bytecode DSL.
 * [ZipPy](https://github.com/securesystemslab/zippy), a Python implementation.
 
 
