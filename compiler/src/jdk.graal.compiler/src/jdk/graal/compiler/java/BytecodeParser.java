@@ -4865,14 +4865,13 @@ public abstract class BytecodeParser extends CoreProvidersDelegate implements Gr
         if (calleeInOOMEBlock) {
             return true;
         }
-        if (currentBlock != null) {
-            BciBlock dispatchBlock = currentBlock.exceptionDispatchBlock();
-            while (dispatchBlock instanceof ExceptionDispatchBlock edb) {
-                ExceptionHandler handler = edb.handler;
-                if (handler != null && catchTypeIncludesOOME(handler)) {
+        if (currentBlock != null && blockMap.exceptionHandlers != null) {
+            int currentBci = bci();
+            // A catch-all cleanup can shadow an enclosing OOME handler in the dispatch graph.
+            for (ExceptionHandler handler : blockMap.exceptionHandlers) {
+                if (handler.getStartBCI() <= currentBci && currentBci < handler.getEndBCI() && catchTypeIncludesOOME(handler)) {
                     return true;
                 }
-                dispatchBlock = edb.getSuccessorCount() > 1 ? edb.getSuccessor(1) : null;
             }
         }
         return false;

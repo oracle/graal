@@ -148,11 +148,16 @@ public class InjectLoopCounterStampsPhase extends BasePhase<CoreProviders> {
         final int bits = initStampBaseIV.getBits();
         final boolean isLimitCheckedIV = (iv == counted.getLimitCheckedIV());
         if (isLimitCheckedIV) {
-            boolean canBeNegative = iv instanceof DerivedInductionVariable && initStampBaseIV.canBeNegative();
+            boolean canBeNegative = iv instanceof DerivedInductionVariable &&
+                            (initStampBaseIV.canBeNegative() || rootIV.direction() == Direction.Down &&
+                                            (extremumStamp.canBeNegative() || rootIV.constantStride() < -extremumStamp.lowerBound()));
             /*
              * While we would like to use the helper of the counted loop, the basic IV we are
              * dealing with here might be in the range [NEG:POS] while the IV that is limit checked
-             * is only positive. We have to adjust for that.
+             * does not cross zero. We have to adjust for that. A descending root can cross zero at
+             * its extremum or in the final update included by getBoundStamp. Compare the stride
+             * against the negated non-negative bound to avoid overflowing an extremum-plus-stride
+             * calculation.
              *
              * Inverted unsigned loops additionally require the loop body IV and the checked IV to
              * stay within the same signedness regime. If that precondition is violated, unsigned

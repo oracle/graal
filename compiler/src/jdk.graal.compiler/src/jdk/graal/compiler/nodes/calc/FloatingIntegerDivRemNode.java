@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2021, 2022, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2021, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -123,33 +123,26 @@ public abstract class FloatingIntegerDivRemNode<OP> extends BinaryArithmeticNode
         return !SignedDivNode.divisionIsJVMSCompliant(x, y, divisionOverflowIsJVMSCompliant);
     }
 
+    /**
+     * Returns whether this operation is unreachable because its guard always deoptimizes or is on
+     * a dead branch.
+     */
+    public boolean isUnreachableByGuard() {
+        GuardingNode guard = getGuard();
+        if (guard instanceof GuardNode floating) {
+            return floating.willDeoptUnconditionally();
+        }
+        if (guard instanceof FixedGuardNode fixed) {
+            return fixed.willDeoptUnconditionally();
+        }
+        return guard instanceof AbstractBeginNode begin && begin.predecessor() instanceof IfNode ifGuard && ifGuard.successorWillBeEliminated(begin);
+    }
+
     @Override
     public boolean verifyNode() {
-        /*
-         * Special case unconditionally deopting rem operations: Other optimziations can lead to
-         * graphs where the rem operation will unconditionally deopt.
-         */
-        boolean guardWillAlwaysDeopt = false;
-        if (getGuard() != null) {
-            GuardingNode guard = getGuard();
-            if (guard instanceof GuardNode && ((GuardNode) guard).willDeoptUnconditionally()) {
-                guardWillAlwaysDeopt = true;
-            } else if (guard instanceof FixedGuardNode && ((FixedGuardNode) guard).willDeoptUnconditionally()) {
-                guardWillAlwaysDeopt = true;
-            } else if (guard instanceof AbstractBeginNode) {
-                AbstractBeginNode abn = (AbstractBeginNode) guard;
-                if (abn.predecessor() instanceof IfNode) {
-                    IfNode ifGuard = (IfNode) abn.predecessor();
-                    if (ifGuard.successorWillBeEliminated(abn)) {
-                        guardWillAlwaysDeopt = true;
-                    }
-                }
-            }
-            // else unknown, we cannot prove this guard is unconditionally true or false
-        }
         boolean cannotDeopt = (!canDivideByZero() && !overflowVisibleSideEffect());
         boolean isAfterStage = graph().isAfterStage(GraphState.StageFlag.FIXED_READS);
-        GraalError.guarantee(guardWillAlwaysDeopt || cannotDeopt || isAfterStage, "Floating irem must never create an exception or trap");
+        GraalError.guarantee(isUnreachableByGuard() || cannotDeopt || isAfterStage, "Floating irem must never create an exception or trap");
         return super.verifyNode();
     }
 }

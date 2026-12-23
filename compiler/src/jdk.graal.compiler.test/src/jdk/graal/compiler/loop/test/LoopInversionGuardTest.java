@@ -29,15 +29,20 @@ import org.junit.Test;
 
 import jdk.graal.compiler.core.test.GraalCompilerTest;
 import jdk.graal.compiler.loop.phases.LoopInversionPhase;
+import jdk.graal.compiler.loop.phases.LoopTransformations;
 import jdk.graal.compiler.nodes.AbstractBeginNode;
 import jdk.graal.compiler.nodes.ConstantNode;
 import jdk.graal.compiler.nodes.GuardNode;
 import jdk.graal.compiler.nodes.IfNode;
+import jdk.graal.compiler.nodes.LogicConstantNode;
 import jdk.graal.compiler.nodes.LogicNode;
+import jdk.graal.compiler.nodes.NodeView;
 import jdk.graal.compiler.nodes.StructuredGraph;
 import jdk.graal.compiler.nodes.StructuredGraph.AllowAssumptions;
 import jdk.graal.compiler.nodes.ValueNode;
 import jdk.graal.compiler.nodes.calc.IntegerLessThanNode;
+import jdk.graal.compiler.nodes.calc.SignedFloatingIntegerDivNode;
+import jdk.graal.compiler.nodes.debug.SideEffectNode;
 import jdk.graal.compiler.nodes.loop.Loop;
 import jdk.graal.compiler.phases.OptimisticOptimizations;
 import jdk.vm.ci.code.InstalledCode;
@@ -109,6 +114,32 @@ public class LoopInversionGuardTest extends GraalCompilerTest {
         // Recompute loop membership so the floating guard is included.
         loop = getDefaultHighTierContext().getLoopsDataProvider().getLoopsData(graph).loops().get(0);
         Assert.assertEquals(canInvert, LoopInversionPhase.findLoopInversionTest(loop, true) != null);
+    }
+
+    @Test
+    public void testUnreachableFloatingDivision() {
+        StructuredGraph graph = parseEager("countedLoop", AllowAssumptions.YES);
+        Loop loop = getDefaultHighTierContext().getLoopsDataProvider().getLoopsData(graph).loops().get(0);
+        Assert.assertTrue(loop.detectCounted());
+        AbstractBeginNode body = loop.counted().getBody();
+        GuardNode guard = graph.addOrUnique(new GuardNode(LogicConstantNode.contradiction(graph), body, DeoptimizationReason.ArithmeticException,
+                        DeoptimizationAction.InvalidateReprofile, false, SpeculationLog.NO_SPECULATION, null));
+        ValueNode zero = ConstantNode.forInt(0, graph);
+        SignedFloatingIntegerDivNode division = (SignedFloatingIntegerDivNode) graph.addOrUniqueWithInputs(
+                        SignedFloatingIntegerDivNode.create(loop.counted().getLimitCheckedIV().valueNode(), zero, NodeView.DEFAULT, guard, true));
+        graph.addAfterFixed(body, graph.add(new SideEffectNode(division)));
+
+        loop = getDefaultHighTierContext().getLoopsDataProvider().getLoopsData(graph).loops().get(0);
+        Assert.assertTrue(loop.detectCounted());
+        Assert.assertTrue(loop.inside().nodes().isMarked(division));
+        Assert.assertTrue(division.verifyNode());
+        IfNode test = LoopInversionPhase.findLoopInversionTest(loop, false);
+        Assert.assertNotNull(test);
+
+        LoopTransformations.invert(loop, test, LoopTransformations.getLoopProxyStamps(loop));
+        Assert.assertTrue(loop.loopBegin().isCompilerInverted());
+        Assert.assertSame(guard, division.getGuard());
+        Assert.assertSame(zero, division.getY());
     }
 
     @Test

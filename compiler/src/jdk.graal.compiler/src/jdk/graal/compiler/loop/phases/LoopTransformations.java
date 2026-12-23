@@ -927,6 +927,9 @@ public abstract class LoopTransformations {
         assert lb.loopExits().count() >= 1 : "Mus have at least 1 loop exit " + lb;
         assert lb.loopEnds().count() == 1 : "Must merge multi-end loops before inversion";
         assert loop.counted().getCountedExit() instanceof LoopExitNode : "Can only invert loop that have a loop exit node as counted exit";
+        // Inversion duplicates exit expressions with next-iteration inputs, just as unrolling does.
+        // Preserve the original nontrapping div/rem stamps before those inputs are rewritten.
+        LoopUtility.preserveCounterStampsForDivAfterUnroll(loop);
         /*
          * In order to protect the inverted loop afterwards we need to find the proxied values
          * flowing out of the loop if the loop body is not actually entered. For this ideally we

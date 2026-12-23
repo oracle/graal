@@ -1016,6 +1016,12 @@ public class Loop {
         }
     }
 
+    /// Reads the live stamp or projects the counter stamp after strip-mining preparation.
+    private static IntegerStamp countedCounterStamp(InductionVariable counter, boolean unrestricted) {
+        IntegerStamp stamp = (IntegerStamp) counter.valueNode().stamp(NodeView.DEFAULT);
+        return unrestricted ? stamp.unrestricted() : stamp;
+    }
+
     public boolean detectCounted() {
         if (detectCounted(false)) {
             assert counted.assertUnsignedIVsAreSane();
@@ -1026,6 +1032,20 @@ public class Loop {
 
     public CountedLoopInfo detectCountedLoopIf(IfNode ifNode, IfPosition ifPosition, boolean ignoreProtection) {
         return detectCountedLoopIf(ifNode, ifPosition, ignoreProtection, null);
+    }
+
+    /// Checks whether an equality-based counted exit keeps its interpretation when strip mining
+    /// clears the counter stamp. The stride and loop-invariant bounds are unchanged.
+    public boolean hasStableCountedExitWithUnrestrictedCounter() {
+        CountedLoopInfo current = counted();
+        IfNode test = current.getLimitTest();
+        if (!(test.condition() instanceof CompareNode compare) || compare.condition().asCondition() != Condition.EQ) {
+            return true;
+        }
+        IfPosition position = current.isInverted() ? IfPosition.LoopEnd : IfPosition.LoopStart;
+        boolean exitOnTrue = current.getCountedExit() == test.trueSuccessor();
+        CountedLoopConditionData widened = detectCountedLoopIfFromCondition(this, compare, exitOnTrue, position, false, null, true);
+        return widened != null && widened.unsigned() == current.isUnsignedCheck() && widened.isLimitIncluded() == current.isLimitIncluded();
     }
 
     /**
@@ -1158,9 +1178,14 @@ public class Loop {
 
     }
 
-    @SuppressWarnings("fallthrough")
     public static CountedLoopConditionData detectCountedLoopIfFromCondition(Loop loop, LogicNode ifTest, boolean negated, IfPosition ifPosition, boolean ignoreProtection,
                     NodeBitMap knownToBeInvariantNodesAfter) {
+        return detectCountedLoopIfFromCondition(loop, ifTest, negated, ifPosition, ignoreProtection, knownToBeInvariantNodesAfter, false);
+    }
+
+    @SuppressWarnings("fallthrough")
+    private static CountedLoopConditionData detectCountedLoopIfFromCondition(Loop loop, LogicNode ifTest, boolean negated, IfPosition ifPosition, boolean ignoreProtection,
+                    NodeBitMap knownToBeInvariantNodesAfter, boolean unrestrictedCounter) {
         if (!(ifTest instanceof CompareNode)) {
             return null;
         }
@@ -1246,13 +1271,11 @@ public class Loop {
             case NE: {
                 IntegerStamp initStamp = (IntegerStamp) limitCheckedIV.initNode().stamp(NodeView.DEFAULT);
                 IntegerStamp limitStamp = (IntegerStamp) tripCountLimit.stamp(NodeView.DEFAULT);
-                ValueNode limitCheckedIVValueNode = limitCheckedIV.valueNode();
-                IntegerStamp counterStamp = (IntegerStamp) limitCheckedIVValueNode.stamp(NodeView.DEFAULT);
+                IntegerStamp counterStamp = countedCounterStamp(limitCheckedIV, unrestrictedCounter);
                 if (limitCheckedIVDirection == Direction.Up) {
                     if (limitStamp.asConstant() != null && (limitStamp.asConstant().asLong() == counterStamp.upperBound() ||
                                     ifPosition == IfPosition.LoopEnd &&
-                                                    limitStamp.asConstant().asLong() == ((IntegerStamp) InductionVariableHelper.nextIteration(limitCheckedIV).valueNode().stamp(
-                                                                    NodeView.DEFAULT)).upperBound())) {
+                                                    limitStamp.asConstant().asLong() == countedCounterStamp(InductionVariableHelper.nextIteration(limitCheckedIV), unrestrictedCounter).upperBound())) {
                         // signed: i < MAX_INT
                     } else if (limitStamp.asConstant() != null && limitStamp.asConstant().asLong() == counterStamp.unsignedUpperBound() && IntegerStamp.sameSign(initStamp, limitStamp)) {
                         unsigned = true;
@@ -1270,7 +1293,11 @@ public class Loop {
                              * limit and overflow in a loop like `for (i = 0; i != 11; i += 2)`.
                              */
                             long mustBeClearLowBits = CodeUtil.mask(Long.numberOfTrailingZeros(NumUtil.safeAbs(constantStride)));
-                            strideOK = (initStamp.mayBeSet() & mustBeClearLowBits) == 0 && (counterStamp.mayBeSet() & mustBeClearLowBits) == 0 && (limitStamp.mayBeSet() & mustBeClearLowBits) == 0;
+                            // Each update of a basic IV preserves the low bits of its initial value,
+                            // even if the loop phi currently has an unrestricted stamp.
+                            boolean basicHeadIV = ifPosition == IfPosition.LoopStart && limitCheckedIV instanceof BasicInductionVariable;
+                            strideOK = ((initStamp.mayBeSet() | limitStamp.mayBeSet()) & mustBeClearLowBits) == 0 &&
+                                            (basicHeadIV || (counterStamp.mayBeSet() & mustBeClearLowBits) == 0);
                         }
                         if (!strideOK) {
                             return null;
@@ -1305,7 +1332,7 @@ public class Loop {
                     }
                 } else if (limitCheckedIVDirection == Direction.Down) {
                     if (limitStamp.asConstant() != null && (limitStamp.asConstant().asLong() == counterStamp.lowerBound() || ifPosition == IfPosition.LoopEnd &&
-                                    limitStamp.asConstant().asLong() == ((IntegerStamp) InductionVariableHelper.previousIteration(limitCheckedIV).valueNode().stamp(NodeView.DEFAULT)).lowerBound())) {
+                                    limitStamp.asConstant().asLong() == countedCounterStamp(InductionVariableHelper.previousIteration(limitCheckedIV), unrestrictedCounter).lowerBound())) {
                         // signed: i > MIN_INT
                     } else if (limitStamp.asConstant() != null && limitStamp.asConstant().asLong() == counterStamp.unsignedLowerBound() && IntegerStamp.sameSign(initStamp, limitStamp)) {
                         unsigned = true;
@@ -1614,11 +1641,20 @@ public class Loop {
                 IntegerStamp bodyStart = (IntegerStamp) initNode.stamp(NodeView.DEFAULT);
                 IntegerStamp limitStamp = (IntegerStamp) limit.stamp(NodeView.DEFAULT);
                 if (limitCheckedIV.direction() == Direction.Down) {
+                    /*
+                     * A loop that starts at 12, subtracts 14 and continues while
+                     * Integer.compareUnsigned(i, -111) > 0 first tests -2. Its body runs nine times.
+                     * Testing 12 against unsigned -111 before the body would skip it, even though
+                     * the signed entry check 12 > -111 succeeds.
+                     */
                     boolean crossesZero = bodyStart.upperBound() >= 0 && ((IntegerStamp) limitCheckedIV.initNode().stamp(NodeView.DEFAULT)).canBeNegative() && limitStamp.canBeNegative();
-                    // An unsplit loop with a nonnegative or unknown limit still needs the
-                    // explicit unsigned protection established by loop-bound optimization.
+                    // Outside main and post loops, require explicit unsigned protection from loop-bound
+                    // optimization if the counter can start negative and the limit can be nonnegative.
                     boolean keepNegativeStartCheck = !(loopBegin.isMainLoop() || loopBegin.isPostLoop()) && !limitStamp.isStrictlyNegative();
                     return crossesZero || keepNegativeStartCheck && bodyStart.canBeNegative();
+                }
+                if (shouldRefineUnsignedBodyStart(loopBegin, bodyStart)) {
+                    bodyStart = CountedLoopInfo.refineInitialStampFromEntryTests(limitCheckedIV.getLoop(), initNode, bodyStart, limit, limitStamp);
                 }
                 if (!bodyStart.canBeNegative()) {
                     return false;
@@ -1635,6 +1671,33 @@ public class Loop {
             }
         }
         return false;
+    }
+
+    /**
+     * Returns whether to look for an entry check that narrows the starting counter of an ascending
+     * unsigned loop. In this loop the body first sees {@code start}, but the first test sees
+     * {@code start + 1}.
+     *
+     * <pre>{@code
+     * int i = start;
+     * do {
+     *     use(i);
+     * } while (Integer.compareUnsigned(++i, 3) < 0);
+     * }</pre>
+     *
+     * With {@code start == -1}, the body sees -1, 0, 1 and 2. Testing {@code start} against 3
+     * before the body would predict zero iterations because unsigned comparison treats -1 as
+     * 4,294,967,295.
+     *
+     * <p>After partial unrolling, the main loop handles groups of iterations and the post loop
+     * handles the remainder. Either can inherit its starting counter from an earlier loop. If its
+     * range still includes negative values, an {@linkplain CountedLoopInfo#refineInitialStampFromEntryTests
+     * entry check} can narrow it. In the example, if entry requires
+     * {@code Integer.compareUnsigned(start, 3) < 0}, then {@code start} must be 0, 1 or 2.
+     * The first increment cannot wrap from -1 to 0.
+     */
+    private static boolean shouldRefineUnsignedBodyStart(LoopBeginNode loopBegin, IntegerStamp bodyStart) {
+        return bodyStart.canBeNegative() && (loopBegin.isMainLoop() || loopBegin.isPostLoop());
     }
 
     public enum IfPosition {

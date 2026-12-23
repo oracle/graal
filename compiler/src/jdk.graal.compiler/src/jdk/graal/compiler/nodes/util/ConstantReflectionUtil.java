@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2020, 2024, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2020, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -27,6 +27,7 @@ package jdk.graal.compiler.nodes.util;
 import java.nio.ByteOrder;
 
 import jdk.graal.compiler.core.common.GraalOptions;
+import jdk.graal.compiler.core.common.NumUtil;
 import jdk.graal.compiler.core.common.Stride;
 import jdk.graal.compiler.debug.Assertions;
 import jdk.graal.compiler.debug.GraalError;
@@ -112,7 +113,7 @@ public final class ConstantReflectionUtil {
      */
     public static int readTypePunned(ConstantReflectionProvider provider, JavaConstant array, JavaKind arrayKind, Stride stride, int index) {
         assert arrayKind == JavaKind.Byte || arrayKind == JavaKind.Char || arrayKind == JavaKind.Int : arrayKind;
-        assert stride.value <= 4 : stride.value;
+        assert stride.value <= Integer.BYTES : stride.value;
         assert stride.value >= arrayKind.getByteCount() : Assertions.errorMessageContext("stride.val", stride.value, "arrayKind", arrayKind);
         if (arrayKind == JavaKind.Byte) {
             int i = index * stride.value;
@@ -167,15 +168,20 @@ public final class ConstantReflectionUtil {
     /**
      * Return {@code true} if the array and the starting offset are constants, and we can perform
      * {@code len} in-bounds constant reads starting at byte offset {@code offset}. Return
-     * {@code false} if not everything constant or if we would try to read out of bounds.
+     * {@code false} if not everything constant, if we would try to read out of bounds, or if the
+     * array kind and stride are unsupported by {@link #readTypePunned}.
      */
     public static boolean canFoldReads(CanonicalizerTool tool, ValueNode array, ValueNode offset, Stride stride, int len, ArrayBaseOffsetProvider arrayBaseOffsetProvider) {
         if (array.isJavaConstant() && ((ConstantNode) array).getStableDimension() >= 1 && offset.isJavaConstant()) {
             ResolvedJavaType arrayType = array.stamp(NodeView.DEFAULT).javaType(tool.getMetaAccess());
             if (arrayType.isArray()) {
+                JavaKind arrayKind = arrayType.getComponentType().getJavaKind();
+                if ((arrayKind != JavaKind.Byte && arrayKind != JavaKind.Char && arrayKind != JavaKind.Int) || stride.value < arrayKind.getByteCount() || stride.value > Integer.BYTES) {
+                    return false;
+                }
                 Integer arrayLength = tool.getConstantReflection().readArrayLength(array.asJavaConstant());
                 Integer index = startIndex(tool, array, offset.asJavaConstant(), stride, arrayBaseOffsetProvider);
-                return arrayLength != null && index != null && index >= 0 && index + len <= arrayLength;
+                return arrayLength != null && index != null && boundsCheckTypePunned(index, len, stride, arrayLength, arrayKind);
             }
         }
         return false;
@@ -183,7 +189,8 @@ public final class ConstantReflectionUtil {
 
     /**
      * Compute an element index from a byte offset from the start of the array object. Returns
-     * {@code null} if the given offset is not aligned correctly for the element kind's stride.
+     * {@code null} if the given offset is not aligned correctly for the element kind's stride or
+     * the resulting index cannot be represented as an {@code int}.
      */
     public static Integer startIndex(CanonicalizerTool tool, ValueNode array, JavaConstant offset, Stride stride, ArrayBaseOffsetProvider arrayBaseOffsetProvider) {
         JavaKind arrayKind = array.stamp(NodeView.DEFAULT).javaType(tool.getMetaAccess()).getComponentType().getJavaKind();
@@ -191,7 +198,8 @@ public final class ConstantReflectionUtil {
         if (!stride.isAligned(elementOffset)) {
             return null;
         }
-        return (int) (elementOffset / stride.value);
+        long index = elementOffset / stride.value;
+        return NumUtil.isInt(index) ? (int) index : null;
     }
 
     /**
