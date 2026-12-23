@@ -1342,6 +1342,17 @@ public abstract class AArch64MacroAssembler extends AArch64Assembler {
     }
 
     /**
+     * Unsigned multiply long. xDst = wSrc1 * wSrc2
+     *
+     * @param dst 64-bit general purpose register. May not be null or the stackpointer.
+     * @param src1 32-bit general purpose register. May not be null or the stackpointer.
+     * @param src2 32-bit general purpose register. May not be null or the stackpointer.
+     */
+    public void umull(Register dst, Register src1, Register src2) {
+        this.umaddl(dst, src1, src2, zr);
+    }
+
+    /**
      * Signed multiply-negate long. xDst = -(wSrc1 * wSrc2)
      *
      * @param dst 64-bit general purpose register. May not be null or the stackpointer.

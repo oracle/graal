@@ -725,17 +725,19 @@ public class AArch64NodeMatchRules extends NodeMatchRules {
     }
 
     /**
-     * Checks whether this multiply operation which can fold in a sign extend operation . This can
-     * happen if:
+     * Checks whether this is a multiply operation which can fold in sign or zero extend operations.
+     * This can happen if:
      *
      * <ul>
      * <li>The multiply result is of type long</li>
-     * <li>Both inputs are sign extended from 32 bits to 64 bits</li>
+     * <li>Both inputs are sign or zero extended from 32 bits to 64 bits</li>
+     * <li>Both extensions have the same signedness (ensured by match rules)</li>
      * </ul>
      */
-    private static boolean isI2LMultiply(MulNode mul, SignExtendNode x, SignExtendNode y) {
+    private static boolean isI2LMultiply(MulNode mul, IntegerConvertNode<?> x, IntegerConvertNode<?> y) {
+        assert (x instanceof SignExtendNode || x instanceof ZeroExtendNode) && x.getClass() == y.getClass() : Assertions.errorMessageContext("x", x, "y", y);
         if (mul.getStackKind() == JavaKind.Long) {
-            assert x.getResultBits() == Long.SIZE && y.getResultBits() == Long.SIZE : x + " " + y;
+            assert x.getResultBits() == Long.SIZE && y.getResultBits() == Long.SIZE : Assertions.errorMessageContext("x", x, "y", y);
             return x.getInputBits() == Integer.SIZE && y.getInputBits() == Integer.SIZE;
         }
         return false;
@@ -779,14 +781,27 @@ public class AArch64NodeMatchRules extends NodeMatchRules {
      */
     @MatchRule("(Mul=mul (SignExtend a) (SignExtend b))")
     public ComplexMatchResult signedMultiplyLong(MulNode mul, ValueNode a, ValueNode b) {
+        return multiplyLong(mul, a, b, AArch64ArithmeticOp.SMULL);
+    }
+
+    /**
+     * Goal: use AArch64's (i32,i32) -> i64 multiply instructions to fold away zero extensions.
+     */
+    @MatchRule("(Mul=mul (ZeroExtend a) (ZeroExtend b))")
+    public ComplexMatchResult unsignedMultiplyLong(MulNode mul, ValueNode a, ValueNode b) {
+        return multiplyLong(mul, a, b, AArch64ArithmeticOp.UMULL);
+    }
+
+    /**
+     * Folds two sign or zero extensions into a single (i32,i32) -> i64 widening multiply.
+     */
+    protected ComplexMatchResult multiplyLong(MulNode mul, ValueNode a, ValueNode b, AArch64ArithmeticOp op) {
         assert isNumericInteger(mul, a, b);
-        if (isI2LMultiply(mul, (SignExtendNode) mul.getX(), (SignExtendNode) mul.getY())) {
+        if (isI2LMultiply(mul, (IntegerConvertNode<?>) mul.getX(), (IntegerConvertNode<?>) mul.getY())) {
             LIRKind resultKind = LIRKind.fromJavaKind(gen.target().arch, JavaKind.Long);
-            return builder -> getArithmeticLIRGenerator().emitBinary(
-                            resultKind, AArch64ArithmeticOp.SMULL, true, operand(a), operand(b));
-        } else {
-            return null;
+            return builder -> getArithmeticLIRGenerator().emitBinary(resultKind, op, true, operand(a), operand(b));
         }
+        return null;
     }
 
     /**

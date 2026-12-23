@@ -676,6 +676,7 @@ public abstract class AArch64ASIMDAssembler {
         SSUBL(0b0010 << 12),
         SMLAL(0b1000 << 12),
         SMLSL(0b1010 << 12),
+        SMULL(0b1100 << 12),
         PMULL(0b1110 << 12),
         USUBL(UBit | 0b0010 << 12),
         UMLAL(UBit | 0b1000 << 12),
@@ -3350,6 +3351,26 @@ public abstract class AArch64ASIMDAssembler {
         assert src.getRegisterCategory().equals(SIMD) : src;
 
         copyEncoding(ASIMDInstruction.SMOV, dstESize == ElementSize.DoubleWord, srcESize, dst, src, index);
+    }
+
+    /**
+     * C7.2.281 SMULL (vector). Signed Multiply Long.<br>
+     *
+     * <code>for i in 0..n-1 do dst[i] = int_multiply(src1[i], src2[i])</code>
+     *
+     * @param srcESize source element size. Cannot be ElementSize.DoubleWord. The destination
+     *            element size will be double this width.
+     * @param dst SIMD register.
+     * @param src1 SIMD register.
+     * @param src2 SIMD register.
+     */
+    public void smullVVV(ElementSize srcESize, Register dst, Register src1, Register src2) {
+        assert dst.getRegisterCategory().equals(SIMD) : dst;
+        assert src1.getRegisterCategory().equals(SIMD) : src1;
+        assert src2.getRegisterCategory().equals(SIMD) : src2;
+        assert srcESize != ElementSize.DoubleWord : srcESize;
+
+        threeDifferentEncoding(ASIMDInstruction.SMULL, false, elemSizeXX(srcESize), dst, src1, src2);
     }
 
     /**
