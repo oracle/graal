@@ -164,6 +164,7 @@ jobs:
               WITHOUT_VCS: true
     env:
       JDT: builtin # Compile with ECJ (and javac) as part of gate runs tagged with 'fullbuild'
+      ECLIPSE_EXE: builtin # Use the Eclipse formatter pinned by the checked-out mx version.
       MX_RUNS_DEBUG: ${{ contains(matrix.env.GATE_TAGS, 'debug') || matrix.env.GATE_TAGS == '' }}
       MX_RUNS_STYLE: ${{ contains(matrix.env.GATE_TAGS, 'style') || matrix.env.GATE_TAGS == '' }}
     steps:
@@ -206,15 +207,6 @@ jobs:
     - name: Install additional pip packages
       if: ${{ matrix.env.PIP_PACKAGES != '' }}
       run: ${MX_PYTHON} -m pip install ${{ matrix.env.PIP_PACKAGES }}
-    - name: Download Eclipse
-      if: ${{ env.MX_RUNS_STYLE == 'true' }}
-      run: |
-        ECLIPSE_TAR=eclipse.tar.gz
-        ECLIPSE_ORG_VERSION=$(jq -r '.eclipse.short_version' common.json)
-        ECLIPSE_ORG_TIMESTAMP=$(jq -r '.eclipse.timestamp' common.json)
-        wget --no-verbose https://archive.eclipse.org/eclipse/downloads/drops4/R-${ECLIPSE_ORG_VERSION}-${ECLIPSE_ORG_TIMESTAMP}/eclipse-SDK-${ECLIPSE_ORG_VERSION}-linux-gtk-x86_64.tar.gz -O $ECLIPSE_TAR
-        tar -xzf ${ECLIPSE_TAR}
-        echo "ECLIPSE_EXE=${PWD}/eclipse/eclipse" >> $GITHUB_ENV
     - name: Remove .git directory
       if: ${{ matrix.env.WITHOUT_VCS }}
       run: rm -rf .git
