@@ -35,6 +35,7 @@ import jdk.graal.compiler.core.common.GraalOptions;
 import jdk.graal.compiler.core.common.type.IntegerStamp;
 import jdk.graal.compiler.core.phases.MidTier;
 import jdk.graal.compiler.core.test.GraalCompilerTest;
+import jdk.graal.compiler.debug.Assertions;
 import jdk.graal.compiler.loop.phases.CountedStripMiningPhase;
 import jdk.graal.compiler.loop.phases.LoopInversionPhase;
 import jdk.graal.compiler.loop.phases.LoopRotationPhase;
@@ -46,11 +47,14 @@ import jdk.graal.compiler.nodes.NodeView;
 import jdk.graal.compiler.nodes.StructuredGraph;
 import jdk.graal.compiler.nodes.ValuePhiNode;
 import jdk.graal.compiler.nodes.calc.AddNode;
+import jdk.graal.compiler.nodes.calc.LeftShiftNode;
+import jdk.graal.compiler.nodes.loop.DerivedScaledInductionVariable;
 import jdk.graal.compiler.nodes.loop.Loop;
 import jdk.graal.compiler.nodes.loop.LoopsData;
 import jdk.graal.compiler.nodes.util.GraphUtil;
 import jdk.graal.compiler.options.OptionValues;
 import jdk.graal.compiler.phases.BasePhase;
+import jdk.graal.compiler.phases.common.LazyValue;
 import jdk.graal.compiler.phases.tiers.MidTierContext;
 import jdk.graal.compiler.phases.tiers.Suites;
 import jdk.graal.compiler.vector.phases.LoopVectorizationPhase;
@@ -181,6 +185,32 @@ public class StripRedetectTest extends GraalCompilerTest {
         return sum * 31 + count;
     }
 
+    public static int shiftedCounter(int start, int limit) {
+        int sum = 0;
+        for (int i = start; i < limit; i++) {
+            sum += i << 1;
+        }
+        return sum;
+    }
+
+    @Test
+    public void testSchedulePreservesScale() throws ReflectiveOperationException {
+        StructuredGraph graph = parseEager("shiftedCounter", StructuredGraph.AllowAssumptions.NO);
+        LeftShiftNode shift = graph.getNodes().filter(LeftShiftNode.class).first();
+        Loop loop = getDefaultHighTierContext().getLoopsDataProvider().getLoopsData(graph).loops().getFirst();
+        var iv = (DerivedScaledInductionVariable) loop.getInductionVariables().get(shift);
+        // The shift uses the distance 1. Only the induction variable references the scale 2.
+        Assert.assertEquals("Expected a scale of two for a one-bit shift", 2, iv.getScale().asJavaConstant().asInt());
+        Assert.assertTrue("The scale must have no graph users", iv.getScale().hasNoUsages());
+
+        graph.clearLastSchedule();
+        Method schedule = CountedStripMiningPhase.class.getDeclaredMethod("lazyEarliestSchedule", StructuredGraph.class);
+        schedule.setAccessible(true);
+        Assert.assertNotNull("Expected an earliest schedule", ((LazyValue<?>) schedule.invoke(null, graph)).get());
+        Assert.assertTrue("Scheduling must keep the scale alive for safepoint analysis", iv.getScale().isAlive());
+        Assert.assertTrue("The initial value must be usable after scheduling", iv.initNode().isAlive());
+    }
+
     @Test
     public void testWidenLoopCarriedCounter() throws ReflectiveOperationException {
         StructuredGraph graph = new StructuredGraph.Builder(getInitialOptions(), getDebugContext()).build();
@@ -227,6 +257,22 @@ public class StripRedetectTest extends GraalCompilerTest {
             i++;
         } while (i < limit);
         return sum * 31 + values[0];
+    }
+
+    @Test
+    public void testUnscheduledBackedge() {
+        OptionValues options = new OptionValues(options(), CountedStripMiningPhase.Options.StripMineInvertedLoops, true, Assertions.Options.DetailedAsserts, false);
+        StructuredGraph graph = parseEager("preparedTail", StructuredGraph.AllowAssumptions.YES, options);
+        MidTierContext context = getDefaultMidTierContext();
+        CountedStripMiningPhase phase = advanceToStripMining(graph, context);
+        LoopBeginNode header = graph.getNodes(LoopBeginNode.TYPE).first();
+        // A dead phi cycle has no fixed user to pull its backedge into the earliest schedule.
+        ConstantNode zero = ConstantNode.forInt(0, graph);
+        ValuePhiNode dead = graph.addWithoutUnique(new ValuePhiNode(zero.stamp(NodeView.DEFAULT).unrestricted(), header));
+        dead.addInput(zero);
+        dead.addInput(graph.addWithoutUnique(new AddNode(dead, ConstantNode.forInt(13, graph))));
+        phase.apply(graph, context);
+        Assert.assertFalse("Skip a loop whose backedge dominance cannot be established", header.isCountedStripMinedInner());
     }
 
     @Test
