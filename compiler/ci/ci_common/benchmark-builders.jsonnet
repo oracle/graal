@@ -10,7 +10,7 @@
 
   # GR-49532 TODO add 'throughput' metric and 'top-tier-throughput' secondary_metrics
   local PR_bench_libgraal = {unicorn_pull_request_benchmarking:: {name: 'libgraal', metrics: ['time', 'throughput'], secondary_metrics: ['binary-size', 'max-rss', 'top-tier-throughput'], baseline_benchmarking: true}},
-  local PR_bench_crema_awfy = {unicorn_pull_request_benchmarking:: pr_bench_settings.crema_awfy_pr_bench},
+  local PR_bench_crema = {unicorn_pull_request_benchmarking:: pr_bench_settings.crema_pr_bench},
   local PR_bench_libgraal_gate = c.tier3 + {
     # A single representative DaCapo workload keeps this below an hour while
     # still exercising the LibGraal PR-bench execution path.
@@ -118,15 +118,15 @@
 
   local crema_builds = std.flattenArrays([
     [
-    c.daily + c.opt_post_merge + hw.x52 + jdk + bench.awfy_template(capture_crema_libjvm_size=true, iterations=1000) + cc.crema + PR_bench_crema_awfy,
-    c.daily + c.opt_post_merge + hw.x52 + jdk + bench.awfy_template(capture_crema_libjvm_size=true, iterations=1000) + cc.crema_preserve_java_base + PR_bench_crema_awfy,
-    c.daily + c.opt_post_merge + hw.x52 + jdk + bench.awfy + cc.crema_xint + PR_bench_crema_awfy,
-    c.daily + c.opt_post_merge + hw.x52 + jdk + bench.awfy + cc.crema_xint_with_profiles + PR_bench_crema_awfy,
+    c.daily + c.opt_post_merge + hw.x52 + jdk + bench.awfy_template(capture_crema_libjvm_size=true, iterations=1000) + cc.crema + PR_bench_crema,
+    c.daily + c.opt_post_merge + hw.x52 + jdk + bench.awfy_template(capture_crema_libjvm_size=true, iterations=1000) + cc.crema_preserve_java_base,
+    c.daily + c.opt_post_merge + hw.x52 + jdk + bench.awfy + cc.crema_xint + PR_bench_crema,
+    c.daily + c.opt_post_merge + hw.x52 + jdk + bench.awfy + cc.crema_xint_with_profiles + PR_bench_crema,
     ] + (if config.graalvm_edition == "ee" then [
-    c.daily + c.opt_post_merge + hw.x52 + jdk + bench.awfy_template(capture_crema_libjvm_size=true, iterations=1000) + cc.crema_pgo + PR_bench_crema_awfy,
-    c.daily + c.opt_post_merge + hw.x52 + jdk + bench.awfy + cc.crema_xint_pgo + PR_bench_crema_awfy,
+    c.daily + c.opt_post_merge + hw.x52 + jdk + bench.awfy_template(capture_crema_libjvm_size=true, iterations=1000) + cc.crema_pgo,
+    c.daily + c.opt_post_merge + hw.x52 + jdk + bench.awfy + cc.crema_xint_pgo,
     ] else []) + [
-    c.daily + c.opt_post_merge + hw.x52 + jdk + bench.awfy + cc.crema_no_profiling + PR_bench_crema_awfy,
+    c.daily + c.opt_post_merge + hw.x52 + jdk + bench.awfy + cc.crema_no_profiling,
     ]
   for jdk in cc.product_jdks
   ]),
