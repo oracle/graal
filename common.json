@@ -60,9 +60,9 @@
   "default_jdks" : ["labsjdk-ee-latest", "labsjdk-ce-latest"],
 
   "eclipse": {
-    "version": "4.26.0",
-    "short_version": "4.26",
-    "timestamp": "202211231800"
+    "version": "4.36.0",
+    "short_version": "4.36",
+    "timestamp": "202505281830"
   },
 
   "pip": {
