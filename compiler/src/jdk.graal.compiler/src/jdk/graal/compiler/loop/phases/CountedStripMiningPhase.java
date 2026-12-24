@@ -503,7 +503,8 @@ public class CountedStripMiningPhase extends BasePhase<MidTierContext> {
 
     private static LazyValue<ScheduleResult> lazyEarliestSchedule(StructuredGraph graph) {
         return new LazyValue<>(() -> {
-            SchedulePhase.runWithoutContextOptimizations(graph, SchedulingStrategy.EARLIEST);
+            // Safepoint analysis still needs nodes held only by induction variables, such as a shift's scale.
+            SchedulePhase.runWithoutContextOptimizations(graph, SchedulingStrategy.EARLIEST, true);
             return graph.getLastSchedule();
         });
     }
@@ -2151,19 +2152,9 @@ public class CountedStripMiningPhase extends BasePhase<MidTierContext> {
             HIRBlock countedExit = sched.getNodeToBlockMap().get(countedLoopExit);
             for (PhiNode phi : loopBegin.phis()) {
                 for (int i = 1; i < phi.valueCount(); i++) {
-                    ValueNode backedgeValue = phi.valueAt(i);
-                    HIRBlock backedgeBlock = sched.getNodeToBlockMap().get(backedgeValue);
-                    if (backedgeBlock == null) {
-                        if (backedgeValue instanceof PhiNode) {
-                            backedgeBlock = sched.getNodeToBlockMap().get(((PhiNode) backedgeValue).merge());
-                        } else if (backedgeValue instanceof ProxyNode) {
-                            backedgeBlock = sched.getNodeToBlockMap().get(((ProxyNode) backedgeValue).proxyPoint());
-                        } else {
-                            throw GraalError.shouldNotReachHere("Unknown node not part of a schedule " + backedgeValue); // ExcludeFromJacocoGeneratedReport
-                        }
-                    }
-                    assert backedgeBlock != null;
-                    if (!backedgeBlock.dominates(countedExit)) {
+                    // An immutable schedule leaves dead phi cycles in the graph without scheduling their inputs.
+                    HIRBlock backedgeBlock = sched.blockFor(phi.valueAt(i));
+                    if (backedgeBlock == null || !backedgeBlock.dominates(countedExit)) {
                         return false;
                     }
                 }

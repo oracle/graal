@@ -224,8 +224,6 @@ public final class RistrettoFeature implements InternalFeature {
         if (RistrettoOptions.useDeoptimization()) {
             int leaveSize = 0;
             int stubSize = 0;
-            int leaveHelperSize = 0;
-            int leaveHelper0Size = 0;
             int invokePreparedSize = 0;
             int transferLeafSize = 0;
             var compilations = accessImpl.getCompilations();
@@ -242,10 +240,6 @@ public final class RistrettoFeature implements InternalFeature {
                         leaveSize = Math.max(leaveSize, size);
                     } else if (method.getName().equals("leaveInterpreterStub")) {
                         stubSize = Math.max(stubSize, size);
-                    } else if (method.getName().equals("leaveInterpreter")) {
-                        leaveHelperSize = Math.max(leaveHelperSize, size);
-                    } else if (method.getName().equals("leaveInterpreter0")) {
-                        leaveHelper0Size = Math.max(leaveHelper0Size, size);
                     } else if (method.getName().equals("invokePrepared")) {
                         invokePreparedSize = Math.max(invokePreparedSize, size);
                     }
@@ -257,10 +251,12 @@ public final class RistrettoFeature implements InternalFeature {
                 }
             }
             VMError.guarantee(leaveSize > 0 && stubSize > 0, "Missing OSR transfer frame sizes");
-            // The shared leave helpers and invokePrepared may each have an out-of-line frame.
-            // Their leaf calls can nest two frames (for example setStackSize -> deopt-slot encoding).
-            // This also covers the potentially out-of-line OSR handoff marker after the stack check.
-            int transferSize = Math.addExact(Math.addExact(leaveSize, stubSize), Math.addExact(leaveHelperSize, leaveHelper0Size));
+            /*
+             * leaveInterpreterOSR calls invokePrepared directly. Its leaf calls can nest two frames
+             * (for example setStackSize -> deopt-slot encoding). This bound also covers the OSR
+             * handoff marker after the stack check.
+             */
+            int transferSize = Math.addExact(leaveSize, stubSize);
             transferSize = Math.addExact(Math.addExact(transferSize, invokePreparedSize), Math.multiplyExact(2, transferLeafSize));
             var metaAccess = accessImpl.getMetaAccess();
             var transfer = metaAccess.lookupJavaMethod(ReflectionUtil.lookupMethod(RistrettoOSRSupport.class, "transferOSR",
@@ -275,12 +271,11 @@ public final class RistrettoFeature implements InternalFeature {
         }
     }
 
-    /** Potential out-of-line leaf calls after the OSR stack check on the null-argument leave path. */
+    /** Potential out-of-line leaf calls after the OSR stack check. */
     private static boolean isOSRTransferLeaf(String holder, String name, boolean isStubAccessor) {
         return (holder.equals(InterpreterFrame.class.getName()) && name.equals("markTransferredToOSR")) ||
                         (holder.equals(InterpreterResolvedJavaMethod.class.getName()) && name.equals("getPreparedSignature")) ||
-                        (holder.equals(PreparedSignature.class.getName()) &&
-                                        (name.equals("getArgumentTypes") || name.equals("getReturnKind") || name.equals("getStackSize"))) ||
+                        (holder.equals(PreparedSignature.class.getName()) && (name.equals("getReturnKind") || name.equals("getStackSize"))) ||
                         isStubAccessor ||
                         (holder.equals(DeoptimizationSlotPacking.class.getName()) && name.equals("encodeVariableFrameSizeIntoDeoptSlot")) ||
                         (holder.equals(NumUtil.class.getName()) && name.equals("roundUp")) ||

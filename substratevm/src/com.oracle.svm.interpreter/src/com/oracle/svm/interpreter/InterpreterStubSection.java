@@ -761,7 +761,12 @@ public final class InterpreterStubSection {
     @NeverInline("The OSR stack check accounts for this native transfer frame")
     public static Object leaveInterpreterOSR(CFunctionPointer compiledEntryPoint, InterpreterResolvedJavaMethod seedMethod) {
         PreparedSignature compiledSignature = seedMethod.getPreparedSignature();
-        return leaveInterpreter(compiledEntryPoint, null, compiledSignature);
+        VMError.guarantee(compiledSignature != null);
+        // Keep argument marshaling out of the compiled call graph checked by the OSR stack verifier.
+        InterpreterAccessStubData accessHelper = ImageSingletons.lookup(InterpreterAccessStubData.class);
+        Pointer leaveData = StackValue.get(accessHelper.allocateStubDataSize());
+        writeStackBufferToLeaveData(accessHelper, leaveData);
+        return invokePrepared(compiledEntryPoint, compiledSignature, accessHelper, leaveData);
     }
 
     @Uninterruptible(reason = REASON_DEOPT_INSTALLED_CODE)
