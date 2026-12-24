@@ -39,12 +39,10 @@
 # SOFTWARE.
 #
 
-set(CMAKE_SYSTEM_NAME Linux)
-
-# Specify the compilers to use
-set(CMAKE_C_COMPILER "${GRAALOS_TOOLCHAIN_ROOT}/bin/clang" CACHE FILEPATH "GraalVM for GraalOS C compiler with SWCFI")
-set(CMAKE_CXX_COMPILER "${GRAALOS_TOOLCHAIN_ROOT}/bin/clang++" CACHE FILEPATH "GraalVM for GraalOS C++ compiler with SWCFI")
-set(CMAKE_ASM_COMPILER "${GRAALOS_TOOLCHAIN_ROOT}/bin/clang" CACHE FILEPATH "GraalVM for GraalOS assembler with SWCFI")
+# Let CMake identify the selected wrappers and discover their language features.
+set(CMAKE_C_COMPILER "${GRAALOS_TOOLCHAIN_ROOT}/bin/clang" CACHE FILEPATH "GraalVM for GraalOS C compiler")
+set(CMAKE_CXX_COMPILER "${GRAALOS_TOOLCHAIN_ROOT}/bin/clang++" CACHE FILEPATH "GraalVM for GraalOS C++ compiler")
+set(CMAKE_ASM_COMPILER "${GRAALOS_TOOLCHAIN_ROOT}/bin/clang" CACHE FILEPATH "GraalVM for GraalOS assembler")
 
 # Set additional toolchain-specific variables
 set(CMAKE_AR "${GRAALOS_TOOLCHAIN_ROOT}/bin/llvm-ar" CACHE FILEPATH "GraalVM for GraalOS archiver")
@@ -53,8 +51,8 @@ set(CMAKE_LINKER "${GRAALOS_TOOLCHAIN_ROOT}/bin/ld" CACHE FILEPATH "GraalVM for 
 set(CMAKE_NM "${GRAALOS_TOOLCHAIN_ROOT}/bin/llvm-nm" CACHE FILEPATH "GraalVM for GraalOS nm")
 set(CMAKE_READELF "${GRAALOS_TOOLCHAIN_ROOT}/bin/llvm-readelf" CACHE FILEPATH "GraalVM for GraalOS readelf")
 
-# Build a small source file to identify the compiler:
-set(CMAKE_C_COMPILER_ID_RUN TRUE)
-set(CMAKE_CXX_COMPILER_ID_RUN TRUE)
-
-set(CMAKE_CROSSCOMPILING_EMULATOR "${GRAALOS_SYSROOT}/lib/ld-musl-x86_64.so.1")
+# Run dynamic try_run() probes and executable targets on the Linux host unless
+# the caller selected a different runner (for example, GraalHost).
+if(NOT DEFINED CMAKE_CROSSCOMPILING_EMULATOR)
+    set(CMAKE_CROSSCOMPILING_EMULATOR "${GRAALOS_SYSROOT}/lib/ld-musl-x86_64.so.1")
+endif()

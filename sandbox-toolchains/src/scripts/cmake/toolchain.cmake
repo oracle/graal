@@ -43,12 +43,11 @@
 # via toolchains/musl-*/lib/cmake or directly from toolchains/sysroot/.../lib/cmake.
 get_filename_component(_toolchainFileRealpath "${CMAKE_CURRENT_LIST_FILE}" REALPATH)
 get_filename_component(_ownDir "${_toolchainFileRealpath}" DIRECTORY)
-set(_modulesDir "${_ownDir}/Modules")
 
 include("${_ownDir}/GraalOSToolchainVariant.cmake")
 
-# Target-specific settings
-set(CMAKE_SYSTEM_NAME Generic)
+# Use CMake's Linux platform rules for the target musl ABI, even on Linux hosts.
+set(CMAKE_SYSTEM_NAME Linux)
 set(CMAKE_SYSTEM_PROCESSOR "${GRAALOS_SYSTEM_PROCESSOR}")
 
 get_filename_component(GRAALOS_SYSROOT "${_ownDir}/../.." REALPATH)
@@ -69,22 +68,11 @@ endif()
 # Define system root and library paths
 set(CMAKE_SYSROOT "${GRAALOS_SYSROOT}")
 set(CMAKE_FIND_ROOT_PATH "${GRAALOS_SYSROOT}")
-set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER) # Don't search system paths for programs
+set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER) # Build tools run on the host
 set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)  # Search only toolchain paths for libraries
 set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)  # Search only toolchain paths for includes
 
 # Configure build environment variables
 set(ENV{PATH} "${GRAALOS_TOOLCHAIN_ROOT}/bin:$ENV{PATH}")
 
-# Define paths for find commands
-set(CMAKE_FIND_ROOT_PATH "${CMAKE_SYSROOT}")
-set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
-set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
-set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
-
-# Update the module search path so that cmake can find the platform config file
-list(APPEND CMAKE_MODULE_PATH "${_modulesDir}")
-
-############################################################################################
-# include the default modules for building GraalOS apps:
-include(GraalOSToolchainPaths)
+include("${_ownDir}/Modules/GraalOSToolchainPaths.cmake")
