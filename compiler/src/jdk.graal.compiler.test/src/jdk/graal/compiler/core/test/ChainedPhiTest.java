@@ -102,7 +102,8 @@ public class ChainedPhiTest extends GraalCompilerTest {
     @Test
     public void testNoChainedPhis() {
         StructuredGraph graph = parseEager("unchainedSnippet", StructuredGraph.AllowAssumptions.YES);
-        Assert.assertNull(graph.getLastSchedule());
+        // Parsing with late proxy insertion can leave a cached schedule. Exercise the unscheduled fast path.
+        graph.clearLastSchedule();
         new BreakChainedPhisPhase().apply(graph);
         Assert.assertNull(graph.getLastSchedule());
     }
