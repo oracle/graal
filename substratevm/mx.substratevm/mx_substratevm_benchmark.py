@@ -95,11 +95,13 @@ _RENAISSANCE_EXTRA_IMAGE_BUILD_ARGS = {
                           ],
     'finagle-chirper'   : [
                             force_buildtime_init_slf4j_1_7_73,
-                            force_runtime_init_netty_4_1_72
+                            force_runtime_init_netty_4_1_72,
+                            '--initialize-at-run-time=io.netty.util.NetUtil'
                           ],
     'finagle-http'      : [
                             force_buildtime_init_slf4j_1_7_73,
-                            force_runtime_init_netty_4_1_72
+                            force_runtime_init_netty_4_1_72,
+                            '--initialize-at-run-time=io.netty.util.NetUtil'
                           ],
     'log-regression'    : [
                            force_buildtime_init_slf4j_1_7_73,
@@ -350,6 +352,16 @@ class BaristaNativeImageBenchmarkSuite(mx_sdk_benchmark.BaristaBenchmarkSuite, m
 
     def extra_image_build_argument(self, benchmark, args):
         extra_image_build_args = []
+        if benchmark in ("quarkus-hello-world", "quarkus-tika"):
+            extra_image_build_args.append("--initialize-at-run-time=io.netty.util.NetUtil,org.jboss.logmanager.handlers.SyslogHandler")
+        if benchmark == "helidon-hello-world":
+            # Helidon initializes ServiceLoader__ServiceDescriptor at build time and caches these types.
+            extra_image_build_args.append(
+                "--initialize-at-build-time="
+                "io.helidon.service.registry.ServiceLoader__ServiceDescriptor$ProviderKey,"
+                "io.helidon.service.registry.ServiceLoader__ServiceDescriptor$ServiceProviderDescriptor,"
+                "io.helidon.common.LazyValueImpl"
+            )
         if benchmark == "micronaut-pegasus":
             # JipherFeature loads the native library in the builder. CryptoSelector only reloads it
             # when the build-time provider is retained, which run-time security providers do not do.
