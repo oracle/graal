@@ -450,7 +450,7 @@ public final class Interpreter {
             releaseInterpreterFrameLocks = false;
             throw uncheckedThrow(e.exception());
         } finally {
-            if (releaseInterpreterFrameLocks) {
+            if (releaseInterpreterFrameLocks && !frame.isTransferredToOSR()) {
                 InterpreterToVM.releaseInterpreterFrameLocks(frame, releaseSynchronizedMethodLock);
             }
         }
@@ -488,7 +488,7 @@ public final class Interpreter {
             releaseInterpreterFrameLocks = false;
             throw uncheckedThrow(e.exception());
         } finally {
-            if (releaseInterpreterFrameLocks) {
+            if (releaseInterpreterFrameLocks && !frame.isTransferredToOSR()) {
                 InterpreterToVM.releaseInterpreterFrameLocks(frame, releaseSynchronizedMethodLock);
             }
         }
@@ -1222,6 +1222,10 @@ public final class Interpreter {
                 } catch (SemanticJavaException | OutOfMemoryError | StackOverflowError e) {
                     // Semantic Java exception thrown by interpreted code.
                     Throwable exception = e instanceof SemanticJavaException ? e.getCause() : e;
+                    if (frame.isTransferredToOSR()) {
+                        // Allocating an OSR result or control marker can fail after the frame is retired.
+                        throw uncheckedThrow(exception);
+                    }
                     ExceptionHandler handler = resolveExceptionHandler(method, (int) curBCI, exception);
                     if (handler != null) {
                         virtualStack.clearOperandStack(frame);

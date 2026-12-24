@@ -138,8 +138,6 @@
     c.gate + c.linux_amd64 + jdk + bench.awfy_template(capture_crema_libjvm_size=true) + cc.crema_preserve_java_base + {
       job_prefix:: "ristretto-gate",
       should_upload_results:: false,
-      // TODO GR-79973
-      extra_vm_args+: if config.graalvm_edition == "ce" then ["-XX:-JITUseOnStackReplacement"] else [],
     },
   for jdk in cc.product_jdks
   ],

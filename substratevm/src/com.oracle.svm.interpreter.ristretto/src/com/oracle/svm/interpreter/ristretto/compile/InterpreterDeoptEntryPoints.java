@@ -41,6 +41,7 @@ import com.oracle.svm.guest.staging.core.stack.StackOverflowCheck;
 import com.oracle.svm.guest.staging.jdk.InternalVMMethod;
 import com.oracle.svm.interpreter.Interpreter;
 import com.oracle.svm.interpreter.InterpreterFrame;
+import com.oracle.svm.interpreter.InterpreterToVM;
 import com.oracle.svm.interpreter.metadata.BytecodeStream;
 import com.oracle.svm.interpreter.metadata.Bytecodes;
 import com.oracle.svm.interpreter.metadata.InterpreterResolvedJavaMethod;
@@ -113,6 +114,7 @@ public class InterpreterDeoptEntryPoints {
         logCurrentCallerFrame(logPrefix, baseSp, ra);
     }
 
+    @NeverInline("Keep the typed entry small until it makes the yellow zone available.")
     private static Object executeEntry(RistrettoDeoptimizedInterpreterFrame deoptFrame, String tracePrefix) throws Throwable {
         assert deoptFrame != null;
         RistrettoVirtualInterpreterFrame bottomFrame = deoptFrame.getBottomFrame();
@@ -337,46 +339,65 @@ public class InterpreterDeoptEntryPoints {
      * order, pending exceptions go through interpreter exception tables, and normal returns are
      * written back into the caller operand stack before that caller continues. The caller must
      * make the yellow zone available so frame recovery and monitor cleanup can run safely even
-     * if the application has exhausted its normal stack space.
+     * if the application has exhausted its normal stack space. The heap-backed caller links keep
+     * native recovery stack use independent of the number of virtual frames.
      */
-    public static Object executeInterpreterFrames(RistrettoDeoptimizedInterpreterFrame deoptFrame, RistrettoVirtualInterpreterFrame current, Object pendingExceptionObject, boolean hasPendingException)
-                    throws Throwable {
+    public static Object executeInterpreterFrames(RistrettoDeoptimizedInterpreterFrame deoptFrame, RistrettoVirtualInterpreterFrame current, Object initialPendingExceptionObject,
+                    boolean initialHasPendingException) throws Throwable {
+        Object pendingExceptionObject = initialPendingExceptionObject;
+        boolean hasPendingException = initialHasPendingException;
+        RistrettoVirtualInterpreterFrame frame = current;
+        while (frame.hasCallee()) {
+            frame = frame.getCallee();
+        }
+        Object returnValue = null;
+        JavaKind actualReturnKind = JavaKind.Illegal;
+        boolean inject = false;
+        while (true) {
+            try {
+                if (hasPendingException && frame.hasCallee() && Deoptimizer.Options.TraceDeoptimization.getValue()) {
+                    Throwable error = (Throwable) pendingExceptionObject;
+                    Log.log().string("[InterpreterDeoptEntryPoints] Caught exception with class=").string(error.getClass().getName()).string(" when executing ").string(frame.getMethod().getName())
+                                    .string(" will set pending interpreter exception now")
+                                    .newline();
+                }
+                returnValue = executeInterpreterFrame(deoptFrame, frame, pendingExceptionObject, hasPendingException, returnValue, actualReturnKind, inject);
+                actualReturnKind = frame.getMethod().getSignature().getReturnKind();
+                pendingExceptionObject = null;
+                hasPendingException = false;
+                inject = true;
+            } catch (Throwable error) {
+                deoptFrame.discardPendingReturnValue();
+                try {
+                    InterpreterToVM.releaseInterpreterFrameLocksOnRecoveryFailure(frame.getFrame());
+                } catch (Throwable cleanupError) {
+                    error = cleanupError;
+                }
+                pendingExceptionObject = error;
+                hasPendingException = true;
+                inject = false;
+            }
+            if (frame == current) {
+                if (hasPendingException) {
+                    throw (Throwable) pendingExceptionObject;
+                }
+                return returnValue;
+            }
+            frame = (RistrettoVirtualInterpreterFrame) frame.getCaller();
+        }
+    }
+
+    private static Object executeInterpreterFrame(RistrettoDeoptimizedInterpreterFrame deoptFrame, RistrettoVirtualInterpreterFrame current, Object pendingExceptionObject, boolean hasPendingException,
+                    Object returnValue, JavaKind actualReturnKind, boolean inject) throws Throwable {
         if (current.getMethod().isSynchronized() && current.getFrameInfo().getNumLocks() > 0) {
             VMError.guarantee(Thread.holdsLock(current.getFrame().getLock(0)), "Synchronized method monitor is not owned by the current thread during deoptimization.");
         }
 
-        Object returnValue = null;
-        JavaKind actualReturnKind = JavaKind.Illegal;
         Throwable pendingException = null;
-        boolean inject = false;
 
         if (hasPendingException) {
             VMError.guarantee(pendingExceptionObject instanceof Throwable, "Pending exception payload must be a Throwable");
             pendingException = (Throwable) pendingExceptionObject;
-        }
-
-        if (current.hasCallee()) {
-            try {
-                /*
-                 * Execute the innermost callee first. A normal return becomes a value to inject
-                 * into the current frame; an exception is re-thrown here so the current frame can
-                 * consult its own exception table exactly like ordinary interpreter execution
-                 * would.
-                 */
-                returnValue = executeInterpreterFrames(deoptFrame, current.getCallee(), pendingExceptionObject, hasPendingException);
-                actualReturnKind = current.getCallee().getMethod().getSignature().getReturnKind();
-                /* if we return properly, the pending exception got handled */
-                pendingException = null;
-                inject = true;
-            } catch (Throwable e) {
-                if (Deoptimizer.Options.TraceDeoptimization.getValue()) {
-                    Log.log().string("[InterpreterDeoptEntryPoints] Caught exception with message=").string(e.getMessage()).string(" and class=")
-                                    .string(e.getClass().getName()).string(" when executing ").string(current.getMethod().getName()).string(" will set pending interpreter exception now")
-                                    .newline();
-                }
-
-                pendingException = e;
-            }
         }
 
         // in crema locals and expression stack are in the same array, stack[0]<==> array[maxLocals]
@@ -405,8 +426,8 @@ public class InterpreterDeoptEntryPoints {
         try {
             if (pendingException != null) {
                 if (Deoptimizer.Options.TraceDeoptimization.getValue()) {
-                    Log.log().string("[InterpreterDeoptEntryPoints] Handling pending exception with message=").string(pendingException.getMessage()).string(" and class=")
-                                    .string(pendingException.getClass().getName()).string(" when deopting frame portion ").string(current.getMethod().getName()).newline();
+                    Log.log().string("[InterpreterDeoptEntryPoints] Handling pending exception with class=").string(pendingException.getClass().getName()).string(" when deopting frame portion ")
+                                    .string(current.getMethod().getName()).newline();
                 }
                 ExceptionHandler handler = Interpreter.resolveExceptionHandler(current.getMethod(),
                                 current.getCurrentBci(), pendingException);
@@ -438,11 +459,9 @@ public class InterpreterDeoptEntryPoints {
                      * now and treat it like a normal callee return.
                      */
                     VMError.guarantee(current.isAfterPop(), "Saved machine return values require an AfterPop top frame");
-                    returnValue = deoptFrame.consumePendingReturnValue();
-                    actualReturnKind = current.getCompiledReturnKind();
-                    inject = true;
-                }
-                if (inject) {
+                    Object pendingReturnValue = deoptFrame.consumePendingReturnValue();
+                    startTop += injectReturnValue(current, startTop, pendingReturnValue, current.getCompiledReturnKind());
+                } else if (inject) {
                     startTop += injectReturnValue(current, startTop, returnValue, actualReturnKind);
                 }
             }
@@ -467,7 +486,7 @@ public class InterpreterDeoptEntryPoints {
             case Short -> logger().hex(((Short) returnValue).shortValue());
             case Char -> logger().hex(((Character) returnValue).charValue());
             case Int -> logger().hex(((Integer) returnValue).intValue());
-            default -> logger().string(String.valueOf(returnValue));
+            default -> logger().string(returnValue == null ? "null" : returnValue.getClass().getName());
         }
         logger().string(" at slot=").signed(slot).newline();
     }

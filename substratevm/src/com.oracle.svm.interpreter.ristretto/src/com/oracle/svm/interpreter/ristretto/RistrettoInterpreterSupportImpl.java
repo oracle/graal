@@ -62,6 +62,7 @@ import com.oracle.svm.shared.singletons.traits.BuiltinTraits.NoLayeredCallbacks;
 import com.oracle.svm.shared.singletons.traits.SingletonTraits;
 import com.oracle.svm.shared.util.VMError;
 
+import jdk.vm.ci.meta.ResolvedJavaMethod;
 import jdk.vm.ci.meta.JavaKind;
 import jdk.vm.ci.meta.LineNumberTable;
 
@@ -107,6 +108,11 @@ final class RistrettoInterpreterSupportImpl implements RistrettoInterpreterSuppo
             }
         }
         return Word.nullPointer();
+    }
+
+    @Override
+    public boolean hasOSRStackAdmission(ResolvedJavaMethod method) {
+        return RistrettoOptions.useDeoptimization() && method instanceof RistrettoMethod rMethod && rMethod.getDeoptTargetTier() == DeoptTargetTier.Interpreter;
     }
 
     @Override

@@ -30,7 +30,10 @@ import org.graalvm.collections.EconomicMap;
 
 import com.oracle.svm.core.deopt.SubstrateInstalledCode;
 import com.oracle.svm.graal.meta.SubstrateInstalledCodeImpl;
+import com.oracle.svm.interpreter.ristretto.RistrettoOptions;
 import com.oracle.svm.interpreter.ristretto.meta.RistrettoMethod;
+import com.oracle.svm.shared.AlwaysInline;
+import com.oracle.svm.shared.Uninterruptible;
 import com.oracle.svm.shared.util.VMError;
 
 import jdk.vm.ci.code.site.Infopoint;
@@ -44,6 +47,16 @@ import jdk.vm.ci.meta.ResolvedJavaMethod;
 public class RistrettoInstalledCode extends SubstrateInstalledCodeImpl {
     /** Runtime method that owns this installed code. */
     private final RistrettoMethod rMethod;
+    /**
+     * Native stack bytes for the compiled frame.
+     * The OSR transfer code accounts for its own stack use separately.
+     */
+    private final long osrStackRequirement;
+    /**
+     * Number of monitor acquisitions expected in the interpreter frame at the OSR target.
+     * Reentrant acquisitions count separately. Invocation-entry code uses {@code -1}.
+     */
+    private final int osrMonitorCount;
     /** Infopoints indexed by their code offset from the installation start. */
     private final EconomicMap<Integer, Infopoint> relativeIpToInfopoint;
     /** Speculation log shared with recompilations of the owning method. */
@@ -65,14 +78,35 @@ public class RistrettoInstalledCode extends SubstrateInstalledCodeImpl {
     private AtomicBoolean reprofileRequested;
 
     /** Creates installed Ristretto code with its infopoints and speculation log. */
-    public RistrettoInstalledCode(RistrettoMethod rMethod, EconomicMap<Integer, Infopoint> relativeIpToInfopoint, RistrettoSpeculationLog speculationLog) {
+    public RistrettoInstalledCode(RistrettoMethod rMethod, int entryBCI, int totalFrameSize, int osrMonitorCount, EconomicMap<Integer, Infopoint> relativeIpToInfopoint,
+                    RistrettoSpeculationLog speculationLog) {
         super(rMethod);
         this.rMethod = rMethod;
+        this.osrMonitorCount = osrMonitorCount;
         VMError.guarantee(relativeIpToInfopoint != null, "relativeIpToInfopoint must be precomputed");
         VMError.guarantee(speculationLog != null, "speculationLog must be provided");
         this.relativeIpToInfopoint = relativeIpToInfopoint;
+        if (RistrettoOptions.useDeoptimization() && entryBCI >= 0) {
+            VMError.guarantee(totalFrameSize >= 0, "Missing OSR stack admission budget");
+            VMError.guarantee(osrMonitorCount >= 0, "Missing OSR monitor count");
+        }
+        this.osrStackRequirement = totalFrameSize;
         this.speculationLog = speculationLog;
         this.reprofileRequested = new AtomicBoolean(false);
+    }
+
+    /** Normal stack required below the leave stub, bound to this installed code version. */
+    @Uninterruptible(reason = Uninterruptible.CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
+    @AlwaysInline("Avoid an extra frame after reading the stack pointer for OSR")
+    public long getOSRStackRequirement() {
+        return osrStackRequirement;
+    }
+
+    /** Logical monitor acquisitions required by this installed OSR entry. */
+    @Uninterruptible(reason = Uninterruptible.CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
+    @AlwaysInline("Bind monitor admission to the entered code version")
+    public int getOSRMonitorCount() {
+        return osrMonitorCount;
     }
 
     /** Returns the runtime method that owns this installed code. */

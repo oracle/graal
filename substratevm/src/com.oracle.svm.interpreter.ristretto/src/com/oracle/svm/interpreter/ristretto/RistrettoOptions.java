@@ -78,7 +78,8 @@ public class RistrettoOptions {
     @Option(help = "Number of invocations before compilation is triggered on a method.")//
     public static final RuntimeOptionKey<Integer> JITCompilerInvocationThreshold = new RuntimeOptionKey<>(1000);
 
-    @Option(help = "Use on-stack replacement to enter runtime-compiled Ristretto code from interpreted loops. Can only be configured during startup.")//
+    @Option(help = "Use on-stack replacement to enter runtime-compiled Ristretto code from interpreted loops. " +
+                    "Requires deoptimization and can only be configured during startup.")//
     public static final RuntimeOptionKey<Boolean> JITUseOnStackReplacement = new RuntimeOptionKey<>(true, Immutable);
 
     /**
@@ -179,14 +180,14 @@ public class RistrettoOptions {
         return compilationEnabled;
     }
 
-    /** Returns whether both compilation and OSR were enabled at startup. */
+    /** Returns whether startup options allow compiling and deoptimizing OSR entries. */
     public static boolean useOSR() {
         return useOSR;
     }
 
     static void initializeRuntimeOptionCache() {
         compilationEnabled = JITEnableCompilation.getValue();
-        useOSR = compilationEnabled && JITUseOnStackReplacement.getValue();
+        useOSR = compilationEnabled && useDeoptimization() && JITUseOnStackReplacement.getValue();
     }
 
     @Platforms(HOSTED_ONLY.class)

@@ -97,6 +97,7 @@ import jdk.graal.compiler.replacements.SnippetTemplate.Arguments;
 import jdk.graal.compiler.replacements.SnippetTemplate.SnippetInfo;
 import jdk.graal.compiler.replacements.Snippets;
 import jdk.vm.ci.meta.ResolvedJavaMethod;
+import com.oracle.svm.core.interpreter.InterpreterSupport;
 
 @SingletonTraits(access = AllAccess.class, layeredCallbacks = SingleLayer.class, layeredInstallationKind = InitialLayerOnly.class)
 public final class StackOverflowCheckImpl implements StackOverflowCheck {
@@ -372,6 +373,7 @@ public final class StackOverflowCheckImpl implements StackOverflowCheck {
         return new StackOverflowError();
     }
 
+    /** Computes the deoptimization allowance for image-code target frames in this graph. */
     public static long computeDeoptFrameSize(StructuredGraph graph) {
         long deoptFrameSize = 0;
         if (ImageInfo.inImageRuntimeCode()) {
@@ -408,12 +410,13 @@ public final class StackOverflowCheckImpl implements StackOverflowCheck {
         if (method.getImageCodeDeoptOffset() != 0) {
             myFrameSize = CodeInfoAccess.lookupTotalFrameSize(CodeInfoTable.getImageCodeInfo(method), method.getImageCodeDeoptOffset());
         }
-        long result = outerFrameSize + myFrameSize;
+        long result = Math.addExact(outerFrameSize, myFrameSize);
         deoptFrameSizeCache.put(state, result);
         return result;
     }
 }
 
+/** Generic method-entry stack overflow check. */
 @NodeInfo(cycles = NodeCycles.CYCLES_4, size = NodeSize.SIZE_8)
 final class StackOverflowCheckNode extends FixedWithNextNode implements Lowerable {
     public static final NodeClass<StackOverflowCheckNode> TYPE = NodeClass.create(StackOverflowCheckNode.class);
@@ -440,6 +443,9 @@ final class InsertStackOverflowCheckPhase extends BasePhase<MidTierContext> {
         if (((SubstrateBackend) context.getTargetProvider()).stackOverflowCheckedInPrologue(method) || !method.needStackOverflowCheck()) {
             return;
         }
+        if (graph.isOSR() && InterpreterSupport.isEnabled() && InterpreterSupport.singleton().hasOSRStackAdmission(method)) {
+            return;
+        }
         /*
          * Insert the stack overflow node at the beginning of the graph. Note that it is not
          * strictly necessary that the stack overflow check is really the first piece of machine
@@ -462,7 +468,8 @@ final class StackOverflowCheckSnippets extends SubstrateTemplates implements Sni
      * stack pointer has already been changed to the new value for the frame.
      */
     @Snippet
-    private static void stackOverflowCheckSnippet(@ConstantParameter boolean mustNotAllocate, @ConstantParameter boolean hasDeoptFrameSize, long deoptFrameSize) {
+    private static void stackOverflowCheckSnippet(@ConstantParameter boolean mustNotAllocate, @ConstantParameter boolean hasDeoptFrameSize,
+                    long deoptFrameSize) {
         UnsignedWord stackBoundary = StackOverflowCheckImpl.stackBoundaryTL.get();
         if (hasDeoptFrameSize) {
             /*

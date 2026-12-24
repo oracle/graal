@@ -24,9 +24,6 @@
  */
 package com.oracle.svm.interpreter.ristretto.meta;
 
-import org.graalvm.nativeimage.c.function.CFunctionPointer;
-import org.graalvm.word.impl.Word;
-
 import com.oracle.svm.core.code.CodeInfoTable;
 import com.oracle.svm.graal.meta.SubstrateInstalledCodeImpl;
 import com.oracle.svm.interpreter.metadata.profile.MethodProfile;
@@ -130,18 +127,6 @@ public final class RistrettoOSRBackedgeState {
         compilationAttempts++;
         compilationState = STATE_SUBMITTED;
         return requestId;
-    }
-
-    /**
-     * Returns installed code once it has a live entry point.
-     */
-    CFunctionPointer installedCodeEntryPointIfLive() {
-        SubstrateInstalledCodeImpl code = installedCode;
-        if (code == null) {
-            return Word.nullPointer();
-        }
-        CFunctionPointer entryPoint = Word.pointer(code.getEntryPoint());
-        return entryPoint;
     }
 
     /**

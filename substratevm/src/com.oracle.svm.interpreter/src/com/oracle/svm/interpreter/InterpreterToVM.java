@@ -334,9 +334,23 @@ public final class InterpreterToVM {
     }
 
     /**
+     * Drains registered locks when resumed execution fails before its entry owns cleanup. Each lock
+     * is attempted once, and the first exit failure is rethrown after the remaining locks are drained.
+     */
+    public static void releaseInterpreterFrameLocksOnRecoveryFailure(InterpreterFrame frame) throws Throwable {
+        // A completed OSR continuation owns cleanup even while its retired frame retains slots.
+        if (frame.isTransferredToOSR()) {
+            return;
+        }
+        // Suspended bytecode monitors are valid here; this is not a guest method exit.
+        drainInterpreterFrameLocks(frame.getLocks(), null, false);
+    }
+
+    /**
      * Releases all frame-local monitor state. For synchronized methods, the method epilogue releases
      * whatever monitor remains in lock slot 0, matching HotSpot's treatment of bytecode-level
-     * monitorenter/monitorexit on the method monitor slot.
+     * monitorenter/monitorexit on the method monitor slot. Primitive exit failures are rethrown after
+     * draining the remaining slots, preserving the first failure for recovery.
      */
     @AlwaysInline("Avoid calling monitor cleanup for frames without lock storage")
     public static void releaseInterpreterFrameLocks(InterpreterFrame frame, boolean synchronizedMethod) {
@@ -351,24 +365,52 @@ public final class InterpreterToVM {
     private static void releaseInterpreterFrameLocksSlow(InterpreterFrame frame, boolean synchronizedMethod) {
         Object[] locks = frame.getLocks();
         boolean illegalMonitorState = false;
+        Throwable firstFailure = null;
         if (synchronizedMethod) {
             if (locks.length == 0 || locks[0] == null) {
                 illegalMonitorState = true;
             } else {
-                MonitorSupport.singleton().monitorExit(locks[0], MonitorInflationCause.VM_INTERNAL);
+                Object lock = locks[0];
                 locks[0] = null;
+                try {
+                    MonitorSupport.singleton().monitorExit(lock, MonitorInflationCause.VM_INTERNAL);
+                } catch (Throwable error) {
+                    firstFailure = error;
+                }
             }
         }
+        drainInterpreterFrameLocks(locks, firstFailure, true);
+        if (illegalMonitorState) {
+            throw new IllegalMonitorStateException();
+        }
+    }
+
+    /**
+     * Clears each claimed slot before exiting its monitor. Drain the remaining slots even when an
+     * exit fails. Normal method exit also reports an unbalanced bytecode monitor after the drain.
+     */
+    private static void drainInterpreterFrameLocks(Object[] locks, Throwable priorFailure, boolean verifyStructuredLocking) {
+        Throwable firstFailure = priorFailure;
+        boolean hadLocks = false;
         for (int i = locks.length - 1; i >= 0; --i) {
             Object ref = locks[i];
             if (ref != null) {
-                MonitorSupport.singleton().monitorExit(ref, MonitorInflationCause.VM_INTERNAL);
-                // Clean up leaked bytecode monitors before reporting the structured-locking error.
+                // Claim cleanup before the primitive can throw, so recovery never retries this exit.
                 locks[i] = null;
-                illegalMonitorState = true;
+                try {
+                    MonitorSupport.singleton().monitorExit(ref, MonitorInflationCause.VM_INTERNAL);
+                } catch (Throwable error) {
+                    if (firstFailure == null) {
+                        firstFailure = error;
+                    }
+                }
+                hadLocks = true;
             }
         }
-        if (illegalMonitorState) {
+        if (firstFailure != null) {
+            U.throwException(firstFailure);
+        }
+        if (verifyStructuredLocking && hadLocks) {
             throw new IllegalMonitorStateException();
         }
     }
