@@ -25,26 +25,8 @@
 
 package com.oracle.svm.core.jdk.resources.CompressedGlobTrie;
 
-import com.oracle.svm.util.GlobUtils;
-
 final class StarTrieNode<C> extends GlobTrieNode<C> {
-    private final boolean matchingWholeLevel;
-
     StarTrieNode(String content) {
         super(content);
-        this.matchingWholeLevel = false;
-    }
-
-    StarTrieNode(boolean matchesWholeLevel) {
-        super(GlobUtils.STAR);
-        this.matchingWholeLevel = matchesWholeLevel;
-    }
-
-    public boolean isMatchingWholeLevel() {
-        return matchingWholeLevel;
-    }
-
-    public boolean hasChildrenOnThisLevel() {
-        return this.getChildren().stream().anyMatch(child -> !child.isNewLevel());
     }
 }

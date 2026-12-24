@@ -412,8 +412,7 @@ public class CompressedGlobTrie {
             for (GlobUtils.GlobToken token : levelTokens) {
                 thisLevelParts.add(switch (token.kind()) {
                     case STAR_STAR -> new DoubleStarNode<>();
-                    case STAR -> new StarTrieNode<>(true);
-                    case LITERAL_STAR -> new StarTrieNode<>(token.value());
+                    case STAR, LITERAL_STAR -> new StarTrieNode<>(token.value());
                     case LITERAL -> new LiteralNode<>(token.value());
                 });
             }
@@ -444,6 +443,14 @@ public class CompressedGlobTrie {
         /* get * nodes that could match next level */
         SquashedParts sp = getThisLevel(parts, i);
         for (var child : node.getChildrenWithStar()) {
+            if (!child.isNewLevel()) {
+                /*
+                 * this child continues the level that was already matched by the current node
+                 * (example: b* in a*b*), so it can't be used to match the next level
+                 */
+                continue;
+            }
+
             for (GlobTrieNode<C> c : matchOneLevel(child, sp.squashedPart())) {
                 getAllPatterns(c, parts, i + sp.numberOfSquashedParts() + 1, matches);
             }
@@ -527,11 +534,12 @@ public class CompressedGlobTrie {
         return -1;
     }
 
+    /**
+     * Returns all nodes at which the given level can end when matching starts from the given node.
+     * Patterns that start with the same characters share nodes, so a single node can both end a
+     * level and be continued on the same level. Example: a*.json and a*&#47;b share the node a*.
+     */
     private static <C> List<GlobTrieNode<C>> matchOneLevel(StarTrieNode<C> node, String wholeLevel) {
-        if (node.isMatchingWholeLevel()) {
-            return List.of(node);
-        }
-
         /* match prefix first */
         String nodeContent = node.getContent();
         String prefix = nodeContent.substring(0, getIndexOfFirstUnescapedStar(nodeContent));
@@ -543,15 +551,13 @@ public class CompressedGlobTrie {
         /* we matched prefix, so we don't need to check prefix anymore */
         String remainingLevel = wholeLevel.substring(wholeLevel.indexOf(prefix) + prefix.length());
 
-        if (!node.hasChildrenOnThisLevel()) {
-            /*
-             * we matched prefix, and this node is last on this level and ends with * (since node is
-             * instance of StarTrieNode)
-             */
-            return List.of(node);
-        }
-
         List<GlobTrieNode<C>> potentialChildren = new ArrayList<>();
+        /*
+         * we matched prefix, and this node ends with * (since node is instance of StarTrieNode), so
+         * it can match the rest of the level even if it has other children on the same level
+         */
+        potentialChildren.add(node);
+
         for (LiteralNode<C> child : node.getChildrenWithLiteral()) {
             if (child.isNewLevel()) {
                 // we won't try matching with this child since it is not on same level
