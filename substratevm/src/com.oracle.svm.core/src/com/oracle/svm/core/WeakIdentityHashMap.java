@@ -168,6 +168,8 @@ import jdk.graal.compiler.core.common.SuppressFBWarnings;
  * <li>Copying in the declarations of {@link #keySet} and {@link #values}
  *     from {@link AbstractMap}, which are otherwise package-private.</li>
  * <li>Changing {@link #hash(Object)} to use {@link System#identityHashCode(Object)}.</li>
+ * <li>Adding {@link #getWithIdentityHashCode(Object, int)}, so that a caller that
+ *     already computed the identity hash code of a key does not compute it again.</li>
  * <li>Changing {@link #entryKeyIs(Entry, Object)} to compare objects with reference equality.</li>
  * <li>Changing {@link Entry#hashCode()} to use {@link System#identityHashCode(Object)}
  *     to contribute to the hash code of an {@link Entry}.</li>
@@ -343,8 +345,14 @@ public class WeakIdentityHashMap<K,V>
      * in lower bits.
      */
     final int hash(Object k) {
-        int h = System.identityHashCode(k);
+        return spreadIdentityHashCode(System.identityHashCode(k));
+    }
 
+    /**
+     * Applies the supplemental hash function of {@link #hash(Object)} to an
+     * identity hash code.
+     */
+    private static int spreadIdentityHashCode(int h) {
         // This function ensures that hashCodes that differ only by
         // constant multiples at each bit position have a bounded
         // number of collisions (approximately 8 at default load factor).
@@ -448,6 +456,30 @@ public class WeakIdentityHashMap<K,V>
         Entry<K,V> e = tab[index];
         while (e != null) {
             if (e.hash == h && entryKeyIs(e, k))
+                return e.value;
+            e = e.next;
+        }
+        return null;
+    }
+
+    /**
+     * Returns the value to which the specified key is mapped, like
+     * {@link #get(Object)}, for a caller that has already computed the
+     * identity hash code of the key.
+     *
+     * @param key the key whose associated value is to be returned, not
+     *        {@code null}
+     * @param identityHashCode {@code System.identityHashCode(key)}
+     * @return the value to which the key is mapped, or {@code null} if this
+     *         map contains no mapping for the key
+     */
+    public V getWithIdentityHashCode(Object key, int identityHashCode) {
+        int h = spreadIdentityHashCode(identityHashCode);
+        Entry<K,V>[] tab = getTable();
+        int index = indexFor(h, tab.length);
+        Entry<K,V> e = tab[index];
+        while (e != null) {
+            if (e.hash == h && entryKeyIs(e, key))
                 return e.value;
             e = e.next;
         }
