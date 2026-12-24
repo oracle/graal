@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2016, 2023, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2016, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -212,6 +212,21 @@ public class StringIntrinsicRangeChecksTest extends GraalCompilerTest {
                     // amount to be copied is larger than the dest array.
                     boolean getCharsOver = (srcOff < srcEnd) && ((2 * (srcEnd - 1) >= SIZE) || ((dstOff + srcEnd - srcOff) > SIZE));
                     check(getChars, getCharsOver, byteArray, srcOff, srcEnd, SIZE, dstOff);
+                }
+            }
+        }
+    }
+
+    @Test
+    public void testGetCharsNegativeDstBegin() throws Exception {
+        ResolvedJavaMethod getChars = getResolvedJavaMethod(StringIntrinsicRangeChecksTest.class, "getChars", byte[].class, int.class, int.class, int.class, int.class);
+
+        for (int dstBegin : new int[]{-1, -2, -SIZE, Integer.MIN_VALUE}) {
+            for (int srcBegin = 0; srcBegin <= SIZE / 2; ++srcBegin) {
+                for (int srcEnd = 0; srcEnd <= SIZE / 2; ++srcEnd) {
+                    // The source range is always valid. getChars only accesses the destination array
+                    // if srcBegin is below srcEnd, so an empty copy must not throw.
+                    check(getChars, srcBegin < srcEnd, byteArray, srcBegin, srcEnd, SIZE, dstBegin);
                 }
             }
         }

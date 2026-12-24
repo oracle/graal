@@ -677,6 +677,8 @@ public class HotSpotGraphBuilderPlugins {
                     // int length = value.length >> 1;
                     // if ((srcBegin | size) < 0 || size > length - srcBegin)
                     //   throw exception
+                    // if (dstBegin < 0 || dstBegin > dst.length - size)
+                    //   throw exception
                     // @formatter:on
 
                     helper.emitReturnIf(srcBegin, Condition.GE, srcEnd, null, BranchProbabilityNode.SLOW_PATH_PROBABILITY);
@@ -685,6 +687,7 @@ public class HotSpotGraphBuilderPlugins {
                     helper.intrinsicRangeCheck(or, Condition.LT, ConstantNode.forInt(0));
                     ValueNode srcLimit = helper.sub(helper.shr(helper.length(value), 1), srcBegin);
                     helper.intrinsicRangeCheck(size, Condition.GT, srcLimit);
+                    helper.intrinsicRangeCheck(dstBegin, Condition.LT, ConstantNode.forInt(0));
                     ValueNode limit = helper.sub(helper.length(dst), size);
                     helper.intrinsicRangeCheck(dstBegin, Condition.GT, limit);
                     b.add(new ArrayCopyCallNode(foreignCalls, wordTypes, value, srcBegin, dst, dstBegin, size, JavaKind.Char, JavaKind.Byte, JavaKind.Char, false, true, true,
