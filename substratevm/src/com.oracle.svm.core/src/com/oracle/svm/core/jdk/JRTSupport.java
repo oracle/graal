@@ -29,12 +29,14 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.MalformedURLException;
+import java.net.URI;
 import java.net.URL;
 import java.net.URLConnection;
 import java.nio.ByteBuffer;
 import java.nio.file.FileSystem;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.ProviderNotFoundException;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
@@ -91,6 +93,19 @@ public final class JRTSupport {
         public boolean getAsBoolean() {
             return !Options.AllowJRTFileSystem.getValue();
         }
+    }
+
+    public static String getBootJavaHome() {
+        return SystemPropertiesSupport.singleton().getCurrentPropertyWithoutOverrides("java.home");
+    }
+
+    /// The bootstrap loader opens the built-in provider without consulting installed providers.
+    /// Both provider discovery and user Properties overrides can call back into class loading.
+    public static FileSystem getBootstrapFileSystem() {
+        if (!Options.AllowJRTFileSystem.getValue()) {
+            throw new ProviderNotFoundException();
+        }
+        return new Target_jdk_internal_jrtfs_JrtFileSystemProvider_BuildTime().getFileSystem(URI.create("jrt:/"));
     }
 
     static boolean hasRuntimeModulesImage() {
@@ -402,9 +417,26 @@ final class Target_jdk_internal_jrtfs_JrtFileSystemProvider_JRTDisabled {
 
 @TargetClass(className = "jdk.internal.jrtfs.JrtFileSystemProvider", onlyWith = JRTEnabled.class)
 final class Target_jdk_internal_jrtfs_JrtFileSystemProvider_BuildTime {
+    @Alias
+    Target_jdk_internal_jrtfs_JrtFileSystemProvider_BuildTime() {
+    }
+
+    @Alias
+    native FileSystem getFileSystem(URI uri);
+
     @RecomputeFieldValue(kind = RecomputeFieldValue.Kind.Reset)//
     @Alias//
     volatile FileSystem theFileSystem;
+}
+
+@TargetClass(className = "jdk.internal.jrtfs.SystemImage", onlyWith = JRTEnabled.class)
+final class Target_jdk_internal_jrtfs_SystemImage {
+    @Substitute
+    private static String findHome() {
+        // Only the built-in provider uses this image-resident class. A provider loaded from
+        // another JDK's jrt-fs.jar continues to resolve its home relative to that JAR.
+        return JRTSupport.getBootJavaHome();
+    }
 }
 
 // endregion Disable jimage/jrtfs

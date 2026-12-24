@@ -183,7 +183,7 @@ public abstract class InterpreterResolvedJavaType extends InterpreterAnnotated i
 
     @Override
     public final int hashCode() {
-        return getName().hashCode();
+        return type.hashCode();
     }
 
     @Override

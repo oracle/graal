@@ -30,6 +30,7 @@ import java.nio.charset.Charset;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
@@ -50,6 +51,8 @@ import com.oracle.svm.core.OS;
 import com.oracle.svm.core.SubstrateOptions;
 import com.oracle.svm.core.SubstrateTarget;
 import com.oracle.svm.core.VM;
+import com.oracle.svm.core.annotate.Alias;
+import com.oracle.svm.core.annotate.TargetClass;
 import com.oracle.svm.core.c.locale.LocaleSupport;
 import com.oracle.svm.core.hub.registry.ClassRegistries;
 import com.oracle.svm.core.imagelayer.ImageLayerBuildingSupport;
@@ -355,6 +358,23 @@ public abstract class SystemPropertiesSupport implements RuntimeSystemProperties
         return value != null ? value : defaultValue;
     }
 
+    /// Reads the configured value for VM operations that cannot call an application-supplied
+    /// Properties override. Follow the stored defaults just as Properties.getProperty does.
+    String getCurrentPropertyWithoutOverrides(String key) {
+        ensurePropertyInitialized(key);
+        Properties properties = currentProperties;
+        var seen = new IdentityHashMap<Properties, Boolean>();
+        while (properties != null && seen.put(properties, Boolean.TRUE) == null) {
+            var stored = SubstrateUtil.cast(properties, Target_java_util_Properties.class);
+            Object value = stored.map.get(key);
+            if (value instanceof String stringValue) {
+                return stringValue;
+            }
+            properties = stored.defaults;
+        }
+        return null;
+    }
+
     public String setCurrentProperty(String key, String value) {
         ensurePropertyInitialized(key);
         return (String) currentProperties.setProperty(key, value);
@@ -577,4 +597,10 @@ public abstract class SystemPropertiesSupport implements RuntimeSystemProperties
             initialized = true;
         }
     }
+}
+
+@TargetClass(Properties.class)
+final class Target_java_util_Properties {
+    @Alias volatile ConcurrentHashMap<Object, Object> map;
+    @Alias volatile Properties defaults;
 }

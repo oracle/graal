@@ -27,10 +27,8 @@ package com.oracle.svm.core.hub.registry;
 import static com.oracle.svm.core.jdk.JRTSupport.Options.AllowJRTFileSystem;
 
 import java.io.IOException;
-import java.net.URI;
 import java.nio.file.FileSystem;
 import java.nio.file.FileSystemNotFoundException;
-import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.ProviderNotFoundException;
@@ -46,6 +44,7 @@ import com.oracle.svm.core.hub.crema.CremaSupport;
 import com.oracle.svm.core.jdk.BootLoaderClassPathSupport;
 import com.oracle.svm.core.jdk.BootLoaderClassPathSupport.ClassFileBytes;
 import com.oracle.svm.core.jdk.BootLoaderPackageAccess;
+import com.oracle.svm.core.jdk.JRTSupport;
 import com.oracle.svm.core.jdk.RuntimeBootModuleLayerSupport;
 import com.oracle.svm.core.jdk.RuntimeBootModuleLayerSupport.PatchedModuleClass;
 import com.oracle.svm.espresso.classfile.descriptors.Symbol;
@@ -102,14 +101,14 @@ public final class BootClassRegistry extends AbstractRuntimeClassRegistry {
         if (maybeFs == null) {
             synchronized (this) {
                 if ((maybeFs = jrtFS) == null) {
-                    if (System.getProperty("java.home") == null) {
+                    if (JRTSupport.getBootJavaHome() == null) {
                         if (Options.WarnOnUnavailableBootClassLoader.getValue()) {
                             LogUtils.warning(JAVA_HOME_UNAVAILABLE_MESSAGE);
                         }
                         jrtFS = NO_JRT_FS;
                     } else {
                         try {
-                            jrtFS = maybeFs = FileSystems.getFileSystem(URI.create("jrt:/"));
+                            jrtFS = maybeFs = JRTSupport.getBootstrapFileSystem();
                         } catch (ProviderNotFoundException | FileSystemNotFoundException e) {
                             if (AllowJRTFileSystem.getValue()) {
                                 LogUtils.warning("Failed to open JRT FS with java.home set and AllowJRTFileSystem enabled: " + e);
@@ -128,9 +127,8 @@ public final class BootClassRegistry extends AbstractRuntimeClassRegistry {
         return (FileSystem) maybeFs;
     }
 
-    // synchronized until parallel class loading is implemented (GR-62338)
     @Override
-    public synchronized Class<?> doLoadClass(Symbol<Type> type) {
+    public Class<?> doLoadClass(Symbol<Type> type) {
         String internalPackageName = packageFromType(type);
         try {
             String moduleName = internalPackageName == null ? null : BootLoaderPackageAccess.bootModuleNameForPackage(internalPackageName);
@@ -163,10 +161,9 @@ public final class BootClassRegistry extends AbstractRuntimeClassRegistry {
             if (bytes == null) {
                 return null;
             }
-            Class<?> loaded = defineClass(type, bytes, 0, bytes.length, classDefinitionInfo);
-            if (classFileBytes != null) {
-                recordBootAppendPackageLocation(TypeSymbols.typeToName(type).toString(), classFileBytes.packageLocation());
-            } else {
+            String bootAppendLocation = classFileBytes == null ? null : classFileBytes.packageLocation();
+            Class<?> loaded = defineClass(type, bytes, 0, bytes.length, classDefinitionInfo, bootAppendLocation);
+            if (classFileBytes == null) {
                 Module module = ModuleLayer.boot().findModule(moduleName).orElseThrow();
                 BootLoaderPackageAccess.ensureNamedPackageExists(internalPackageName, module);
             }
@@ -211,11 +208,12 @@ public final class BootClassRegistry extends AbstractRuntimeClassRegistry {
         return loadedBootAppendPackageLocations.get(internalPackageName);
     }
 
-    /// Records the package source for `internalClassName` after a boot-append class has loaded.
-    private static void recordBootAppendPackageLocation(String internalClassName, String location) {
-        int lastSlash = internalClassName.lastIndexOf('/');
-        if (lastSlash != -1 && location != null) {
-            loadedBootAppendPackageLocations.putIfAbsent(internalClassName.substring(0, lastSlash), location);
+    /// Records the package source before a boot-append class becomes visible to registry readers.
+    @Override
+    void recordPackageLocation(Symbol<Type> type, String location) {
+        String packageName = packageFromType(type);
+        if (packageName != null) {
+            loadedBootAppendPackageLocations.putIfAbsent(packageName, location);
         }
     }
 
