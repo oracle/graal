@@ -36,6 +36,7 @@ import jdk.graal.compiler.core.common.type.IntegerStamp;
 import jdk.graal.compiler.core.phases.MidTier;
 import jdk.graal.compiler.core.test.GraalCompilerTest;
 import jdk.graal.compiler.debug.Assertions;
+import jdk.graal.compiler.java.BytecodeParserOptions;
 import jdk.graal.compiler.loop.phases.CountedStripMiningPhase;
 import jdk.graal.compiler.loop.phases.LoopInversionPhase;
 import jdk.graal.compiler.loop.phases.LoopRotationPhase;
@@ -341,7 +342,10 @@ public class StripRedetectTest extends GraalCompilerTest {
         Assume.assumeTrue("Use the default strip-mining frequency threshold", minFrequency == CountedStripMiningPhase.Options.CountedStripMiningMinFrequency.getDefaultValue());
 
         int[] array = new int[4];
-        StructuredGraph graph = parseEager("exposedHeadAfterProxyRemoval", StructuredGraph.AllowAssumptions.YES, options);
+        // The structural check needs distinct exit proxies for length and length + 1. Late proxy
+        // insertion can expose the head exit before strip mining. Keep the runtime tests below on the caller's options.
+        OptionValues shapeOptions = new OptionValues(options, BytecodeParserOptions.ParserCreateProxies, true);
+        StructuredGraph graph = parseEager("exposedHeadAfterProxyRemoval", StructuredGraph.AllowAssumptions.YES, shapeOptions);
         MidTierContext context = getDefaultMidTierContext();
         CountedStripMiningPhase phase = advanceToStripMining(graph, context);
         LoopsData loops = context.getLoopsDataProvider().getLoopsData(graph);
