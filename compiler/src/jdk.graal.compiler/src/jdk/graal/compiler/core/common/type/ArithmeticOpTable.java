@@ -600,10 +600,7 @@ public final class ArithmeticOpTable {
                 return false;
             }
             Op that = (Op) obj;
-            if (operator.equals(that.operator)) {
-                return true;
-            }
-            return true;
+            return operator.equals(that.operator);
         }
     }
 
