@@ -183,7 +183,7 @@ final class CommandLineOptionOrigin extends OptionOrigin {
 
     @Override
     public int hashCode() {
-        return Objects.hash(System.identityHashCode(this), isStable);
+        return Objects.hash(CommandLineOptionOrigin.class.getName(), isStable);
     }
 
     @Override
@@ -209,7 +209,7 @@ final class DriverOptionOrigin extends OptionOrigin {
 
     @Override
     public int hashCode() {
-        return Objects.hash(System.identityHashCode(this), isStable);
+        return Objects.hash(DriverOptionOrigin.class.getName(), isStable);
     }
 
     @Override
