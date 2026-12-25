@@ -24,11 +24,17 @@
  */
 package com.oracle.svm.hosted.sboutlining;
 
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandleInfo;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.lang.invoke.StringConcatException;
 import java.lang.invoke.StringConcatFactory;
+import java.lang.invoke.TypeDescriptor;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.lang.runtime.ObjectMethods;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -63,6 +69,7 @@ import jdk.graal.compiler.nodes.ValueNode;
 import jdk.graal.compiler.nodes.graphbuilderconf.GraphBuilderConfiguration;
 import jdk.graal.compiler.nodes.graphbuilderconf.GraphBuilderContext;
 import jdk.graal.compiler.nodes.graphbuilderconf.NodePlugin;
+import jdk.graal.compiler.nodes.java.LoadFieldNode;
 import jdk.graal.compiler.options.Option;
 import jdk.graal.compiler.phases.util.Providers;
 import jdk.graal.compiler.replacements.GraphKit;
@@ -202,6 +209,9 @@ import jdk.vm.ci.meta.ResolvedJavaMethod;
  * types so more call sites can share an outlined method. It then replaces the invokedynamic
  * instruction with a static call to that method. Calls that exceed the reserved JVM argument-slot
  * limit keep their original invokedynamic implementation.
+ *
+ * The plugin also converts the implicit {@code toString} methods of records, which use
+ * {@link ObjectMethods#bootstrap}.
  */
 @AutomaticallyRegisteredFeature
 @Platforms(Platform.HOSTED_ONLY.class)
@@ -305,6 +315,14 @@ public class SBOutliningFeature implements InternalFeature {
  * types where possible so more call sites share the same outlined method. If the expanded call
  * would exceed the reserved JVM argument-slot limit, the plugin leaves the invokedynamic
  * instruction unchanged.
+ *
+ * <p>
+ * It also recognizes {@link ObjectMethods#bootstrap} for the implicit {@code toString} method of a
+ * record. The JDK implementation calls {@link StringConcatFactory}, which generates a hidden class
+ * for each combination of parameter kinds and caches it. If two threads need the same class at the
+ * same time, it generates the class twice. As analysis parses methods in parallel, the hidden classes
+ * in the image could then change between builds. Records with a single component are left unchanged,
+ * because the JDK does not generate a class for them.
  */
 final class OutlineIndyStringConcatPlugin implements NodePlugin {
 
@@ -324,13 +342,18 @@ final class OutlineIndyStringConcatPlugin implements NodePlugin {
     private static final int MAX_STRINGIFY_SLOTS = 240;
 
     static final Method factoryMethod;
+    static final Method objectMethodsBootstrap;
+    private static final MethodHandles.Lookup IMPL_LOOKUP = ReflectionUtil.readStaticField(MethodHandles.Lookup.class, "IMPL_LOOKUP");
 
     static {
         factoryMethod = ReflectionUtil.lookupMethod(StringConcatFactory.class, "makeConcatWithConstants", MethodHandles.Lookup.class, String.class, MethodType.class, String.class, Object[].class);
+        objectMethodsBootstrap = ReflectionUtil.lookupMethod(ObjectMethods.class, "bootstrap", MethodHandles.Lookup.class, String.class, TypeDescriptor.class, Class.class, String.class,
+                        MethodHandle[].class);
     }
 
     private final OutlinedSBMethodSupport outlinedSBMethodSupport;
     private ResolvedJavaMethod resolvedFactoryMethod = null;
+    private ResolvedJavaMethod resolvedObjectMethodsBootstrap = null;
 
     OutlineIndyStringConcatPlugin() {
         outlinedSBMethodSupport = OutlinedSBMethodSupport.singleton();
@@ -341,6 +364,13 @@ final class OutlineIndyStringConcatPlugin implements NodePlugin {
             resolvedFactoryMethod = b.getMetaAccess().lookupJavaMethod(factoryMethod);
         }
         return resolvedFactoryMethod;
+    }
+
+    private ResolvedJavaMethod getResolvedObjectMethodsBootstrap(GraphBuilderContext b) {
+        if (resolvedObjectMethodsBootstrap == null) {
+            resolvedObjectMethodsBootstrap = b.getMetaAccess().lookupJavaMethod(objectMethodsBootstrap);
+        }
+        return resolvedObjectMethodsBootstrap;
     }
 
     /**
@@ -383,16 +413,90 @@ final class OutlineIndyStringConcatPlugin implements NodePlugin {
 
                 ValueNode[] arguments = b.popArguments(concatType.parameterCount());
 
-                // erasing to recipe constants to allow more sharing of outlined methods.
-                Pair<MethodType, ValueNode[]> convertedParams = convertCallFormat(b, concatType, arguments, elements);
-
-                ResolvedJavaMethod target = outlinedSBMethodSupport.lookup((AnalysisMetaAccess) b.getMetaAccess(), convertedParams.getLeft());
-                outlinedSBMethodSupport.indysOutlined.inc();
-                OutlinedSBMethodSupport.registerOutliningUse(b.getMethod(), OutlinedSBMethodSupport.UseKind.Indy);
-                return Pair.create(target, convertedParams.getRight());
+                return createOutlinedCall(b, concatType, arguments, elements);
+            } else if (m.getName().equals("toString") && getResolvedObjectMethodsBootstrap(b).equals(m.getMethod())) {
+                return convertRecordToString(b, m);
             }
         }
         return null;
+    }
+
+    /**
+     * Converts the implicit {@code toString} method of a record to a concatenation of the name of the
+     * record with the names and the values of its components, like
+     * {@link ObjectMethods#bootstrap}. Returns {@code null} if the call does not have the form that
+     * javac generates, or if the JDK does not need a generated class for it.
+     */
+    private Pair<ResolvedJavaMethod, ValueNode[]> convertRecordToString(GraphBuilderContext b, BootstrapMethodInvocation m) {
+        MethodType type = b.getSnippetReflection().asObject(MethodType.class, m.getType());
+        List<JavaConstant> staticArgs = m.getStaticArguments();
+        if (type.parameterCount() != 1 || type.returnType() != String.class || staticArgs.size() <= 2 || staticArgs.stream().anyMatch(arg -> !arg.getJavaKind().isObject())) {
+            return null;
+        }
+        Class<?> recordClass = type.parameterType(0);
+        if (!b.getMetaAccess().lookupJavaType(recordClass).equals(b.getConstantReflection().asJavaType(staticArgs.get(0)))) {
+            return null;
+        }
+        String[] names = b.getSnippetReflection().asObject(String.class, staticArgs.get(1)).split(";");
+        int componentCount = staticArgs.size() - 2;
+        if (names.length != componentCount) {
+            return null;
+        }
+        if (componentCount == 1) {
+            /*
+             * The JDK does not generate a class for a single argument. Its implementation is faster
+             * than an outlined method because the constants of the recipe are known to the compiler.
+             */
+            return null;
+        }
+
+        /* The arguments of the concatenation. Component values are represented as null. */
+        List<String> elements = new ArrayList<>();
+        Field[] fields = new Field[componentCount];
+        Class<?>[] fieldTypes = new Class<?>[componentCount];
+        try {
+            /* The JDK prints the simple name, so the name must be computed in the same way. */
+            // Checkstyle: allow Class.getSimpleName
+            String recordName = recordClass.getSimpleName();
+            // Checkstyle: disallow Class.getSimpleName
+            for (int i = 0; i < componentCount; i++) {
+                MethodHandle getter = b.getSnippetReflection().asObject(MethodHandle.class, staticArgs.get(i + 2));
+                MethodHandleInfo info = IMPL_LOOKUP.revealDirect(getter);
+                if (info.getReferenceKind() != MethodHandleInfo.REF_getField || info.getDeclaringClass() != recordClass) {
+                    return null;
+                }
+                fields[i] = info.reflectAs(Field.class, IMPL_LOOKUP);
+                fieldTypes[i] = fields[i].getType();
+                elements.add((i == 0 ? recordName + "[" : ", ") + names[i] + "=");
+                elements.add(null);
+            }
+            elements.add("]");
+        } catch (IllegalArgumentException | LinkageError e) {
+            /* Not a direct method handle, or a class cannot be resolved. */
+            return null;
+        }
+
+        MethodType concatType = MethodType.methodType(String.class, fieldTypes);
+        if (calculateSlotsUsed(concatType, elements) > MAX_STRINGIFY_SLOTS) {
+            return null;
+        }
+
+        ValueNode receiver = b.nullCheckedValue(b.popArguments(1)[0]);
+        ValueNode[] arguments = new ValueNode[componentCount];
+        for (int i = 0; i < componentCount; i++) {
+            arguments[i] = b.add(LoadFieldNode.create(b.getAssumptions(), receiver, b.getMetaAccess().lookupJavaField(fields[i])));
+        }
+        return createOutlinedCall(b, concatType, arguments, elements);
+    }
+
+    private Pair<ResolvedJavaMethod, ValueNode[]> createOutlinedCall(GraphBuilderContext b, MethodType concatType, ValueNode[] arguments, List<String> elements) {
+        // erasing to recipe constants to allow more sharing of outlined methods.
+        Pair<MethodType, ValueNode[]> convertedParams = convertCallFormat(b, concatType, arguments, elements);
+
+        ResolvedJavaMethod target = outlinedSBMethodSupport.lookup((AnalysisMetaAccess) b.getMetaAccess(), convertedParams.getLeft());
+        outlinedSBMethodSupport.indysOutlined.inc();
+        OutlinedSBMethodSupport.registerOutliningUse(b.getMethod(), OutlinedSBMethodSupport.UseKind.Indy);
+        return Pair.create(target, convertedParams.getRight());
     }
 
     /*
