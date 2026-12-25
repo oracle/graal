@@ -34,9 +34,11 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.LinkedList;
 import java.util.List;
@@ -46,6 +48,7 @@ import java.util.SequencedSet;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.ConcurrentSkipListSet;
 import java.util.function.BiConsumer;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
@@ -157,12 +160,12 @@ public final class NativeLibraries {
 
         private static final class Dependency {
             private final String name;
+            /** Sorted by name, so that the link order does not depend on object identities. */
             private final Set<Dependency> dependencies;
 
-            Dependency(String name, Set<Dependency> dependencies) {
-                assert dependencies != null;
+            Dependency(String name) {
                 this.name = name;
-                this.dependencies = dependencies;
+                this.dependencies = new ConcurrentSkipListSet<>(Comparator.comparing(Dependency::getName));
             }
 
             public String getName() {
@@ -192,12 +195,11 @@ public final class NativeLibraries {
         public void add(String library, Collection<String> dependencies) {
             UserError.guarantee(library != null, "The library name must be not null and not empty");
 
-            Dependency libraryDependency = putWhenAbsent(library, new Dependency(library, ConcurrentHashMap.newKeySet()));
+            Dependency libraryDependency = putWhenAbsent(library, new Dependency(library));
             Set<Dependency> collectedDependencies = libraryDependency.getDependencies();
 
             for (String dependency : dependencies) {
-                collectedDependencies.add(putWhenAbsent(
-                                dependency, new Dependency(dependency, ConcurrentHashMap.newKeySet())));
+                collectedDependencies.add(putWhenAbsent(dependency, new Dependency(dependency)));
             }
         }
 
@@ -258,7 +260,8 @@ public final class NativeLibraries {
 
         elementToInfo = new HashMap<>();
         errors = new ArrayList<>();
-        compilationUnitToContext = new HashMap<>();
+        /* The iteration order determines the order of the libraries, see finish(). */
+        compilationUnitToContext = new LinkedHashMap<>();
 
         wordBaseType = lookupAndRegisterType(WordBase.class);
         signedWordType = lookupAndRegisterType(SignedWord.class);

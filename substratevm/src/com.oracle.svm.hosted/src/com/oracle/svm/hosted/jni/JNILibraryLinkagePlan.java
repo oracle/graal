@@ -25,6 +25,7 @@
 package com.oracle.svm.hosted.jni;
 
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -207,8 +208,10 @@ public final class JNILibraryLinkagePlan {
             }
         }
 
+        /* Sort because the order in which the libraries are added can influence the link order. */
         libraries.values().stream()
                         .filter(JNILibrary::isReachable)
+                        .sorted(Comparator.comparing(JNILibrary::getLibrary))
                         .forEach(JNILibrary::prepareAfterAnalysis);
 
         if (JNIRegistrationSupport.Options.CreateJvmShim.getValue()) {

@@ -74,6 +74,12 @@ import jdk.vm.ci.meta.annotation.Annotated;
  */
 public final class GuestTypes {
 
+    private static final Comparator<ResolvedJavaType> TYPE_COMPARATOR = Comparator.comparing(ResolvedJavaType::getName);
+
+    private static final Comparator<ResolvedJavaMethod> METHOD_COMPARATOR = Comparator.comparing(ResolvedJavaMethod::getDeclaringClass, TYPE_COMPARATOR)
+                    .thenComparing(ResolvedJavaMethod::getName)
+                    .thenComparing(method -> method.getSignature().toMethodDescriptor());
+
     /**
      * Support for loading/resolving types in the guest context.
      */
@@ -292,7 +298,8 @@ public final class GuestTypes {
     }
 
     /**
-     * Finds application methods annotated with {@code annotationClass}.
+     * Finds application methods annotated with {@code annotationClass}. See
+     * {@link #findAnnotatedMethods(ResolvedJavaType)} for the order of the result.
      */
     public List<ResolvedJavaMethod> findAnnotatedMethods(Class<? extends Annotation> annotationClass) {
         return findAnnotatedMethods(guestAccess.lookupType(annotationClass));
@@ -300,7 +307,8 @@ public final class GuestTypes {
 
     /**
      * Finds application methods annotated with {@code annotationType} without requiring a builder
-     * {@link Class} mirror for the annotation.
+     * {@link Class} mirror for the annotation. The result is sorted because the methods are
+     * registered in parallel, so the order of {@link #applicationMethods} can change between builds.
      */
     public List<ResolvedJavaMethod> findAnnotatedMethods(ResolvedJavaType annotationType) {
         ArrayList<ResolvedJavaMethod> result = new ArrayList<>();
@@ -309,12 +317,13 @@ public final class GuestTypes {
                 result.add(method);
             }
         }
+        result.sort(METHOD_COMPARATOR);
         return result;
     }
 
     public Stream<ResolvedJavaType> getTypesToIncludeUnconditionally() {
         return typesToIncludeUnconditionally.stream()
-                        .sorted(Comparator.comparing(ResolvedJavaType::getName));
+                        .sorted(TYPE_COMPARATOR);
     }
 
     /**
@@ -518,13 +527,18 @@ public final class GuestTypes {
         return result;
     }
 
+    /**
+     * Finds application types annotated with {@code annotationClass}. The result is sorted because
+     * the types are registered in parallel, so the order of {@link #applicationTypes} can change
+     * between builds.
+     */
     public List<ResolvedJavaType> findAnnotatedTypes(Class<? extends Annotation> annotationClass, boolean includeHostedOnly) {
         ArrayList<ResolvedJavaType> types = new ArrayList<>();
         addAnnotatedClasses(applicationTypes, annotationClass, types);
         if (includeHostedOnly) {
             addAnnotatedClasses(hostedOnlyTypes, annotationClass, types);
         }
-
+        types.sort(TYPE_COMPARATOR);
         return types;
     }
 
