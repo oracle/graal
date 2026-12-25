@@ -97,6 +97,7 @@ public class VerifyJavaTypeGetNameUsage extends VerifyPhase<CoreProviders> {
                     "com.oracle.svm.hosted.image.NativeImageHeap",
                     "com.oracle.svm.hosted.jni.JNILibraryLoadFeature",
                     "com.oracle.svm.hosted.jni.JNINativeCallWrapperMethod",
+                    "com.oracle.svm.hosted.lambda.GeneratedClassRenamingSubstitutionProcessor",
                     "com.oracle.svm.hosted.lambda.LambdaProxyRenamingSubstitutionProcessor",
                     "com.oracle.svm.hosted.meta.HostedInstanceClass",
                     "com.oracle.svm.hosted.meta.HostedType",
