@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2024, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2024, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -244,6 +244,12 @@ public class TruffleCompilerOptions implements OptionsContainer {
 
     @Option(help = "Method filter for host methods in which to add instrumentation (syntax: <method>,<method>,....)",  type = OptionType.Debug) //
     public static final OptionKey<String> InstrumentFilter = new OptionKey<>("*.*.*");
+
+    @Option(help = "Simulate indexed virtual-frame reads and writes during Truffle partial evaluation.", type = OptionType.Debug) //
+    public static final OptionKey<Boolean> OptimisticFrameVirtualization = new OptionKey<>(true);
+
+    @Option(help = "Report decoder statistics for optimistic frame virtualization.", type = OptionType.Debug) //
+    public static final OptionKey<Boolean> TraceOptimisticFrameVirtualization = new OptionKey<>(false);
 
     @Option(help = "Run the partial escape analysis iteratively in Truffle compilation.", type = OptionType.Debug) //
     public static final OptionKey<Boolean> IterativePartialEscape = new OptionKey<>(false);
