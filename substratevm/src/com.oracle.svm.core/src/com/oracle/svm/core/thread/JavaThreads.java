@@ -60,6 +60,7 @@ import com.oracle.svm.shared.singletons.traits.SingletonTraits;
 import com.oracle.svm.shared.util.BasedOnJDKFile;
 import com.oracle.svm.shared.util.ReflectionUtil;
 import com.oracle.svm.shared.util.SubstrateUtil;
+import com.oracle.svm.shared.util.VMError;
 
 import jdk.graal.compiler.api.directives.GraalDirectives;
 import jdk.graal.compiler.core.common.SuppressFBWarnings;
@@ -155,6 +156,38 @@ public final class JavaThreads {
         } else {
             return toTarget(thread).tid;
         }
+    }
+
+    /** The threads that the VM itself creates at image build time. */
+    @Platforms(Platform.HOSTED_ONLY.class)
+    public enum BuildTimeVMThread {
+        MAIN(0),
+        REFERENCE_HANDLER(1),
+        VM_OPERATION(2);
+
+        private final int idOffset;
+
+        BuildTimeVMThread(int idOffset) {
+            this.idOffset = idOffset;
+        }
+    }
+
+    /**
+     * Gives a thread that the VM itself creates at image build time a fixed id. The id that the
+     * image builder assigned depends on the number of threads that it created before, which can be
+     * different when the same image is built again.
+     *
+     * This must be called directly after the thread was created, so that no other code in the image
+     * builder can see the original id.
+     *
+     * The fixed ids cannot be the ids of other threads in the image heap. The builder JVM already
+     * uses the lowest ids during its startup, before it can run code that creates such threads.
+     */
+    @Platforms(Platform.HOSTED_ONLY.class)
+    public static void setFixedThreadId(Thread thread, BuildTimeVMThread vmThread) {
+        VMError.guarantee(thread.getState() == Thread.State.NEW, "The id of a started thread must not change");
+        long primordialThreadId = ReflectionUtil.readStaticField(Thread.class, "PRIMORDIAL_TID");
+        ReflectionUtil.writeField(Thread.class, "tid", thread, primordialThreadId + vmThread.idOffset);
     }
 
     /**

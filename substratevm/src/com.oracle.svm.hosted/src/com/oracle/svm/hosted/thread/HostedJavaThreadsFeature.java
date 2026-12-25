@@ -33,12 +33,12 @@ import com.oracle.svm.util.JVMCIRuntimeClassInitializationSupport;
 import com.oracle.graal.pointsto.ObjectScanner.OtherReason;
 import com.oracle.graal.pointsto.ObjectScanner.ScanReason;
 import com.oracle.svm.core.deopt.RuntimeAssumptionSupport;
+import com.oracle.svm.core.feature.InternalFeature;
 import com.oracle.svm.core.fieldvaluetransformer.FieldValueTransformerWithAvailability;
 import com.oracle.svm.core.fieldvaluetransformer.JVMCIFieldValueTransformerWithAvailability;
 import com.oracle.svm.core.fieldvaluetransformer.NewInstanceOfFixedClassFieldValueTransformer;
 import com.oracle.svm.core.imagelayer.ImageLayerBuildingSupport;
 import com.oracle.svm.core.thread.JavaThreads;
-import com.oracle.svm.core.thread.JavaThreadsFeature;
 import com.oracle.svm.core.thread.PlatformThreads;
 import com.oracle.svm.core.util.UserError;
 import com.oracle.svm.hosted.FeatureImpl;
@@ -64,7 +64,7 @@ import jdk.vm.ci.meta.ResolvedJavaField;
 import jdk.vm.ci.meta.ResolvedJavaType;
 
 @AutomaticallyRegisteredFeature
-public class HostedJavaThreadsFeature extends JavaThreadsFeature {
+public class HostedJavaThreadsFeature implements InternalFeature {
 
     /** Delays reading one transient thread-bookkeeping field and validates its final value. */
     private static final class DeferredThreadFieldTransformer implements JVMCIFieldValueTransformerWithAvailability {
@@ -267,7 +267,7 @@ public class HostedJavaThreadsFeature extends JavaThreadsFeature {
         long maxThreadId = HostedJavaThreadsMetadata.singleton().maxThreadId;
         int maxAutonumber = HostedJavaThreadsMetadata.singleton().maxAutonumber;
         for (Thread thread : reachableThreads.keySet()) {
-            maxThreadId = Math.max(maxThreadId, threadId(thread));
+            maxThreadId = Math.max(maxThreadId, JavaThreads.getThreadId(thread));
             maxAutonumber = Math.max(maxAutonumber, autonumberOf(thread));
         }
 
