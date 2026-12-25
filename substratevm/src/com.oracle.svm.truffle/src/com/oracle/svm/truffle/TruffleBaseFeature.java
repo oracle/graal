@@ -57,6 +57,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -731,6 +732,9 @@ public final class TruffleBaseFeature implements InternalFeature {
         Class<?> frameClass = config.findClassByName("com.oracle.truffle.api.impl.FrameWithoutBoxing");
         config.registerFieldValueTransformer(config.findField(frameClass, "ASSERTIONS_ENABLED"), new AssertionStatusFieldTransformer(frameClass));
         registerInternalResourceFieldValueTransformers(config);
+        // Build-time guest execution must not put hosted threads in the runtime safepoint table.
+        Class<?> handshakeClass = config.findClassByName("com.oracle.truffle.api.impl.ThreadLocalHandshake");
+        config.registerFieldValueTransformer(config.findField(handshakeClass, "SAFEPOINTS"), (_, _) -> Collections.synchronizedMap(new WeakHashMap<>()));
     }
 
     private void registerInternalResourceFieldValueTransformers(BeforeAnalysisAccessImpl config) {

@@ -56,6 +56,7 @@ import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.logging.Level;
 
+import org.graalvm.nativeimage.ImageInfo;
 import org.graalvm.options.OptionDescriptor;
 import org.graalvm.polyglot.SandboxPolicy;
 import org.graalvm.polyglot.impl.AbstractPolyglotImpl.APIAccess;
@@ -87,6 +88,8 @@ final class PolyglotContextConfig {
     final Set<String> allowedPublicLanguages;
     final Map<String, String> originalOptions;
     private final Map<String, OptionValuesImpl> optionsById;
+    final boolean usePreinitializedContext;
+    final boolean requirePreinitializedContext;
     @CompilationFinal FileSystemConfig fileSystemConfig;
     final Map<String, Level> logLevels;    // effectively final
     final LogHandler logHandler;
@@ -308,11 +311,19 @@ final class PolyglotContextConfig {
             addConfiguredLanguage(engine, languages, engine.idToLanguage.get(id));
         }
         List<OptionDescriptor> deprecatedOptions = null;
+        OptionValuesImpl contextOptionValues = engine.getEngineOptionValues();
 
         for (String optionKey : options.keySet()) {
             final String group = PolyglotEngineImpl.parseOptionGroup(optionKey);
             if (group.equals(PolyglotEngineImpl.OPTION_GROUP_LOG)) {
                 logLevels.put(PolyglotEngineImpl.parseLoggerName(optionKey), Level.parse(options.get(optionKey)));
+                continue;
+            }
+            if (PolyglotContextOptions.DESCRIPTORS.get(optionKey) != null) {
+                if (contextOptionValues == engine.getEngineOptionValues()) {
+                    contextOptionValues = contextOptionValues.copy();
+                }
+                contextOptionValues.put(optionKey, options.get(optionKey), allowExperimentalOptions, engine::getAllOptions);
                 continue;
             }
             VMObject object = findObjectForContextOption(engine, optionKey, group);
@@ -347,6 +358,17 @@ final class PolyglotContextConfig {
                     deprecatedOptions = new ArrayList<>();
                 }
                 deprecatedOptions.add(d);
+            }
+        }
+
+        this.usePreinitializedContext = contextOptionValues.get(PolyglotContextOptions.UsePreInitializedContext);
+        this.requirePreinitializedContext = contextOptionValues.get(PolyglotContextOptions.RequirePreinitializedContext);
+        if (requirePreinitializedContext) {
+            if (ImageInfo.inImageBuildtimeCode()) {
+                throw PolyglotEngineException.illegalArgument("engine.RequirePreinitializedContext is a runtime-only testing option and cannot be enabled during native image building.");
+            }
+            if (!usePreinitializedContext) {
+                throw PolyglotEngineException.illegalArgument("engine.RequirePreinitializedContext=true cannot be combined with engine.UsePreInitializedContext=false.");
             }
         }
 

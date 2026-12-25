@@ -580,6 +580,7 @@ meth protected void finalizeThread({com.oracle.truffle.api.TruffleLanguage%0},ja
 meth protected void initializeContext({com.oracle.truffle.api.TruffleLanguage%0}) throws java.lang.Exception
 meth protected void initializeMultiThreading({com.oracle.truffle.api.TruffleLanguage%0})
 meth protected void initializeMultipleContexts()
+meth protected void initializeSingleContext()
 meth protected void initializeThread({com.oracle.truffle.api.TruffleLanguage%0},java.lang.Thread)
 meth public final org.graalvm.polyglot.SandboxPolicy getSandboxPolicy()
 supr java.lang.Object

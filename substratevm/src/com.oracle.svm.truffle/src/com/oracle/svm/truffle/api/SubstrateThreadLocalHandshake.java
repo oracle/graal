@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2021, 2021, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2021, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -29,8 +29,6 @@ import static jdk.graal.compiler.core.common.spi.ForeignCallDescriptor.CallSideE
 
 import org.graalvm.nativeimage.CurrentIsolate;
 import org.graalvm.nativeimage.IsolateThread;
-import org.graalvm.nativeimage.Platform;
-import org.graalvm.nativeimage.Platforms;
 import org.graalvm.nativeimage.c.function.CodePointer;
 import org.graalvm.word.Pointer;
 
@@ -68,16 +66,11 @@ public final class SubstrateThreadLocalHandshake extends ThreadLocalHandshake {
     static final FastThreadLocalInt PENDING = FastThreadLocalFactory.createInt("SubstrateThreadLocalHandshake.PENDING").setMaxOffset(FastThreadLocal.FIRST_CACHE_LINE);
     static final FastThreadLocalObject<TruffleSafepointImpl> STATE = FastThreadLocalFactory.createObject(TruffleSafepointImpl.class, "SubstrateThreadLocalHandshake.STATE");
 
-    @Platforms(Platform.HOSTED_ONLY.class)//
-    static final ThreadLocal<Boolean> HOSTED_PENDING = ThreadLocal.withInitial(() -> Boolean.FALSE);
-
-    @Platforms(Platform.HOSTED_ONLY.class)//
-    private static final ThreadLocal<TruffleSafepointImpl> HOSTED_STATE = ThreadLocal.withInitial(() -> SINGLETON.getThreadState(Thread.currentThread()));
-
     @Override
     public void poll(Node location) {
         if (SubstrateUtil.HOSTED) {
-            if (HOSTED_PENDING.get()) {
+            TruffleSafepointImpl state = getThreadStateIfPresent(Thread.currentThread());
+            if (state != null && state.isFastPendingSet()) {
                 invokeProcessHandshake(location);
             }
         } else {
@@ -135,27 +128,20 @@ public final class SubstrateThreadLocalHandshake extends ThreadLocalHandshake {
 
     @Override
     public TruffleSafepointImpl getCurrent() {
-        if (SubstrateUtil.HOSTED) {
-            return HOSTED_STATE.get();
-        } else {
-            return STATE.get();
-        }
+        return SubstrateUtil.HOSTED ? getThreadState(Thread.currentThread()) : STATE.get();
     }
 
     @Override
     protected void clearFastPending() {
-        if (SubstrateUtil.HOSTED) {
-            HOSTED_PENDING.set(Boolean.FALSE);
-        } else {
+        if (!SubstrateUtil.HOSTED) {
             PENDING.setVolatile(CurrentIsolate.getCurrentThread(), 0);
         }
     }
 
     @Override
     protected void setFastPending(Thread t) {
-        if (SubstrateUtil.HOSTED) {
-            HOSTED_PENDING.set(Boolean.TRUE);
-        } else {
+        // Hosted polling reads the pending flag from the same state used by submitters.
+        if (!SubstrateUtil.HOSTED) {
             /*
              * The thread will not go away here because the Truffle implementation ensures that this
              * method is no longer used if the thread is no longer active. It only sets this state

@@ -131,6 +131,7 @@ final class PolyglotContextImpl implements com.oracle.truffle.polyglot.PolyglotI
     private static final TruffleLogger LOG = TruffleLogger.getLogger(PolyglotEngineImpl.OPTION_GROUP_ENGINE, PolyglotContextImpl.class);
     private static final Object[] DISPOSED_CONTEXT_THREAD_LOCALS = new Object[0];
     private static final Map<State, State[]> VALID_TRANSITIONS = new EnumMap<>(State.class);
+
     private static final TruffleSafepoint.Interrupter DO_NOTHING_INTERRUPTER = new TruffleSafepoint.Interrupter() {
         @Override
         public void interrupt(Thread thread) {
@@ -494,7 +495,6 @@ final class PolyglotContextImpl implements com.oracle.truffle.polyglot.PolyglotI
     @CompilationFinal private volatile FinalIntMap languageIndexMap;
 
     private final List<PolyglotContextImpl> childContexts = new ArrayList<>();
-    List<Source> sourcesToInvalidate;  // Non null only during content pre-initialization
 
     long statementCounter;
     volatile AtomicLong atomicStatementCounter;
@@ -819,7 +819,7 @@ final class PolyglotContextImpl implements com.oracle.truffle.polyglot.PolyglotI
             // The host language in the image execution time may differ from host language in the
             // image build time. We have to postpone the creation and initialization of the host
             // language context until the patching.
-            assert engine.inEnginePreInitialization : "PreInitContextHostLanguage can be used only during context pre-initialization";
+            assert engine.isPreinitializingContext() : "PreInitContextHostLanguage can be used only during context pre-initialization";
         } else {
             hostContext.ensureCreated(hostLanguage);
             hostContext.ensureInitialized(null);
@@ -3143,20 +3143,19 @@ final class PolyglotContextImpl implements com.oracle.truffle.polyglot.PolyglotI
                     PolyglotFastThreadLocals.cleanup(thread.fastThreadLocals);
                 }
                 localsCleared = true;
-                if (engine.inEnginePreInitialization) {
+                if (engine.isPreinitializing()) {
                     /*
-                     * Remove references to the current thread from a closed inner context created
-                     * during context pre-initialization. Threads reachable from the image heap
-                     * cause native-image build failures, as build-time threads do not exist at
-                     * image runtime. Note: The top-level context remains active after
-                     * pre-initialization completes and its reference to the pre-initialization
-                     * thread is removed separately by leaveThreadChanged(prev, entered=true,
-                     * finalizeAndDispose=true) called from the preinitialize method.
+                     * Remove references to all threads from contexts closed during image-build
+                     * pre-initialization. Threads reachable from the image heap cause native-image
+                     * build failures, as build-time threads do not exist at image runtime. All
+                     * thread finalization and disposal notifications have already been delivered.
+                     * The top-level pre-initialized context remains active and is cleaned by
+                     * leaveThreadChanged(prev, entered=true, finalizeAndDispose=true).
                      */
-                    PolyglotThreadInfo threadInfo = threads.get(Thread.currentThread());
-                    if (threadInfo != null) {
-                        finishThreadDispose(Thread.currentThread(), threadInfo, null);
+                    for (PolyglotThreadInfo threadInfo : threads.values()) {
+                        threadInfo.setContextThreadLocals(DISPOSED_CONTEXT_THREAD_LOCALS);
                     }
+                    threads.clear();
                 }
             }
         }
@@ -3475,6 +3474,14 @@ final class PolyglotContextImpl implements com.oracle.truffle.polyglot.PolyglotI
     @SuppressWarnings("unchecked")
     private static <T extends Throwable> RuntimeException sneakyThrow(Throwable ex) throws T {
         throw (T) ex;
+    }
+
+    void closeUnusedPreinitializedContext() {
+        // Finalizers may use language resources but must not inherit preparation-time host IO.
+        engine.internalResourceRoots.ensureInitialized();
+        FileSystemConfig cleanup = engine.createFileSystemConfig(engine.getAPIAccess().getIOAccessNone(), null, null);
+        config.fileSystemConfig = FileSystemConfig.createPatched(config.fileSystemConfig, cleanup);
+        closeImpl(false);
     }
 
     private List<PolyglotLanguageContext> disposeContext() {
@@ -3936,14 +3943,18 @@ final class PolyglotContextImpl implements com.oracle.truffle.polyglot.PolyglotI
             engine.addContext(context);
         }
 
-        context.sourcesToInvalidate = new ArrayList<>();
-
+        boolean prepared = false;
         try {
-
             if (sharableLayer != null) {
                 if (!context.claimSharingLayer(sharableLayer, languagesToPreinitialize)) {
-                    // could not claim layer. cannot preinitialize context.
+                    // This is a normal exit, not a partially initialized pool entry.
+                    prepared = true;
                     return null;
+                }
+                if (engine.boundEngine && engine.isPreparingExplicitEngine()) {
+                    // The last claim passed the normal option checks. Switch modes before
+                    // creating any guest language context, preserving the warmed code.
+                    context.layer.bindToSingleContext(context);
                 }
             }
 
@@ -3986,34 +3997,41 @@ final class PolyglotContextImpl implements com.oracle.truffle.polyglot.PolyglotI
                                     childContext));
                 }
             }
+            prepared = true;
             return context;
         } finally {
-            Reference.reachabilityFence(apiContext);
-            for (PolyglotLanguage language : engine.languages) {
-                if (language != null) {
-                    language.clearOptionValues();
+            // Explicit preparation failure closes the still-registered context with its live
+            // configuration. Only successful preparation transfers ownership to the pool.
+            if (prepared || !engine.isPreparingExplicitEngine()) {
+                if (!engine.isPreparingExplicitEngine()) {
+                    for (PolyglotLanguage language : engine.languages) {
+                        if (language != null) {
+                            language.clearOptionValues();
+                        }
+                    }
+                }
+                context.singleThreadValue.reset();
+                context.threadLocalActions.prepareContextStore();
+                Map<String, Path> languageHomes = engine.languageHomes();
+                ((PreInitializeContextFileSystem) fileSystemConfig.fileSystem).onPreInitializeContextEnd(engine.internalResourceRoots, languageHomes);
+                ((PreInitializeContextFileSystem) fileSystemConfig.internalFileSystem).onPreInitializeContextEnd(engine.internalResourceRoots, languageHomes);
+                if (!engine.isPreparingExplicitEngine()) {
+                    // Explicit preparation invalidates the shared cache once after the whole pool.
+                    context.layer.invalidateSourcesAfterPreinitialization();
+                }
+                EngineAccessor.LANGUAGE.configureLoggers(context, null, context.getAllLoggers());
+                if (context.contextLocals != null) {
+                    /*
+                     * Context locals have to be re-initialized when the pre-initialized context is
+                     * loaded.
+                     */
+                    Arrays.fill(context.contextLocals, null);
+                }
+                synchronized (engine.lock) {
+                    engine.removeContext(context);
                 }
             }
-            synchronized (engine.lock) {
-                engine.removeContext(context);
-            }
-            for (Source sourceToInvalidate : context.sourcesToInvalidate) {
-                EngineAccessor.SOURCE.invalidateAfterPreinitialiation(sourceToInvalidate);
-            }
-            context.singleThreadValue.reset();
-            context.sourcesToInvalidate = null;
-            context.threadLocalActions.prepareContextStore();
-            Map<String, Path> languageHomes = engine.languageHomes();
-            ((PreInitializeContextFileSystem) fileSystemConfig.fileSystem).onPreInitializeContextEnd(engine.internalResourceRoots, languageHomes);
-            ((PreInitializeContextFileSystem) fileSystemConfig.internalFileSystem).onPreInitializeContextEnd(engine.internalResourceRoots, languageHomes);
-            EngineAccessor.LANGUAGE.configureLoggers(context, null, context.getAllLoggers());
-            if (context.contextLocals != null) {
-                /*
-                 * Context locals have to be re-initialized when the pre-initialized context is
-                 * loaded.
-                 */
-                Arrays.fill(context.contextLocals, null);
-            }
+            Reference.reachabilityFence(apiContext);
         }
     }
 

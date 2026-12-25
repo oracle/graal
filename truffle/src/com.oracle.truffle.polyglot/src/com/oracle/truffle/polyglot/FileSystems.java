@@ -98,6 +98,20 @@ final class FileSystems {
         throw new IllegalStateException("No instance allowed");
     }
 
+    static Supplier<Path> getPreinitializedSourcePath(TruffleFile file) {
+        Object owner = EngineAccessor.LANGUAGE.getFileSystemEngineObject(EngineAccessor.LANGUAGE.getFileSystemContext(file));
+        if (owner instanceof PolyglotLanguageContext languageContext) {
+            PolyglotEngineImpl engine = languageContext.getEngine();
+            if (engine.isPreinitializing()) {
+                // Capture only the resource or language identity and its relative path. The file,
+                // its file system and the callback context must not be reachable from the source.
+                Path path = toHostPath(EngineAccessor.LANGUAGE.getPath(file));
+                return PreInitializeContextFileSystem.ImageHeapPath.create(path, engine.internalResourceRoots, engine.languageHomes());
+            }
+        }
+        return null;
+    }
+
     static FileSystem newDefaultFileSystem(String hostTmpDirPath) {
         return new NIOFileSystem(findDefaultFileSystem(), hostTmpDirPath, true);
     }
@@ -450,13 +464,6 @@ final class FileSystems {
         }
     }
 
-    interface ResetablePath extends Path {
-
-        String getReinitializedPath();
-
-        URI getReinitializedURI();
-    }
-
     static final class PreInitializeContextFileSystem implements PolyglotFileSystem {
 
         private FileSystem delegate; // effectively final after patch context
@@ -717,7 +724,7 @@ final class FileSystems {
             }
         }
 
-        private final class PreInitializePath extends ForwardingPath<PreInitializePath> implements ResetablePath {
+        private final class PreInitializePath extends ForwardingPath<PreInitializePath> {
 
             private volatile Object delegatePath;
 
@@ -749,26 +756,7 @@ final class FileSystems {
             }
 
             void onPreInitializeContextEnd(InternalResourceRoots resourceRoots, Map<String, Path> languageHomes) {
-                Path internalPath = (Path) delegatePath;
-                ImageHeapPath result = null;
-                InternalResourceCache owner = resourceRoots.findInternalResource(internalPath);
-                if (owner != null) {
-                    String relativePath = owner.getPathOrNull().relativize(internalPath).toString();
-                    result = new InternalResourceImageHeapPath(owner, relativePath);
-                }
-                if (result == null) {
-                    for (Map.Entry<String, Path> e : languageHomes.entrySet()) {
-                        if (internalPath.startsWith(e.getValue())) {
-                            String languageId = e.getKey();
-                            String relativePath = e.getValue().relativize(internalPath).toString();
-                            result = new LanguageHomeImageHeapPath(languageId, relativePath);
-                        }
-                    }
-                }
-                if (result == null) {
-                    result = new PathImageHeapPath(internalPath.toString(), internalPath.isAbsolute());
-                }
-                delegatePath = result;
+                delegatePath = ImageHeapPath.create((Path) delegatePath, resourceRoots, languageHomes);
             }
 
             @Override
@@ -797,30 +785,37 @@ final class FileSystems {
                 }
             }
 
-            @Override
-            public String getReinitializedPath() {
-                if (delegate != INVALID_FILESYSTEM) {
-                    return toString();
-                }
-                verifyImageState();
-                return resolve(newDefaultFileSystem(null)).toString();
-            }
-
-            @Override
-            public URI getReinitializedURI() {
-                if (delegate != INVALID_FILESYSTEM) {
-                    return toUri();
-                }
-                verifyImageState();
-                Path resolved = resolve(newDefaultFileSystem(null));
-                if (!resolved.isAbsolute()) {
-                    throw new IllegalArgumentException("Path must be absolute.");
-                }
-                return resolved.toUri();
-            }
         }
 
-        private abstract static class ImageHeapPath {
+        private abstract static class ImageHeapPath implements Supplier<Path> {
+
+            static ImageHeapPath create(Path internalPath, InternalResourceRoots resourceRoots, Map<String, Path> languageHomes) {
+                ImageHeapPath result = null;
+                InternalResourceCache owner = resourceRoots.findInternalResource(internalPath);
+                if (owner != null) {
+                    String relativePath = owner.getPathOrNull().relativize(internalPath).toString();
+                    result = new InternalResourceImageHeapPath(owner, relativePath);
+                }
+                if (result == null) {
+                    for (Map.Entry<String, Path> e : languageHomes.entrySet()) {
+                        if (internalPath.startsWith(e.getValue())) {
+                            String languageId = e.getKey();
+                            String relativePath = e.getValue().relativize(internalPath).toString();
+                            result = new LanguageHomeImageHeapPath(languageId, relativePath);
+                        }
+                    }
+                }
+                if (result == null) {
+                    result = new PathImageHeapPath(internalPath.toString(), internalPath.isAbsolute());
+                }
+                return result;
+            }
+
+            @Override
+            public Path get() {
+                verifyImageState();
+                return resolve(newDefaultFileSystem(null));
+            }
 
             final String path;
             final boolean absolute;
@@ -862,7 +857,15 @@ final class FileSystems {
 
             @Override
             Path resolve(FileSystem fileSystem) {
-                return fileSystem.parsePath(cache.getPathOrNull().toString()).resolve(path);
+                Path resourcePath = cache.getPathOrNull();
+                if (resourcePath == null) {
+                    try {
+                        resourcePath = cache.getPath(null);
+                    } catch (IOException ioe) {
+                        throw new IllegalStateException(ioe);
+                    }
+                }
+                return fileSystem.parsePath(resourcePath.toString()).resolve(path);
             }
         }
 

@@ -973,6 +973,22 @@ public abstract class TruffleLanguage<C> {
     }
 
     /**
+     * Notifies this language instance that only one more context will use it. Called once when
+     * {@link org.graalvm.polyglot.Engine.Builder#preinitializeContext(Consumer) preparing a bound
+     * context}, after all warmup contexts have closed and before {@link #createContext(Env)} for
+     * the final context. No context is entered. Only instances previously notified through
+     * {@link #initializeMultipleContexts()} receive this callback.
+     * <p>
+     * A language may enable single-context optimizations for subsequent execution. Existing code
+     * and caches must remain valid. The default implementation keeps the language in multi-context
+     * mode. This method is not called for ordinary single-context initialization or shared engines.
+     *
+     * @since 25.7
+     */
+    protected void initializeSingleContext() {
+    }
+
+    /**
      * Disposes the context created by
      * {@link #createContext(com.oracle.truffle.api.TruffleLanguage.Env)}. A dispose cleans up all
      * resources associated with a context. The context may become unusable after it was disposed.
@@ -2741,9 +2757,6 @@ public abstract class TruffleLanguage<C> {
         @SuppressWarnings("static-method")
         @TruffleBoundary
         public <S> S lookup(InstrumentInfo instrument, Class<S> type) {
-            if (isPreInitialization()) {
-                throw new IllegalStateException("Instrument lookup is not allowed during context pre-initialization.");
-            }
             try {
                 return LanguageAccessor.engineAccess().lookup(instrument, type);
             } catch (Throwable t) {

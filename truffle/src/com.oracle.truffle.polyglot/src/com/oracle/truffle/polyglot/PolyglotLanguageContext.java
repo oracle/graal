@@ -126,7 +126,7 @@ final class PolyglotLanguageContext implements PolyglotImpl.VMObject {
             this.polyglotGuestBindings = new PolyglotBindings(PolyglotLanguageContext.this);
             this.uncaughtExceptionHandler = new PolyglotUncaughtExceptionHandler();
             this.computeAccessPermissions(config);
-            // file systems are patched after preinitialization internally using a delegate field
+            // Pooled contexts patch their file systems through a delegate field.
             this.publicFileSystemContext = EngineAccessor.LANGUAGE.createFileSystemContext(PolyglotLanguageContext.this, config.fileSystemConfig.fileSystem);
             this.internalFileSystemContext = EngineAccessor.LANGUAGE.createFileSystemContext(PolyglotLanguageContext.this, config.fileSystemConfig.internalFileSystem);
         }
@@ -612,9 +612,13 @@ final class PolyglotLanguageContext implements PolyglotImpl.VMObject {
             PolyglotSharingLayer layer = context.layer;
             synchronized (context.engine.lock) {
                 if (language.isHost()) {
-                    if (layer.isClaimed() && layer.hostLanguage == null) {
-                        // Patching layer created by context pre-initialization.
-                        languageInstance = layer.patchHostLanguage(language);
+                    if (layer.isClaimed()) {
+                        if (layer.hostLanguage == null) {
+                            // Patching layer created by context pre-initialization.
+                            languageInstance = layer.patchHostLanguage(language);
+                        } else {
+                            languageInstance = layer.hostLanguage;
+                        }
                     } else {
                         languageInstance = layer.allocateHostLanguage(language);
                     }

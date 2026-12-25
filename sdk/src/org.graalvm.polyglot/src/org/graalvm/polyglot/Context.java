@@ -1073,6 +1073,48 @@ public final class Context implements AutoCloseable {
         return EMPTY.new Builder(permittedLanguages);
     }
 
+    /**
+     * Creates a builder for a prepared context and its bound engine. The permitted languages and
+     * sandbox policy are inherited from preparation. Configure runtime access, streams and compatible
+     * options on the builder. The first call to {@link Builder#build()} consumes the state even if
+     * the context cannot be patched. No replacement context is created on failure.
+     *
+     * @param state state returned by {@link Engine.Builder#preinitializeContext(Consumer)}
+     * @return a builder for the prepared context
+     * @since 25.7
+     */
+    public static Builder newBuilder(Preinitialized state) {
+        Builder builder = EMPTY.new Builder(state.engine.permittedLanguages);
+        builder.preinitialized = state.engine;
+        builder.sandboxPolicy = state.engine.sandboxPolicy;
+        return builder;
+    }
+
+    /**
+     * Single-use state for one context and its bound engine. The state may be consumed or closed
+     * from any thread. Only one caller can acquire it.
+     *
+     * @see Engine.Builder#preinitializeContext(Consumer)
+     * @since 25.7
+     */
+    public static final class Preinitialized implements AutoCloseable {
+        private final Engine.Preinitialized engine;
+
+        Preinitialized(Engine.Preinitialized engine) {
+            this.engine = engine;
+        }
+
+        /**
+         * Discards the prepared context and engine unless already consumed or closed.
+         *
+         * @since 25.7
+         */
+        @Override
+        public void close() {
+            engine.close();
+        }
+    }
+
     private static final Context EMPTY = new Context();
 
     static final Predicate<String> UNSET_HOST_LOOKUP = new Predicate<>() {
@@ -1104,6 +1146,7 @@ public final class Context implements AutoCloseable {
     public final class Builder {
 
         private Engine sharedEngine;
+        private Engine.Preinitialized preinitialized;
         private String[] permittedLanguages;
 
         private OutputStream out;
@@ -1190,6 +1233,9 @@ public final class Context implements AutoCloseable {
          */
         public Builder engine(Engine engine) {
             Objects.requireNonNull(engine);
+            if (preinitialized != null) {
+                throw new IllegalStateException("A preinitialized context already has a bound engine.");
+            }
             this.sharedEngine = engine;
             return this;
         }
@@ -2134,6 +2180,10 @@ public final class Context implements AutoCloseable {
          * @since 19.0
          */
         public Context build() {
+            return preinitialized == null ? build(null) : preinitialized.consume(this::build);
+        }
+
+        private Context build(Engine prepared) {
             boolean nativeAccess = orAllAccess(allowNativeAccess);
             boolean createThread = orAllAccess(allowCreateThread);
             boolean hostClassLoading = orAllAccess(allowHostClassLoading);
@@ -2261,7 +2311,7 @@ public final class Context implements AutoCloseable {
                 if (spawnIsolate != null) {
                     engineBuilder.spawnIsolate(spawnIsolate);
                 }
-                engine = engineBuilder.build();
+                engine = engineBuilder.build(prepared);
             } else {
                 if (messageTransport != null) {
                     throw new IllegalStateException("Cannot use MessageTransport in a context that shares an Engine.");
