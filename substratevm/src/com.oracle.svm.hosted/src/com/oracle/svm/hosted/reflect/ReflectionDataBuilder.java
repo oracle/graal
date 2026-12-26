@@ -656,9 +656,16 @@ public class ReflectionDataBuilder extends ConditionalConfigurationRegistry impl
 
     private void checkSubtypeForOverridingMethod(AnalysisMethod supertypeMethod, AnalysisType subtype) {
         if (methods.containsKey(supertypeMethod) && methods.get(supertypeMethod).isRegisteredAs(QUERIED)) {
-            for (AnalysisMethod subtypeMethod : subtype.getDeclaredMethods(false)) {
-                if (supertypeMethod.getName().equals(subtypeMethod.getName()) &&
-                                supertypeMethod.getSignature().equals(subtypeMethod.getSignature())) {
+            String name = supertypeMethod.getName();
+            String descriptor = supertypeMethod.getSignature().toMethodDescriptor();
+            /*
+             * Only create analysis methods for the matching methods. Creating them for all declared
+             * methods would also create the types in their signatures, and which subtypes are
+             * checked depends on the order in which registrations and reachability are processed.
+             */
+            for (ResolvedJavaMethod javaMethod : subtype.getWrapped().getDeclaredMethods(false)) {
+                if (name.equals(javaMethod.getName()) && descriptor.equals(javaMethod.getSignature().toMethodDescriptor())) {
+                    AnalysisMethod subtypeMethod = subtype.getUniverse().lookup(javaMethod);
                     methods.compute(subtypeMethod, (_, td) -> {
                         ElementData data = td == null ? new TypeData() : td;
                         data.hiding = true;
