@@ -69,9 +69,6 @@ class JNIRegistrationSound extends JNIRegistrationUtil implements InternalFeatur
     }
 
     private static void registerMidiUnavailableException(DuringAnalysisAccess a) {
-        if (isRunOnce(JNIRegistrationSound::registerMidiUnavailableException)) {
-            return; /* Already registered. */
-        }
         registerForThrowNew(a, "javax.sound.midi.MidiUnavailableException");
     }
 
