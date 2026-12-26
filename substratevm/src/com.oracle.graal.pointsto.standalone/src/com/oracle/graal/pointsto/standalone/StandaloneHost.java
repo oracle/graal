@@ -48,6 +48,7 @@ import jdk.graal.compiler.nodes.graphbuilderconf.IntrinsicContext;
 import jdk.graal.compiler.options.OptionValues;
 import jdk.graal.compiler.phases.OptimisticOptimizations;
 import jdk.vm.ci.meta.JavaConstant;
+import jdk.vm.ci.meta.ResolvedJavaMethod;
 import jdk.vm.ci.meta.ResolvedJavaType;
 
 /**
@@ -173,6 +174,11 @@ public class StandaloneHost extends HostVM {
 
     @Override
     public Comparator<? super ResolvedJavaType> getTypeComparator() {
+        throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public Comparator<? super ResolvedJavaMethod> getMethodComparator() {
         throw new UnsupportedOperationException();
     }
 

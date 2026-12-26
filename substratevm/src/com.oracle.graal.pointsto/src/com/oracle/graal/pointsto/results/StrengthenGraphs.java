@@ -447,16 +447,20 @@ public abstract class StrengthenGraphs {
     }
 
     private CachedJavaMethodProfile createMethodProfile(Collection<AnalysisMethod> callees, boolean injectNotRecordedProbability) {
-        JavaMethodProfile.ProfiledMethod[] pitems = new JavaMethodProfile.ProfiledMethod[callees.size()];
-        int hashCode = 0;
         final double notRecordedProb = injectNotRecordedProbability ? BranchProbabilityNode.EXTREMELY_SLOW_PATH_PROBABILITY : 0.0d;
-        final double probability = (1.0 - notRecordedProb) / pitems.length;
+        final double probability = (1.0 - notRecordedProb) / callees.size();
 
-        int idx = 0;
-        for (AnalysisMethod aMethod : callees) {
-            ResolvedJavaMethod convertedMethod = converter == null ? aMethod : converter.lookup(aMethod);
-            pitems[idx++] = new JavaMethodProfile.ProfiledMethod(convertedMethod, probability);
-            hashCode = hashCode * 31 + convertedMethod.hashCode();
+        Stream<? extends ResolvedJavaMethod> stream = callees.stream();
+        if (converter != null) {
+            stream = stream.map(converter::lookup).sorted(converter.hostVM().getMethodComparator());
+        }
+        JavaMethodProfile.ProfiledMethod[] pitems = stream
+                        .map(method -> new JavaMethodProfile.ProfiledMethod(method, probability))
+                        .toArray(JavaMethodProfile.ProfiledMethod[]::new);
+
+        int hashCode = 0;
+        for (JavaMethodProfile.ProfiledMethod item : pitems) {
+            hashCode = hashCode * 31 + item.getMethod().hashCode();
         }
         return new CachedJavaMethodProfile(new JavaMethodProfile(notRecordedProb, pitems), hashCode);
     }
