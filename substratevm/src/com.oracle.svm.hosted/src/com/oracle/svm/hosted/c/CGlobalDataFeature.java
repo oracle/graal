@@ -29,6 +29,7 @@ import static jdk.graal.compiler.nodes.CallTargetNode.InvokeKind;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
@@ -124,6 +125,19 @@ public class CGlobalDataFeature implements InternalFeature {
     private final Field baseHolderPointerField = ReflectionUtil.lookupField(BoxedRelocatedPointer.class, "pointer");
 
     private final CGlobalDataNonConstantRegistry nonConstantRegistry = new CGlobalDataNonConstantRegistry();
+
+    /**
+     * Orders entries by size, with larger blobs at the end so that offsets are reasonable (<24bit
+     * imm) for smaller entries. Entries of the same size are ordered by symbol name, or by the code
+     * location and content if they have no name. {@link #map} does not have a stable iteration
+     * order because {@link CGlobalDataImpl} uses identity hash codes.
+     */
+    static final Comparator<CGlobalDataInfo> LAYOUT_ORDER = Comparator.comparingInt(CGlobalDataInfo::getSize)
+                    .thenComparing(info -> info.getData().symbolName, Comparator.nullsLast(Comparator.naturalOrder()))
+                    .thenComparing(CGlobalDataInfo::isSymbolReference)
+                    .thenComparing(info -> info.getData().codeLocation,
+                                    Comparator.nullsFirst(Comparator.comparing(StackWalker.StackFrame::toString).thenComparingInt(StackWalker.StackFrame::getByteCodeIndex)))
+                    .thenComparing(CGlobalDataInfo::getBytes, Comparator.nullsFirst(Arrays::compare));
 
     private final Map<CGlobalDataImpl<?>, CGlobalDataInfo> map = new ConcurrentHashMap<>();
     private int totalSize = -1;
@@ -431,13 +445,9 @@ public class CGlobalDataFeature implements InternalFeature {
     private void layout() {
         assert !isLaidOut() : "Already laid out";
         final int wordSize = SubstrateTarget.getWordSize();
-        /*
-         * Put larger blobs at the end so that offsets are reasonable (<24bit imm) for smaller
-         * entries
-         */
         totalSize = map.entrySet().stream()
                         .map(entry -> assignCGlobalDataSize(entry, wordSize))
-                        .sorted(Comparator.comparing(CGlobalDataInfo::getSize))
+                        .sorted(LAYOUT_ORDER)
                         .reduce(0, (currentOffset, info) -> {
                             info.assignOffset(currentOffset);
                             int nextOffset = currentOffset + info.getSize();
