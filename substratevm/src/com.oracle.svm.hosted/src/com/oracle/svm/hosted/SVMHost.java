@@ -116,6 +116,7 @@ import com.oracle.svm.hosted.imagelayer.HostedImageLayerBuildingSupport;
 import com.oracle.svm.hosted.imagelayer.LayeredStaticFieldSupport;
 import com.oracle.svm.hosted.imagelayer.SVMImageLayerLoader;
 import com.oracle.svm.hosted.meta.HostedField;
+import com.oracle.svm.hosted.meta.HostedMethod;
 import com.oracle.svm.hosted.meta.HostedType;
 import com.oracle.svm.hosted.meta.HostedUniverse;
 import com.oracle.svm.hosted.meta.PatchedWordConstant;
@@ -1611,6 +1612,13 @@ public class SVMHost extends HostVM {
     public Comparator<? super ResolvedJavaType> getTypeComparator() {
         return (Comparator<ResolvedJavaType>) (o1, o2) -> {
             return HostedUniverse.TYPE_COMPARATOR.compare((HostedType) o1, (HostedType) o2);
+        };
+    }
+
+    @Override
+    public Comparator<? super ResolvedJavaMethod> getMethodComparator() {
+        return (Comparator<ResolvedJavaMethod>) (o1, o2) -> {
+            return HostedUniverse.METHOD_COMPARATOR.compare((HostedMethod) o1, (HostedMethod) o2);
         };
     }
 
