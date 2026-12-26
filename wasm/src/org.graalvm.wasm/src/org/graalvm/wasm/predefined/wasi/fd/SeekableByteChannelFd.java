@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2021, 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2021, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -109,7 +109,7 @@ abstract class SeekableByteChannelFd extends Fd {
 
     @Override
     public Errno pread(Node node, WasmMemory memory, int iovecArrayAddress, int iovecCount, long offset, int sizeAddress) {
-        if (!isSet(fsRightsBase, Rights.FdRead)) {
+        if (!isSet(fsRightsBase, Rights.FdRead) || !isSet(fsRightsBase, Rights.FdSeek)) {
             return Errno.Notcapable;
         }
         if (isSet(fdFlags, Fdflags.Append)) {
@@ -125,7 +125,7 @@ abstract class SeekableByteChannelFd extends Fd {
 
     @Override
     public Errno pwrite(Node node, WasmMemory memory, int iovecArrayAddress, int iovecCount, long offset, int sizeAddress) {
-        if (!isSet(fsRightsBase, Rights.FdWrite)) {
+        if (!isSet(fsRightsBase, Rights.FdWrite) || !isSet(fsRightsBase, Rights.FdSeek)) {
             return Errno.Notcapable;
         }
         if (isSet(fdFlags, Fdflags.Append)) {
