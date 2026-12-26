@@ -61,6 +61,7 @@ import java.util.Optional;
 import java.util.Queue;
 import java.util.Set;
 import java.util.StringJoiner;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
@@ -1370,7 +1371,13 @@ public class NativeImage {
             String value = getNativeImageArgs().toString();
             imageBuildID = BuilderUtil.getUUIDFromString(value).toString();
         }
-        addPlainImageBuilderArg(oH(SubstrateOptions.ImageBuildID, OptionOrigin.originDriver) + imageBuildID);
+        String explicitImageBuildID = getHostedOptionArgumentValue(imageBuilderArgs, oH(SubstrateOptions.ImageBuildID));
+        if (explicitImageBuildID == null) {
+            addPlainImageBuilderArg(oH(SubstrateOptions.ImageBuildID, OptionOrigin.originDriver) + imageBuildID);
+        } else {
+            /* Keep the explicit value, for example to build the same image again. */
+            verifyImageBuildID(explicitImageBuildID);
+        }
 
         LinkedHashSet<Path> finalImageModulePath = new LinkedHashSet<>(imageModulePath);
         LinkedHashSet<Path> finalImageClasspath = new LinkedHashSet<>(imageClasspath);
@@ -1503,6 +1510,15 @@ public class NativeImage {
             }
         }
         return null;
+    }
+
+    private static void verifyImageBuildID(String value) {
+        try {
+            UUID.fromString(value);
+        } catch (IllegalArgumentException e) {
+            throw showError("Invalid value '" + value + "' for option '" + oH + SubstrateOptions.ImageBuildID.getName() + "'. " +
+                            "The value must be a UUID, for example '123e4567-e89b-12d3-a456-426614174000'.");
+        }
     }
 
     private static void updateArgumentEntryValue(List<String> argList, ArgumentEntry listEntry, String newValue) {
