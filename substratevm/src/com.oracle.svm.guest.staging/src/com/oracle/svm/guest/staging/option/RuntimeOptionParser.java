@@ -208,9 +208,10 @@ public final class RuntimeOptionParser {
 
     /** All reachable options. */
     private final EconomicMap<String, OptionDescriptor> options = ImageHeapMap.createNonLayeredMap();
-    /** Reachable options that require validation after parsing. */
+    /** Reachable options that require validation after parsing, ordered by name. */
     @SuppressWarnings("unchecked") //
-    private final AbstractImageHeapList<RuntimeOptionKey<?>> optionsWithAfterParsingValidation = (AbstractImageHeapList<RuntimeOptionKey<?>>) ImageHeapList.createGeneric(RuntimeOptionKey.class);
+    private final AbstractImageHeapList<RuntimeOptionKey<?>> optionsWithAfterParsingValidation = ImageHeapList.create((Class<RuntimeOptionKey<?>>) (Class<?>) RuntimeOptionKey.class,
+                    Comparator.comparing(RuntimeOptionKey::getName));
 
     /**
      * Returns the singleton instance that is created during native image generation and stored in
