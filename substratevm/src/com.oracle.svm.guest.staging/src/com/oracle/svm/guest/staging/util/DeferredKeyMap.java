@@ -105,10 +105,18 @@ public final class DeferredKeyMap<H, R, V> {
     @Platforms(Platform.HOSTED_ONLY.class)
     public void seal() {
         VMError.guarantee(hostedMap != null && runtimeMap == null, "The map should only be sealed once");
-        runtimeMap = EconomicMap.create();
+        EconomicMap<R, V> converted = EconomicMap.create();
         MapCursor<H, V> cursor = hostedMap.getEntries();
         while (cursor.advance()) {
-            runtimeMap.put(runtimeKeyConverter.apply(cursor.getKey()), cursor.getValue());
+            converted.put(runtimeKeyConverter.apply(cursor.getKey()), cursor.getValue());
+        }
+        /*
+         * The order in which entries are added to the hosted map is not the same in every build,
+         * and the layout of the runtime map depends on the insertion order.
+         */
+        runtimeMap = EconomicMap.create(converted.size());
+        for (R key : ImageHeapMap.sortedKeys(converted.getKeys(), Equivalence.DEFAULT)) {
+            runtimeMap.put(key, converted.get(key));
         }
         hostedMap = null;
         runtimeKeyConverter = null;
