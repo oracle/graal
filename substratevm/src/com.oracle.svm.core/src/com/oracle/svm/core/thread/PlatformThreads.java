@@ -177,6 +177,7 @@ public abstract class PlatformThreads {
          * original AppClassLoader from the NativeImageClassLoader.
          */
         mainThread = new Thread(mainGroup, "main");
+        JavaThreads.setFixedThreadId(mainThread, JavaThreads.BuildTimeVMThread.MAIN);
         mainThread.setDaemon(false);
 
         /* The ThreadGroup uses 4 as the initial array length. */

@@ -99,7 +99,6 @@ public final class Target_java_lang_Thread {
 
     /* Thread ID */
     @Alias //
-    @RecomputeFieldValue(kind = RecomputeFieldValue.Kind.Custom, declClass = ThreadIdRecomputation.class) //
     public long tid;
 
     @Alias //

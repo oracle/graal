@@ -37,6 +37,7 @@ import com.oracle.svm.core.SubstrateOptions;
 import com.oracle.svm.shared.feature.AutomaticallyRegisteredFeature;
 import com.oracle.svm.core.feature.InternalFeature;
 import com.oracle.svm.core.imagelayer.ImageLayerBuildingSupport;
+import com.oracle.svm.core.thread.JavaThreads;
 import com.oracle.svm.core.thread.RecurringCallbackSupport;
 import com.oracle.svm.core.thread.VMThreads;
 import com.oracle.svm.guest.staging.core.heap.Heap;
@@ -58,6 +59,7 @@ public final class ReferenceHandlerThread implements Runnable {
     @Platforms(Platform.HOSTED_ONLY.class)
     ReferenceHandlerThread() {
         thread = new Thread(this, "Reference Handler");
+        JavaThreads.setFixedThreadId(thread, JavaThreads.BuildTimeVMThread.REFERENCE_HANDLER);
         thread.setPriority(Thread.MAX_PRIORITY);
         thread.setDaemon(true);
     }
