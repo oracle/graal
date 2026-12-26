@@ -25,10 +25,14 @@
 package com.oracle.svm.core.jdk;
 
 import java.lang.module.ModuleDescriptor;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
+import java.util.ServiceLoader;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.stream.Collectors;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 import org.graalvm.nativeimage.ImageSingletons;
 import org.graalvm.nativeimage.Platform;
@@ -71,18 +75,7 @@ public class ServiceCatalogSupport {
     public void enableServiceCatalogMapTransformer(Feature.BeforeAnalysisAccess access) {
         access.registerFieldValueTransformer(ReflectionUtil.lookupField(ServicesCatalog.class, "map"), (_, original) -> {
             VMError.guarantee(sealed);
-            ConcurrentHashMap<String, List<ServicesCatalog.ServiceProvider>> map = (ConcurrentHashMap<String, List<ServicesCatalog.ServiceProvider>>) original;
-            final ConcurrentHashMap<String, List<ServicesCatalog.ServiceProvider>> res = new ConcurrentHashMap<>();
-            map.forEach((key, value) -> {
-                if (omittedServiceProviders.containsKey(key)) {
-                    var omittedServices = omittedServiceProviders.get(key);
-                    List<ServicesCatalog.ServiceProvider> filtered = value.stream().filter(v -> !omittedServices.contains(v.providerName())).collect(Collectors.toList());
-                    res.put(key, filtered);
-                } else {
-                    res.put(key, value);
-                }
-            });
-            return res;
+            return createRuntimeCatalog((Map<String, List<ServicesCatalog.ServiceProvider>>) original, omittedServiceProviders);
         });
         access.registerFieldValueTransformer(ReflectionUtil.lookupField(ModuleDescriptor.Provides.class, "providers"), (receiver, original) -> {
             VMError.guarantee(sealed, "Service provider detector must be registered before the analysis starts");
@@ -100,6 +93,34 @@ public class ServiceCatalogSupport {
         registerModuleDescriptorSetTransformer(access, ModuleDescriptor.class, "opens");
         registerModuleDescriptorSetTransformer(access, ModuleDescriptor.class, "provides");
         registerModuleDescriptorSetTransformer(access, ModuleDescriptor.class, "packages");
+    }
+
+    /**
+     * Creates the run-time copy of a services catalog, without the omitted providers.
+     *
+     * The JDK fills the catalog module by module, and the order of the modules differs between two
+     * runs of the image builder. The order of the providers is visible at run time because
+     * {@link ServiceLoader} iterates them in this order, and the order in which the services are
+     * inserted determines the layout of the map. Therefore, sort the services by name and their
+     * providers by module name. Providers of the same module stay in declaration order.
+     */
+    static ConcurrentHashMap<String, List<ServicesCatalog.ServiceProvider>> createRuntimeCatalog(Map<String, List<ServicesCatalog.ServiceProvider>> catalog,
+                    Map<String, Set<String>> omittedProviders) {
+        ConcurrentHashMap<String, List<ServicesCatalog.ServiceProvider>> result = new ConcurrentHashMap<>();
+        for (String service : new TreeSet<>(catalog.keySet())) {
+            Set<String> omitted = omittedProviders.getOrDefault(service, Set.of());
+            List<ServicesCatalog.ServiceProvider> providers = catalog.get(service).stream() //
+                            .filter(provider -> !omitted.contains(provider.providerName())) //
+                            .sorted(Comparator.comparing(ServiceCatalogSupport::moduleName, Comparator.nullsFirst(Comparator.naturalOrder()))) //
+                            .toList();
+            /* The JDK uses the same kind of list. */
+            result.put(service, new CopyOnWriteArrayList<>(providers));
+        }
+        return result;
+    }
+
+    private static String moduleName(ServicesCatalog.ServiceProvider provider) {
+        return provider.module().getName();
     }
 
     @SuppressWarnings("unchecked")

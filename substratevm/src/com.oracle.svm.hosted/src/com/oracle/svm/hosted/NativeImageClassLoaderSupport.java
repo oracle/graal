@@ -294,8 +294,9 @@ public final class NativeImageClassLoaderSupport {
         adjustBootLayerQualifiedExports(moduleLayer);
         imageModulePathRequiredSystemModules = computeImageModulePathRequiredSystemModules(configuration, moduleNames);
         moduleLayerForImageBuild = moduleLayer;
+        /* The iteration order of the modules of a layer differs between two runs of the builder. */
         allLayers(moduleLayerForImageBuild).stream()
-                        .flatMap(layer -> layer.modules().stream())
+                        .flatMap(layer -> layer.modules().stream().sorted(Comparator.comparing(Module::getName)))
                         .forEach(this::registerModulePathServiceProviders);
 
         modulepathModuleFinder = ModuleFinder.of(modulepath().toArray(Path[]::new));
