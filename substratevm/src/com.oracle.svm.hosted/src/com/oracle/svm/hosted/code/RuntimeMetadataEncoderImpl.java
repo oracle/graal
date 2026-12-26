@@ -63,7 +63,8 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
-import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -234,7 +235,7 @@ public class RuntimeMetadataEncoderImpl implements RuntimeMetadataEncoder {
             return;
         }
         addType(declaringType);
-        FieldMetadata oldData = fieldData.computeIfAbsent(declaringType, _ -> new HashMap<>()).put(field, metadata);
+        FieldMetadata oldData = fieldData.computeIfAbsent(declaringType, _ -> new LinkedHashMap<>()).put(field, metadata);
         assert oldData == null;
     }
 
@@ -250,7 +251,7 @@ public class RuntimeMetadataEncoderImpl implements RuntimeMetadataEncoder {
             return;
         }
         addType(declaringType);
-        MethodMetadata oldData = methodData.computeIfAbsent(declaringType, _ -> new HashMap<>()).put(method, metadata);
+        MethodMetadata oldData = methodData.computeIfAbsent(declaringType, _ -> new LinkedHashMap<>()).put(method, metadata);
         assert oldData == null;
     }
 
@@ -265,7 +266,7 @@ public class RuntimeMetadataEncoderImpl implements RuntimeMetadataEncoder {
             return;
         }
         addType(declaringType);
-        ConstructorMetadata oldData = constructorData.computeIfAbsent(declaringType, _ -> new HashMap<>()).put(constructor, metadata);
+        ConstructorMetadata oldData = constructorData.computeIfAbsent(declaringType, _ -> new LinkedHashMap<>()).put(constructor, metadata);
         assert oldData == null;
     }
 
@@ -289,7 +290,7 @@ public class RuntimeMetadataEncoderImpl implements RuntimeMetadataEncoder {
                 }
             }
         }
-        /* Add non-reflection metadata to the end of the list */
+        /* Add non-reflection metadata to the end of the list, in the order of registration */
         orderedElements.addAll(metadata.values());
         orderedElements.addAll(trailingElements);
         return orderedElements;
@@ -415,7 +416,7 @@ public class RuntimeMetadataEncoderImpl implements RuntimeMetadataEncoder {
             return null;
         }
         SubstitutionReflectivityFilter reflectivityFilter = SubstitutionReflectivityFilter.singleton();
-        Set<ResolvedJavaType> reachableTypes = new HashSet<>(); // noEconomicSet(temp)
+        Set<ResolvedJavaType> reachableTypes = new LinkedHashSet<>(); // noEconomicSet(temp)
         for (ResolvedJavaType type : types) {
             try {
                 if (!reflectivityFilter.shouldExclude(type)) {
@@ -559,7 +560,7 @@ public class RuntimeMetadataEncoderImpl implements RuntimeMetadataEncoder {
     }
 
     private HostedType[] registerClassValues(ResolvedJavaType[] types) {
-        Set<HostedType> includedTypes = new HashSet<>(); // noEconomicSet(temp)
+        Set<HostedType> includedTypes = new LinkedHashSet<>(); // noEconomicSet(temp)
         AnalysisUniverse analysisUniverse = ((AnalysisMetaAccess) metaAccess.getWrapped()).getUniverse();
         for (ResolvedJavaType type : types) {
             AnalysisType analysisType = analysisUniverse.optionalLookup(type);
