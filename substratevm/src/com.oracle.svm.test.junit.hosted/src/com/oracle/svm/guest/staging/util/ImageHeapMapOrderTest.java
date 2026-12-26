@@ -26,6 +26,7 @@ package com.oracle.svm.guest.staging.util;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Random;
 import java.util.concurrent.ConcurrentHashMap;
@@ -37,6 +38,7 @@ import org.junit.Assert;
 import org.junit.Test;
 
 import com.oracle.svm.guest.staging.util.ImageHeapMap.HostedImageHeapMap;
+import com.oracle.svm.shared.collections.ConcurrentIdentityHashMap;
 
 /**
  * Checks that maps in the image heap do not depend on the order in which their entries are added.
@@ -56,7 +58,7 @@ public class ImageHeapMapOrderTest {
 
     private static List<String> imageHeapMapEntries(List<String> keys, int updateAt) {
         EconomicMap<Object, Object> currentLayerMap = EconomicMap.create();
-        HostedImageHeapMap<String, Integer> map = new HostedImageHeapMap<>(new ConcurrentHashMap<>(), Equivalence.DEFAULT, currentLayerMap, currentLayerMap);
+        HostedImageHeapMap<String, Integer> map = new HostedImageHeapMap<>(new ConcurrentHashMap<>(), Equivalence.DEFAULT, null, currentLayerMap, currentLayerMap);
         for (int i = 0; i < keys.size(); i++) {
             if (i == updateAt) {
                 map.update();
@@ -86,6 +88,35 @@ public class ImageHeapMapOrderTest {
         for (int i = 0; i < 50; i++) {
             Collections.shuffle(shuffled, random);
             Assert.assertEquals(expected, imageHeapMapEntries(shuffled, random.nextInt(KEYS.size())));
+        }
+    }
+
+    /** The string representation and the hash code are not the same in every build. */
+    private static final class IdentityKey {
+        private final String name;
+
+        IdentityKey(String name) {
+            this.name = name;
+        }
+    }
+
+    @Test
+    public void testKeyOrder() {
+        List<String> names = KEYS.stream().sorted().toList();
+        List<String> shuffled = new ArrayList<>(KEYS);
+        Random random = new Random(42);
+        for (int i = 0; i < 50; i++) {
+            Collections.shuffle(shuffled, random);
+            EconomicMap<Object, Object> currentLayerMap = EconomicMap.create(Equivalence.IDENTITY);
+            HostedImageHeapMap<IdentityKey, String> map = new HostedImageHeapMap<>(new ConcurrentIdentityHashMap<>(), Equivalence.IDENTITY, Comparator.comparing(key -> key.name), currentLayerMap,
+                            currentLayerMap);
+            for (String name : shuffled) {
+                map.put(new IdentityKey(name), name);
+            }
+            map.update();
+            List<Object> values = new ArrayList<>();
+            currentLayerMap.getValues().forEach(values::add);
+            Assert.assertEquals(names, values);
         }
     }
 

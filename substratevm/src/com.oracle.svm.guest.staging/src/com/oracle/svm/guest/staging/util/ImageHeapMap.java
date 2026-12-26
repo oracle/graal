@@ -90,9 +90,20 @@ public final class ImageHeapMap {
      */
     @Platforms(Platform.HOSTED_ONLY.class) //
     public static <K, V> EconomicMap<K, V> create(Equivalence strategy, String key) {
+        return create(strategy, key, null);
+    }
+
+    /**
+     * Same as {@link #create(Equivalence, String)}, but the entries of the image heap map are in the
+     * given order of the keys. This is necessary if the string representation of the keys is not the
+     * same in every build. If {@code keyOrder} is {@code null}, the default order is used, see
+     * {@link #sortedKeys}.
+     */
+    @Platforms(Platform.HOSTED_ONLY.class) //
+    public static <K, V> EconomicMap<K, V> create(Equivalence strategy, String key, Comparator<? super K> keyOrder) {
         assert key != null : "The key should not be null if the map needs to be automatically layered";
         VMError.guarantee(!BuildPhaseProvider.isAnalysisFinished(), "Trying to create an ImageHeapMap after analysis.");
-        return HostedImageHeapMap.create(strategy, key, true);
+        return HostedImageHeapMap.create(strategy, key, true, keyOrder);
     }
 
     /**
@@ -112,7 +123,7 @@ public final class ImageHeapMap {
     @Platforms(Platform.HOSTED_ONLY.class) //
     public static <K, V> EconomicMap<K, V> createNonLayeredMap(Equivalence strategy) {
         VMError.guarantee(!BuildPhaseProvider.isAnalysisFinished(), "Trying to create an ImageHeapMap after analysis.");
-        return HostedImageHeapMap.create(strategy, null, false);
+        return HostedImageHeapMap.create(strategy, null, false, null);
     }
 
     /**
@@ -131,9 +142,19 @@ public final class ImageHeapMap {
         return namedKeys.stream().map(NamedKey::key).toList();
     }
 
+    @Platforms(Platform.HOSTED_ONLY.class)
+    private static <K> List<K> sortedKeys(Iterable<K> keys, Comparator<? super K> keyOrder) {
+        List<K> result = new ArrayList<>();
+        keys.forEach(result::add);
+        result.sort(keyOrder);
+        return result;
+    }
+
     @Platforms(Platform.HOSTED_ONLY.class) //
     public static final class HostedImageHeapMap<K, V> extends EconomicMapWrap<K, V> {
         private final Equivalence strategy;
+        /** The order of the entries in the image heap, or null for the default order. */
+        private final Comparator<? super K> keyOrder;
         private final EconomicMap<Object, Object> currentLayerMap;
         private final EconomicMap<Object, Object> runtimeMap;
 
@@ -150,10 +171,12 @@ public final class ImageHeapMap {
          * link across layers. In this case, {@code isAlreadyLayered} should be true and the
          * {@code key} can be {@code null}.
          */
-        public HostedImageHeapMap(Map<K, V> hostedMap, Equivalence strategy, EconomicMap<Object, Object> currentLayerMap, EconomicMap<Object, Object> runtimeMap) {
+        public HostedImageHeapMap(Map<K, V> hostedMap, Equivalence strategy, Comparator<? super K> keyOrder, EconomicMap<Object, Object> currentLayerMap,
+                        EconomicMap<Object, Object> runtimeMap) {
             super(hostedMap);
             assert hostedMap instanceof ConcurrentMap<K, V> : "The implementation of HostedImageHeapMap assumes the wrapped map is thread-safe: " + hostedMap;
             this.strategy = strategy;
+            this.keyOrder = keyOrder;
             this.currentLayerMap = currentLayerMap;
             this.runtimeMap = runtimeMap;
         }
@@ -170,7 +193,7 @@ public final class ImageHeapMap {
          */
         public void update() {
             modified = false;
-            List<K> keys = sortedKeys(getKeys(), strategy);
+            List<K> keys = keyOrder == null ? sortedKeys(getKeys(), strategy) : sortedKeys(getKeys(), keyOrder);
             synchronized (currentLayerMap) {
                 currentLayerMap.clear();
                 for (K key : keys) {
@@ -195,7 +218,7 @@ public final class ImageHeapMap {
             return runtimeMap;
         }
 
-        public static <K, V> HostedImageHeapMap<K, V> create(Equivalence strategy, String key, boolean isLayeredMap) {
+        public static <K, V> HostedImageHeapMap<K, V> create(Equivalence strategy, String key, boolean isLayeredMap, Comparator<? super K> keyOrder) {
             Map<K, V> hostedMap = (strategy == Equivalence.IDENTITY) ? new ConcurrentIdentityHashMap<>() : new ConcurrentHashMap<>();
             EconomicMap<Object, Object> currentLayerMap = EconomicMap.create(strategy);
             if (BuilderImageLayerBuildingSupport.buildingImageLayer() && isLayeredMap) {
@@ -204,14 +227,14 @@ public final class ImageHeapMap {
                 if (previousMap != null) {
                     throw VMError.shouldNotReachHere("The LayeredImageHeapMap with key %s was added twice", key);
                 }
-                HostedImageHeapMap<K, V> hostedImageHeapMap = new HostedImageHeapMap<>(hostedMap, strategy, currentLayerMap, runtimeMap);
+                HostedImageHeapMap<K, V> hostedImageHeapMap = new HostedImageHeapMap<>(hostedMap, strategy, keyOrder, currentLayerMap, runtimeMap);
                 LayeredHostedImageHeapMapCollector singleton = LayeredHostedImageHeapMapCollector.singleton();
                 if (BuilderImageLayerBuildingSupport.buildingExtensionLayer() && singleton.isMapKeyReachableInPreviousLayer(key)) {
                     singleton.registerPreviousLayerHostedImageHeapMap(hostedImageHeapMap);
                 }
                 return hostedImageHeapMap;
             } else {
-                return new HostedImageHeapMap<>(hostedMap, strategy, currentLayerMap, currentLayerMap);
+                return new HostedImageHeapMap<>(hostedMap, strategy, keyOrder, currentLayerMap, currentLayerMap);
             }
         }
 
