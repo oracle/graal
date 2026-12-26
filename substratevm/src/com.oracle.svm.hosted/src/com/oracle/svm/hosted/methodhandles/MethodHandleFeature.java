@@ -36,9 +36,16 @@ import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Member;
 import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 
 import org.graalvm.collections.EconomicSet;
 import org.graalvm.nativeimage.ImageSingletons;
@@ -56,6 +63,7 @@ import com.oracle.svm.core.fieldvaluetransformer.NewEmptyArrayFieldValueTransfor
 import com.oracle.svm.core.hub.RuntimeClassLoading;
 import com.oracle.svm.core.imagelayer.ImageLayerBuildingSupport;
 import com.oracle.svm.core.invoke.MethodHandleIntrinsic;
+import com.oracle.svm.hosted.FeatureImpl.AfterAnalysisAccessImpl;
 import com.oracle.svm.hosted.FeatureImpl.BeforeAnalysisAccessImpl;
 import com.oracle.svm.hosted.FeatureImpl.DuringAnalysisAccessImpl;
 import com.oracle.svm.hosted.FeatureImpl.DuringSetupAccessImpl;
@@ -120,6 +128,14 @@ public class MethodHandleFeature implements InternalFeature {
      */
     private Object runtimeMethodTypeInternTable;
     private Method referencedKeySetAdd;
+    private Method referencedKeySetClear;
+
+    /**
+     * All method types that belong into {@link #runtimeMethodTypeInternTable}. They are collected by
+     * parallel threads, while the layout of the table depends on the insertion order.
+     */
+    private final Set<MethodType> heapMethodTypes = ConcurrentHashMap.newKeySet();
+    private int numInternedHeapMethodTypes;
 
     private final Object heapSpeciesDataLock = new Object();
     private EconomicSet<Object> heapSpeciesData = EconomicSet.create();
@@ -145,6 +161,7 @@ public class MethodHandleFeature implements InternalFeature {
             runtimeMethodTypeInternTable = ReflectionUtil.invokeMethod(create, null,
                             /* isSoft */ false, (Supplier<Object>) () -> new ConcurrentHashMap<>(512));
             referencedKeySetAdd = ReflectionUtil.lookupMethod(referencedKeySetClass, "add", Object.class);
+            referencedKeySetClear = ReflectionUtil.lookupMethod(referencedKeySetClass, "clear");
             accessImpl.registerObjectReachabilityHandler(this::registerHeapMethodType, MethodType.class);
         }
 
@@ -453,11 +470,37 @@ public class MethodHandleFeature implements InternalFeature {
 
     public void registerHeapMethodType(MethodType methodType) {
         assert ImageLayerBuildingSupport.lastImageBuild();
+        heapMethodTypes.add(methodType);
+    }
+
+    /**
+     * Fills {@link #runtimeMethodTypeInternTable} with all method types found so far, in an order
+     * that does not depend on when they were found.
+     *
+     * @return false if there are no new method types since the last call.
+     */
+    private boolean updateRuntimeMethodTypeInternTable(AnalysisMetaAccess metaAccess) {
+        List<MethodType> methodTypes = new ArrayList<>(heapMethodTypes);
+        if (methodTypes.size() == numInternedHeapMethodTypes) {
+            return false;
+        }
+        numInternedHeapMethodTypes = methodTypes.size();
+        /* Use the type names of the analysis, which are stable for classes generated at build time. */
+        Function<Class<?>, String> typeName = type -> metaAccess.lookupJavaType(type).toJavaName();
+        Map<MethodType, String> names = new HashMap<>();
+        for (MethodType methodType : methodTypes) {
+            names.put(methodType, methodType.parameterList().stream().map(typeName).collect(Collectors.joining(",", "(", ")" + typeName.apply(methodType.returnType()))));
+        }
+        methodTypes.sort(Comparator.comparing(names::get));
         try {
-            referencedKeySetAdd.invoke(runtimeMethodTypeInternTable, methodType);
+            referencedKeySetClear.invoke(runtimeMethodTypeInternTable);
+            for (MethodType methodType : methodTypes) {
+                referencedKeySetAdd.invoke(runtimeMethodTypeInternTable, methodType);
+            }
         } catch (ReflectiveOperationException e) {
             throw VMError.shouldNotReachHere(e);
         }
+        return true;
     }
 
     public void registerHeapMemberName(Member memberName) {
@@ -522,6 +565,7 @@ public class MethodHandleFeature implements InternalFeature {
         access.rescanRoot(typedAccessors, reason);
         access.rescanRoot(typedCollectors, reason);
         if (ImageLayerBuildingSupport.lastImageBuild()) {
+            updateRuntimeMethodTypeInternTable(access.getMetaAccess());
             access.rescanObject(runtimeMethodTypeInternTable, reason);
         }
         if (numTypes != access.getUniverse().getTypes().size()) {
@@ -563,7 +607,12 @@ public class MethodHandleFeature implements InternalFeature {
     }
 
     @Override
-    public void afterAnalysis(AfterAnalysisAccess access) {
+    public void afterAnalysis(AfterAnalysisAccess a) {
         assert MethodHandleInvokerRenamingSubstitutionProcessor.singleton().checkAllTypeNames();
+        AfterAnalysisAccessImpl access = (AfterAnalysisAccessImpl) a;
+        if (ImageLayerBuildingSupport.lastImageBuild() && updateRuntimeMethodTypeInternTable(access.getMetaAccess())) {
+            /* The heap verification at the end of the analysis can still find new method types. */
+            access.rescanObject(runtimeMethodTypeInternTable, new ObjectScanner.OtherReason("Manual rescan triggered after analysis from " + MethodHandleFeature.class));
+        }
     }
 }
