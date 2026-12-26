@@ -24,7 +24,11 @@
  */
 package com.oracle.svm.hosted.thread;
 
+import java.lang.reflect.Method;
 import java.util.Arrays;
+import java.util.Comparator;
+import java.util.IdentityHashMap;
+import java.util.List;
 import java.util.Map;
 
 import org.graalvm.nativeimage.ImageSingletons;
@@ -221,7 +225,7 @@ public class HostedJavaThreadsFeature extends JavaThreadsFeature {
                  * tree is a subtree of all thread groups in the image generator, containing only
                  * the thread groups that were found as reachable at run time.
                  */
-                reachableThreadGroups.get(parent).add(group);
+                reachableThreadGroups.get(parent).add(parent, group);
             } else {
                 assert group == PlatformThreads.singleton().systemGroup;
             }
@@ -305,11 +309,13 @@ public class HostedJavaThreadsFeature extends JavaThreadsFeature {
 }
 
 class ReachableThreadGroup {
+    private static final Method SYNCHRONIZED_SUBGROUPS = ReflectionUtil.lookupMethod(ThreadGroup.class, "synchronizedSubgroups");
+
     int ngroups;
     ThreadGroup[] groups;
 
-    /* Copy of ThreadGroup.add(). */
-    synchronized void add(ThreadGroup g) {
+    /* Keeps the subgroups in the order in which the parent lists them in the image builder. */
+    synchronized void add(ThreadGroup parent, ThreadGroup g) {
         if (groups == null) {
             groups = new ThreadGroup[4];
         } else if (ngroups == groups.length) {
@@ -317,6 +323,13 @@ class ReachableThreadGroup {
         }
         groups[ngroups] = g;
         ngroups++;
+
+        List<ThreadGroup> subgroups = ReflectionUtil.invokeMethod(SYNCHRONIZED_SUBGROUPS, parent);
+        Map<ThreadGroup, Integer> builderOrder = new IdentityHashMap<>(subgroups.size());
+        for (int i = 0; i < subgroups.size(); i++) {
+            builderOrder.put(subgroups.get(i), i);
+        }
+        Arrays.sort(groups, 0, ngroups, Comparator.comparingInt(builderOrder::get));
     }
 }
 
