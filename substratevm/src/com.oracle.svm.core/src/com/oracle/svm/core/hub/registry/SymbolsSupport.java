@@ -25,7 +25,9 @@
 package com.oracle.svm.core.hub.registry;
 
 import java.lang.ref.WeakReference;
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReadWriteLock;
@@ -98,8 +100,13 @@ public final class SymbolsSupport {
          * symbols deliberately embedded in the image heap; symbols created after image startup keep
          * using the runtime SymbolsImpl maps and their normal weak/strong semantics.
          */
-        var imageSymbolList = symbols.drainSymbols();
+        var imageSymbolList = new ArrayList<>(symbols.drainSymbols());
         if (!imageSymbolList.isEmpty()) {
+            /*
+             * Symbols are created by parallel threads, and the layout of the table depends on the
+             * insertion order.
+             */
+            imageSymbolList.sort(Comparator.comparing(Symbol::toString));
             imageSymbols = ImageSymbolSet.create(imageSymbolList);
         }
     }

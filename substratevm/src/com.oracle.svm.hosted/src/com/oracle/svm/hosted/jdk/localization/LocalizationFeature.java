@@ -41,6 +41,7 @@ import java.util.MissingResourceException;
 import java.util.ResourceBundle;
 import java.util.ServiceLoader;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.ForkJoinPool;
 import java.util.function.BiFunction;
 import java.util.function.Function;
@@ -457,7 +458,8 @@ public class LocalizationFeature implements InternalFeature {
     public static void addCharset(Charset charset) {
         Map<String, Charset> charsets = ImageSingletons.lookup(LocalizationFeature.class).support.charsets;
         charsets.put(charset.name().toLowerCase(Locale.ROOT), charset);
-        for (String name : charset.aliases()) {
+        /* The iteration order of the aliases differs between two runs of the image builder. */
+        for (String name : new TreeSet<>(charset.aliases())) {
             charsets.put(name.toLowerCase(Locale.ROOT), charset);
         }
 
