@@ -25,10 +25,12 @@
 
 package com.oracle.svm.core.jdk;
 
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 import com.oracle.svm.core.annotate.Alias;
 import com.oracle.svm.core.annotate.InjectAccessors;
+import com.oracle.svm.core.annotate.RecomputeFieldValue;
 import com.oracle.svm.core.annotate.TargetClass;
 
 @TargetClass(java.util.concurrent.ThreadLocalRandom.class)
@@ -40,6 +42,13 @@ final class Target_java_util_concurrent_ThreadLocalRandom {
      */
     @Alias @InjectAccessors(ThreadLocalRandomAccessors.class)//
     private static AtomicLong seeder;
+
+    /**
+     * The probe generator counts how many threads have used ThreadLocalRandom during the image
+     * build, which depends on the parallelism of the image builder.
+     */
+    @Alias @RecomputeFieldValue(kind = RecomputeFieldValue.Kind.NewInstance, declClass = AtomicInteger.class)//
+    private static AtomicInteger probeGenerator;
 }
 
 @TargetClass(className = "jdk.internal.util.random.RandomSupport")
