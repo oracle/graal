@@ -103,7 +103,11 @@ public class BundleContentSubstitutedLocalizationSupport extends LocalizationSup
 
     @Platforms(Platform.HOSTED_ONLY.class) private final Set<Class<?>> preparedBundleClasses = ConcurrentHashMap.newKeySet();
 
-    private final Set<String> existingBundles = ConcurrentHashMap.newKeySet();
+    /**
+     * The names of the bundles in the image, used as a set. Several threads add names, and the order
+     * of a {@link ConcurrentHashMap} depends on that.
+     */
+    private final EconomicMap<String, Boolean> existingBundles = ImageHeapMap.createNonLayeredMap();
 
     public BundleContentSubstitutedLocalizationSupport(EconomicSet<Locale> locales, ForkJoinPool pool) {
         super(locales);
@@ -268,7 +272,7 @@ public class BundleContentSubstitutedLocalizationSupport extends LocalizationSup
             return false;
         }
         for (BundleContentSubstitutedLocalizationSupport localizationSupport : BundleContentSubstitutedLocalizationSupport.getAllLayers()) {
-            if (localizationSupport.existingBundles.contains(bundleName)) {
+            if (localizationSupport.existingBundles.containsKey(bundleName)) {
                 return false;
             }
         }
@@ -281,13 +285,13 @@ public class BundleContentSubstitutedLocalizationSupport extends LocalizationSup
         /* Initialize ResourceBundle.keySet eagerly */
         bundle.keySet();
         if (!jdkLocale) {
-            this.existingBundles.add(control.toBundleName(bundleName, locale));
+            this.existingBundles.put(control.toBundleName(bundleName, locale), Boolean.TRUE);
         }
     }
 
     @Override
     public void prepareClassResourceBundle(String basename, Class<?> bundleClass) {
         super.prepareClassResourceBundle(basename, bundleClass);
-        this.existingBundles.add(bundleClass.getName());
+        this.existingBundles.put(bundleClass.getName(), Boolean.TRUE);
     }
 }
