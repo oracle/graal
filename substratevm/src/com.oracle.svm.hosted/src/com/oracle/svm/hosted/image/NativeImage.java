@@ -89,6 +89,7 @@ import com.oracle.svm.core.graal.code.CGlobalDataDirectReference;
 import com.oracle.svm.core.graal.code.CGlobalDataInfo;
 import com.oracle.svm.core.graal.nodes.TLABObjectHeaderConstant;
 import com.oracle.svm.guest.staging.core.heap.Heap;
+import com.oracle.svm.core.image.ImageContentId;
 import com.oracle.svm.core.image.ImageHeapLayoutInfo;
 import com.oracle.svm.core.imagelayer.DynamicImageLayerInfo;
 import com.oracle.svm.core.imagelayer.ImageLayerBuildingSupport;
@@ -584,6 +585,12 @@ public abstract class NativeImage extends AbstractImage {
             objectFile.createDefinedSymbol(heapSection.getName(), heapSection, 0, 0, false, false, false);
 
             long sectionOffsetOfARelocatablePointer = writer.writeHeap(debug, heapSectionBuffer);
+
+            // - The deferred global data can depend on the contents of all sections.
+            ImageSingletons.lookup(ImageContentId.class).initialize(textBuffer.getBackingArray(), roDataBuffer.getBackingArray(), rwDataBuffer.getBackingArray(),
+                            heapSectionBuffer.getBackingArray());
+            cGlobals.writeDeferredData(rwDataBuffer);
+
             if (!ImageLayerBuildingSupport.buildingImageLayer()) {
                 if (heapLayout.getReadOnlyRelocatableSize() == 0) {
                     /*

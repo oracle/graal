@@ -58,6 +58,7 @@ import com.oracle.svm.core.imagelayer.ImageLayerBuildingSupport;
 import com.oracle.svm.guest.staging.c.CGlobalData;
 import com.oracle.svm.guest.staging.c.CGlobalDataImpl;
 import com.oracle.svm.hosted.FeatureImpl;
+import com.oracle.svm.hosted.image.NativeImage;
 import com.oracle.svm.hosted.image.RelocatableBuffer;
 import com.oracle.svm.hosted.imagelayer.AccessImageSingletonFeature;
 import com.oracle.svm.hosted.imagelayer.CodeLocation;
@@ -462,11 +463,8 @@ public class CGlobalDataFeature implements InternalFeature {
         assert IntStream.range(start, start + totalSize).allMatch(i -> bufferBytes.get(i) == 0) : "Buffer must be zero-initialized";
         for (CGlobalDataInfo info : map.values()) {
             CGlobalDataImpl<?> data = info.getData();
-            if (data.deferred) {
-                byte[] bytes = data.bytesSupplier.get();
-                info.assignBytes(bytes);
-            }
-            byte[] bytes = info.getBytes();
+            /* The bytes of deferred data are written by writeDeferredData. */
+            byte[] bytes = data.deferred ? null : info.getBytes();
             if (bytes != null) {
                 bufferBytes.position(start + info.getOffset());
                 bufferBytes.put(bytes, 0, bytes.length);
@@ -483,6 +481,22 @@ public class CGlobalDataFeature implements InternalFeature {
         }
         if (appLayerCGlobalTracking != null) {
             appLayerCGlobalTracking.validateCGlobals(map);
+        }
+    }
+
+    /**
+     * Writes the deferred data after the contents of all sections are written with
+     * {@link #writeData}, so that the data can depend on these contents.
+     */
+    public void writeDeferredData(RelocatableBuffer buffer) {
+        ByteBuffer bufferBytes = buffer.getByteBuffer();
+        for (CGlobalDataInfo info : map.values()) {
+            CGlobalDataImpl<?> data = info.getData();
+            if (data.deferred) {
+                byte[] bytes = data.bytesSupplier.get();
+                info.assignBytes(bytes);
+                bufferBytes.put(NumUtil.safeToInt(NativeImage.RWDATA_CGLOBALS_PARTITION_OFFSET + info.getOffset()), bytes);
+            }
         }
     }
 

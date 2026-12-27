@@ -26,19 +26,17 @@ package com.oracle.svm.core.auximage;
 
 import static com.oracle.svm.shared.Uninterruptible.CALLED_FROM_UNINTERRUPTIBLE_CODE;
 
-import java.util.concurrent.ThreadLocalRandom;
-
 import org.graalvm.nativeimage.Isolates.CreateIsolateParameters;
 import org.graalvm.nativeimage.c.type.CTypeConversion;
 import org.graalvm.nativeimage.c.type.WordPointer;
 import org.graalvm.word.ComparableWord;
 import org.graalvm.word.Pointer;
 import org.graalvm.word.UnsignedWord;
-import org.graalvm.word.WordBase;
 import org.graalvm.word.impl.Word;
 
 import com.oracle.svm.core.SubstrateOptions;
 import com.oracle.svm.core.genscavenge.ImageHeapInfo;
+import com.oracle.svm.core.image.ImageContentId;
 import com.oracle.svm.guest.staging.core.heap.Heap;
 import com.oracle.svm.core.heap.VMOperationInfos;
 import com.oracle.svm.core.os.AuxiliaryImageProvider;
@@ -70,15 +68,7 @@ import com.oracle.svm.shared.util.VMError;
  * @see AuxiliaryImageBuilder
  */
 public final class AuxiliaryImageLoader {
-    private static final CGlobalData<WordPointer> primaryImageId = CGlobalDataFactory.createWord(generatePrimaryImageId());
-
-    private static WordBase generatePrimaryImageId() {
-        long value;
-        do {
-            value = ThreadLocalRandom.current().nextLong();
-        } while (value == 0);
-        return Word.signed(value);
-    }
+    private static final CGlobalData<WordPointer> primaryImageId = CGlobalDataFactory.deferredBytes(() -> Long.BYTES, ImageContentId::getBytes);
 
     /** The primary image's identifier, non-zero and reasonably unique for safety checks. */
     @Uninterruptible(reason = "Called from uninterruptible code.", mayBeInlined = true)

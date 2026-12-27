@@ -189,7 +189,7 @@ public final class CGlobalDataFactory {
 
     /**
      * Same as {@link #createBytes(Supplier)}, but initializes data right before native image
-     * writing. The size returned by {@code sizeSupplier} must be available by
+     * writing, after the code, the image heap and all other global data are written. The size returned by {@code sizeSupplier} must be available by
      * {@link org.graalvm.nativeimage.hosted.Feature#afterHeapLayout} and must equal the length of
      * the byte array returned by {@code contentSupplier}.
      */
