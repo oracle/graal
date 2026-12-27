@@ -59,6 +59,7 @@ import com.oracle.svm.shared.util.ReflectionUtil;
 import com.oracle.svm.util.GuestAccess;
 import com.oracle.svm.util.JVMCIReflectionUtil;
 
+import jdk.vm.ci.meta.ConstantReflectionProvider;
 import jdk.vm.ci.meta.JavaConstant;
 import jdk.vm.ci.meta.ResolvedJavaField;
 import jdk.vm.ci.meta.ResolvedJavaType;
@@ -87,6 +88,37 @@ public class HostedJavaThreadsFeature extends JavaThreadsFeature {
                             fieldName,
                             receiver);
             return originalValue;
+        }
+    }
+
+    /**
+     * Removes the wait queue of a synchronizer. A synchronizer allocates the head node of its queue
+     * when a thread has to wait for the first time, and keeps it afterwards. So the queue only
+     * shows whether threads of the image builder had to wait for each other.
+     */
+    private static final class WaitQueueTransformer implements JVMCIFieldValueTransformerWithAvailability {
+        private final ResolvedJavaField waiterField;
+        private final ResolvedJavaField nextField;
+
+        private WaitQueueTransformer(ResolvedJavaType nodeType) {
+            this.waiterField = JVMCIReflectionUtil.getUniqueDeclaredField(nodeType, "waiter");
+            this.nextField = JVMCIReflectionUtil.getUniqueDeclaredField(nodeType, "next");
+        }
+
+        @Override
+        public boolean isAvailable() {
+            return BuildPhaseProvider.isAnalysisFinished();
+        }
+
+        @Override
+        public JavaConstant transform(JavaConstant receiver, JavaConstant originalValue) {
+            ConstantReflectionProvider constantReflection = GuestAccess.get().getProviders().getConstantReflection();
+            for (JavaConstant node = originalValue; node.isNonNull(); node = constantReflection.readFieldValue(nextField, node)) {
+                JavaConstant waiter = constantReflection.readFieldValue(waiterField, node);
+                UserError.guarantee(waiter.isNull(), "A thread of the image builder still waits for a concurrency primitive in the image heap after analysis has finished. " +
+                                "All application threads must have completed by this point. Offending receiver: %s", receiver);
+            }
+            return JavaConstant.NULL_POINTER;
         }
     }
 
@@ -157,6 +189,8 @@ public class HostedJavaThreadsFeature extends JavaThreadsFeature {
         });
 
         FeatureImpl.BeforeAnalysisAccessImpl access = (FeatureImpl.BeforeAnalysisAccessImpl) a;
+        removeWaitQueue(access, "java.util.concurrent.locks.AbstractQueuedSynchronizer");
+        removeWaitQueue(access, "java.util.concurrent.locks.AbstractQueuedLongSynchronizer");
         registerDeferredThreadField(access, "java.util.concurrent.locks.AbstractOwnableSynchronizer", "exclusiveOwnerThread");
         registerDeferredThreadField(access, "java.util.concurrent.locks.AbstractQueuedSynchronizer$Node", "waiter");
         registerDeferredThreadField(access, "java.util.concurrent.locks.AbstractQueuedLongSynchronizer$Node", "waiter");
@@ -188,6 +222,13 @@ public class HostedJavaThreadsFeature extends JavaThreadsFeature {
     private static void registerDeferredThreadField(FeatureImpl.BeforeAnalysisAccessImpl access, String declaringClass, String fieldName) {
         ResolvedJavaField field = JVMCIReflectionUtil.getUniqueDeclaredField(GuestAccess.get().lookupType(declaringClass), fieldName);
         access.registerFieldValueTransformer(field, new DeferredThreadFieldTransformer(field));
+    }
+
+    private static void removeWaitQueue(FeatureImpl.BeforeAnalysisAccessImpl access, String declaringClass) {
+        ResolvedJavaType synchronizerType = GuestAccess.get().lookupType(declaringClass);
+        WaitQueueTransformer transformer = new WaitQueueTransformer(GuestAccess.get().lookupType(declaringClass + "$Node"));
+        access.registerFieldValueTransformer(JVMCIReflectionUtil.getUniqueDeclaredField(synchronizerType, "head"), transformer);
+        access.registerFieldValueTransformer(JVMCIReflectionUtil.getUniqueDeclaredField(synchronizerType, "tail"), transformer);
     }
 
     /**
