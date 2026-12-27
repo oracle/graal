@@ -87,19 +87,20 @@ public final class Target_java_lang_reflect_Method {
     @Alias //
     private Class<?> returnType;
 
-    @Alias //
+    @Alias @RecomputeFieldValue(kind = Kind.Custom, declClass = SharedReflectionDataTransformer.class) //
     private Class<?>[] parameterTypes;
 
-    @Alias //
+    @Alias @RecomputeFieldValue(kind = Kind.Custom, declClass = SharedReflectionDataTransformer.class) //
     private Class<?>[] exceptionTypes;
 
     @Alias @RecomputeFieldValue(isFinal = true, kind = Kind.None) //
     public int modifiers;
 
-    @Alias //
+    @Alias @RecomputeFieldValue(kind = Kind.Custom, declClass = SharedReflectionDataTransformer.class) //
     private transient String signature;
 
-    @Alias //
+    /** See {@link SharedReflectionDataTransformer}. */
+    @Alias @RecomputeFieldValue(kind = Kind.Reset) //
     private Method root;
 
     /**
