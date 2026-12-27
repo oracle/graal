@@ -121,6 +121,7 @@ import jdk.graal.compiler.options.OptionKey;
 import jdk.graal.compiler.options.OptionValues;
 import jdk.graal.compiler.util.EconomicHashSet;
 import jdk.graal.compiler.vmaccess.InvocationException;
+import jdk.internal.module.ModuleReferenceImpl;
 import jdk.internal.module.Modules;
 import jdk.internal.module.Resources;
 import jdk.vm.ci.meta.JavaConstant;
@@ -298,7 +299,7 @@ public final class NativeImageClassLoaderSupport {
                         .flatMap(layer -> layer.modules().stream())
                         .forEach(this::registerModulePathServiceProviders);
 
-        modulepathModuleFinder = ModuleFinder.of(modulepath().toArray(Path[]::new));
+        modulepathModuleFinder = createModuleFinder(modulepath().toArray(Path[]::new));
 
         includeConfigSealed = false;
 
@@ -480,7 +481,7 @@ public final class NativeImageClassLoaderSupport {
     }
 
     public ModuleFinder getModulePathsFinder() {
-        return ModuleFinder.of(imagemp.toArray(Path[]::new));
+        return createModuleFinder(imagemp.toArray(Path[]::new));
     }
 
     public void loadAllClasses(ForkJoinPool executor, ImageClassLoader imageClassLoader) {
@@ -614,8 +615,29 @@ public final class NativeImageClassLoaderSupport {
             for (String dir : dirs) {
                 paths[i++] = Path.of(dir);
             }
-            return ModuleFinder.of(paths);
+            return createModuleFinder(paths);
         }
+    }
+
+    /**
+     * Creates a finder for modules in the file system. The hash code of a {@link ModuleReference}
+     * includes the location of the module, and it determines the order of the sets and maps of a
+     * {@link Configuration}. The image contains such configurations, but with redacted locations.
+     * To keep the image independent of the directories used for the build, compute the hash codes
+     * from the redacted locations. This must happen before anything uses the hash codes.
+     */
+    static ModuleFinder createModuleFinder(Path... paths) {
+        ModuleFinder finder = ModuleFinder.of(paths);
+        for (ModuleReference reference : finder.findAll()) {
+            if (reference instanceof ModuleReferenceImpl impl && !impl.isPatched() && reference.location().isPresent() && "file".equalsIgnoreCase(reference.location().get().getScheme())) {
+                /* The same computation as in ModuleReferenceImpl.hashCode. */
+                int hash = reference.descriptor().hashCode();
+                hash = 43 * hash + ModuleLayerFeature.redactedModuleLocation(reference.descriptor().name()).hashCode();
+                hash = 43 * hash;
+                ReflectionUtil.writeField(ModuleReferenceImpl.class, "hash", reference, hash == 0 ? -1 : hash);
+            }
+        }
+        return finder;
     }
 
     private static void adjustBootLayerQualifiedExports(ModuleLayer layer) {

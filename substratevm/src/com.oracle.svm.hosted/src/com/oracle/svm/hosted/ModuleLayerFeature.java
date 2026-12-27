@@ -864,6 +864,11 @@ public class ModuleLayerFeature implements InternalFeature {
         return applicationModules;
     }
 
+    /** The location that a module from the file system has in the image. */
+    static URI redactedModuleLocation(String moduleName) {
+        return URI.create("file:///REDACTED/" + moduleName);
+    }
+
     private static Configuration synthesizeRuntimeModuleLayerConfiguration(ModuleFinder beforeFinder, List<Configuration> parentConfigs, ModuleFinder afterFinder, Set<String> reachableModules) {
         try {
             ModuleFinder composed = ModuleFinder.compose(beforeFinder, afterFinder);
@@ -1763,7 +1768,7 @@ public class ModuleLayerFeature implements InternalFeature {
             }
 
             private URI getRedactedFileURI(String moduleName) {
-                return moduleName == null ? redactedFileURI : URI.create("file:///REDACTED/" + moduleName);
+                return moduleName == null ? redactedFileURI : redactedModuleLocation(moduleName);
             }
 
             private String findModuleName(Object receiver, String originalPath, URI originalURI) {
