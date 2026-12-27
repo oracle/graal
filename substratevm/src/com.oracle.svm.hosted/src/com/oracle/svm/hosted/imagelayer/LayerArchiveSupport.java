@@ -144,6 +144,7 @@ public class LayerArchiveSupport {
                         .map(EnvironmentVariable::of)
                         .filter(envVar -> !envVar.isKeyRequired())
                         .filter(envVar -> !envVar.keyEquals(SharedConstants.DRIVER_TEMP_DIR_ENV_VARIABLE))
+                        .filter(envVar -> !envVar.keyEquals(SharedConstants.SOURCE_DATE_EPOCH_ENV_VARIABLE))
                         .toList();
     }
 

@@ -37,7 +37,6 @@ import java.net.URLStreamHandler;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.Date;
 import java.util.Enumeration;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -79,6 +78,7 @@ import com.oracle.svm.core.jdk.resources.ResourceURLConnection;
 import com.oracle.svm.core.jdk.resources.CompressedGlobTrie.CompressedGlobTrie;
 import com.oracle.svm.core.jdk.resources.CompressedGlobTrie.GlobTrieNode;
 import com.oracle.svm.core.metadata.MetadataTracer;
+import com.oracle.svm.core.util.BuildTime;
 import com.oracle.svm.core.util.UserError;
 import com.oracle.svm.guest.staging.util.ImageHeapMap;
 import com.oracle.svm.shared.AlwaysInline;
@@ -479,7 +479,7 @@ public final class Resources {
     @Platforms(Platform.HOSTED_ONLY.class)
     private void updateTimeStamp() {
         if (lastModifiedTime == INVALID_TIMESTAMP) {
-            lastModifiedTime = new Date().getTime();
+            lastModifiedTime = BuildTime.currentTimeMillis();
         }
     }
 

@@ -36,6 +36,13 @@ public final class SharedConstants {
     public static final String DRIVER_TEMP_DIR_ENV_VARIABLE = "DRIVER_TEMP_DIR_ENV_VARIABLE";
 
     /**
+     * The name of the environment variable that specifies the build time in seconds since the epoch
+     * for reproducible builds, see https://reproducible-builds.org/specs/source-date-epoch. The
+     * driver always passes it to the image builder.
+     */
+    public static final String SOURCE_DATE_EPOCH_ENV_VARIABLE = "SOURCE_DATE_EPOCH";
+
+    /**
      * The name of the Java environment variable used to indicate that it is a build initiated due
      * to a {@link com.oracle.svm.core.util.ExitStatus#REBUILD_AFTER_ANALYSIS exit status}. The
      * environment variable is not set for all other builds.

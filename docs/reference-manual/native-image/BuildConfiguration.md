@@ -106,6 +106,14 @@ To change this default, set the environment variable `NATIVE_IMAGE_USER_HOME` to
 export NATIVE_IMAGE_USER_HOME= $HOME/.local/share/native-image
 ```
 
+### Setting the Build Time
+
+Resources that are embedded in a native executable have the time of the build as their last modification time.
+To use a fixed time for a [reproducible build](https://reproducible-builds.org/docs/source-date-epoch/), set the environment variable `SOURCE_DATE_EPOCH` to a number of seconds since January 1, 1970, UTC. For example:
+```shell
+export SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
+```
+
 ## Order of Arguments Evaluation
 The options passed to `native-image` are evaluated from left to right.
 This also extends to options that are passed indirectly via configuration files in the _META-INF/native-image_ directory.
