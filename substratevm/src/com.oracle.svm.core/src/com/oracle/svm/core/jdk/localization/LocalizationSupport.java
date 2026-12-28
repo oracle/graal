@@ -311,6 +311,17 @@ public class LocalizationSupport {
         RuntimeReflection.register(nullaryConstructor);
     }
 
+    /**
+     * Returns the same string for all locales of a bundle. The class lookups for the bundle are
+     * registered concurrently, so with different strings the image heap would sometimes contain the
+     * same name twice, depending on which lookup is registered first.
+     */
+    @Platforms(Platform.HOSTED_ONLY.class)
+    public static String missingBundleBaseName(String className, Map<String, String> baseNames) {
+        /* Locale data bundle class names do not contain underscores. */
+        return baseNames.computeIfAbsent(className.split("_")[0], name -> name);
+    }
+
     @Platforms(Platform.HOSTED_ONLY.class)
     public void registerBundleLookup(AccessCondition condition, String baseName) {
         registerBundleLookup(condition, baseName, false);

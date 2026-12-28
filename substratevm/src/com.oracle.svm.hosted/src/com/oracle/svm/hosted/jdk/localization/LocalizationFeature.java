@@ -32,6 +32,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.charset.UnsupportedCharsetException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.ListResourceBundle;
@@ -486,6 +487,7 @@ public class LocalizationFeature implements InternalFeature {
          * The lookup of localized objects may require the use of more than one
          * `LocaleProviderAdapter`, so we need resource bundles from all of them.
          */
+        Map<String, String> missingBaseNames = new HashMap<>();
         LocaleProviderAdapter.getAdapterPreference().stream()
                         .map(LocaleProviderAdapter::forType)
                         .filter(ResourceBundleBasedAdapter.class::isInstance)
@@ -498,10 +500,7 @@ public class LocalizationFeature implements InternalFeature {
                                     try {
                                         bundle = localeDataBundleGetter.apply(localeData, locale);
                                     } catch (MissingResourceException e) {
-                                        /*
-                                         * Locale data bundle class names do not contain underscores
-                                         */
-                                        String baseName = e.getClassName().split("_")[0];
+                                        String baseName = LocalizationSupport.missingBundleBaseName(e.getClassName(), missingBaseNames);
                                         prepareNegativeBundle(AccessCondition.unconditional(), baseName, locale, true);
                                         continue; /* No bundle for this `locale`. */
                                     }
