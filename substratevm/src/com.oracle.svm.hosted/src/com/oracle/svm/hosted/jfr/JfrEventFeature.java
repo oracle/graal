@@ -43,6 +43,7 @@ import com.oracle.svm.core.hub.DynamicHubUtils;
 import com.oracle.svm.guest.staging.hub.DynamicHubSupport;
 import com.oracle.svm.core.jfr.JfrFeature;
 import com.oracle.svm.core.jfr.JfrJavaEvents;
+import com.oracle.svm.core.jfr.JfrMetadataTypeLibrary;
 import com.oracle.svm.core.jfr.traceid.JfrTraceId;
 import com.oracle.svm.core.jfr.traceid.JfrTraceIdMap;
 import com.oracle.svm.jvmci.shared.meta.SharedType;
@@ -116,6 +117,12 @@ public class JfrEventFeature implements InternalFeature {
                 return originalValue;
             }
         });
+    }
+
+    @Override
+    public void duringAnalysis(DuringAnalysisAccess access) {
+        /* The heap verification after each analysis iteration updates the image heap. */
+        JfrMetadataTypeLibrary.sortTypes();
     }
 
     @Override
