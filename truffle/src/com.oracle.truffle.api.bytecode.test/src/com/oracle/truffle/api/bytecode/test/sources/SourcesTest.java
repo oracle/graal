@@ -996,6 +996,7 @@ public class SourcesTest {
             b.endSource();
         });
 
+        assertSame(source1, root.getSource());
         assertSourceSection(root.getSourceSection(), source1, 0, source1.getLength());
 
         List<Instruction> instructions = root.getBytecodeNode().getInstructionsAsList();
@@ -1487,6 +1488,7 @@ public class SourcesTest {
         assertEquals(42L, node.getCallTarget().call(true));
         assertEquals(null, node.getCallTarget().call(false));
 
+        assertNull(node.getSource());
         assertNull(node.getSourceSection());
 
         // @formatter:off

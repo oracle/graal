@@ -2039,12 +2039,7 @@ final class AbstractBytecodeNodeElement extends AbstractElement {
         b.end();
 
         if (model().enableCompressedSources) {
-            b.startDeclaration(type(int.class), "entryEnd").string("info.length - ").variable(parent.sourceInfoTable.footerLengthVariable).end();
-            b.declaration(type(int.class), "lastEntry", "entryEnd - (info[entryEnd] & 0xFF)");
-            emitInitCompressedSourceIterationVariables(b, type(int.class), "index", "lastEntry + 1");
-            emitDecodeVarintEntry(b, "info", "index");
-            b.declaration(type(int.class), "startBci", "(int) decoded");
-            emitDecodeVarintEntry(b, "info", "index");
+            parent.sourceInfoTable.emitDecodeLastEntryRange(b);
             b.startIf().string("startBci == 0 && (int) decoded == bytecodes.length").end().startBlock();
             b.startReturn().startStaticCall(parent.sourceInfoTable.createSourceSection).string("sources").string("info").string("index").end().end();
             b.end();
