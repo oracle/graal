@@ -84,26 +84,26 @@ final class BytecodeDSLUncheckedAccess extends BytecodeDSLAccess {
     @Override
     public int readInt(int[] arr, int index) {
         assert index >= 0 && index < arr.length;
-        return UNSAFE.getInt(arr, Unsafe.ARRAY_INT_BASE_OFFSET + index * Unsafe.ARRAY_INT_INDEX_SCALE);
+        return UNSAFE.getInt(arr, Unsafe.ARRAY_INT_BASE_OFFSET + (long) index * Unsafe.ARRAY_INT_INDEX_SCALE);
     }
 
     @Override
     public void writeInt(int[] arr, int index, int value) {
         assert index >= 0 && index < arr.length;
-        UNSAFE.putInt(arr, Unsafe.ARRAY_INT_BASE_OFFSET + index * Unsafe.ARRAY_INT_INDEX_SCALE, value);
+        UNSAFE.putInt(arr, Unsafe.ARRAY_INT_BASE_OFFSET + (long) index * Unsafe.ARRAY_INT_INDEX_SCALE, value);
     }
 
     @Override
     @SuppressWarnings("unchecked")
     public <T> T readObject(T[] arr, int index) {
         assert index >= 0 && index < arr.length;
-        return (T) UNSAFE.getObject(arr, Unsafe.ARRAY_OBJECT_BASE_OFFSET + index * Unsafe.ARRAY_OBJECT_INDEX_SCALE);
+        return (T) UNSAFE.getObject(arr, Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) index * Unsafe.ARRAY_OBJECT_INDEX_SCALE);
     }
 
     @Override
     public <T> void writeObject(T[] arr, int index, T value) {
         assert index >= 0 && index < arr.length;
-        UNSAFE.putObject(arr, Unsafe.ARRAY_OBJECT_BASE_OFFSET + index * Unsafe.ARRAY_OBJECT_INDEX_SCALE, value);
+        UNSAFE.putObject(arr, Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) index * Unsafe.ARRAY_OBJECT_INDEX_SCALE, value);
     }
 
     @Override
