@@ -28,13 +28,15 @@ package com.oracle.svm.core.jfr.utils;
 
 import static com.oracle.svm.shared.Uninterruptible.CALLED_FROM_UNINTERRUPTIBLE_CODE;
 
-import java.util.concurrent.ThreadLocalRandom;
-
+import com.oracle.svm.core.jfr.JfrTicks;
 import com.oracle.svm.shared.Uninterruptible;
 
 /**
  * This class is based on the JDK 23+8 version of the HotSpot class {@code JfrPRNG} (see
  * hotspot/share/jfr/utilities/jfrRandom.inline.hpp).
+ *
+ * The seed is only set when the first random number is needed. Instances are part of the image heap,
+ * so a seed from the constructor would be the same in all processes that use the image.
  */
 public class JfrRandom {
     private static final long PrngMult = 25214903917L;
@@ -44,13 +46,15 @@ public class JfrRandom {
     private static final double PrngDivisor = 67108864;
 
     private long random;
-
-    public JfrRandom() {
-        random = ThreadLocalRandom.current().nextLong();
-    }
+    private boolean seeded;
 
     @Uninterruptible(reason = CALLED_FROM_UNINTERRUPTIBLE_CODE, mayBeInlined = true)
     public double nextUniform() {
+        if (!seeded) {
+            random = JfrTicks.now();
+            seeded = true;
+        }
+
         long rnd = (PrngMult * random + PrngAdd) & PrngModMask;
         random = rnd;
 
