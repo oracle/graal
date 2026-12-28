@@ -111,7 +111,8 @@ public final class CompressedNullConstant implements JavaConstant, CompressibleC
 
     @Override
     public int hashCode() {
-        return System.identityHashCode(COMPRESSED_NULL);
+        /* Not an identity hash code, which would be different in every image builder process. */
+        return 13;
     }
 
     @Override
