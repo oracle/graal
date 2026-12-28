@@ -25,6 +25,12 @@
 package com.oracle.svm.core.methodhandles;
 
 import java.lang.invoke.MethodType;
+import java.util.List;
+import java.util.concurrent.ConcurrentHashMap;
+
+import org.graalvm.nativeimage.Platform;
+import org.graalvm.nativeimage.Platforms;
+import org.graalvm.nativeimage.hosted.FieldValueTransformer;
 
 import com.oracle.svm.core.annotate.Alias;
 import com.oracle.svm.core.annotate.RecomputeFieldValue;
@@ -38,6 +44,10 @@ import com.oracle.svm.core.invoke.Target_java_lang_invoke_MemberName;
 @TargetClass(java.lang.invoke.MethodType.class)
 final class Target_java_lang_invoke_MethodType {
 
+    /** See {@link MethodTypeParametersTransformer}. */
+    @Alias @RecomputeFieldValue(kind = Kind.Custom, declClass = MethodTypeParametersTransformer.class, isFinal = true) //
+    private Class<?>[] ptypes;
+
     /**
      * This field is lazily initialized. We need a stable value, otherwise the initialization can
      * happen just during image heap writing.
@@ -50,6 +60,23 @@ final class Target_java_lang_invoke_MethodType {
      */
     @Alias @RecomputeFieldValue(kind = Kind.Reset) //
     private String methodDescriptor;
+}
+
+/**
+ * Shares the parameter arrays of all method types with equal parameters. The JDK shares an array only
+ * if one method type is derived from another, for example with
+ * {@link MethodType#changeReturnType}. When several threads need the same method type, it depends on
+ * the first thread whether the array is shared. The arrays are never modified or exposed to users.
+ */
+@Platforms(Platform.HOSTED_ONLY.class)
+final class MethodTypeParametersTransformer implements FieldValueTransformer {
+    private static final ConcurrentHashMap<List<Class<?>>, Class<?>[]> sharedArrays = new ConcurrentHashMap<>();
+
+    @Override
+    public Object transform(Object receiver, Object originalValue) {
+        Class<?>[] types = (Class<?>[]) originalValue;
+        return types == null ? null : sharedArrays.computeIfAbsent(List.of(types), key -> types);
+    }
 }
 
 @TargetClass(className = "java.lang.invoke.Invokers")
