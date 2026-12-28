@@ -163,7 +163,8 @@ public final class JavaThreads {
     public enum BuildTimeVMThread {
         MAIN(0),
         REFERENCE_HANDLER(1),
-        VM_OPERATION(2);
+        VM_OPERATION(2),
+        JFR_RECORDER(3);
 
         private final int idOffset;
 

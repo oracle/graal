@@ -33,6 +33,7 @@ import org.graalvm.nativeimage.hosted.Feature;
 import org.junit.Assert;
 import org.junit.Test;
 
+import com.oracle.svm.core.jfr.HasJfrSupport;
 import com.oracle.svm.test.api.NativeImageBuildArgs;
 
 /**
@@ -65,6 +66,9 @@ public class BuildTimeThreadIdTest {
         public void afterAnalysis(AfterAnalysisAccess access) {
             Assert.assertEquals(Long.valueOf(MAIN_THREAD_ID), ids.get("main"));
             Assert.assertEquals(Long.valueOf(MAIN_THREAD_ID + 1), ids.get("Reference Handler"));
+            if (HasJfrSupport.get()) {
+                Assert.assertEquals(Long.valueOf(MAIN_THREAD_ID + 3), ids.get("JFR recorder"));
+            }
         }
     }
 
