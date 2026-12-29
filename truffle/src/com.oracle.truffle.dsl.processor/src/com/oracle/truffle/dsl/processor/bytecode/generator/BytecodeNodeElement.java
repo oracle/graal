@@ -2742,6 +2742,7 @@ final class BytecodeNodeElement extends AbstractElement {
         method.addParameter(new CodeVariableElement(types.AbstractTruffleException, "exception"));
         method.addParameter(new CodeVariableElement(type(int.class), "nodeId"));
         if (this.handlerLayout.isTailCall()) {
+            method.removeParameters(VirtualStateElement.LOCAL_NAME);
             method.removeParameters(CounterStateElement.LOCAL_NAME);
         }
 

@@ -218,7 +218,8 @@ final class BytecodeInstructionHandler extends CodeExecutableElement implements 
         final boolean hasUnexpectedReturn = hasExecuteUnexpectedReturn();
         final boolean hasUnexpectedOperand = hasUnexpectedValue();
 
-        if (handlerLayout.isTailCall() && instruction.hasStackEffects()) {
+        // The exceptional epilog receives its operand directly from handleException, not from the stack.
+        if (handlerLayout.isTailCall() && instruction.isDispatched() && instruction.hasStackEffects()) {
             b.declaration(parent.getStackPointerType(), "sp", VirtualStateElement.LOCAL_NAME + ".sp");
         }
 
