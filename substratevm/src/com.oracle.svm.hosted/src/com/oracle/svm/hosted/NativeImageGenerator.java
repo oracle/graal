@@ -1002,6 +1002,16 @@ public class NativeImageGenerator {
                         throw t;
                     }
                 }
+                /*
+                 * Module synthesis needs the reachable modules, but its heap rescans can still
+                 * update type states. Propagate those updates before features consume the results.
+                 */
+                AfterAnalysisAccessImpl postConfig = new AfterAnalysisAccessImpl(featureHandler, loader, bb, debug);
+                int reachableTypes = aUniverse.getReachableTypes();
+                ImageSingletons.lookup(ModuleLayerFeature.class).finalizeModuleLayers(postConfig);
+                bb.finish();
+                VMError.guarantee(reachableTypes == aUniverse.getReachableTypes(), "Module synthesis made additional types reachable.");
+
                 assert verifyAssignableTypes();
 
                 /*
@@ -1012,7 +1022,6 @@ public class NativeImageGenerator {
                 nativeLibraries.processAnnotated();
 
                 BuildPhaseProviderImpl.markAnalysisFinished();
-                AfterAnalysisAccessImpl postConfig = new AfterAnalysisAccessImpl(featureHandler, loader, bb, debug);
                 featureHandler.forEachFeature(feature -> feature.afterAnalysis(postConfig));
 
                 checkUniverse();

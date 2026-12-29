@@ -151,12 +151,18 @@ import jdk.internal.module.SystemModuleFinders;
  * </p>
  */
 @AutomaticallyRegisteredFeature
+@SingletonTraits(access = BuildtimeAccessOnly.class, layeredCallbacks = NoLayeredCallbacks.class)
 @SuppressWarnings("unused")
 public class ModuleLayerFeature implements InternalFeature {
     private ModuleLayerFeatureUtils moduleLayerFeatureUtils;
     private ModuleLayer bootLayer;
 
     private final ScanReason scanReason = new OtherReason("Manual rescan triggered from " + ModuleLayerFeature.class);
+
+    @Override
+    public void onRegistration(OnRegistrationAccess access) {
+        ImageSingletons.add(ModuleLayerFeature.class, this);
+    }
 
     @Override
     public void duringSetup(DuringSetupAccess access) {
@@ -308,7 +314,7 @@ public class ModuleLayerFeature implements InternalFeature {
      * field, just scanned such that the analysis sees the deep type hierarchy. The field value
      * wouldn't be processed during analysis anyway since the field is annotated with
      * {@link UnknownObjectField}, only the field declared type is injected in the type flow graphs.
-     * The concrete value is set in {@link ModuleLayerFeature#afterAnalysis}. Later when the field
+     * The concrete value is set in {@link ModuleLayerFeature#finalizeModuleLayers}. Later when the field
      * is read the lazy value supplier scans the concrete value and patches the shadow heap.
      */
     private ModuleLayer scanRuntimeBootLayerPrototype(BeforeAnalysisAccessImpl accessImpl) {
@@ -333,10 +339,7 @@ public class ModuleLayerFeature implements InternalFeature {
         accessImpl.registerReachabilityHandler((a) -> accessImpl.rescanObject(prototypeMap, scanReason), ReflectionUtil.lookupField(ClassLoader.class, "classLoaderValueMap"));
     }
 
-    @Override
-    public void afterAnalysis(AfterAnalysisAccess access) {
-        AfterAnalysisAccessImpl accessImpl = (AfterAnalysisAccessImpl) access;
-
+    void finalizeModuleLayers(AfterAnalysisAccessImpl accessImpl) {
         Set<Module> runtimeImageModules = accessImpl.getUniverse().getTypes()
                         .stream()
                         .filter(t1 -> !t1.isInSharedLayer() && typeIsReachable(t1))

@@ -135,8 +135,7 @@ public class CompletionExecutor {
         while (true) {
             switch (state.get()) {
                 case CLOSED:
-                    // Post-analysis rescans can still report flow updates. No analysis will consume them.
-                    return;
+                    throw JVMCIError.shouldNotReachHere("Cannot submit work after analysis has closed.");
                 case BEFORE_START:
                     synchronized (this) {
                         if (state.get() == State.BEFORE_START) {
@@ -255,16 +254,19 @@ public class CompletionExecutor {
     public synchronized void shutdown() {
         JVMCIError.guarantee(state.get() != State.CLOSED, "Cannot shut down a closed executor.");
         assert !ForkJoinPool.commonPool().hasQueuedSubmissions() : "There should be no queued submissions on shutdown.";
-        assert completedOperations.sum() == postedOperations.sum() : "Posted operations (" + postedOperations.sum() + ") must match completed (" + completedOperations.sum() + ") operations";
+        guaranteeAllOperationsCompleted();
         setState(State.UNUSED);
     }
 
-    /**
-     * Permanently closes the analysis executor after the fixed point. Pending flow updates from
-     * post-analysis rescans will never run, and keeping them would retain the type flow graph.
-     */
+    private void guaranteeAllOperationsCompleted() {
+        JVMCIError.guarantee(postedBeforeStart == null || postedBeforeStart.isEmpty(), "Analysis work is still queued.");
+        JVMCIError.guarantee(completedOperations.sum() == postedOperations.sum(), "Submitted work is still incomplete.");
+    }
+
+    /** Permanently close the executor only after reaching the fixed point. */
     public synchronized void closeAfterAnalysis() {
         JVMCIError.guarantee(state.get() == State.BEFORE_START || state.get() == State.UNUSED, "Cannot close an executor in state %s.", state.get());
+        guaranteeAllOperationsCompleted();
         setState(State.CLOSED);
         postedBeforeStart = null;
     }

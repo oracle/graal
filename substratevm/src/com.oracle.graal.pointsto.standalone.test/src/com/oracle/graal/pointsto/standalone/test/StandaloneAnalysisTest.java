@@ -558,8 +558,9 @@ public abstract class StandaloneAnalysisTest {
     /**
      * Cleans any previous analyzer instance and clears the cached analysis state.
      */
-    private void resetAnalysisState() {
-        if (analyzer != null) {
+    protected final void resetAnalysisState() {
+        /* Option validation may construct an analyzer without ever running its initial tasks. */
+        if (analysis != null) {
             analyzer.cleanUp();
         }
         analyzer = null;
