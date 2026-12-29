@@ -48,6 +48,7 @@ import org.graalvm.wasm.test.suites.arithmetic.Float64Suite;
 import org.graalvm.wasm.test.suites.arithmetic.Integer32Suite;
 import org.graalvm.wasm.test.suites.arithmetic.Integer64Suite;
 import org.graalvm.wasm.test.suites.arithmetic.ReferenceTypeSuite;
+import org.graalvm.wasm.test.suites.arithmetic.VectorShiftTest;
 import org.graalvm.wasm.test.suites.arithmetic.WideArithmeticSuite;
 import org.graalvm.wasm.test.suites.bytecode.BranchHintSuite;
 import org.graalvm.wasm.test.suites.bytecode.BytecodeSuite;
@@ -96,6 +97,7 @@ import org.junit.runners.Suite;
                 Float64Suite.class,
                 ReferenceTypeSuite.class,
                 WideArithmeticSuite.class,
+                VectorShiftTest.class,
                 SimpleBlockSuite.class,
                 BlockWithLocalsSuite.class,
                 BranchBlockSuite.class,
