@@ -174,6 +174,18 @@ final class BytecodeInstructionHandler extends CodeExecutableElement implements 
         if (needsCounter && getTier().isCached()) {
             this.getParameters().add(new CodeVariableElement(type(int.class), "counter"));
         }
+        if (isTailCallInvalidate()) {
+            /*
+             * The invalidate handlers are not outlined as handler stubs (they end the bytecode
+             * loop) and are not inlined into the bytecode loop either (they start with a
+             * deoptimization). If they took the virtual state and the counter state as objects,
+             * both would escape there, and escape analysis would have to allocate them before the
+             * loop, on every entry of the bytecode loop. They get the counter as a value instead.
+             */
+            removeParameters(VirtualStateElement.LOCAL_NAME);
+            removeParameters(CounterStateElement.LOCAL_NAME);
+            this.getParameters().add(new CodeVariableElement(type(int.class), "counter"));
+        }
 
         if (handlerLayout.isTailCall() && instruction.isDispatched()) {
             // no handler allowed for return as it has special trailing code
@@ -206,7 +218,8 @@ final class BytecodeInstructionHandler extends CodeExecutableElement implements 
         final boolean hasUnexpectedReturn = hasExecuteUnexpectedReturn();
         final boolean hasUnexpectedOperand = hasUnexpectedValue();
 
-        if (handlerLayout.isTailCall() && instruction.hasStackEffects()) {
+        // The exceptional epilog receives its operand directly from handleException, not from the stack.
+        if (handlerLayout.isTailCall() && instruction.isDispatched() && instruction.hasStackEffects()) {
             b.declaration(parent.getStackPointerType(), "sp", VirtualStateElement.LOCAL_NAME + ".sp");
         }
 
@@ -768,10 +781,18 @@ final class BytecodeInstructionHandler extends CodeExecutableElement implements 
         return unexpectedCount == 1 ? found : null;
     }
 
+    private boolean isTailCallInvalidate() {
+        return handlerLayout.isTailCall() && handlerKind == HandlerKind.INVALIDATE && getTier().isCached();
+    }
+
     private void emitCallHandler(CodeTreeBuilder caseBuilder) {
         BytecodeRootNodeElement.emitCallDefault(caseBuilder, this, (name, innerB) -> {
             switch (name) {
                 case "counter":
+                    if (isTailCallInvalidate()) {
+                        innerB.string(CounterStateElement.LOCAL_NAME, ".getCounter()");
+                        break;
+                    }
                     innerB.string("(");
                     innerB.startStaticCall(types.CompilerDirectives, "inCompiledCode").end();
                     innerB.string(" && ");
@@ -2705,23 +2726,15 @@ final class BytecodeInstructionHandler extends CodeExecutableElement implements 
 
     private void emitBeforeReturnProfilingHandler(CodeTreeBuilder b) {
         if (getTier().isCached()) {
-            if (this.handlerLayout.isTailCall()) {
+            if (this.handlerLayout.isTailCall() && !isTailCallInvalidate()) {
                 b.declaration(type(int.class), "counter", CounterStateElement.LOCAL_NAME + ".getCounter()");
-                b.startIf().string("counter > 0").end().startBlock();
-                b.startStatement().startStaticCall(types.LoopNode, "reportLoopCount");
-                b.string("this");
-                b.string("counter");
-                b.end().end();  // statement
-                b.end();  // if counter > 0
-            } else {
-                b.startIf().string("counter > 0").end().startBlock();
-                b.startStatement().startStaticCall(types.LoopNode, "reportLoopCount");
-                b.string("this");
-                b.string("counter");
-                b.end().end();  // statement
-                b.end();  // if counter > 0
             }
-
+            b.startIf().string("counter > 0").end().startBlock();
+            b.startStatement().startStaticCall(types.LoopNode, "reportLoopCount");
+            b.string("this");
+            b.string("counter");
+            b.end().end();  // statement
+            b.end();  // if counter > 0
         }
     }
 

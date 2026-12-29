@@ -2165,6 +2165,13 @@ final class BytecodeNodeElement extends AbstractElement {
 
         method.removeParameters("sp");
         method.removeParameters(CounterStateElement.LOCAL_NAME);
+        /*
+         * The exception handler gets the stack pointer as a value. It must not also get the virtual
+         * state object: this method is not inlined into the bytecode loop (inlining cutoff), so the
+         * object would escape there, and escape analysis would have to allocate it before the loop,
+         * that is, on every entry of the bytecode loop.
+         */
+        method.removeParameters(VirtualStateElement.LOCAL_NAME);
 
         if (tier.isCached()) {
             method.addParameter(new CodeVariableElement(type(int.class), "counter"));
@@ -2512,6 +2519,8 @@ final class BytecodeNodeElement extends AbstractElement {
         method.getThrownTypes().add(type(Throwable.class));
         method.addAnnotationMirror(new CodeAnnotationMirror(types.CompilerDirectives_EarlyInline));
         method.removeParameters(CounterStateElement.LOCAL_NAME);
+        // Called from the exception handler, which does not have the virtual state object; not used here.
+        method.removeParameters(VirtualStateElement.LOCAL_NAME);
         CodeTreeBuilder b = method.createBuilder();
         b.declaration(parent.asType(), "root", "getRoot()");
 
@@ -2733,6 +2742,7 @@ final class BytecodeNodeElement extends AbstractElement {
         method.addParameter(new CodeVariableElement(types.AbstractTruffleException, "exception"));
         method.addParameter(new CodeVariableElement(type(int.class), "nodeId"));
         if (this.handlerLayout.isTailCall()) {
+            method.removeParameters(VirtualStateElement.LOCAL_NAME);
             method.removeParameters(CounterStateElement.LOCAL_NAME);
         }
 

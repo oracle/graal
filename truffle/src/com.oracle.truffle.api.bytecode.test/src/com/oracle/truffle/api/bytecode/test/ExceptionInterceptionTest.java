@@ -612,7 +612,7 @@ abstract class BytecodeNodeInterceptsInternal extends RootNode implements Byteco
     }
 }
 
-@GenerateBytecode(version = BytecodeVersion.LATEST, languageClass = BytecodeDSLTestLanguage.class)
+@GenerateBytecode(version = BytecodeVersion.LATEST, languageClass = BytecodeDSLTestLanguage.class, enableTailCallHandlers = true, enableUncachedInterpreter = true)
 abstract class BytecodeNodeInterceptsTruffleWithEpilog extends RootNode implements BytecodeRootNode {
     public int interceptCount = 0;
 
