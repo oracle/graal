@@ -255,6 +255,28 @@ same time is to split the code into two nodes, where the outer node takes only t
 and the inner node takes only the non-shared. The outer node can execute some common logic and also forward the
 shared nodes along with their inlining target node to the inner node.
 
+## Framework-defined cache entries
+
+Use `@CacheEntry` when a framework should own the private payload and operations of a specialization
+entry, rather than exposing its representation through several `@Cached` parameters. The generated
+specialization data class extends the entry type and stores any additional cached fields, child nodes,
+and inlined profiles in the same object. Avoiding a separate cache object and the load to reach it
+can improve interpreter performance and reduce memory footprint.
+
+For example, a property-read specialization can use a framework-defined `PropertyReadEntry`.
+This entry keeps its shape, key, and property getter private and exposes guard and read operations:
+
+```java
+@Specialization(guards = "entry.accepts(receiver, key)", limit = "3")
+static Object read(DynamicObject receiver, Object key, Object defaultValue,
+                @CacheEntry({"receiver.getShape()", "key"}) PropertyReadEntry entry) {
+    return entry.get(receiver, defaultValue);
+}
+```
+
+See the [`@CacheEntry` Javadoc](https://www.graalvm.org/truffle/javadoc/com/oracle/truffle/api/dsl/CacheEntry.html)
+for the full contract.
+
 ## Avoid unused large inline nodes
 
 Avoid inlining large nodes that are used only on rarely executed code-paths.

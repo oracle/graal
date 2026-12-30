@@ -75,6 +75,7 @@ import com.oracle.truffle.api.dsl.test.AOTSupportTestFactory.AOTRecursiveErrorNo
 import com.oracle.truffle.api.dsl.test.AOTSupportTestFactory.NoSpecializationTestNodeGen;
 import com.oracle.truffle.api.dsl.test.AOTSupportTestFactory.RecursiveNodeGen;
 import com.oracle.truffle.api.dsl.test.AOTSupportTestFactory.TestNodeGen;
+import com.oracle.truffle.api.frame.FrameDescriptor;
 import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.interop.InteropLibrary;
 import com.oracle.truffle.api.interop.TruffleObject;
@@ -836,6 +837,18 @@ public class AOTSupportTest extends AbstractPolyglotTest {
             return REFERENCE.get(null);
         }
 
+    }
+
+    @GenerateAOT
+    abstract static class ErrorFrameBoundCache extends Node {
+        abstract FrameDescriptor execute(VirtualFrame frame);
+
+        @Specialization
+        static FrameDescriptor cached(
+                        @ExpectError("Failed to generate code for @GenerateAOT: Cached values in specializations included for AOT must not bind dynamic values.%") //
+                        @Cached("$frame.getFrameDescriptor()") FrameDescriptor descriptor) {
+            return descriptor;
+        }
     }
 
     @GenerateAOT

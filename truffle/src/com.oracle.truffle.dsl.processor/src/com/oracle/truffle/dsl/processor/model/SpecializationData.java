@@ -79,6 +79,7 @@ public final class SpecializationData extends TemplateMethod {
     private final List<SpecializationThrowsData> exceptions;
     private final boolean hasUnexpectedResultRewrite;
     private final List<GuardExpression> guards = new ArrayList<>();
+    private CacheEntryData cacheEntry;
     private List<CacheExpression> caches = Collections.emptyList();
     private List<AssumptionExpression> assumptionExpressions = Collections.emptyList();
     private Set<SpecializationData> replaces;
@@ -129,6 +130,7 @@ public final class SpecializationData extends TemplateMethod {
             copy.guards.add(guard.copy(copy));
         }
 
+        copy.cacheEntry = cacheEntry;
         copy.caches = new ArrayList<>(caches.size());
         for (CacheExpression cache : caches) {
             copy.caches.add(cache.copy());
@@ -205,6 +207,10 @@ public final class SpecializationData extends TemplateMethod {
     }
 
     public boolean isNodeReceiverBoundInAnyExpression() {
+        if (cacheEntry != null && (isNodeReceiverBound(cacheEntry.getInitializer()) ||
+                        (cacheEntry.getWidening() != null && isNodeReceiverBound(cacheEntry.getWidening())))) {
+            return true;
+        }
         for (GuardExpression guard : getGuards()) {
             if (isNodeReceiverBound(guard.getExpression())) {
                 return true;
@@ -460,6 +466,9 @@ public final class SpecializationData extends TemplateMethod {
     }
 
     public boolean isGuardBoundWithCache(GuardExpression guardExpression) {
+        if (bindsCacheEntry(guardExpression)) {
+            return true;
+        }
         for (CacheExpression cache : getBoundCaches(guardExpression.getExpression(), false)) {
             if (cache.isAlwaysInitialized()) {
                 continue;
@@ -584,7 +593,10 @@ public final class SpecializationData extends TemplateMethod {
         if (expression == null) {
             return false;
         }
-        if ((node.isBindBytecodeNode() && expression.isSymbolBound(ProcessorContext.getInstance().getTypes().BytecodeNode, BytecodeDSLParser.SYMBOL_BYTECODE_NODE)) ||
+        if (expression.isSymbolBound(types.Frame, NodeParser.SYMBOL_FRAME)) {
+            return true;
+        }
+        if ((node.isBindBytecodeNode() && expression.isSymbolBound(types.BytecodeNode, BytecodeDSLParser.SYMBOL_BYTECODE_NODE)) ||
                         (node.isBindBytecodeIndex() && expression.isSymbolBound(ProcessorContext.getInstance().getType(int.class), BytecodeDSLParser.SYMBOL_BYTECODE_INDEX))) {
             /*
              * Ordinary AST callers supply enabled execution metadata on every execute invocation,
@@ -708,6 +720,9 @@ public final class SpecializationData extends TemplateMethod {
         }
         if (guards != null) {
             sinks.addAll(guards);
+        }
+        if (cacheEntry != null) {
+            sinks.add(cacheEntry);
         }
         if (caches != null) {
             sinks.addAll(caches);
@@ -947,6 +962,10 @@ public final class SpecializationData extends TemplateMethod {
         return getMaximumNumberOfInstances() > 1;
     }
 
+    public boolean needsAssumptionCacheCopy() {
+        return !assumptionExpressions.isEmpty() && hasMultipleInstances();
+    }
+
     /**
      * Returns <code>true</code> if this specialization binds the node, else <code>false</code>.
      */
@@ -978,7 +997,7 @@ public final class SpecializationData extends TemplateMethod {
     }
 
     public boolean isGuardBindsExclusiveCache() {
-        if (!getCaches().isEmpty() && !getGuards().isEmpty()) {
+        if ((cacheEntry != null || !getCaches().isEmpty()) && !getGuards().isEmpty()) {
             for (GuardExpression guard : getGuards()) {
                 if (guard.hasErrors()) {
                     continue;
@@ -994,6 +1013,9 @@ public final class SpecializationData extends TemplateMethod {
     }
 
     private boolean isExclusiveCacheParameterBound(GuardExpression guard) {
+        if (bindsCacheEntry(guard)) {
+            return true;
+        }
         for (CacheExpression cache : getBoundCaches(guard.getExpression(), false)) {
             if (cache.isAlwaysInitialized()) {
                 continue;
@@ -1192,6 +1214,52 @@ public final class SpecializationData extends TemplateMethod {
         }
     }
 
+    public CacheEntryData getCacheEntry() {
+        return cacheEntry;
+    }
+
+    public void setCacheEntry(CacheEntryData cacheEntry) {
+        this.cacheEntry = cacheEntry;
+    }
+
+    public DSLExpression getCacheEntryWidening() {
+        return cacheEntry != null ? cacheEntry.getWidening() : null;
+    }
+
+    public boolean isCacheEntryParameter(Parameter parameter) {
+        return cacheEntry != null && cacheEntry.getParameter().equals(parameter);
+    }
+
+    public boolean bindsCacheEntry(DSLExpression expression) {
+        return cacheEntry != null && expression != null && expression.findBoundVariableElements().contains(cacheEntry.getParameter().getVariableElement());
+    }
+
+    public boolean isCacheEntryBoundInGuard() {
+        for (GuardExpression guard : guards) {
+            if (bindsCacheEntry(guard)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean bindsCacheEntry(GuardExpression guard) {
+        DSLExpression expression = guard.getExpression();
+        if (cacheEntry == null || expression == null) {
+            return false;
+        }
+        if (bindsCacheEntry(expression)) {
+            return true;
+        }
+        // getBoundCaches follows @Bind initializers even when transitiveCached is false.
+        for (CacheExpression cache : getBoundCaches(expression, false)) {
+            if (cache.isAlwaysInitialized() && bindsCacheEntry(cache.getDefaultExpression())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public boolean isBoxingOverloadable(SpecializationData other) {
         if (!ElementUtils.isPrimitive(other.getReturnType().getType()) && !ElementUtils.isVoid(other.getReturnType().getType())) {
             return false;
@@ -1242,6 +1310,14 @@ public final class SpecializationData extends TemplateMethod {
     }
 
     public boolean hasSameCaches(SpecializationData other) {
+        if ((cacheEntry == null) != (other.cacheEntry == null)) {
+            return false;
+        }
+        if (cacheEntry != null && (!ElementUtils.typeEquals(cacheEntry.getParameter().getType(), other.cacheEntry.getParameter().getType()) ||
+                        !cacheEntry.getInitializer().equals(other.cacheEntry.getInitializer()) ||
+                        !Objects.equals(cacheEntry.getWidening(), other.cacheEntry.getWidening()))) {
+            return false;
+        }
         if (this.caches.size() != other.caches.size()) {
             return false;
         }

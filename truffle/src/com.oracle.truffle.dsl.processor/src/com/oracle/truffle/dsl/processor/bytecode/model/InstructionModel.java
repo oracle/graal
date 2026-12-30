@@ -914,6 +914,9 @@ public final class InstructionModel implements PrettyPrintable {
             return false;
         }
         for (SpecializationData specialization : nodeData.getReachableSpecializations()) {
+            if (specialization.getCacheEntry() != null) {
+                return false;
+            }
             for (CacheExpression cache : specialization.getCaches()) {
                 if (cache.isAlwaysInitialized()) {
                     continue;

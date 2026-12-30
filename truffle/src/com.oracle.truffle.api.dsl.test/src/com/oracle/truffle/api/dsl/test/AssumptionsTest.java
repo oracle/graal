@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2012, 2024, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2012, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * The Universal Permissive License (UPL), Version 1.0
@@ -44,6 +44,8 @@ import static com.oracle.truffle.api.dsl.test.TestHelper.createCallTarget;
 import static com.oracle.truffle.api.dsl.test.TestHelper.getNode;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotSame;
+import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 import java.lang.reflect.Field;
@@ -88,6 +90,7 @@ import com.oracle.truffle.api.dsl.test.TypeSystemTest.ValueNode;
 import com.oracle.truffle.api.dsl.test.examples.ExampleNode;
 import com.oracle.truffle.api.dsl.test.examples.ExampleTypes;
 import com.oracle.truffle.api.nodes.Node;
+import com.oracle.truffle.api.nodes.NodeUtil;
 
 @SuppressWarnings({"truffle-inlining", "truffle-neverdefault", "truffle-sharing"})
 public class AssumptionsTest {
@@ -435,8 +438,31 @@ public class AssumptionsTest {
         }
     }
 
+    @Test
+    public void testAssumptionRemovalKeepsSurvivorsAdopted() {
+        for (int removed = 1; removed <= 2; removed++) {
+            AssumptionInvalidateTest2 node = AssumptionInvalidateTest2NodeGen.create();
+            for (int value = 0; value < 3; value++) {
+                node.execute(value);
+            }
+            Assumption survivor = node.assumptions[0];
+            node.assumptions[removed].invalidate();
+            assertEquals(0, node.execute(0));
+            assertSame(survivor, node.assumptions[0]);
+            assertTrue(NodeUtil.verify(node));
+            if (removed == 1) {
+                assertEquals(2, node.execute(2)); // The head was copied when removing the middle entry.
+            }
+        }
+    }
+
     @TypeSystemReference(ExampleTypes.class)
     abstract static class AssumptionInvalidateTest2 extends Node {
+
+        enum CachedState {
+            EVEN,
+            ODD
+        }
 
         Assumption[] assumptions = new Assumption[3];
 
@@ -444,13 +470,19 @@ public class AssumptionsTest {
 
         @Specialization(guards = "value == cachedValue", limit = "3", assumptions = "createAssumption(cachedValue)")
         @SuppressWarnings("unused")
-        public int s0(int value, @Cached("value") int cachedValue, @Cached("createChild()") Node node) {
+        public int s0(int value, @Cached("value") int cachedValue, @Cached("createChild()") Node node,
+                        @Cached("stateFor(value)") CachedState state) {
+            assertSame(stateFor(value), state);
             return value;
         }
 
+        static CachedState stateFor(int value) {
+            return (value & 1) == 0 ? CachedState.EVEN : CachedState.ODD;
+        }
+
         static Node createChild() {
-            // does not matter for this test
-            return null;
+            return new ExampleNode() {
+            };
         }
 
         Assumption createAssumption(int value) {

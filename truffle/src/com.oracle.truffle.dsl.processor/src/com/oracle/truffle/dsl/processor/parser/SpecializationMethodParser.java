@@ -75,6 +75,7 @@ public class SpecializationMethodParser extends NodeMethodParser<SpecializationD
     @Override
     public MethodSpec createSpecification(ExecutableElement method, AnnotationMirror mirror) {
         MethodSpec spec = createDefaultMethodSpec(method, mirror, true, null);
+        spec.getAnnotations().add(new CachedParameterSpec(types.CacheEntry));
         spec.getAnnotations().add(new CachedParameterSpec(types.Cached));
         spec.getAnnotations().add(new CachedParameterSpec(types.CachedLibrary));
         spec.getAnnotations().add(new CachedParameterSpec(types.Bind));
