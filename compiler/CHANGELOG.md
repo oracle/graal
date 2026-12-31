@@ -3,6 +3,11 @@
 This changelog summarizes newly introduced optimizations and other compiler related changes.
 
 ## GraalVM 25.7
+* Added `LoopRangeCheckVersioningPhase`: in code that cannot deoptimize, such as code compiled ahead of time by
+  Native Image, small counted loops with array bounds checks get a second version without these checks and without
+  loop-invariant checks such as null checks of the arrays. It runs if tests in front of the loop prove that none of
+  the checks fails. This also lets loop vectorization handle such loops. It can be disabled with
+  `-Djdk.graal.LoopRangeCheckVersioning=false` (`-H:-LoopRangeCheckVersioning`).
 * (GR-81861): Added Vector API intrinsification to the economy compiler configuration on AMD64 and AArch64.
   Eligible operations can now use SIMD instructions, for example in Native Image quick builds (`-Ob`) or
   in Truffle first-tier compilations of Wasm SIMD workloads.
