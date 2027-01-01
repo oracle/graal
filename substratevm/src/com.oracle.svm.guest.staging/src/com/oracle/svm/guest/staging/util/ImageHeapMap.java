@@ -24,6 +24,9 @@
  */
 package com.oracle.svm.guest.staging.util;
 
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
@@ -112,8 +115,25 @@ public final class ImageHeapMap {
         return HostedImageHeapMap.create(strategy, null, false);
     }
 
+    /**
+     * Returns the keys in an order that does not depend on the order in which they were added: by
+     * their string representation, and by hash code if that is the same.
+     */
+    @Platforms(Platform.HOSTED_ONLY.class)
+    static <K> List<K> sortedKeys(Iterable<K> keys, Equivalence strategy) {
+        record NamedKey<K>(String name, int hash, K key) {
+        }
+        List<NamedKey<K>> namedKeys = new ArrayList<>();
+        for (K key : keys) {
+            namedKeys.add(new NamedKey<>(key.toString(), strategy.hashCode(key), key));
+        }
+        namedKeys.sort(Comparator.comparing((NamedKey<K> key) -> key.name).thenComparingInt(key -> key.hash));
+        return namedKeys.stream().map(NamedKey::key).toList();
+    }
+
     @Platforms(Platform.HOSTED_ONLY.class) //
     public static final class HostedImageHeapMap<K, V> extends EconomicMapWrap<K, V> {
+        private final Equivalence strategy;
         private final EconomicMap<Object, Object> currentLayerMap;
         private final EconomicMap<Object, Object> runtimeMap;
 
@@ -130,9 +150,10 @@ public final class ImageHeapMap {
          * link across layers. In this case, {@code isAlreadyLayered} should be true and the
          * {@code key} can be {@code null}.
          */
-        public HostedImageHeapMap(Map<K, V> hostedMap, EconomicMap<Object, Object> currentLayerMap, EconomicMap<Object, Object> runtimeMap) {
+        public HostedImageHeapMap(Map<K, V> hostedMap, Equivalence strategy, EconomicMap<Object, Object> currentLayerMap, EconomicMap<Object, Object> runtimeMap) {
             super(hostedMap);
             assert hostedMap instanceof ConcurrentMap<K, V> : "The implementation of HostedImageHeapMap assumes the wrapped map is thread-safe: " + hostedMap;
+            this.strategy = strategy;
             this.currentLayerMap = currentLayerMap;
             this.runtimeMap = runtimeMap;
         }
@@ -141,9 +162,21 @@ public final class ImageHeapMap {
             return modified;
         }
 
+        /**
+         * Copies the hosted entries to the {@link #currentLayerMap}, whose layout depends on the
+         * insertion order. The map is rebuilt in key order, because the hosted map is filled
+         * concurrently: neither its iteration order nor the entries that are present at an earlier
+         * update are the same in every build.
+         */
         public void update() {
             modified = false;
-            currentLayerMap.putAll(this);
+            List<K> keys = sortedKeys(getKeys(), strategy);
+            synchronized (currentLayerMap) {
+                currentLayerMap.clear();
+                for (K key : keys) {
+                    currentLayerMap.put(key, get(key));
+                }
+            }
         }
 
         @Platforms(Platform.HOSTED_ONLY.class) //
@@ -171,14 +204,14 @@ public final class ImageHeapMap {
                 if (previousMap != null) {
                     throw VMError.shouldNotReachHere("The LayeredImageHeapMap with key %s was added twice", key);
                 }
-                HostedImageHeapMap<K, V> hostedImageHeapMap = new HostedImageHeapMap<>(hostedMap, currentLayerMap, runtimeMap);
+                HostedImageHeapMap<K, V> hostedImageHeapMap = new HostedImageHeapMap<>(hostedMap, strategy, currentLayerMap, runtimeMap);
                 LayeredHostedImageHeapMapCollector singleton = LayeredHostedImageHeapMapCollector.singleton();
                 if (BuilderImageLayerBuildingSupport.buildingExtensionLayer() && singleton.isMapKeyReachableInPreviousLayer(key)) {
                     singleton.registerPreviousLayerHostedImageHeapMap(hostedImageHeapMap);
                 }
                 return hostedImageHeapMap;
             } else {
-                return new HostedImageHeapMap<>(hostedMap, currentLayerMap, currentLayerMap);
+                return new HostedImageHeapMap<>(hostedMap, strategy, currentLayerMap, currentLayerMap);
             }
         }
 
