@@ -240,6 +240,9 @@ public class IndexedFrameTest {
             frame.setBoolean(slot, false);
             assertIsType(frame, slot, FrameSlotKind.Boolean);
             assertEquals(false, frame.getBoolean(slot));
+            frame.setBoolean(slot, true);
+            assertIsType(frame, slot, FrameSlotKind.Boolean);
+            assertEquals(true, frame.getBoolean(slot));
             frame.setByte(slot, (byte) 1);
             assertIsType(frame, slot, FrameSlotKind.Byte);
             assertEquals((byte) 1, frame.getByte(slot));
