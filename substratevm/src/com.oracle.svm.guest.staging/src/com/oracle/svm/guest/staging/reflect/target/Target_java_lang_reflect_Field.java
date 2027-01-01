@@ -97,7 +97,11 @@ public final class Target_java_lang_reflect_Field {
     @Alias @RecomputeFieldValue(isFinal = true, kind = Kind.None) //
     public int modifiers;
 
-    @Alias //
+    @Alias @RecomputeFieldValue(kind = Kind.Custom, declClass = SharedReflectionDataTransformer.class) //
+    private transient String signature;
+
+    /** See {@link SharedReflectionDataTransformer}. */
+    @Alias @RecomputeFieldValue(kind = Kind.Reset) //
     public Target_java_lang_reflect_Field root;
 
     @Alias

@@ -61,6 +61,19 @@ public final class Target_java_lang_reflect_Constructor {
     @Alias @RecomputeFieldValue(isFinal = true, kind = Kind.None) //
     public int modifiers;
 
+    @Alias @RecomputeFieldValue(kind = Kind.Custom, declClass = SharedReflectionDataTransformer.class) //
+    private Class<?>[] parameterTypes;
+
+    @Alias @RecomputeFieldValue(kind = Kind.Custom, declClass = SharedReflectionDataTransformer.class) //
+    private Class<?>[] exceptionTypes;
+
+    @Alias @RecomputeFieldValue(kind = Kind.Custom, declClass = SharedReflectionDataTransformer.class) //
+    private transient String signature;
+
+    /** See {@link SharedReflectionDataTransformer}. */
+    @Alias @RecomputeFieldValue(kind = Kind.Reset) //
+    private Constructor<?> root;
+
     /**
      * Value of the accessor when `this` is in the image heap. `null` for run-time constructed
      * constructors.
