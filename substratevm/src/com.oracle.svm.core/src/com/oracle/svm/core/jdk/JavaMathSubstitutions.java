@@ -27,8 +27,10 @@ package com.oracle.svm.core.jdk;
 import static com.oracle.svm.core.annotate.RecomputeFieldValue.Kind.FromAlias;
 
 import java.math.BigInteger;
+import java.util.concurrent.ForkJoinPool;
 
 import com.oracle.svm.core.annotate.Alias;
+import com.oracle.svm.core.annotate.InjectAccessors;
 import com.oracle.svm.core.annotate.RecomputeFieldValue;
 import com.oracle.svm.core.annotate.TargetClass;
 
@@ -48,6 +50,24 @@ final class Target_java_math_BigInteger {
         for (int i = Character.MIN_RADIX; i <= Character.MAX_RADIX; i++) {
             powerCache[i] = new BigInteger[]{BigInteger.valueOf(i)};
         }
+    }
+}
+
+/**
+ * The fork depth of parallel multiplications is derived from the parallelism of the common pool,
+ * which must be computed at run time and not taken from the image builder.
+ */
+@TargetClass(className = "java.math.BigInteger", innerClass = "RecursiveOp")
+final class Target_java_math_BigInteger_RecursiveOp {
+    // Checkstyle: stop
+    @Alias @InjectAccessors(ParallelForkDepthThresholdAccessor.class) //
+    private static int PARALLEL_FORK_DEPTH_THRESHOLD;
+    // Checkstyle: resume
+}
+
+final class ParallelForkDepthThresholdAccessor {
+    static int get() {
+        return 32 - Integer.numberOfLeadingZeros(ForkJoinPool.getCommonPoolParallelism());
     }
 }
 

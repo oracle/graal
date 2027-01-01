@@ -32,6 +32,7 @@ import java.util.NavigableMap;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 
@@ -180,6 +181,24 @@ final class NCPUAccessor {
 
     static synchronized void set(int value) {
         cachedNCPU = value;
+    }
+}
+
+/**
+ * The leaf target size of parallel stream tasks is derived from the parallelism of the common pool,
+ * which must be computed at run time and not taken from the image builder.
+ */
+@TargetClass(className = "java.util.stream.AbstractTask")
+final class Target_java_util_stream_AbstractTask {
+    // Checkstyle: stop
+    @Alias @InjectAccessors(LeafTargetAccessor.class) //
+    private static int LEAF_TARGET;
+    // Checkstyle: resume
+}
+
+final class LeafTargetAccessor {
+    static int get() {
+        return ForkJoinPool.getCommonPoolParallelism() << 2;
     }
 }
 
