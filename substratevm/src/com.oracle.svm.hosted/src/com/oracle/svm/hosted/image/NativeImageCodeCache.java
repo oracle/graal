@@ -405,6 +405,10 @@ public abstract class NativeImageCodeCache {
         return Collections.unmodifiableMap(embeddedConstants);
     }
 
+    private static <K, V> void forEachSorted(Map<K, V> map, Comparator<? super K> order, BiConsumer<K, V> action) {
+        map.entrySet().stream().sorted(Map.Entry.comparingByKey(order)).forEachOrdered(entry -> action.accept(entry.getKey(), entry.getValue()));
+    }
+
     public void addConstantsToHeap() {
         ImageHeapReasonSupport reasonSupport = imageHeap.reasonSupport;
         getEmbeddedConstants().forEach((constant, reason) -> {
@@ -511,16 +515,29 @@ public abstract class NativeImageCodeCache {
         RuntimeMetadataEncoder runtimeMetadataEncoder = ImageSingletons.lookup(ReflectionMetadataEncoderFactory.class).create(hUniverse.getSnippetReflection(), encoders, hMetaAccess);
         ReflectionHostedSupport reflectionSupport = ImageSingletons.lookup(ReflectionHostedSupport.class);
 
+        /*
+         * The reflection registries are filled by concurrent analysis tasks, and many of their keys
+         * do not have a stable hash code. The encoding depends on the order in which elements are
+         * added, so always add them in the order of the hosted universe.
+         */
+        Comparator<Class<?>> classOrder = Comparator.comparing(clazz -> hMetaAccess.lookupJavaType(clazz), HostedUniverse.TYPE_COMPARATOR);
+        Comparator<AnalysisType> typeOrder = Comparator.comparing(type -> hUniverse.optionalLookup(type), Comparator.nullsFirst(HostedUniverse.TYPE_COMPARATOR));
+        Comparator<AnalysisType[]> parameterTypesOrder = (types1, types2) -> Arrays.compare(types1, types2, typeOrder);
+        Comparator<AnalysisMethod.Signature> signatureOrder = Comparator.comparing(AnalysisMethod.Signature::name).thenComparing(AnalysisMethod.Signature::parameterTypes, parameterTypesOrder);
+        Comparator<AnalysisField> fieldOrder = Comparator.comparing(field -> hUniverse.lookup(field), HostedUniverse.FIELD_COMPARATOR);
+        Comparator<AnalysisMethod> methodOrder = Comparator.comparing(method -> hUniverse.lookup(method), HostedUniverse.METHOD_COMPARATOR);
+
         Map<ResolvedJavaType, Set<ResolvedJavaType>> innerClasses = reflectionSupport.getReflectionInnerClasses();
         Set<?> heapDynamicHubs = reflectionSupport.getHeapDynamicHubs();
         for (HostedType type : hUniverse.getTypes()) {
             if (type.getWrapped().isReachable() && heapDynamicHubs.contains(type.getHub())) {
-                ResolvedJavaType[] typeInnerClasses = innerClasses.getOrDefault(OriginalClassProvider.getOriginalType(type), Collections.emptySet()).toArray(new ResolvedJavaType[0]);
+                ResolvedJavaType[] typeInnerClasses = innerClasses.getOrDefault(OriginalClassProvider.getOriginalType(type), Collections.emptySet()).stream() //
+                                .sorted(Comparator.comparing(ResolvedJavaType::getName)).toArray(ResolvedJavaType[]::new);
                 runtimeMetadataEncoder.addClassMetadata(type, typeInnerClasses);
             }
         }
 
-        reflectionSupport.getClassLookupErrors().forEach((clazz, error) -> {
+        forEachSorted(reflectionSupport.getClassLookupErrors(), classOrder, (clazz, error) -> {
             HostedType type = hMetaAccess.lookupJavaType(clazz);
             runtimeMetadataEncoder.addClassLookupError(type, error);
         });
@@ -529,7 +546,7 @@ public abstract class NativeImageCodeCache {
         Map<Class<?>, Throwable> publicFieldLookupErrors = reflectionSupport.getPublicFieldLookupErrors();
         Set<Class<?>> fieldLookupErrorClasses = new HashSet<>(declaredFieldLookupErrors.keySet());
         fieldLookupErrorClasses.addAll(publicFieldLookupErrors.keySet());
-        fieldLookupErrorClasses.forEach(clazz -> {
+        fieldLookupErrorClasses.stream().sorted(classOrder).forEachOrdered(clazz -> {
             HostedType type = hMetaAccess.lookupJavaType(clazz);
             runtimeMetadataEncoder.addFieldLookupErrors(type, declaredFieldLookupErrors.get(clazz), publicFieldLookupErrors.get(clazz));
         });
@@ -538,7 +555,7 @@ public abstract class NativeImageCodeCache {
         Map<Class<?>, Throwable> publicMethodLookupErrors = reflectionSupport.getPublicMethodLookupErrors();
         Set<Class<?>> methodLookupErrorClasses = new HashSet<>(declaredMethodLookupErrors.keySet());
         methodLookupErrorClasses.addAll(publicMethodLookupErrors.keySet());
-        methodLookupErrorClasses.forEach(clazz -> {
+        methodLookupErrorClasses.stream().sorted(classOrder).forEachOrdered(clazz -> {
             HostedType type = hMetaAccess.lookupJavaType(clazz);
             runtimeMetadataEncoder.addMethodLookupErrors(type, declaredMethodLookupErrors.get(clazz), publicMethodLookupErrors.get(clazz));
         });
@@ -547,12 +564,12 @@ public abstract class NativeImageCodeCache {
         Map<Class<?>, Throwable> publicConstructorLookupErrors = reflectionSupport.getPublicConstructorLookupErrors();
         Set<Class<?>> constructorLookupErrorClasses = new HashSet<>(declaredConstructorLookupErrors.keySet());
         constructorLookupErrorClasses.addAll(publicConstructorLookupErrors.keySet());
-        constructorLookupErrorClasses.forEach(clazz -> {
+        constructorLookupErrorClasses.stream().sorted(classOrder).forEachOrdered(clazz -> {
             HostedType type = hMetaAccess.lookupJavaType(clazz);
             runtimeMetadataEncoder.addConstructorLookupErrors(type, declaredConstructorLookupErrors.get(clazz), publicConstructorLookupErrors.get(clazz));
         });
 
-        reflectionSupport.getRecordComponentLookupErrors().forEach((clazz, error) -> {
+        forEachSorted(reflectionSupport.getRecordComponentLookupErrors(), classOrder, (clazz, error) -> {
             HostedType type = hMetaAccess.lookupJavaType(clazz);
             runtimeMetadataEncoder.addRecordComponentsLookupError(type, error);
         });
@@ -562,7 +579,7 @@ public abstract class NativeImageCodeCache {
         Map<AnalysisType, Map<AnalysisField, ConditionalRuntimeValue<Field>>> configurationFields = reflectionSupport.getReflectionFields();
         Map<AnalysisType, Map<AnalysisMethod, ConditionalRuntimeValue<Executable>>> configurationExecutables = reflectionSupport.getReflectionExecutables();
 
-        reflectionSupport.getHeapReflectionFields().forEach(((analysisField, reflectField) -> {
+        forEachSorted(reflectionSupport.getHeapReflectionFields(), fieldOrder, ((analysisField, reflectField) -> {
             if (includedFields.add(analysisField)) {
                 HostedField hostedField = hUniverse.lookup(analysisField);
                 runtimeMetadataEncoder.addHeapAccessibleObjectMetadata(hostedField, reflectField,
@@ -570,7 +587,7 @@ public abstract class NativeImageCodeCache {
             }
         }));
 
-        reflectionSupport.getHeapReflectionExecutables().forEach(((analysisMethod, reflectMethod) -> {
+        forEachSorted(reflectionSupport.getHeapReflectionExecutables(), methodOrder, ((analysisMethod, reflectMethod) -> {
             if (includedMethods.add(analysisMethod)) {
                 HostedMethod hostedMethod = hUniverse.lookup(analysisMethod);
                 runtimeMetadataEncoder.addHeapAccessibleObjectMetadata(hostedMethod, reflectMethod,
@@ -578,14 +595,14 @@ public abstract class NativeImageCodeCache {
             }
         }));
 
-        configurationFields.forEach((_, classFields) -> classFields.forEach((analysisField, reflectField) -> {
+        forEachSorted(configurationFields, typeOrder, (_, classFields) -> forEachSorted(classFields, fieldOrder, (analysisField, reflectField) -> {
             if (includedFields.add(analysisField)) {
                 HostedField hostedField = hUniverse.lookup(analysisField);
                 runtimeMetadataEncoder.addReflectionFieldMetadata(hostedField, reflectField);
             }
         }));
 
-        configurationExecutables.forEach((_, classMethods) -> classMethods.forEach((analysisMethod, reflectMethod) -> {
+        forEachSorted(configurationExecutables, typeOrder, (_, classMethods) -> forEachSorted(classMethods, methodOrder, (analysisMethod, reflectMethod) -> {
             if (includedMethods.add(analysisMethod)) {
                 HostedMethod method = hUniverse.lookup(analysisMethod);
                 JavaConstant accessor = reflectionSupport.getAccessor(analysisMethod);
@@ -593,8 +610,7 @@ public abstract class NativeImageCodeCache {
             }
         }));
 
-        for (Object field : reflectionSupport.getHidingReflectionFields()) {
-            AnalysisField analysisField = (AnalysisField) field;
+        for (AnalysisField analysisField : reflectionSupport.getHidingReflectionFields().stream().map(AnalysisField.class::cast).sorted(fieldOrder).toList()) {
             if (includedFields.add(analysisField)) {
                 HostedType declaringType = hUniverse.lookup(analysisField.getDeclaringClass());
                 String name = analysisField.getName();
@@ -604,8 +620,7 @@ public abstract class NativeImageCodeCache {
             }
         }
 
-        for (Object method : reflectionSupport.getHidingReflectionMethods()) {
-            AnalysisMethod analysisMethod = (AnalysisMethod) method;
+        for (AnalysisMethod analysisMethod : reflectionSupport.getHidingReflectionMethods().stream().map(AnalysisMethod.class::cast).sorted(methodOrder).toList()) {
             if (includedMethods.add(analysisMethod)) {
                 HostedType declaringType = hUniverse.lookup(analysisMethod.getDeclaringClass());
                 String name = analysisMethod.getName();
@@ -635,19 +650,19 @@ public abstract class NativeImageCodeCache {
         }
 
         if (throwMissingRegistrationErrors()) {
-            reflectionSupport.getNegativeFieldQueries().forEach((analysisType, fields) -> {
+            forEachSorted(reflectionSupport.getNegativeFieldQueries(), typeOrder, (analysisType, fields) -> {
                 HostedType hostedType = hUniverse.optionalLookup(analysisType);
                 if (hostedType != null) {
-                    for (String field : fields) {
+                    for (String field : fields.stream().sorted().toList()) {
                         runtimeMetadataEncoder.addNegativeFieldQueryMetadata(hostedType, field);
                     }
                 }
             });
 
-            reflectionSupport.getNegativeMethodQueries().forEach((analysisType, methodSignatures) -> {
+            forEachSorted(reflectionSupport.getNegativeMethodQueries(), typeOrder, (analysisType, methodSignatures) -> {
                 HostedType hostedType = hUniverse.optionalLookup(analysisType);
                 if (hostedType != null) {
-                    for (AnalysisMethod.Signature methodSignature : methodSignatures) {
+                    for (AnalysisMethod.Signature methodSignature : methodSignatures.stream().sorted(signatureOrder).toList()) {
                         HostedType[] parameterTypes = hUniverse.optionalLookup(methodSignature.parameterTypes());
                         if (parameterTypes != null) {
                             runtimeMetadataEncoder.addNegativeMethodQueryMetadata(hostedType, methodSignature.name(), parameterTypes);
@@ -656,10 +671,10 @@ public abstract class NativeImageCodeCache {
                 }
             });
 
-            reflectionSupport.getNegativeConstructorQueries().forEach((analysisType, constructorSignatures) -> {
+            forEachSorted(reflectionSupport.getNegativeConstructorQueries(), typeOrder, (analysisType, constructorSignatures) -> {
                 HostedType hostedType = hUniverse.optionalLookup(analysisType);
                 if (hostedType != null) {
-                    for (AnalysisType[] analysisParameterTypes : constructorSignatures) {
+                    for (AnalysisType[] analysisParameterTypes : constructorSignatures.stream().sorted(parameterTypesOrder).toList()) {
                         HostedType[] parameterTypes = hUniverse.optionalLookup(analysisParameterTypes);
                         if (parameterTypes != null) {
                             runtimeMetadataEncoder.addNegativeConstructorQueryMetadata(hostedType, parameterTypes);
