@@ -24,6 +24,7 @@
  */
 package com.oracle.svm.guest.staging.util;
 
+import java.util.Collections;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
@@ -37,6 +38,7 @@ import com.oracle.svm.guest.staging.util.ImageHeapList.HostedImageHeapList;
 import com.oracle.svm.guest.staging.util.ImageHeapMap.HostedImageHeapMap;
 import com.oracle.svm.shared.BuildPhaseProvider;
 import com.oracle.svm.shared.BuilderInvoked;
+import com.oracle.svm.shared.collections.ConcurrentIdentityHashMap;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.BuildtimeAccessOnly;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.NoLayeredCallbacks;
 import com.oracle.svm.shared.singletons.traits.SingletonTraits;
@@ -52,7 +54,12 @@ import com.oracle.svm.shared.util.VMError;
 @SingletonTraits(access = BuildtimeAccessOnly.class, layeredCallbacks = NoLayeredCallbacks.class)
 public final class ImageHeapCollectionSupport {
     private final Set<HostedImageHeapMap<?, ?>> allMaps = ConcurrentHashMap.newKeySet();
-    private final Set<HostedImageHeapList<?>> allLists = ConcurrentHashMap.newKeySet();
+    /*
+     * Hosted and runtime image-heap lists are AbstractLists, whose equals and hashCode depend on
+     * the current content. Distinct lists with equal content must be tracked separately, and a
+     * list must still be found after its content changed, so lists are tracked by identity.
+     */
+    private final Set<HostedImageHeapList<?>> allLists = Collections.newSetFromMap(new ConcurrentIdentityHashMap<>());
 
     public static ImageHeapCollectionSupport singleton() {
         return ImageSingletons.lookup(ImageHeapCollectionSupport.class);
@@ -106,7 +113,8 @@ public final class ImageHeapCollectionSupport {
         if (BuilderImageLayerBuildingSupport.buildingExtensionLayer()) {
             allMaps.addAll(LayeredHostedImageHeapMapCollector.singleton().getPreviousLayerReachableMaps());
         }
-        Set<Object> objectsToRescan = ConcurrentHashMap.newKeySet();
+        /* Identity set, because it contains runtime image-heap lists (see allLists). */
+        Set<Object> objectsToRescan = Collections.newSetFromMap(new ConcurrentIdentityHashMap<>());
         allMaps.parallelStream().forEach(hostedImageHeapMap -> {
             if (hostedImageHeapMap.needsUpdate()) {
                 hostedImageHeapMap.update();
