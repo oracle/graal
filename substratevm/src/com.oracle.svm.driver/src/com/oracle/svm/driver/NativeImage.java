@@ -1833,6 +1833,17 @@ public class NativeImage {
         Path argFile = createVMInvocationArgumentFile(arguments);
         Path builderArgFile = createImageBuilderArgumentFile(finalImageBuilderArgs);
 
+        String deprecatedSanitationKey = "NATIVE_IMAGE_DEPRECATED_BUILDER_SANITATION";
+        String deprecatedSanitationValue = System.getenv().getOrDefault(deprecatedSanitationKey, "false");
+        String sourceDateEpoch = System.getenv(SharedConstants.SOURCE_DATE_EPOCH_ENV_VARIABLE);
+        if (sourceDateEpoch != null && !Boolean.parseBoolean(deprecatedSanitationValue)) {
+            /*
+             * Pass the variable without -E, because build tools set it for all tools they start. A
+             * value from -E or from a bundle has precedence.
+             */
+            imageBuilderEnvironment.putIfAbsent(SharedConstants.SOURCE_DATE_EPOCH_ENV_VARIABLE, sourceDateEpoch);
+        }
+
         if (useContainer) {
             if (!Files.exists(bundleSupport.containerSupport.dockerfile)) {
                 bundleSupport.createDockerfile(bundleSupport.containerSupport.dockerfile);
@@ -1876,8 +1887,6 @@ public class NativeImage {
         ProcessBuilder pb = new ProcessBuilder();
         pb.command(command);
         Map<String, String> environment = pb.environment();
-        String deprecatedSanitationKey = "NATIVE_IMAGE_DEPRECATED_BUILDER_SANITATION";
-        String deprecatedSanitationValue = System.getenv().getOrDefault(deprecatedSanitationKey, "false");
         if (Boolean.parseBoolean(deprecatedSanitationValue)) {
             if (useBundle()) {
                 bundleSupport = null;
