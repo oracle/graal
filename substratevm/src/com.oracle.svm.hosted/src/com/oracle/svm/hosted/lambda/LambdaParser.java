@@ -24,8 +24,10 @@
  */
 package com.oracle.svm.hosted.lambda;
 
+import java.lang.invoke.MethodHandle;
 import java.lang.reflect.Member;
 import java.lang.reflect.Method;
+import java.lang.runtime.SwitchBootstraps;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -186,6 +188,52 @@ public class LambdaParser {
         }
     }
 
+    /**
+     * Returns the {@code invokedynamic} site that {@link SwitchBootstraps} generated
+     * {@code switchClass} for, or {@code null} if no site can be found.
+     */
+    static String findTypeSwitchCaptureSite(Class<?> switchClass) {
+        String name = switchClass.getName();
+        String capturingClassName = name.substring(0, name.lastIndexOf(GeneratedClassRenamingSubstitutionProcessor.TYPE_SWITCH_CLASS_NAME_SUBSTRING));
+        try {
+            Class<?> capturingClass = Class.forName(capturingClassName, false, switchClass.getClassLoader());
+            return captureSitesByCapturingClass.computeIfAbsent(capturingClass, LambdaParser::findLambdaCaptureSites).lookup(switchClass);
+        } catch (ClassNotFoundException e) {
+            /* The capturing class is hidden. */
+            return null;
+        }
+    }
+
+    /**
+     * Get the class that {@link SwitchBootstraps} generated for a call site, or {@code null} if it
+     * did not generate one. The target of the call site is a direct handle to the generated method.
+     * If labels are bound to it or its arguments are converted, the direct handle is the first bound
+     * value. Switches that only have enum constants as labels share a method of the JDK instead.
+     */
+    static Class<?> getTypeSwitchClass(BootstrapMethodInvocation invocation, JavaConstant target) {
+        CoreProviders providers = GuestAccess.get().getProviders();
+        if (!invocation.getMethod().getDeclaringClass().equals(providers.getMetaAccess().lookupJavaType(SwitchBootstraps.class))) {
+            return null;
+        }
+        JavaConstant handle = target;
+        while (providers.getSnippetReflection().asObject(Object.class, handle) instanceof MethodHandle) {
+            JavaConstant next = null;
+            for (ResolvedJavaField field : providers.getMetaAccess().lookupJavaType(handle).getInstanceFields(true)) {
+                if (field.getName().equals("member")) {
+                    Class<?> targetClass = getMemberFromDirectMethodHandleConstant(handle, providers).getDeclaringClass();
+                    return targetClass.getName().contains(GeneratedClassRenamingSubstitutionProcessor.TYPE_SWITCH_CLASS_NAME_SUBSTRING) ? targetClass : null;
+                } else if (field.getName().equals("argL0")) {
+                    next = providers.getConstantReflection().readFieldValue(field, handle);
+                }
+            }
+            if (next == null || next.isNull()) {
+                return null;
+            }
+            handle = next;
+        }
+        return null;
+    }
+
     public static Class<?> findLambdaClassForCaptureSite(Class<?> capturingClass, String captureSite) {
         return captureSitesByCapturingClass.computeIfAbsent(capturingClass, LambdaParser::findLambdaCaptureSites).lookupLambdaClass(captureSite);
     }
@@ -232,22 +280,23 @@ public class LambdaParser {
         return new CaptureSites(invocationsBySite);
     }
 
+    /** The {@code invokedynamic} sites of a class, and the lambda or type switch classes they created. */
     private record CaptureSites(Map<String, BootstrapMethodInvocation> invocationsBySite, ConcurrentHashMap<String, BootstrapMethodInvocation> pendingInvocationsBySite,
-                    ConcurrentHashMap<String, String> sitesByLambdaClassName) {
+                    ConcurrentHashMap<String, String> sitesByGeneratedClassName) {
         CaptureSites(Map<String, BootstrapMethodInvocation> invocationsBySite) {
             this(invocationsBySite, new ConcurrentHashMap<>(invocationsBySite), new ConcurrentHashMap<>());
         }
 
-        String lookup(Class<?> lambdaClass) {
+        String lookup(Class<?> generatedClass) {
             /*
              * We scope this cache to the capturing class and its loader to avoid collisions between
-             * same-named lambda classes from different loaders. Within that scope, full lambda
+             * same-named generated classes from different loaders. Within that scope, their full
              * names identify the classes without relying on their identity hashes. Layered builds
              * give generated classes stable identity hashes, so many lambdas in one capturing class
              * can have the same hash, making Class-keyed cache operations linear.
              */
-            String lambdaClassName = lambdaClass.getName();
-            String cachedCaptureSite = sitesByLambdaClassName.get(lambdaClassName);
+            String generatedClassName = generatedClass.getName();
+            String cachedCaptureSite = sitesByGeneratedClassName.get(generatedClassName);
             if (cachedCaptureSite != null) {
                 return cachedCaptureSite;
             }
@@ -259,19 +308,22 @@ public class LambdaParser {
                 if (bootstrapConstant == null) {
                     continue;
                 }
-                Class<?> foundLambdaClass = getLambdaClass(bootstrapConstant);
-                if (foundLambdaClass == null || !LambdaUtils.isLambdaClass(foundLambdaClass)) {
+                Class<?> foundClass = getLambdaClass(bootstrapConstant);
+                if (foundClass == null || !LambdaUtils.isLambdaClass(foundClass)) {
+                    foundClass = getTypeSwitchClass(entry.getValue(), bootstrapConstant);
+                }
+                if (foundClass == null) {
                     pendingInvocationsBySite.remove(currentCaptureSite);
                     continue;
                 }
-                String previousCaptureSite = sitesByLambdaClassName.putIfAbsent(foundLambdaClass.getName(), currentCaptureSite);
+                String previousCaptureSite = sitesByGeneratedClassName.putIfAbsent(foundClass.getName(), currentCaptureSite);
                 if (previousCaptureSite != null && !previousCaptureSite.equals(currentCaptureSite)) {
-                    throw VMError.shouldNotReachHere("Multiple capture sites found for lambda class " + lambdaClass.getName() + ": " + previousCaptureSite + " and " + currentCaptureSite);
+                    throw VMError.shouldNotReachHere("Multiple capture sites found for generated class " + foundClass.getName() + ": " + previousCaptureSite + " and " + currentCaptureSite);
                 }
                 pendingInvocationsBySite.remove(currentCaptureSite);
             }
             /* Another scanning thread may have published the requested mapping. */
-            return sitesByLambdaClassName.get(lambdaClassName);
+            return sitesByGeneratedClassName.get(generatedClassName);
         }
 
         Class<?> lookupLambdaClass(String captureSite) {
@@ -284,7 +336,7 @@ public class LambdaParser {
 
             Class<?> lambdaClass = getLambdaClass(bootstrapConstant);
             VMError.guarantee(lambdaClass != null && LambdaUtils.isLambdaClass(lambdaClass), "Could not resolve lambda class for capture site %s", captureSite);
-            sitesByLambdaClassName.put(lambdaClass.getName(), captureSite);
+            sitesByGeneratedClassName.put(lambdaClass.getName(), captureSite);
             pendingInvocationsBySite.remove(captureSite);
             return lambdaClass;
         }

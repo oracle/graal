@@ -24,6 +24,7 @@
  */
 package com.oracle.svm.hosted.imagelayer;
 
+import static com.oracle.svm.hosted.lambda.GeneratedClassRenamingSubstitutionProcessor.isRenamedType;
 import static com.oracle.svm.hosted.methodhandles.InjectedInvokerRenamingSubstitutionProcessor.isInjectedInvokerType;
 import static com.oracle.svm.hosted.methodhandles.MethodHandleInvokerRenamingSubstitutionProcessor.isMethodHandleType;
 import static com.oracle.svm.hosted.reflect.proxy.ProxyRenamingSubstitutionProcessor.isProxyType;
@@ -404,7 +405,7 @@ public class SVMImageLayerSnapshotUtil {
          * Those methods cannot use the name of the wrapped method as it would not use the name of
          * the SubstitutionType
          */
-        if (isLambdaType(declaringClass) || isInjectedInvokerType(declaringClass) || isMethodHandleType(declaringClass)) {
+        if (isLambdaType(declaringClass) || isInjectedInvokerType(declaringClass) || isMethodHandleType(declaringClass) || isRenamedType(declaringClass)) {
             return formatMethod(method, declaringClass, universe, "%R %H.%n(%P)");
         }
         Executable originalMethod = OriginalMethodProvider.getJavaMethod(method);
