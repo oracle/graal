@@ -25,8 +25,12 @@
 package com.oracle.svm.core.jfr;
 
 import java.lang.reflect.Method;
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 
 import jdk.graal.compiler.core.common.NumUtil;
 import jdk.graal.compiler.options.OptionsParser;
@@ -72,6 +76,27 @@ public class JfrMetadataTypeLibrary {
             return (Collection<Type>) getTypes.invoke(null);
         } catch (Throwable e) {
             throw VMError.shouldNotReachHere("Error while calling TypeLibrary.getTypes().", e);
+        }
+    }
+
+    /**
+     * Orders the types in the {@link TypeLibrary}. The JDK adds the types of Java-level events when
+     * the event classes are registered, which happens concurrently during the analysis.
+     */
+    public static void sortTypes() {
+        synchronized (TypeLibrary.class) {
+            Map<Long, Type> typesById = ReflectionUtil.readStaticField(TypeLibrary.class, "types");
+            List<Type> current = new ArrayList<>(typesById.values());
+            List<Type> sorted = new ArrayList<>(current);
+            sorted.sort(Comparator.comparing(Type::getName).thenComparingLong(Type::getId));
+            if (!sorted.equals(current)) {
+                typesById.clear();
+                for (Type type : sorted) {
+                    typesById.put(type.getId(), type);
+                }
+            }
+            /* This counter is part of the image heap and must not depend on the original order. */
+            ReflectionUtil.writeField(HashMap.class, "modCount", typesById, typesById.size());
         }
     }
 

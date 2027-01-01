@@ -26,6 +26,8 @@
 
 package com.oracle.svm.core.jfr.traceid;
 
+import java.lang.reflect.Proxy;
+
 import org.graalvm.nativeimage.Platform;
 import org.graalvm.nativeimage.Platforms;
 
@@ -39,6 +41,12 @@ import jdk.jfr.internal.Type;
  */
 public class JfrTraceId {
     private static final int TRACE_ID_SHIFT = 16;
+
+    /**
+     * Ids of hidden classes and proxy classes start here. The counter that HotSpot uses for its ids
+     * cannot reach this value.
+     */
+    private static final long FIRST_GENERATED_CLASS_ID = 1L << 32;
 
     private static final long JDK_JFR_EVENT_SUBCLASS = 16;
     private static final long JDK_JFR_EVENT_CLASS = 32;
@@ -116,7 +124,7 @@ public class JfrTraceId {
         if (JfrTraceIdMap.singleton().getId(index) != -1) {
             return;
         }
-        long typeId = getTypeId(clazz);
+        long typeId = getTypeId(clazz, index);
         JfrTraceIdMap.singleton().setId(index, typeId << TRACE_ID_SHIFT);
 
         if ((jdk.internal.event.Event.class == clazz || jdk.jfr.Event.class == clazz) &&
@@ -130,7 +138,7 @@ public class JfrTraceId {
     }
 
     @Platforms(Platform.HOSTED_ONLY.class)
-    private static long getTypeId(Class<?> clazz) {
+    private static long getTypeId(Class<?> clazz, int index) {
         /*
          * We are picking up the host trace-ID here. This is important because host JFR will build
          * some datastructures that preserve the trace-IDs itself, and those end up in the image. We
@@ -146,8 +154,24 @@ public class JfrTraceId {
              * added to the known types in Hotspot's Type.java.
              */
             return 0;
+        } else if (isGeneratedClass(clazz)) {
+            /*
+             * Host JFR has no information about these classes. Both their host names and their host
+             * ids depend on the order in which the image builder created the classes, so use an id
+             * that is stable.
+             */
+            return FIRST_GENERATED_CLASS_ID + index;
         } else {
             return Type.getTypeId(clazz);
         }
+    }
+
+    @Platforms(Platform.HOSTED_ONLY.class)
+    private static boolean isGeneratedClass(Class<?> clazz) {
+        Class<?> elementalType = clazz;
+        while (elementalType.isArray()) {
+            elementalType = elementalType.getComponentType();
+        }
+        return Proxy.isProxyClass(elementalType) || elementalType.isHidden() && !jdk.internal.event.Event.class.isAssignableFrom(elementalType);
     }
 }

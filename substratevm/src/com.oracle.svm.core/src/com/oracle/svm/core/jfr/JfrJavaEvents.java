@@ -25,6 +25,8 @@
 package com.oracle.svm.core.jfr;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
 
 import org.graalvm.nativeimage.Platform;
@@ -36,9 +38,14 @@ import org.graalvm.nativeimage.Platforms;
 public class JfrJavaEvents {
     private static final List<Class<? extends jdk.internal.event.Event>> EVENT_CLASSES = new ArrayList<>();
 
+    /**
+     * Event classes are registered concurrently during the analysis. Keep the list ordered by name,
+     * so that the image does not depend on the order of the registrations.
+     */
     @Platforms(Platform.HOSTED_ONLY.class)
     public static synchronized void registerEventClass(Class<? extends jdk.internal.event.Event> eventClass) {
-        EVENT_CLASSES.add(eventClass);
+        int index = Collections.binarySearch(EVENT_CLASSES, eventClass, Comparator.comparing(Class::getName));
+        EVENT_CLASSES.add(index < 0 ? -index - 1 : index, eventClass);
     }
 
     public static List<Class<? extends jdk.internal.event.Event>> getAllEventClasses() {
