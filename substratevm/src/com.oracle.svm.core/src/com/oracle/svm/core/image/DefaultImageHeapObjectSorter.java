@@ -25,6 +25,7 @@
 package com.oracle.svm.core.image;
 
 import com.oracle.svm.guest.staging.core.classinitialization.ClassInitializationInfo;
+import com.oracle.svm.guest.staging.core.hub.DynamicHub;
 import com.oracle.svm.guest.staging.core.hub.DynamicHubCompanion;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.BuildtimeAccessOnly;
 import com.oracle.svm.shared.singletons.traits.BuiltinTraits.NoLayeredCallbacks;
@@ -48,6 +49,20 @@ public class DefaultImageHeapObjectSorter extends BasicImageHeapObjectSorter {
         this.hubCompanionType = metaAccess.lookupJavaType(DynamicHubCompanion.class);
         this.classInitInfoType = metaAccess.lookupJavaType(ClassInitializationInfo.class);
         this.synchronizerType = metaAccess.lookupJavaType(AbstractOwnableSynchronizer.class);
+    }
+
+    /**
+     * Orders hubs by their type ID if they have the same rank otherwise. Without this, they keep the
+     * order in which they were added to the image heap. That order depends on the layout of hash
+     * tables with identity hash codes, which is not the same in every build.
+     */
+    @Override
+    public int compare(ImageHeapObject a, ImageHeapObject b) {
+        int result = super.compare(a, b);
+        if (result == 0 && a.getObjectClass() == Class.class && b.getObjectClass() == Class.class) {
+            return Integer.compare(((DynamicHub) a.getObject()).getTypeID(), ((DynamicHub) b.getObject()).getTypeID());
+        }
+        return result;
     }
 
     @Override
