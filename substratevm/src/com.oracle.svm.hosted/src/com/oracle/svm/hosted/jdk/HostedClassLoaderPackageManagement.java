@@ -28,6 +28,8 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.List;
 import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.function.Consumer;
@@ -111,6 +113,8 @@ public class HostedClassLoaderPackageManagement {
     private final Set<String> priorBootPackageNames;
 
     private final ConcurrentMap<ClassLoader, ConcurrentHashMap<String, Package>> registeredPackages = new ConcurrentHashMap<>();
+    /** The maps for the image heap, see {@link #getRegisteredPackages}. */
+    private final ConcurrentMap<ClassLoader, ConcurrentHashMap<String, Package>> imageHeapPackages = new ConcurrentHashMap<>();
 
     private ClassLoader appClassLoader;
     private CrossLayerConstantRegistry registry;
@@ -257,11 +261,25 @@ public class HostedClassLoaderPackageManagement {
         return String.format("%sClassLoaderPackage#%s", loaderName, packageName);
     }
 
+    /**
+     * Returns the map to be stored in the image heap for a class loader, or null if it has no
+     * packages. Packages are registered by parallel threads, and the layout of a
+     * {@link ConcurrentHashMap} depends on the insertion order. Therefore, the returned map is a
+     * copy that is filled in the order of the package names.
+     */
     public ConcurrentHashMap<String, Package> getRegisteredPackages(ClassLoader classLoader) {
         VMError.guarantee(BuildPhaseProvider.isAnalysisFinished(), "Packages are stable only after analysis.");
         VMError.guarantee(ImageLayerBuildingSupport.firstImageBuild(), "All classloaders should be transformed in the first layer %s", classLoader);
 
-        return registeredPackages.get(classLoader);
+        var packages = registeredPackages.get(classLoader);
+        if (packages == null) {
+            return null;
+        }
+        return imageHeapPackages.computeIfAbsent(classLoader, _ -> {
+            ConcurrentHashMap<String, Package> result = new ConcurrentHashMap<>();
+            new TreeMap<>(packages).forEach(result::put);
+            return result;
+        });
     }
 
     /**
@@ -287,7 +305,7 @@ public class HostedClassLoaderPackageManagement {
         var finalMap = getPriorLayerPackages(classLoader, priorPackageNames);
         var currentPackages = registeredPackages.get(classLoader);
         if (currentPackages != null) {
-            for (var entry : currentPackages.entrySet()) {
+            for (var entry : new TreeMap<>(currentPackages).entrySet()) {
                 var previous = finalMap.put(entry.getKey(), entry.getValue());
                 assert previous == null : Assertions.errorMessage(entry.getKey(), previous);
             }
@@ -315,7 +333,7 @@ public class HostedClassLoaderPackageManagement {
 
     private ConcurrentHashMap<String, Object> getPriorLayerPackages(ClassLoader classLoader, Set<String> priorPackageNames) {
         ConcurrentHashMap<String, Object> finalMap = new ConcurrentHashMap<>();
-        for (String name : priorPackageNames) {
+        for (String name : new TreeSet<>(priorPackageNames)) {
             var previous = finalMap.put(name, new PriorLayerPackageReference(generateKeyName(classLoader, name)));
             assert previous == null : Assertions.errorMessage(name, previous);
         }
