@@ -371,6 +371,10 @@ class DirectoryFd extends Fd {
         if (!isSet(fsRightsBase, Rights.PathOpen) || !isSubsetOf(childFsRightsBase, fsRightsInheriting) || !isSubsetOf(childFsRightsInheriting, fsRightsInheriting)) {
             return Errno.Notcapable;
         }
+        if ((isSet(childOflags, Oflags.Creat) && !isSet(fsRightsBase, Rights.PathCreateFile))
+                || (isSet(childOflags, Oflags.Trunc) && !isSet(fsRightsBase, Rights.PathFilestatSetSize))) {
+            return Errno.Notcapable;
+        }
 
         final boolean followSymlinks = isSet(dirFlags, Lookupflags.SymlinkFollow);
         try {

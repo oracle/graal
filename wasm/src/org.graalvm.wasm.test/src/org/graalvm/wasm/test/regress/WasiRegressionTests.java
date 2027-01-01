@@ -819,6 +819,170 @@ public class WasiRegressionTests {
         }
     }
 
+    // Given a preopened directory without path_create_file,
+    // when the guest calls path_open with O_CREAT,
+    // then path_open fails with ENOTCAPABLE and does not create the file.
+    // Likewise, without path_filestat_set_size, path_open with O_TRUNC must not truncate the file.
+    @Test
+    public void testPathOpenChecksCreateFileAndFilestatSetSizeRights() throws IOException, InterruptedException {
+        Path preopenedDirectory = Files.createTempDirectory("gh-15463-");
+        Path oldFile = preopenedDirectory.resolve("old.txt");
+        Path newFile = preopenedDirectory.resolve("new.txt");
+        Files.writeString(oldFile, "0123456789", StandardCharsets.UTF_8);
+        try {
+            Source source = Source.newBuilder(WasmLanguage.ID, ByteSequence.create(compileWat("main", PATH_OPEN_RIGHTS_WAT)), "main").build();
+
+            try (Context context = contextForPreopenedDirectory(preopenedDirectory)) {
+                Value exports = context.eval(source).newInstance().getMember("exports");
+                assertEquals(Errno.Notcapable.ordinal(), exports.getMember("createWithoutPathCreateFile").execute().asInt());
+            }
+            assertEquals(false, Files.exists(newFile));
+
+            try (Context context = contextForPreopenedDirectory(preopenedDirectory)) {
+                Value exports = context.eval(source).newInstance().getMember("exports");
+                assertEquals(Errno.Notcapable.ordinal(), exports.getMember("truncateWithoutPathFilestatSetSize").execute().asInt());
+            }
+            assertEquals(10, Files.size(oldFile));
+
+            try (Context context = contextForPreopenedDirectory(preopenedDirectory)) {
+                Value exports = context.eval(source).newInstance().getMember("exports");
+                assertEquals(Errno.Success.ordinal(), exports.getMember("openWithRights").execute(16, 7, 1).asInt());
+                assertEquals(Errno.Success.ordinal(), exports.getMember("openWithRights").execute(0, 7, 8).asInt());
+            }
+            assertTrue(Files.exists(newFile));
+            assertEquals(0, Files.size(oldFile));
+        } finally {
+            deleteTree(preopenedDirectory);
+        }
+    }
+
+    // Given a file descriptor with fd_read but without fd_seek,
+    // when the guest calls fd_pread,
+    // then fd_pread fails with ENOTCAPABLE. Likewise fd_pwrite requires both fd_write and fd_seek.
+    @Test
+    public void testPreadAndPwriteRequireFdSeekRight() throws IOException, InterruptedException {
+        Path preopenedDirectory = Files.createTempDirectory("gh-15463-");
+        Path file = preopenedDirectory.resolve("old.txt");
+        Files.writeString(file, "0123456789", StandardCharsets.UTF_8);
+        try {
+            Source source = Source.newBuilder(WasmLanguage.ID, ByteSequence.create(compileWat("main", PREAD_PWRITE_RIGHTS_WAT)), "main").build();
+            long read = flags(Rights.FdRead);
+            long write = flags(Rights.FdWrite);
+            long seek = flags(Rights.FdSeek);
+            try (Context context = contextForPreopenedDirectory(preopenedDirectory)) {
+                Value exports = context.eval(source).newInstance().getMember("exports");
+                assertEquals(Errno.Notcapable.ordinal(), exports.getMember("preadWithRights").execute(read).asInt());
+                assertEquals(Errno.Success.ordinal(), exports.getMember("preadWithRights").execute(read | seek).asInt());
+                assertEquals(Errno.Notcapable.ordinal(), exports.getMember("pwriteWithRights").execute(write).asInt());
+                assertEquals("0123456789", Files.readString(file));
+                assertEquals(Errno.Success.ordinal(), exports.getMember("pwriteWithRights").execute(write | seek).asInt());
+            }
+        } finally {
+            deleteTree(preopenedDirectory);
+        }
+    }
+
+    private static final String PATH_OPEN_RIGHTS_WAT = """
+                    (module
+                      (import "wasi_snapshot_preview1" "fd_fdstat_get"
+                        (func $fd_fdstat_get (param i32 i32) (result i32)))
+                      (import "wasi_snapshot_preview1" "fd_fdstat_set_rights"
+                        (func $fd_fdstat_set_rights (param i32 i64 i64) (result i32)))
+                      (import "wasi_snapshot_preview1" "path_open"
+                        (func $path_open (param i32 i32 i32 i32 i32 i64 i64 i32 i32) (result i32)))
+                      (memory 1)
+                      (data (i32.const 0) "old.txt")
+                      (data (i32.const 16) "new.txt")
+                      (export "memory" (memory 0))
+                      (func $open (param $path i32) (param $pathLength i32) (param $oflags i32) (result i32)
+                        (call $path_open
+                          (i32.const 3)            ;; preopened directory
+                          (i32.const 0)            ;; dirflags
+                          (local.get $path)        ;; path pointer
+                          (local.get $pathLength)  ;; path length
+                          (local.get $oflags)      ;; oflags
+                          (i64.const 0)            ;; child rights base
+                          (i64.const 0)            ;; child rights inheriting
+                          (i32.const 0)            ;; fdflags
+                          (i32.const 96)           ;; fd address
+                        ))
+                      (func $openWithoutRight (param $path i32) (param $pathLength i32) (param $oflags i32) (param $right i64) (result i32)
+                        (if (i32.ne (call $fd_fdstat_get (i32.const 3) (i32.const 64)) (i32.const 0))
+                          (then (return (i32.const -1))))
+                        ;; fdstat layout: fs_rights_base at offset 8, fs_rights_inheriting at offset 16
+                        (if (i32.ne
+                              (call $fd_fdstat_set_rights
+                                (i32.const 3)
+                                (i64.and (i64.load (i32.const 72)) (i64.xor (local.get $right) (i64.const -1)))
+                                (i64.load (i32.const 80)))
+                              (i32.const 0))
+                          (then (return (i32.const -2))))
+                        (call $open (local.get $path) (local.get $pathLength) (local.get $oflags)))
+                      (func (export "createWithoutPathCreateFile") (result i32)
+                        (call $openWithoutRight (i32.const 16) (i32.const 7) (i32.const 1) (i64.const 1024)))
+                      (func (export "truncateWithoutPathFilestatSetSize") (result i32)
+                        (call $openWithoutRight (i32.const 0) (i32.const 7) (i32.const 8) (i64.const 524288)))
+                      (func (export "openWithRights") (param $path i32) (param $pathLength i32) (param $oflags i32) (result i32)
+                        (call $open (local.get $path) (local.get $pathLength) (local.get $oflags))))
+                    """;
+
+    private static final String PREAD_PWRITE_RIGHTS_WAT = """
+                    (module
+                      (import "wasi_snapshot_preview1" "path_open"
+                        (func $path_open (param i32 i32 i32 i32 i32 i64 i64 i32 i32) (result i32)))
+                      (import "wasi_snapshot_preview1" "fd_pread"
+                        (func $fd_pread (param i32 i32 i32 i64 i32) (result i32)))
+                      (import "wasi_snapshot_preview1" "fd_pwrite"
+                        (func $fd_pwrite (param i32 i32 i32 i64 i32) (result i32)))
+                      (memory 1)
+                      (data (i32.const 0) "old.txt")
+                      (data (i32.const 128) "x")
+                      (export "memory" (memory 0))
+                      (func $prepare (param $rights i64) (result i32)
+                        (local $result i32)
+                        (local.set $result
+                          (call $path_open
+                            (i32.const 3)          ;; preopened directory
+                            (i32.const 0)          ;; dirflags
+                            (i32.const 0)          ;; path pointer: "old.txt"
+                            (i32.const 7)          ;; path length
+                            (i32.const 0)          ;; oflags
+                            (local.get $rights)    ;; child rights base
+                            (i64.const 0)          ;; child rights inheriting
+                            (i32.const 0)          ;; fdflags
+                            (i32.const 96)         ;; fd address
+                          ))
+                        (if (i32.ne (local.get $result) (i32.const 0))
+                          (then (return (local.get $result))))
+                        (i32.store (i32.const 100) (i32.const 128)) ;; iov base
+                        (i32.store (i32.const 104) (i32.const 1))   ;; iov length
+                        (i32.const 0))
+                      (func (export "preadWithRights") (param $rights i64) (result i32)
+                        (local $result i32)
+                        (local.set $result (call $prepare (local.get $rights)))
+                        (if (i32.ne (local.get $result) (i32.const 0))
+                          (then (return (local.get $result))))
+                        (call $fd_pread
+                          (i32.load (i32.const 96)) ;; fd
+                          (i32.const 100)           ;; iovs
+                          (i32.const 1)             ;; iovs length
+                          (i64.const 4)             ;; offset
+                          (i32.const 108)           ;; nread address
+                        ))
+                      (func (export "pwriteWithRights") (param $rights i64) (result i32)
+                        (local $result i32)
+                        (local.set $result (call $prepare (local.get $rights)))
+                        (if (i32.ne (local.get $result) (i32.const 0))
+                          (then (return (local.get $result))))
+                        (call $fd_pwrite
+                          (i32.load (i32.const 96)) ;; fd
+                          (i32.const 100)           ;; iovs
+                          (i32.const 1)             ;; iovs length
+                          (i64.const 4)             ;; offset
+                          (i32.const 108)           ;; nwritten address
+                        )))
+                    """;
+
     private static final String FD_READDIR_WAT = """
                     (module
                       (import "wasi_snapshot_preview1" "path_open"
