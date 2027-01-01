@@ -355,6 +355,8 @@ public abstract class HostVM {
 
     public abstract Comparator<? super ResolvedJavaType> getTypeComparator();
 
+    public abstract Comparator<? super ResolvedJavaMethod> getMethodComparator();
+
     /*
      * Marker objects for {@code parseGraph}.
      */
