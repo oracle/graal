@@ -44,6 +44,8 @@ import com.oracle.svm.core.annotate.RecomputeFieldValue;
 import com.oracle.svm.core.annotate.RecomputeFieldValue.Kind;
 import com.oracle.svm.core.annotate.Substitute;
 import com.oracle.svm.core.annotate.TargetClass;
+import com.oracle.svm.core.fieldvaluetransformer.FieldValueTransformerWithAvailability;
+import com.oracle.svm.shared.BuildPhaseProvider;
 import com.oracle.svm.shared.util.VMError;
 import com.oracle.svm.shared.util.ReflectionUtil;
 
@@ -155,8 +157,36 @@ final class Target_java_util_concurrent_ConcurrentHashMap {
     @Alias @RecomputeFieldValue(kind = RecomputeFieldValue.Kind.Reset)//
     Target_java_util_concurrent_ConcurrentHashMap_EntrySetView entrySet;
 
+    /*
+     * A map only has counter cells if several threads modified it at the same time. Without them,
+     * baseCount is the size of the map.
+     */
+    @Alias @RecomputeFieldValue(kind = RecomputeFieldValue.Kind.Reset)//
+    Target_java_util_concurrent_ConcurrentHashMap_CounterCell[] counterCells;
+    @Alias @RecomputeFieldValue(kind = RecomputeFieldValue.Kind.Reset)//
+    int cellsBusy;
+    @Alias @RecomputeFieldValue(kind = RecomputeFieldValue.Kind.Custom, declClass = ConcurrentHashMapBaseCountTransformer.class)//
+    long baseCount;
+
     @Alias @InjectAccessors(NCPUAccessor.class) //
     private static int NCPU;
+}
+
+@TargetClass(value = java.util.concurrent.ConcurrentHashMap.class, innerClass = "CounterCell")
+final class Target_java_util_concurrent_ConcurrentHashMap_CounterCell {
+}
+
+final class ConcurrentHashMapBaseCountTransformer implements FieldValueTransformerWithAvailability {
+    /* The analysis can still add entries to maps in the image heap. */
+    @Override
+    public boolean isAvailable() {
+        return BuildPhaseProvider.isAnalysisFinished();
+    }
+
+    @Override
+    public Object transform(Object receiver, Object originalValue) {
+        return ((ConcurrentHashMap<?, ?>) receiver).mappingCount();
+    }
 }
 
 final class NCPUAccessor {
