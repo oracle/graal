@@ -665,7 +665,7 @@ public final class Vector128OpsFallback implements Vector128Ops<byte[]> {
     @ExplodeLoop(kind = ExplodeLoop.LoopExplosionKind.FULL_UNROLL)
     private static byte[] i8x16_shiftop(byte[] x, int shift, int vectorOpcode) {
         byte[] result = new byte[BYTES];
-        int shiftMod = shift % Byte.SIZE;
+        int shiftMod = shift & (Byte.SIZE - 1);
         for (int i = 0; i < BYTE_LENGTH; i++) {
             result[i] = (byte) switch (vectorOpcode) {
                 case Bytecode.VECTOR_I8X16_SHL -> x[i] << shiftMod;
@@ -805,7 +805,7 @@ public final class Vector128OpsFallback implements Vector128Ops<byte[]> {
     @ExplodeLoop(kind = ExplodeLoop.LoopExplosionKind.FULL_UNROLL)
     private static byte[] i16x8_shiftop(byte[] vecX, int shift, int vectorOpcode) {
         byte[] vecResult = new byte[BYTES];
-        int shiftMod = shift % Short.SIZE;
+        int shiftMod = shift & (Short.SIZE - 1);
         for (int i = 0; i < SHORT_LENGTH; i++) {
             short x = byteArraySupport.getShort(vecX, i * Short.BYTES);
             short result = (short) switch (vectorOpcode) {
