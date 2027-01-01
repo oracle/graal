@@ -1252,6 +1252,61 @@ public class HostAccessTest extends AbstractHostAccessTest {
         assertEquals(1, converter1.count);
     }
 
+    public static class PassString {
+        @Export
+        public String f0(String arg0) {
+            return arg0;
+        }
+    }
+
+    /**
+     * Mappings of one source type are asked in their order, also where a mapping of another source
+     * type is between them.
+     */
+    @Test
+    public void testMappingInvocationsOfInterleavedSourceTypes() {
+        HostAccess.Builder builder = HostAccess.newBuilder();
+        CountingPredicate acceptsA = new CountingPredicate("a");
+        builder.targetTypeMapping(Value.class, String.class, acceptsA, (v) -> "A");
+        builder.targetTypeMapping(Integer.class, String.class, (v) -> v == 1, (v) -> "one");
+        CountingPredicate acceptsB = new CountingPredicate("b");
+        builder.targetTypeMapping(Value.class, String.class, acceptsB, (v) -> "B");
+        CountingPredicate acceptsC = new CountingPredicate("c");
+        builder.targetTypeMapping(Value.class, String.class, acceptsC, (v) -> "C");
+        builder.targetTypeMapping(Value.class, String.class, null, (v) -> "other");
+        setupEnv(builder);
+
+        assertEquals("A", context.asValue("a").as(String.class));
+        assertEquals(1, acceptsA.count);
+        assertEquals(0, acceptsB.count);
+        assertEquals(0, acceptsC.count);
+
+        assertEquals("C", context.asValue("c").as(String.class));
+        assertEquals(2, acceptsA.count);
+        assertEquals(1, acceptsB.count);
+        assertEquals(1, acceptsC.count);
+
+        assertEquals("one", context.asValue(1).as(String.class));
+        assertEquals(3, acceptsA.count);
+        assertEquals(1, acceptsB.count);
+        assertEquals(1, acceptsC.count);
+
+        assertEquals("other", context.asValue(2).as(String.class));
+        assertEquals(4, acceptsA.count);
+        assertEquals(2, acceptsB.count);
+        assertEquals(2, acceptsC.count);
+
+        Value passString = context.asValue(new PassString());
+        for (int i = 0; i < 2; i++) {
+            assertEquals("A", passString.invokeMember("f0", "a").asString());
+            assertEquals("B", passString.invokeMember("f0", "b").asString());
+            assertEquals("C", passString.invokeMember("f0", "c").asString());
+            assertEquals("one", passString.invokeMember("f0", 1).asString());
+            assertEquals("other", passString.invokeMember("f0", "d").asString());
+            assertEquals("other", passString.invokeMember("f0", 2).asString());
+        }
+    }
+
     @Test
     public void testAcceptsError() {
         HostAccess.Builder builder = HostAccess.newBuilder();

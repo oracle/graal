@@ -75,6 +75,12 @@ abstract class HostTargetMappingNode extends Node {
         assert startPriority <= endPriority;
         Object result = NO_RESULT;
         if (mappingNodes != null) {
+            /*
+             * The operand converted to the source type of a mapping is the same for all mappings
+             * of that source type, so it is converted only once for consecutive ones.
+             */
+            Class<?> sourceType = null;
+            Object sourceValue = NO_RESULT;
             for (int i = 0; i < mappingNodes.length; i++) {
                 HostTargetMapping mapping = mappings[i];
                 if (mapping.hostPriority < startPriority) {
@@ -82,9 +88,15 @@ abstract class HostTargetMappingNode extends Node {
                 } else if (mapping.hostPriority > endPriority) {
                     break; // break because mappings are ordered by hostPriority
                 }
-                result = mappingNodes[i].execute(operand, mappings[i], context, interop, checkOnly);
-                if (result != NO_RESULT) {
-                    break;
+                if (mapping.sourceType != sourceType) {
+                    sourceType = mapping.sourceType;
+                    sourceValue = mappingNodes[i].execute(operand, mapping, context, interop, checkOnly);
+                }
+                if (sourceValue != NO_RESULT) {
+                    result = applyMapping(context, mapping, sourceValue, checkOnly);
+                    if (result != NO_RESULT) {
+                        break;
+                    }
                 }
             }
         }
@@ -103,6 +115,8 @@ abstract class HostTargetMappingNode extends Node {
         HostTargetMapping[] mappings = getMappings(hostContext, targetType);
         if (mappings != null) {
             SingleMappingNode uncachedNode = SingleMappingNodeGen.getUncached();
+            Class<?> sourceType = null;
+            Object sourceValue = NO_RESULT;
             for (int i = 0; i < mappings.length; i++) {
                 HostTargetMapping mapping = mappings[i];
                 if (mapping.hostPriority < startPriority) {
@@ -110,9 +124,15 @@ abstract class HostTargetMappingNode extends Node {
                 } else if (mapping.hostPriority > endPriority) {
                     break; // break because mappings are ordered by hostPriority
                 }
-                result = uncachedNode.execute(operand, mappings[i], hostContext, interop, checkOnly);
-                if (result != NO_RESULT) {
-                    break;
+                if (mapping.sourceType != sourceType) {
+                    sourceType = mapping.sourceType;
+                    sourceValue = uncachedNode.execute(operand, mapping, hostContext, interop, checkOnly);
+                }
+                if (sourceValue != NO_RESULT) {
+                    result = applyMapping(hostContext, mapping, sourceValue, checkOnly);
+                    if (result != NO_RESULT) {
+                        break;
+                    }
                 }
             }
         }
@@ -142,6 +162,44 @@ abstract class HostTargetMappingNode extends Node {
         return nodes;
     }
 
+    /**
+     * Applies a mapping to an operand that was converted to the source type of the mapping.
+     *
+     * @return {@link #NO_RESULT} if the mapping does not accept the value, else the converted
+     *         value, or {@link Boolean#TRUE} if {@code checkOnly}
+     */
+    static Object applyMapping(HostContext context, HostTargetMapping mapping, Object sourceValue, boolean checkOnly) {
+        if (mapping.accepts != null && !checkPredicate(context, sourceValue, mapping.accepts)) {
+            return NO_RESULT;
+        }
+        if (checkOnly) {
+            return Boolean.TRUE;
+        } else {
+            return convert(context, mapping.converter, sourceValue);
+        }
+    }
+
+    @TruffleBoundary
+    private static Object convert(HostContext context, Function<Object, Object> converter, Object value) {
+        try {
+            return converter.apply(value);
+        } catch (ClassCastException t) {
+            // we allow class cast exceptions
+            throw HostEngineException.classCast(context.access, t.getMessage());
+        } catch (Throwable t) {
+            throw context.hostToGuestException(t);
+        }
+    }
+
+    @TruffleBoundary
+    private static boolean checkPredicate(HostContext context, Object convertedValue, Predicate<Object> predicate) {
+        try {
+            return predicate.test(convertedValue);
+        } catch (Throwable t) {
+            throw context.hostToGuestException(t);
+        }
+    }
+
     static HostTargetMappingNode create() {
         return HostTargetMappingNodeGen.create();
     }
@@ -150,11 +208,24 @@ abstract class HostTargetMappingNode extends Node {
         return HostTargetMappingNodeGen.getUncached();
     }
 
+    /**
+     * Converts an operand to the source type of a mapping.
+     */
     @GenerateUncached
     @SuppressWarnings("unchecked")
     @GenerateInline(false) // cannot be inlined
     abstract static class SingleMappingNode extends Node {
 
+        /**
+         * A value that is not {@link #NO_RESULT}, for an operand that can be converted and whose
+         * converted value is not needed.
+         */
+        private static final Object CONVERTIBLE = new Object();
+
+        /**
+         * @return {@link #NO_RESULT} if the operand cannot be converted to the source type of the
+         *         mapping, else the converted value
+         */
         abstract Object execute(Object receiver, HostTargetMapping targetMapping, HostContext context, InteropLibrary interop, boolean checkOnly);
 
         @Specialization
@@ -165,48 +236,21 @@ abstract class HostTargetMappingNode extends Node {
                         @Cached(value = "allowsImplementation(context, cachedMapping.sourceType)", allowUncached = true) Boolean allowsImplementation,
                         @Cached(inline = true) HostToTypeNode toHostRecursive) {
             CompilerAsserts.partialEvaluationConstant(checkOnly);
-            Object convertedValue = NO_RESULT;
             if (acceptsProfile.profile(node, HostToTypeNode.canConvert(node, receiver, cachedMapping.sourceType, cachedMapping.sourceType,
                             allowsImplementation, context, HostToTypeNode.LOWEST, interop, null))) {
                 if (!checkOnly || cachedMapping.accepts != null) {
-                    convertedValue = toHostRecursive.execute(node, context, receiver, cachedMapping.sourceType, cachedMapping.sourceType, false);
+                    return toHostRecursive.execute(node, context, receiver, cachedMapping.sourceType, cachedMapping.sourceType, false);
+                } else {
+                    // a mapping without a predicate accepts every value of its source type
+                    return CONVERTIBLE;
                 }
             } else {
                 return NO_RESULT;
-            }
-            if (cachedMapping.accepts != null && !checkPredicate(context, convertedValue, cachedMapping.accepts)) {
-                return NO_RESULT;
-            }
-            if (checkOnly) {
-                return Boolean.TRUE;
-            } else {
-                return convert(context, cachedMapping.converter, convertedValue);
             }
         }
 
         static boolean allowsImplementation(HostContext context, Class<?> type) {
             return HostToTypeNode.allowsImplementation(context, type);
-        }
-
-        @TruffleBoundary
-        private static Object convert(HostContext context, Function<Object, Object> converter, Object value) {
-            try {
-                return converter.apply(value);
-            } catch (ClassCastException t) {
-                // we allow class cast exceptions
-                throw HostEngineException.classCast(context.access, t.getMessage());
-            } catch (Throwable t) {
-                throw context.hostToGuestException(t);
-            }
-        }
-
-        @TruffleBoundary
-        private static boolean checkPredicate(HostContext context, Object convertedValue, Predicate<Object> predicate) {
-            try {
-                return predicate.test(convertedValue);
-            } catch (Throwable t) {
-                throw context.hostToGuestException(t);
-            }
         }
     }
 
