@@ -28,6 +28,7 @@ import subprocess
 import argparse
 import sys
 import re
+import tempfile
 from abc import ABCMeta, abstractmethod
 
 import mx
@@ -230,6 +231,7 @@ class EspressoTags:
     jackpot = 'jackpot'
     verify = 'verify'
     imports = 'imports'
+    espresso_libs = 'espresso-libs'
 
 
 def _espresso_gate_runner(args, tasks):
@@ -242,6 +244,15 @@ def _espresso_gate_runner(args, tasks):
         if t:
             _run_verify_imports(_suite)
             _run_verify_imports(mx.suite('espresso-shared'))
+
+    # The JVM standalone can load the native JDK libraries on Linux.
+    if mx.is_linux():
+        with Task('EspressoLibs: RandomAccessFile', tasks, tags=[EspressoTags.espresso_libs]) as t:
+            if t:
+                test = join(_suite.dir, 'tests', 'RandomAccessFileTest.java')
+                with tempfile.TemporaryDirectory() as classes:
+                    mx.run([mx.get_jdk().javac, '--release', '21', '-d', classes, test])
+                    _run_espresso_launcher(['--experimental-options', '--java.UseEspressoLibs=true', '-cp', classes, 'RandomAccessFileTest'])
 
     mokapot_header_gate_name = 'Verify consistency of mokapot headers'
     with Task(mokapot_header_gate_name, tasks, tags=[EspressoTags.verify]) as t:

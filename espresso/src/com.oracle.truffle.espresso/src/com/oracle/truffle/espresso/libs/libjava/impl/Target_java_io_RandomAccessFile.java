@@ -25,6 +25,7 @@ package com.oracle.truffle.espresso.libs.libjava.impl;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.RandomAccessFile;
+import java.nio.ByteBuffer;
 import java.nio.file.OpenOption;
 import java.nio.file.StandardOpenOption;
 import java.util.HashSet;
@@ -77,6 +78,21 @@ public final class Target_java_io_RandomAccessFile {
         }
     }
 
+    @Substitution(hasReceiver = true)
+    @Throws(IOException.class)
+    @TruffleBoundary
+    static int read0(@JavaType(RandomAccessFile.class) StaticObject self, @Inject TruffleIO io) {
+        ByteBuffer buffer = ByteBuffer.allocate(1);
+        int count = io.readBytes(self, FDAccess.forRandomAccessFile(), buffer);
+        if (count == 1) {
+            return Byte.toUnsignedInt(buffer.get(0));
+        }
+        if (count == io.ioStatusSync.EOF) {
+            return -1;
+        }
+        throw Throw.throwIOException("Read made no progress", io.getContext());
+    }
+
     @Substitution(hasReceiver = true, nameProvider = Append0.class)
     @Throws({IOException.class, IndexOutOfBoundsException.class})
     static int readBytes(@JavaType(RandomAccessFile.class) StaticObject self, @JavaType(byte[].class) StaticObject b, int off, int len,
@@ -84,6 +100,45 @@ public final class Target_java_io_RandomAccessFile {
         Checks.nullCheck(b, context);
         Checks.requireNonForeign(b, context);
         return io.readBytes(self, FDAccess.forRandomAccessFile(), b.unwrap(context.getLanguage()), off, len);
+    }
+
+    @Substitution(hasReceiver = true)
+    @Throws(IOException.class)
+    @TruffleBoundary
+    static void write0(@JavaType(RandomAccessFile.class) StaticObject self, int value, @Inject TruffleIO io) {
+        writeFully(self, ByteBuffer.wrap(new byte[]{(byte) value}), io);
+    }
+
+    @Substitution(hasReceiver = true, nameProvider = Append0.class)
+    @Throws({IOException.class, IndexOutOfBoundsException.class})
+    @TruffleBoundary
+    static void writeBytes(@JavaType(RandomAccessFile.class) StaticObject self, @JavaType(byte[].class) StaticObject b, int off, int len,
+                    @Inject EspressoContext context, @Inject TruffleIO io) {
+        Checks.nullCheck(b, context);
+        Checks.requireNonForeign(b, context);
+        byte[] bytes = b.unwrap(context.getLanguage());
+        ByteBuffer buffer;
+        try {
+            buffer = ByteBuffer.wrap(bytes, off, len);
+        } catch (IndexOutOfBoundsException e) {
+            throw context.getMeta().throwException(context.getMeta().java_lang_IndexOutOfBoundsException);
+        }
+        writeFully(self, buffer, io);
+    }
+
+    private static void writeFully(StaticObject self, ByteBuffer buffer, TruffleIO io) {
+        // A channel write can consume only part of the slice. An empty slice needs no descriptor.
+        while (buffer.hasRemaining()) {
+            if (io.writeBytes(self, FDAccess.forRandomAccessFile(), buffer) <= 0) {
+                throw Throw.throwIOException("Write made no progress", io.getContext());
+            }
+        }
+    }
+
+    @Substitution(hasReceiver = true)
+    @Throws(IOException.class)
+    static long getFilePointer(@JavaType(RandomAccessFile.class) StaticObject self, @Inject TruffleIO io) {
+        return io.position(self, FDAccess.forRandomAccessFile());
     }
 
     @Substitution(hasReceiver = true)

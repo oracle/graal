@@ -1,5 +1,9 @@
 # Espresso Changelog
 
+## Unreleased
+
+* Fixed `RandomAccessFile` single-byte reads, single-byte and array writes, and file pointer queries with EspressoLibs enabled. [#15462](https://github.com/oracle/graal/issues/15462)
+
 ## Version 25.1.3
 ## Version 25.1.0
 ### User-visible changes
