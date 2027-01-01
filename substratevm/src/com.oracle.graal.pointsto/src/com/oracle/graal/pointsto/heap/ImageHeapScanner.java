@@ -992,6 +992,9 @@ public abstract class ImageHeapScanner {
 
     public void cleanupAfterAnalysis() {
         scanningObserver = null;
+        if (!hostVM.buildingImageLayer()) {
+            imageHeap.releaseReachableObjects();
+        }
     }
 
     public HostedValuesProvider getHostedValuesProvider() {

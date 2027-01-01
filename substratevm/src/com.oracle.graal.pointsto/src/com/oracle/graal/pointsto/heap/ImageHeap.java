@@ -48,7 +48,7 @@ public class ImageHeap {
      */
     private final ConcurrentHashMap<JavaConstant, /* ImageHeapConstant */ Object> objectsCache;
     /** Store a mapping from types to object snapshots. */
-    private final Map<AnalysisType, Set<ImageHeapConstant>> reachableObjects;
+    private volatile Map<AnalysisType, Set<ImageHeapConstant>> reachableObjects;
 
     /*
      * Note on the idea of merging the heapObjects and typesToObjects maps:
@@ -104,16 +104,35 @@ public class ImageHeap {
     }
 
     public Set<ImageHeapConstant> getReachableObjects(AnalysisType type) {
-        return reachableObjects.getOrDefault(type, Collections.emptySet());
+        return getReachableObjects().getOrDefault(type, Collections.emptySet());
     }
 
     public Map<AnalysisType, Set<ImageHeapConstant>> getReachableObjects() {
-        return reachableObjects;
+        Map<AnalysisType, Set<ImageHeapConstant>> index = reachableObjects;
+        AnalysisError.guarantee(index != null, "The reachable objects index was already released after analysis.");
+        return index;
+    }
+
+    /**
+     * Releases the index from types to their reachable object snapshots. The index is used while
+     * the analysis is running (to scan the snapshots of a type when one of its instance fields
+     * becomes read) and when persisting the image heap of an image layer. The snapshots themselves
+     * stay reachable through {@link #objectsCache}, so this only releases the index (one concurrent
+     * set per type).
+     */
+    public void releaseReachableObjects() {
+        getReachableObjects();
+        reachableObjects = null;
     }
 
     public boolean addReachableObject(AnalysisType type, ImageHeapConstant heapObj) {
         assert heapObj.isReachable() : heapObj;
-        Set<ImageHeapConstant> objectSet = reachableObjects.computeIfAbsent(type, t -> ConcurrentHashMap.newKeySet());
+        Map<AnalysisType, Set<ImageHeapConstant>> index = reachableObjects;
+        if (index == null) {
+            /* Objects that become reachable after the analysis (e.g., by heap verification patches) need not be indexed. */
+            return true;
+        }
+        Set<ImageHeapConstant> objectSet = index.computeIfAbsent(type, t -> ConcurrentHashMap.newKeySet());
         return objectSet.add(heapObj);
     }
 }

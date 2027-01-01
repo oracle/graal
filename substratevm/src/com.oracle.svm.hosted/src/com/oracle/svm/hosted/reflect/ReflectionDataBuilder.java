@@ -1503,7 +1503,15 @@ public class ReflectionDataBuilder extends ConditionalConfigurationRegistry impl
     @Override
     public void registerHeapReflectionField(JavaConstant reflectField, ScanReason reason) {
         guaranteeRuntimeMetadataEncodingNotComplete();
-        registerField(unconditional(), NONE, false, GuestAccess.get().asResolvedJavaField(reflectField));
+        ResolvedJavaField field = GuestAccess.get().asResolvedJavaField(reflectField);
+        if (BuildPhaseProvider.isAnalysisFinished()) {
+            AnalysisField analysisField = reflectivityFilter.getFilteredAnalysisField(field);
+            if (analysisField != null) {
+                guaranteeAlreadyInHeap(fields.get(analysisField), analysisField);
+            }
+            return;
+        }
+        registerField(unconditional(), NONE, false, field);
     }
 
     @Override
@@ -1520,7 +1528,22 @@ public class ReflectionDataBuilder extends ConditionalConfigurationRegistry impl
              */
             return;
         }
+        if (BuildPhaseProvider.isAnalysisFinished()) {
+            AnalysisMethod analysisMethod = reflectivityFilter.getFilteredAnalysisMethod(method);
+            if (analysisMethod != null) {
+                guaranteeAlreadyInHeap(methods.get(analysisMethod), analysisMethod);
+            }
+            return;
+        }
         registerMethod(unconditional(), NONE, false, method);
+    }
+
+    private static void guaranteeAlreadyInHeap(ElementData data, Object member) {
+        /*
+         * Runtime metadata encoding scans the canonical holder of an in-heap member. This can
+         * be a different reflection object for the same member, which needs no new registration.
+         */
+        VMError.guarantee(data != null && data.inHeap, "New reflection member discovered after analysis: %s", member);
     }
 
     @Override
