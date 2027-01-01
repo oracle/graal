@@ -55,6 +55,7 @@ import jdk.graal.compiler.nodes.MergeNode;
 import jdk.graal.compiler.nodes.NodeView;
 import jdk.graal.compiler.nodes.PhiNode;
 import jdk.graal.compiler.nodes.ProfileData.BranchProbabilityData;
+import jdk.graal.compiler.nodes.ProfileData.ProfileSource;
 import jdk.graal.compiler.nodes.ProxyNode;
 import jdk.graal.compiler.nodes.StructuredGraph;
 import jdk.graal.compiler.nodes.ValueNode;
@@ -132,7 +133,9 @@ import jdk.graal.compiler.phases.tiers.MidTierContext;
  * <p>
  * The duplication is only done for small innermost loops and only if it leaves the fast version
  * with the counted exit as its only exit. The phase is only part of the mid tier if loop
- * vectorization is enabled: a scalar loop gains too little from losing its checks.
+ * vectorization is enabled: a scalar loop gains too little from losing its checks. A loop whose
+ * limit test has an execution profile according to which it runs fewer than
+ * {@link Options#LoopRangeCheckVersioningMinIterations} iterations is not duplicated.
  */
 public class LoopRangeCheckVersioningPhase extends PostRunCanonicalizationPhase<MidTierContext> {
 
@@ -144,6 +147,8 @@ public class LoopRangeCheckVersioningPhase extends PostRunCanonicalizationPhase<
         public static final OptionKey<Boolean> LoopRangeCheckVersioning = new OptionKey<>(true);
         @Option(help = "Maximum number of nodes of a loop that LoopRangeCheckVersioning duplicates.", type = OptionType.Expert)
         public static final OptionKey<Integer> LoopRangeCheckVersioningMaxNodes = new OptionKey<>(150);
+        @Option(help = "LoopRangeCheckVersioning does not duplicate a loop that runs fewer iterations than this according to an execution profile of its limit test.", type = OptionType.Expert)
+        public static final OptionKey<Double> LoopRangeCheckVersioningMinIterations = new OptionKey<>(4.0);
         //@formatter:on
     }
 
@@ -254,6 +259,21 @@ public class LoopRangeCheckVersioningPhase extends PostRunCanonicalizationPhase<
             /* The counter may cross zero, see SpeculativeGuardMovementPhase. */
             return null;
         }
+        /*
+         * A loop that is known to run only a few iterations does not pay for the tests in front of
+         * it and for its copy. Only a profile of the limit test from an execution of the program
+         * says so: injected probabilities are also on limit tests of loops that run for long, and
+         * the frequency of the loop counts as trusted if just the probability of a check was
+         * injected.
+         */
+        IfNode limitTest = counted.getLimitTest();
+        if (limitTest.profileSource() == ProfileSource.PROFILED) {
+            double iterations = 1 / Math.max(limitTest.probability(counted.getCountedExit()), 1e-9);
+            if (iterations < Options.LoopRangeCheckVersioningMinIterations.getValue(graph.getOptions())) {
+                debug.log(DebugContext.DETAILED_LEVEL, "LoopRangeCheckVersioning: %s only runs about %.2f iterations", loop, iterations);
+                return null;
+            }
+        }
         if (loop.inside().nodes().count() > Options.LoopRangeCheckVersioningMaxNodes.getValue(graph.getOptions())) {
             debug.log(DebugContext.DETAILED_LEVEL, "LoopRangeCheckVersioning: %s is too large", loop);
             return null;
@@ -356,6 +376,11 @@ public class LoopRangeCheckVersioningPhase extends PostRunCanonicalizationPhase<
     private static boolean isSameSignUnsignedCheck(CountedLoopInfo counted) {
         LogicNode limitCheck = counted.getLimitTest().condition();
         if (limitCheck instanceof IntegerEqualsNode) {
+            /*
+             * Loop.detectCounted only counts a loop with an equality test as unsigned if its
+             * start and its constant limit have the same sign, see
+             * SpeculativeGuardMovementPhase.shouldOptimizeUnsignedCheckedLoop.
+             */
             return true;
         }
         return limitCheck instanceof IntegerBelowNode below && below.getX().stamp(NodeView.DEFAULT) instanceof IntegerStamp xStamp &&
@@ -462,15 +487,27 @@ public class LoopRangeCheckVersioningPhase extends PostRunCanonicalizationPhase<
         LoopFragmentWhole slowLoop = fastLoop.duplicate();
         LoopBeginNode slowLoopBegin = slowLoop.getDuplicatedNode(loop.loopBegin());
 
+        /*
+         * Create the tests while the loop entry is still in place: the trip count of a loop with a
+         * stride other than 1 and -1 is computed by a fixed division node, which
+         * CountedLoopInfo.maxTripCountNode inserts in front of the loop entry. It is then executed
+         * before the tests.
+         */
+        List<LogicNode> tests = new ArrayList<>();
+        for (List<Check> stage : stages) {
+            tests.add(createTest(loop, stage));
+        }
+
         FixedNode entry = fastLoop.entryPoint();
         FixedWithNextNode last = graph.add(new BeginNode());
         entry.replaceAtPredecessor(last);
         List<AbstractBeginNode> failedTests = new ArrayList<>();
-        for (List<Check> stage : stages) {
+        for (int i = 0; i < stages.size(); i++) {
+            List<Check> stage = stages.get(i);
             AbstractBeginNode passed = graph.add(new BeginNode());
             AbstractBeginNode failed = graph.add(new BeginNode());
             failedTests.add(failed);
-            last.setNext(graph.add(new IfNode(createTest(loop, stage), passed, failed, BranchProbabilityData.injected(0.99))));
+            last.setNext(graph.add(new IfNode(tests.get(i), passed, failed, BranchProbabilityData.injected(0.99))));
             /* What depends on a check in the loop now depends on its test in front of the loop. */
             for (Check check : stage) {
                 check.passed().replaceAtUsages(passed, InputType.Guard, InputType.Anchor);

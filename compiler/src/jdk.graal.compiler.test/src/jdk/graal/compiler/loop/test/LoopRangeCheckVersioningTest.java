@@ -30,6 +30,7 @@ import java.util.ListIterator;
 import java.util.Optional;
 
 import org.junit.Assert;
+import org.junit.Assume;
 import org.junit.Test;
 
 import jdk.graal.compiler.core.test.GraalCompilerTest;
@@ -58,6 +59,9 @@ public class LoopRangeCheckVersioningTest extends GraalCompilerTest {
     /** The number of loops right after the phase, or -1 if it did not run. */
     private int loopsAfterVersioning = -1;
 
+    /** The number of loops right before the phase. */
+    private int loopsBeforeVersioning = -1;
+
     @Override
     protected SpeculationLog getSpeculationLog() {
         return null;
@@ -73,6 +77,24 @@ public class LoopRangeCheckVersioningTest extends GraalCompilerTest {
         Suites suites = super.createSuites(opts).copy();
         ListIterator<BasePhase<? super MidTierContext>> position = suites.getMidTier().findPhase(LoopRangeCheckVersioningPhase.class);
         if (position != null) {
+            position.previous();
+            position.add(new BasePhase<MidTierContext>() {
+                @Override
+                public Optional<NotApplicable> notApplicableTo(GraphState graphState) {
+                    return ALWAYS_APPLICABLE;
+                }
+
+                @Override
+                protected void run(StructuredGraph graph, MidTierContext context) {
+                    loopsBeforeVersioning = graph.getNodes(LoopBeginNode.TYPE).count();
+                }
+
+                @Override
+                public CharSequence getName() {
+                    return "CountLoopsBeforeVersioning";
+                }
+            });
+            position.next();
             position.add(new BasePhase<MidTierContext>() {
                 @Override
                 public Optional<NotApplicable> notApplicableTo(GraphState graphState) {
@@ -218,6 +240,104 @@ public class LoopRangeCheckVersioningTest extends GraalCompilerTest {
             result = 2;
         }
         return (dest == null ? 7 : hash(dest)) * 4 + result;
+    }
+
+    /**
+     * The index has two offsets that cannot be folded into one and a scale. From
+     * {@code Integer.MIN_VALUE} to {@code Integer.MAX_VALUE} the loop has a trip count of 2^32 - 1:
+     * the index of the last iteration is only correct if the trip count is treated as unsigned.
+     */
+    public static int chainedOffsetsCaughtSnippet(int[] source, int[] dest, int from, int to, int offset1, int offset2) {
+        int result = 0;
+        try {
+            for (int i = from; i < to; i++) {
+                dest[((i + offset1) << 1) + offset2] += source[((i + offset1) << 1) + offset2 + 1];
+            }
+        } catch (ArrayIndexOutOfBoundsException e) {
+            result = 1;
+        }
+        return hash(dest) * 2 + result;
+    }
+
+    public static int stride3CaughtSnippet(int[] dest, int from, int to, int offset) {
+        int result = 0;
+        try {
+            /* The limit is small enough for the counter not to overflow. */
+            for (int i = from; i < (to >> 2); i += 3) {
+                dest[i - offset] ^= i;
+            }
+        } catch (ArrayIndexOutOfBoundsException e) {
+            result = 1;
+        }
+        return hash(dest) * 2 + result;
+    }
+
+    public static void fewIterationsSnippet(int[] source, int[] dest, int count) {
+        for (int i = 0; i < count; i++) {
+            dest[i] |= source[i];
+        }
+    }
+
+    public static void manyIterationsSnippet(int[] source, int[] dest, int count) {
+        for (int i = 0; i < count; i++) {
+            dest[i] |= source[i];
+        }
+    }
+
+    @Test
+    public void testChainedOffsets() {
+        int min = Integer.MIN_VALUE;
+        int max = Integer.MAX_VALUE;
+        int[] bounds = {min, min + 3, -4, 0, 2, 16, max - 3, max};
+        int[] offsets = {min + 1, -70000, -3, -1, 0, 1, 4, 6, 9, max - 2, max};
+        loopsAfterVersioning = -1;
+        for (int length : new int[]{0, 5, 33}) {
+            for (int from : bounds) {
+                for (int to : bounds) {
+                    for (int offset1 : offsets) {
+                        for (int offset2 : offsets) {
+                            test("chainedOffsetsCaughtSnippet", array(length, 3), supply(() -> array(length, 5)), from, to, offset1, offset2);
+                        }
+                    }
+                }
+            }
+        }
+        Assert.assertEquals("one loop must be duplicated", loopsBeforeVersioning + 1, loopsAfterVersioning);
+    }
+
+    @Test
+    public void testStride3() {
+        loopsAfterVersioning = -1;
+        for (int length : LENGTHS) {
+            for (int from : STARTS) {
+                for (int to : COUNTS) {
+                    for (int offset : new int[]{Integer.MIN_VALUE, -2, 0, 1, 5, Integer.MAX_VALUE}) {
+                        test("stride3CaughtSnippet", supply(() -> array(length, 5)), from, to, offset);
+                    }
+                }
+            }
+        }
+        Assert.assertEquals("one loop must be duplicated", loopsBeforeVersioning + 1, loopsAfterVersioning);
+    }
+
+    /** Only an execution profile of the limit test keeps a loop from being duplicated. */
+    @Test
+    public void testProfiledIterations() {
+        int[] source = array(64, 3);
+        int[] dest = array(64, 5);
+        for (int i = 0; i < 30_000; i++) {
+            fewIterationsSnippet(source, dest, 1);
+        }
+        for (int i = 0; i < 2_000; i++) {
+            manyIterationsSnippet(source, dest, 64);
+        }
+        loopsAfterVersioning = -1;
+        test("manyIterationsSnippet", source, supply(() -> array(64, 5)), 64);
+        Assert.assertEquals("one loop must be duplicated", loopsBeforeVersioning + 1, loopsAfterVersioning);
+        loopsAfterVersioning = -1;
+        test("fewIterationsSnippet", source, supply(() -> array(64, 5)), 1);
+        Assume.assumeTrue("needs a mature profile of the snippet", getResolvedJavaMethod("fewIterationsSnippet").getProfilingInfo().isMature());
+        Assert.assertEquals("a loop that runs one iteration must not be duplicated", loopsBeforeVersioning, loopsAfterVersioning);
     }
 
     @Test
