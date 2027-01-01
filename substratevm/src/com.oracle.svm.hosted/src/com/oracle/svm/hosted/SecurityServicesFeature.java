@@ -60,6 +60,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -71,6 +72,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
+import java.util.function.Predicate;
 
 import javax.crypto.Cipher;
 import javax.crypto.KEM;
@@ -477,9 +479,30 @@ public class SecurityServicesFeature extends JNIRegistrationUtil implements Inte
          * ConcurrentHashMap. We do not care about the private WeakIdentityWrapper class, it extends
          * WeakReference and so using WeakReference.get() is sufficient for us.
          */
-        var cleanedCache = new ConcurrentHashMap<>((ConcurrentHashMap<WeakReference<Provider>, Object>) originalValue);
-        cleanedCache.keySet().removeIf(key -> shouldRemoveProvider(key.get()));
-        return cleanedCache;
+        return copyInProviderOrder((ConcurrentHashMap<WeakReference<Provider>, Object>) originalValue, this::shouldRemoveProvider);
+    }
+
+    /**
+     * Copies the entries in the order of the provider names. Providers are verified by several
+     * threads, and entries in the same bucket of the hash table are stored in insertion order, so
+     * the order in the image heap would otherwise depend on thread scheduling.
+     */
+    static <K extends WeakReference<Provider>> ConcurrentHashMap<K, Object> copyInProviderOrder(Map<K, Object> cache, Predicate<Provider> remove) {
+        record Entry<K>(K key, Provider provider, Object result) {
+        }
+        List<Entry<K>> entries = new ArrayList<>();
+        cache.forEach((key, result) -> {
+            Provider provider = key.get();
+            if (!remove.test(provider)) {
+                entries.add(new Entry<>(key, provider, result));
+            }
+        });
+        entries.sort(Comparator.comparing((Entry<K> e) -> e.provider().getName()).thenComparing(e -> e.provider().getClass().getName()));
+        ConcurrentHashMap<K, Object> copy = new ConcurrentHashMap<>();
+        for (Entry<K> entry : entries) {
+            copy.put(entry.key(), entry.result());
+        }
+        return copy;
     }
 
     private List<Provider> filterProviderList(Object originalValue) {
