@@ -50,6 +50,7 @@ import com.oracle.svm.guest.staging.hub.ClassDefinitionInfo;
 import com.oracle.svm.core.hub.crema.CremaSupport;
 import com.oracle.svm.core.jdk.Target_java_lang_ClassLoader;
 import com.oracle.svm.guest.staging.log.Log;
+import com.oracle.svm.guest.staging.util.ImageHeapMap;
 import com.oracle.svm.core.metadata.MetadataTracer;
 import com.oracle.svm.core.reflect.MissingReflectionRegistrationUtils;
 import com.oracle.svm.espresso.classfile.JavaVersion;
@@ -151,7 +152,7 @@ public final class ClassRegistries implements ParsingContext {
             bootRegistry = new AOTClassRegistry(null);
         }
         buildTimeRegistries = new ConcurrentHashMap<>();
-        knownClassNames = EconomicMap.create();
+        knownClassNames = ImageHeapMap.createNonLayeredMap();
     }
 
     public static ClassRegistries currentLayer() {
