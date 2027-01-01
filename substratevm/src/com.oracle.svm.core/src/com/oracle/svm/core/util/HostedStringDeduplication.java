@@ -82,24 +82,18 @@ public class HostedStringDeduplication {
         if (s == null) {
             return null;
         }
-        String lookup;
-        if (isInternedString(s)) {
-            if (unintern) {
-                /* Make a non-interned copy of the original interned string. */
-                lookup = new String(s);
-            } else {
-                /*
-                 * Do not process interned strings because the result might not be interned, i.e.,
-                 * the de-duplication could "de-intern" the argument.
-                 */
-                return s;
-            }
-        } else {
-            lookup = s;
+        if (!unintern && isInternedString(s)) {
+            /*
+             * Do not process interned strings because the result might not be interned, i.e., the
+             * de-duplication could "de-intern" the argument.
+             */
+            return s;
         }
-
-        String previous = deduplicatedStrings.putIfAbsent(lookup, lookup);
-        String result = previous != null ? previous : lookup;
+        /*
+         * Always use a copy with its own value array. The argument of the first caller can also be
+         * reachable in other ways, and which caller comes first depends on the thread scheduling.
+         */
+        String result = deduplicatedStrings.computeIfAbsent(s, HostedStringDeduplication::copy);
 
         assert !isInternedString(result);
         return result;
@@ -144,6 +138,15 @@ public class HostedStringDeduplication {
          * string table. As long as the interned string is not reachable otherwise, there is no
          * problem.
          */
-        return new String(str).intern() == str;
+        return copy(str).intern() == str;
+    }
+
+    /**
+     * Returns a new string that does not share its value array with the argument. If the string is
+     * not interned yet, {@link #isInternedString} adds the copy to the string table of the image
+     * builder. Such a string can end up in the image heap later.
+     */
+    private static String copy(String str) {
+        return new String(str.toCharArray());
     }
 }
