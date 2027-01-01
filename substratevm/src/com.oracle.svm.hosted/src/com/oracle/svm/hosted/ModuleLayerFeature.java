@@ -50,12 +50,14 @@ import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Function;
@@ -157,6 +159,10 @@ import jdk.internal.module.SystemModuleFinders;
 public class ModuleLayerFeature implements InternalFeature {
     private ModuleLayerFeatureUtils moduleLayerFeatureUtils;
     private ModuleLayer bootLayer;
+
+    /** Orders modules by name. Modules with the same name are ordered by their class loader. */
+    private static final Comparator<Module> MODULE_ORDER = Comparator.comparing(Module::getName, Comparator.nullsFirst(Comparator.naturalOrder())) //
+                    .thenComparing(ModuleLayerFeature::classLoaderName);
 
     private final ScanReason scanReason = new OtherReason("Manual rescan triggered from " + ModuleLayerFeature.class);
 
@@ -613,7 +619,7 @@ public class ModuleLayerFeature implements InternalFeature {
 
             EconomicSet<Module> syntheticModules = EconomicSet.create();
             if (isBootModuleLayer) {
-                syntheticModules.addAll(reachableSyntheticModules);
+                syntheticModules.addAll(reachableSyntheticModules.stream().sorted(MODULE_ORDER).toList());
             }
 
             List<ModuleLayer> parents = hostedModuleLayer.parents().stream().map(moduleLayerPairs::get).collect(Collectors.toList());
@@ -681,12 +687,8 @@ public class ModuleLayerFeature implements InternalFeature {
         Set<String> applicationModuleNames = applicationModules.stream().map(Module::getName).collect(Collectors.toUnmodifiableSet());
         ImageSingletons.add(ApplicationModules.class, new ApplicationModuleImpl(applicationModuleNames));
 
-        Map<Module, Module> namedModulePairs = analysisReachableNamedModules
-                        .stream()
-                        .collect(Collectors.toMap(Function.identity(), m -> moduleLayerFeatureUtils.getRuntimeModuleForHostedModule(m, false)));
-        Map<Module, Module> unnamedModulePairs = analysisReachableUnnamedModules
-                        .stream()
-                        .collect(Collectors.toMap(Function.identity(), m -> moduleLayerFeatureUtils.getRuntimeModuleForHostedModule(m, false)));
+        Map<Module, Module> namedModulePairs = createModulePairs(analysisReachableNamedModules);
+        Map<Module, Module> unnamedModulePairs = createModulePairs(analysisReachableUnnamedModules);
         unnamedModulePairs.put(moduleLayerFeatureUtils.allUnnamedModule, moduleLayerFeatureUtils.allUnnamedModule);
         unnamedModulePairs.put(moduleLayerFeatureUtils.everyoneModule, moduleLayerFeatureUtils.everyoneModule);
 
@@ -714,6 +716,22 @@ public class ModuleLayerFeature implements InternalFeature {
         } catch (IllegalAccessException ex) {
             throw VMError.shouldNotReachHere("Failed to transfer hosted module relations to the runtime boot module layer.", ex);
         }
+    }
+
+    /**
+     * Maps hosted modules to their runtime modules. The iteration order of the result is
+     * {@link #MODULE_ORDER}, because it determines the layout of the exports, opens and reads of the
+     * runtime modules.
+     */
+    private Map<Module, Module> createModulePairs(Set<Module> hostedModules) {
+        Map<Module, Module> modulePairs = new LinkedHashMap<>();
+        hostedModules.stream().sorted(MODULE_ORDER).forEach(m -> modulePairs.put(m, moduleLayerFeatureUtils.getRuntimeModuleForHostedModule(m, false)));
+        return modulePairs;
+    }
+
+    private static String classLoaderName(Module module) {
+        ClassLoader loader = module.getClassLoader();
+        return loader == null ? "" : loader.getClass().getName() + ":" + loader.getName();
     }
 
     private record ModulePair(Module source, Module target) {
@@ -811,7 +829,7 @@ public class ModuleLayerFeature implements InternalFeature {
 
         // Preserve the original target. An open also makes isExported report true, so
         // filter JVM-only opens from both queries.
-        for (String pn : runtimeFrom.getPackages()) {
+        for (String pn : new TreeSet<>(runtimeFrom.getPackages())) {
             boolean jvmOpen = jvmOpens.contains(pn);
             if (synthetic || (!jvmOpen && hostedFrom.isOpen(pn, hostedTo))) {
                 moduleLayerFeatureUtils.addOpens(accessImpl, runtimeFrom, pn, runtimeTo);
@@ -1190,16 +1208,24 @@ public class ModuleLayerFeature implements InternalFeature {
                         throws IllegalAccessException, InvocationTargetException {
             Configuration cf = runtimeModuleLayer.configuration();
 
-            int cap = (int) (cf.modules().size() / 0.75f + 1.0f);
+            /*
+             * The iteration order of the immutable sets in the configuration and in the module
+             * descriptors differs between two runs of the image builder. Use the order of the names
+             * wherever it determines the order of insertions into maps and sets that end up in the
+             * image heap.
+             */
+            List<ResolvedModule> resolvedModules = cf.modules().stream().sorted(Comparator.comparing(ResolvedModule::name)).toList();
+
+            int cap = (int) (resolvedModules.size() / 0.75f + 1.0f);
             Map<String, Module> nameToModule = new HashMap<>(cap);
             Map<BuiltinClassLoader, Map<String, ModuleReference>> builtinLoaderNameToModule = new HashMap<>();
-            Map<BuiltinClassLoader, Map<String, ModuleReference>> builtinLoaderPackageToModule = patchPackageToModule ? new HashMap<>() : null;
+            Map<BuiltinClassLoader, Map<String, ModuleReference>> builtinLoaderPackageToModule = patchPackageToModule ? new LinkedHashMap<>() : null;
 
             /*
              * Remove mapping of modules to classloaders. Create module instances without defining
              * them to the VM
              */
-            for (ResolvedModule resolvedModule : cf.modules()) {
+            for (ResolvedModule resolvedModule : resolvedModules) {
                 ModuleReference mref = resolvedModule.reference();
                 ModuleDescriptor descriptor = mref.descriptor();
                 String name = descriptor.name();
@@ -1217,7 +1243,7 @@ public class ModuleLayerFeature implements InternalFeature {
                 if (builtinLoader != null) {
                     builtinLoaderNameToModule.computeIfAbsent(builtinLoader, ignored -> new HashMap<>()).put(name, mref);
                     if (patchPackageToModule) {
-                        for (String packageName : descriptor.packages()) {
+                        for (String packageName : new TreeSet<>(descriptor.packages())) {
                             builtinLoaderPackageToModule.computeIfAbsent(builtinLoader, ignored -> new HashMap<>()).put(packageName, mref);
                         }
                     }
@@ -1236,7 +1262,7 @@ public class ModuleLayerFeature implements InternalFeature {
              * and VM update removals. Exports, reads, and opens collections are tightly packed as
              * they aren't likely to grow after the initial setup.
              */
-            for (ResolvedModule resolvedModule : cf.modules()) {
+            for (ResolvedModule resolvedModule : resolvedModules) {
                 ModuleReference mref = resolvedModule.reference();
                 ModuleDescriptor descriptor = mref.descriptor();
 
@@ -1245,10 +1271,7 @@ public class ModuleLayerFeature implements InternalFeature {
                 assert m != null;
 
                 Set<Module> reads = new HashSet<>(resolvedModule.reads().size()); // noEconomicSet(streaming)
-                for (ResolvedModule other : resolvedModule.reads()) {
-                    Module m2 = nameToModule.get(other.name());
-                    reads.add(m2);
-                }
+                resolvedModule.reads().stream().map(ResolvedModule::name).sorted().forEach(other -> reads.add(nameToModule.get(other)));
 
                 if (descriptor.isAutomatic()) {
                     reads.add(allUnnamedModule);
@@ -1260,11 +1283,11 @@ public class ModuleLayerFeature implements InternalFeature {
                     if (descriptor.opens().isEmpty()) {
                         Map<String, Set<Module>> exportedPackages = new HashMap<>(m.getDescriptor().exports().size());
                         addPreviousLayerExportedPackages(m, exportedPackages, moduleName -> getModule(moduleName, nameToModule));
-                        for (ModuleDescriptor.Exports exports : m.getDescriptor().exports()) {
+                        for (ModuleDescriptor.Exports exports : new TreeSet<>(m.getDescriptor().exports())) {
                             String source = exports.source();
                             if (exports.isQualified()) {
                                 Set<Module> targets = exportedPackages.getOrDefault(source, new HashSet<>(exports.targets().size())); // noEconomicSet(streaming)
-                                for (String target : exports.targets()) {
+                                for (String target : new TreeSet<>(exports.targets())) {
                                     Module m2 = nameToModule.get(target);
                                     if (m2 != null) {
                                         targets.add(m2);
@@ -1285,11 +1308,11 @@ public class ModuleLayerFeature implements InternalFeature {
                     } else {
                         Map<String, Set<Module>> openPackages = new HashMap<>(descriptor.opens().size());
                         addPreviousLayerOpenPackages(m, openPackages, moduleName -> getModule(moduleName, nameToModule));
-                        for (ModuleDescriptor.Opens opens : descriptor.opens()) {
+                        for (ModuleDescriptor.Opens opens : new TreeSet<>(descriptor.opens())) {
                             String source = opens.source();
                             if (opens.isQualified()) {
                                 Set<Module> targets = openPackages.getOrDefault(source, new HashSet<>(opens.targets().size())); // noEconomicSet(streaming)
-                                for (String target : opens.targets()) {
+                                for (String target : new TreeSet<>(opens.targets())) {
                                     Module m2 = (Module) moduleFindModuleMethod.invoke(null, target, Map.of(), nameToModule, runtimeModuleLayer.parents());
                                     if (m2 != null) {
                                         targets.add(m2);
@@ -1305,7 +1328,7 @@ public class ModuleLayerFeature implements InternalFeature {
 
                         Map<String, Set<Module>> exportedPackages = new HashMap<>(descriptor.exports().size());
                         addPreviousLayerExportedPackages(m, exportedPackages, moduleName -> getModule(moduleName, nameToModule));
-                        for (ModuleDescriptor.Exports exports : descriptor.exports()) {
+                        for (ModuleDescriptor.Exports exports : new TreeSet<>(descriptor.exports())) {
                             String source = exports.source();
                             Set<Module> openToTargets = openPackages.get(source);
                             if (openToTargets != null && openToTargets.contains(everyoneModule)) {
@@ -1314,7 +1337,7 @@ public class ModuleLayerFeature implements InternalFeature {
 
                             if (exports.isQualified()) {
                                 Set<Module> targets = exportedPackages.getOrDefault(source, new HashSet<>(exports.targets().size())); // noEconomicSet(streaming)
-                                for (String target : exports.targets()) {
+                                for (String target : new TreeSet<>(exports.targets())) {
                                     Module m2 = (Module) moduleFindModuleMethod.invoke(null, target, Map.of(), nameToModule, runtimeModuleLayer.parents());
                                     if (m2 != null) {
                                         if (openToTargets == null || !openToTargets.contains(m2)) {
