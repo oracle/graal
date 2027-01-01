@@ -141,6 +141,7 @@ public class SubstrateJVM {
         samplerBufferPool = new SamplerBufferPool();
         unlockedChunkWriter = writeFile ? new JfrChunkFileWriter(globalMemory, stackTraceRepo, methodRepo, typeRepo, symbolRepo, threadRepo, oldObjectRepo) : new JfrChunkNoWriter();
         recorderThread = new JfrRecorderThread(globalMemory, unlockedChunkWriter);
+        JavaThreads.setFixedThreadId(recorderThread, JavaThreads.BuildTimeVMThread.JFR_RECORDER);
         oldObjectProfiler = new JfrOldObjectProfiler();
         jfrLogging = new JfrLogging();
         eventThrottler = new JfrEventThrottling();

@@ -348,6 +348,7 @@ public final class VMOperationControl {
         @Platforms(Platform.HOSTED_ONLY.class)
         VMOperationThread() {
             thread = new Thread(this, "VMOperationThread");
+            JavaThreads.setFixedThreadId(thread, JavaThreads.BuildTimeVMThread.VM_OPERATION);
             thread.setDaemon(true);
         }
 
