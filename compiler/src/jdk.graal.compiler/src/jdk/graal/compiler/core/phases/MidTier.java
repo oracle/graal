@@ -134,8 +134,12 @@ public class MidTier extends BaseTier<MidTierContext> {
             appendPhase(new LoopPredicationPhase(canonicalizer));
         }
 
-        if (LoopRangeCheckVersioningPhase.Options.LoopRangeCheckVersioning.getValue(options)) {
-            // Code that cannot deoptimize keeps its bounds checks in loops; give it a version without them.
+        if (LoopRangeCheckVersioningPhase.Options.LoopRangeCheckVersioning.getValue(options) && VectorIntrinsics.Options.Vectorization.getValue(options) &&
+                        LoopVectorizationPhase.Options.VectorizeLoops.getValue(options)) {
+            /*
+             * Code that cannot deoptimize keeps its bounds checks in loops; give it a version
+             * without them. Only loop vectorization gains enough from that to justify the copy.
+             */
             appendPhase(new LoopRangeCheckVersioningPhase(canonicalizer));
         }
 

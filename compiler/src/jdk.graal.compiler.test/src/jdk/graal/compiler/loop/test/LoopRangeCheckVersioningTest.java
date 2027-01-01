@@ -42,6 +42,7 @@ import jdk.graal.compiler.options.OptionValues;
 import jdk.graal.compiler.phases.BasePhase;
 import jdk.graal.compiler.phases.tiers.MidTierContext;
 import jdk.graal.compiler.phases.tiers.Suites;
+import jdk.graal.compiler.vector.phases.LoopVectorizationPhase;
 import jdk.vm.ci.meta.SpeculationLog;
 
 /**
@@ -230,6 +231,14 @@ public class LoopRangeCheckVersioningTest extends GraalCompilerTest {
     public void testDisabled() {
         loopsAfterVersioning = -1;
         OptionValues options = new OptionValues(getInitialOptions(), LoopRangeCheckVersioningPhase.Options.LoopRangeCheckVersioning, false);
+        test(options, "orSnippet", array(16, 3), 0, supply(() -> array(16, 5)), 0, 16);
+        Assert.assertEquals("the phase must not run", -1, loopsAfterVersioning);
+    }
+
+    @Test
+    public void testDisabledWithoutLoopVectorization() {
+        loopsAfterVersioning = -1;
+        OptionValues options = new OptionValues(getInitialOptions(), LoopVectorizationPhase.Options.VectorizeLoops, false);
         test(options, "orSnippet", array(16, 3), 0, supply(() -> array(16, 5)), 0, 16);
         Assert.assertEquals("the phase must not run", -1, loopsAfterVersioning);
     }

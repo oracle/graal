@@ -491,7 +491,9 @@ public enum CEOptimization {
      * by Native Image. It duplicates the loop: a version without the checks runs if tests in front
      * of the loop prove that none of them fails, otherwise the original loop runs.
      *
-     * This phase is enabled by default and can be disabled with
+     * This phase is enabled by default if loop vectorization is enabled
+     * ({@link jdk.graal.compiler.vector.phases.LoopVectorizationPhase.Options#VectorizeLoops}) and
+     * can be disabled with
      * {@link jdk.graal.compiler.loop.phases.LoopRangeCheckVersioningPhase.Options#LoopRangeCheckVersioning}.
      */
     LoopRangeCheckVersioning(LoopRangeCheckVersioningPhase.Options.LoopRangeCheckVersioning, LoopRangeCheckVersioningPhase.class),

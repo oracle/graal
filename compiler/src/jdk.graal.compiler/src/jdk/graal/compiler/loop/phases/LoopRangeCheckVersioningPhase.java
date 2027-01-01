@@ -131,14 +131,16 @@ import jdk.graal.compiler.phases.tiers.MidTierContext;
  * the earlier stages have succeeded.
  * <p>
  * The duplication is only done for small innermost loops and only if it leaves the fast version
- * with the counted exit as its only exit.
+ * with the counted exit as its only exit. The phase is only part of the mid tier if loop
+ * vectorization is enabled: a scalar loop gains too little from losing its checks.
  */
 public class LoopRangeCheckVersioningPhase extends PostRunCanonicalizationPhase<MidTierContext> {
 
     public static class Options {
         //@formatter:off
         @Option(help = "Duplicate counted loops in code that cannot deoptimize: a version without array bounds checks and " +
-                       "loop-invariant checks runs if tests in front of the loop prove that none of these checks fails.", type = OptionType.Expert)
+                       "loop-invariant checks runs if tests in front of the loop prove that none of these checks fails. " +
+                       "Only has an effect if loop vectorization (VectorizeLoops) is enabled.", type = OptionType.Expert)
         public static final OptionKey<Boolean> LoopRangeCheckVersioning = new OptionKey<>(true);
         @Option(help = "Maximum number of nodes of a loop that LoopRangeCheckVersioning duplicates.", type = OptionType.Expert)
         public static final OptionKey<Integer> LoopRangeCheckVersioningMaxNodes = new OptionKey<>(150);
