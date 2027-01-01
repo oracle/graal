@@ -955,6 +955,45 @@ public abstract class AnalysisMethod extends AnalysisElement implements WrappedJ
         return result;
     }
 
+    /**
+     * Returns all invoked methods that a virtual call of this method can dispatch to, i.e., the
+     * methods that an instantiated type inherits or declares.
+     *
+     * {@link #collectMethodImplementations} can return more methods: an override that is only called
+     * directly, for example with {@code super.method()}, is also included if this method resolves to
+     * it for a type that is never instantiated. The analysis can create such types incidentally, so
+     * that result can depend on the order in which the analysis tasks run.
+     *
+     * The result is only complete when the analysis has finished.
+     */
+    public Set<AnalysisMethod> collectVirtualCallTargets() {
+        Set<AnalysisMethod> implementations = collectMethodImplementations(false);
+        if (ConcurrentLightHashSet.size(this, allImplementationsUpdater) == 0) {
+            /* Without overrides, every instantiated subtype inherits this method. */
+            return implementations;
+        }
+        implementations.removeIf(implementation -> !isInheritedByInstantiatedSubtype(implementation));
+        return implementations;
+    }
+
+    private boolean isInheritedByInstantiatedSubtype(AnalysisMethod implementation) {
+        AnalysisType implementationClass = implementation.getDeclaringClass();
+        if (resolvesTo(implementationClass, implementation)) {
+            /* Fast-path that avoids collecting all subtypes. */
+            return true;
+        }
+        for (AnalysisType subtype : implementationClass.getAllSubtypes()) {
+            if (resolvesTo(subtype, implementation)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean resolvesTo(AnalysisType receiverType, AnalysisMethod implementation) {
+        return receiverType.isInstantiated() && declaringClass.isAssignableFrom(receiverType) && implementation.equals(receiverType.resolveConcreteMethod(this));
+    }
+
     @Override
     public ExceptionHandler[] getExceptionHandlers() {
         return exceptionHandlers;
