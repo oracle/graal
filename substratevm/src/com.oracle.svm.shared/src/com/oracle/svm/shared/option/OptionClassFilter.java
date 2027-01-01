@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023, 2023, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2023, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -25,12 +25,12 @@
 package com.oracle.svm.shared.option;
 
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 public class OptionClassFilter {
     private final LinkedHashSet<OptionOrigin> reasonCommandLine = new LinkedHashSet<>(
-                    Set.of(OptionOrigin.commandLineAPIOptionOriginSingleton, OptionOrigin.commandLineNonAPIOptionOriginSingleton));
+                    List.of(OptionOrigin.commandLineAPIOptionOriginSingleton, OptionOrigin.commandLineNonAPIOptionOriginSingleton));
 
     private final Map<String, LinkedHashSet<OptionOrigin>> requireCompletePackageOrClass;
     private final Map<String, LinkedHashSet<OptionOrigin>> requireCompletePackages;
