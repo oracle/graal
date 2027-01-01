@@ -1348,16 +1348,7 @@ public final class BytecodeRootNodeElement extends AbstractElement {
             b.startReturn().string("null").end();
             return ex;
         } else {
-            b.declaration(type(int.class), "lastEntry", "0");
-            SourceInfoTable.emitInitCompressedSourceIterationVariables(b, type(int.class), "index");
-            b.startWhile().string("index < info.length - ").variable(sourceInfoTable.footerLengthVariable).end().startBlock();
-            b.statement("lastEntry = index");
-            b.statement("index += info[index] & 0xFF");
-            b.end();
-            b.statement("index = lastEntry + 1");
-            SourceInfoTable.emitDecodeVarintEntry(b, "info", "index");
-            b.declaration(type(int.class), "startBci", "(int) decoded");
-            SourceInfoTable.emitDecodeVarintEntry(b, "info", "index");
+            sourceInfoTable.emitDecodeLastEntryRange(b);
             b.startIf().string("startBci == 0 && (int) decoded == bytecode.bytecodes.length").end().startBlock();
             SourceInfoTable.emitDecodeVarintEntry(b, "info", "index");
             b.startReturn().string("bytecode.sources.get((int) decoded)").end();
@@ -3247,6 +3238,16 @@ public final class BytecodeRootNodeElement extends AbstractElement {
             b.end().startDoWhile().string("(currentByte & 0x80) != 0").end().end();
             b.startReturn().string("((long) readIndex << 32) | (encoded & 0xFFFF_FFFFL)").end();
             return ex;
+        }
+
+        void emitDecodeLastEntryRange(CodeTreeBuilder b) {
+            // The footer stores the length of the last entry.
+            b.startDeclaration(type(int.class), "entryEnd").string("info.length - ").variable(footerLengthVariable).end();
+            b.declaration(type(int.class), "lastEntry", "entryEnd - (info[entryEnd] & 0xFF)");
+            emitInitCompressedSourceIterationVariables(b, type(int.class), "index", "lastEntry + 1");
+            emitDecodeVarintEntry(b, "info", "index");
+            b.declaration(type(int.class), "startBci", "(int) decoded");
+            emitDecodeVarintEntry(b, "info", "index");
         }
 
         static void emitInitCompressedSourceIterationVariables(CodeTreeBuilder b, TypeMirror intType, String indexVar) {
