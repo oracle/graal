@@ -611,6 +611,7 @@ public class ReflectionDataBuilder extends ConditionalConfigurationRegistry impl
                 /* GR-66387: The runtime condition should be combined across layers. */
                 return;
             }
+            boolean[] needsHidingCheck = new boolean[1];
             methods.compute(analysisMethod, (aMethod, md) -> {
                 ElementData data = md != null ? md : new ElementData();
 
@@ -628,8 +629,8 @@ public class ReflectionDataBuilder extends ConditionalConfigurationRegistry impl
                      */
                     processAnnotationMethod(cnd, accessibility, preserved, aMethod);
                 }
-                if (accessibility.includes(QUERIED) && (previous == null || !previous.includes(QUERIED)) && !throwMissingRegistrationErrors()) {
-                    checkHidingMethods(aMethod);
+                if (accessibility.includes(QUERIED) && (previous == null || !previous.includes(QUERIED))) {
+                    needsHidingCheck[0] = !throwMissingRegistrationErrors();
                 }
                 if (accessibility.includes(QUERIED)) {
                     data.updateDynamicAccessMetadata(cnd, preserved, accessibility);
@@ -642,6 +643,14 @@ public class ReflectionDataBuilder extends ConditionalConfigurationRegistry impl
 
                 return data;
             });
+            /*
+             * Look for hiding methods only once compute() has returned. The check can run right
+             * away on another analysis thread, and it ignores the method if this registration is
+             * not yet visible in the map.
+             */
+            if (needsHidingCheck[0]) {
+                checkHidingMethods(analysisMethod);
+            }
         });
     }
 
@@ -795,6 +804,7 @@ public class ReflectionDataBuilder extends ConditionalConfigurationRegistry impl
                 /* GR-66387: The runtime condition should be combined across layers. */
                 return;
             }
+            boolean[] needsHidingCheck = new boolean[1];
             fields.compute(analysisField, (_, fd) -> {
                 abortIfSealed();
                 ElementData data = fd != null ? fd : new ElementData();
@@ -810,8 +820,8 @@ public class ReflectionDataBuilder extends ConditionalConfigurationRegistry impl
                 if (accessibility.includes(QUERIED) && analysisField.getDeclaringClass().isAnnotation()) {
                     processAnnotationField(cnd, accessibility, analysisField);
                 }
-                if (accessibility.includes(QUERIED) && (previous == null || !previous.includes(QUERIED)) && !throwMissingRegistrationErrors()) {
-                    checkHidingFields(analysisField);
+                if (accessibility.includes(QUERIED) && (previous == null || !previous.includes(QUERIED))) {
+                    needsHidingCheck[0] = !throwMissingRegistrationErrors();
                 }
                 if (accessibility.includes(QUERIED)) {
                     data.updateDynamicAccessMetadata(cnd, preserved, accessibility);
@@ -828,6 +838,13 @@ public class ReflectionDataBuilder extends ConditionalConfigurationRegistry impl
 
                 return data;
             });
+            /*
+             * Look for hiding fields only once compute() has returned, for the same reason as in
+             * registerMethod.
+             */
+            if (needsHidingCheck[0]) {
+                checkHidingFields(analysisField);
+            }
         });
     }
 
@@ -886,29 +903,31 @@ public class ReflectionDataBuilder extends ConditionalConfigurationRegistry impl
     }
 
     private void checkSubtypeForOverridingElements(AnalysisType declaringType, AnalysisType subtype) {
-        /* All fields and methods are already registered, no need for hiding elements */
-        if (!types.containsKey(subtype) || !types.get(subtype).isRegisteredAs(ACCESSED)) {
-            DeadlockWatchdog.singleton().recordActivity();
-            try {
-                for (AnalysisMethod supertypeMethod : declaringType.getDeclaredMethods(false)) {
-                    checkSubtypeForOverridingMethod(supertypeMethod, subtype);
-                }
-            } catch (UnsupportedFeatureException | LinkageError e) {
-                /*
-                 * A method that is not supposed to end up in the image is considered as being
-                 * absent for reflection purposes.
-                 */
+        /*
+         * Subtypes that are registered as ACCESSED must be checked too. Their members are
+         * registered on their own, except for those that the reflectivity filter excludes, for
+         * example deleted methods.
+         */
+        DeadlockWatchdog.singleton().recordActivity();
+        try {
+            for (AnalysisMethod supertypeMethod : declaringType.getDeclaredMethods(false)) {
+                checkSubtypeForOverridingMethod(supertypeMethod, subtype);
             }
-            try {
-                for (ResolvedJavaField supertypeField : JVMCIReflectionUtil.getAllFields(declaringType)) {
-                    checkSubtypeForOverridingField((AnalysisField) supertypeField, subtype);
-                }
-            } catch (UnsupportedFeatureException | LinkageError e) {
-                /*
-                 * A field that is not supposed to end up in the image is considered as being absent
-                 * for reflection purposes.
-                 */
+        } catch (UnsupportedFeatureException | LinkageError e) {
+            /*
+             * A method that is not supposed to end up in the image is considered as being absent
+             * for reflection purposes.
+             */
+        }
+        try {
+            for (ResolvedJavaField supertypeField : JVMCIReflectionUtil.getAllFields(declaringType)) {
+                checkSubtypeForOverridingField((AnalysisField) supertypeField, subtype);
             }
+        } catch (UnsupportedFeatureException | LinkageError e) {
+            /*
+             * A field that is not supposed to end up in the image is considered as being absent for
+             * reflection purposes.
+             */
         }
     }
 
