@@ -33,11 +33,13 @@ import jdk.graal.compiler.api.directives.GraalDirectives;
 import jdk.graal.compiler.core.GraalCompiler;
 import jdk.graal.compiler.core.common.type.IntegerStamp;
 import jdk.graal.compiler.core.common.type.Stamp;
+import jdk.graal.compiler.core.common.type.StampPair;
 import jdk.graal.compiler.nodes.ConstantNode;
 import jdk.graal.compiler.nodes.FrameState;
 import jdk.graal.compiler.nodes.GraphState;
 import jdk.graal.compiler.nodes.LogicNode;
 import jdk.graal.compiler.nodes.NodeView;
+import jdk.graal.compiler.nodes.ParameterNode;
 import jdk.graal.compiler.nodes.ReturnNode;
 import jdk.graal.compiler.nodes.StructuredGraph;
 import jdk.graal.compiler.nodes.StructuredGraph.AllowAssumptions;
@@ -45,8 +47,12 @@ import jdk.graal.compiler.nodes.ValueNode;
 import jdk.graal.compiler.nodes.calc.AndNode;
 import jdk.graal.compiler.nodes.calc.ConditionalNode;
 import jdk.graal.compiler.nodes.calc.IntegerEqualsNode;
+import jdk.graal.compiler.nodes.calc.LeftShiftNode;
 import jdk.graal.compiler.nodes.calc.NotNode;
 import jdk.graal.compiler.nodes.calc.OrNode;
+import jdk.graal.compiler.nodes.calc.RightShiftNode;
+import jdk.graal.compiler.nodes.calc.ShiftNode;
+import jdk.graal.compiler.nodes.calc.UnsignedRightShiftNode;
 import jdk.graal.compiler.nodes.calc.XorNode;
 import jdk.graal.compiler.nodes.java.StoreFieldNode;
 import jdk.graal.compiler.phases.BasePhase;
@@ -102,6 +108,36 @@ public class IntegerEqualsCanonicalizerTest extends GraalCompilerTest {
     @Test
     public void testShiftEquals() {
         test("testShiftEqualsSnippet", "testShiftEqualsReference");
+    }
+
+    @Test
+    public void testNarrowLeftShiftEqualsZero() {
+        // Shifting -32768 gives zero, but shifting -32767 does not.
+        IntegerStamp stamp = IntegerStamp.stampForMask(Short.SIZE, 0x8000, 0x8001);
+        ParameterNode input = new ParameterNode(0, StampPair.createSingle(stamp));
+        assertNarrowShiftEqualsZero(new LeftShiftNode(input, ConstantNode.forInt(1)));
+    }
+
+    @Test
+    public void testNarrowSignedRightShiftEqualsZero() {
+        IntegerStamp stamp = IntegerStamp.create(Byte.SIZE, 0, 3);
+        ParameterNode input = new ParameterNode(0, StampPair.createSingle(stamp));
+        assertNarrowShiftEqualsZero(new RightShiftNode(input, ConstantNode.forInt(1)));
+    }
+
+    @Test
+    public void testNarrowUnsignedRightShiftEqualsZero() {
+        // The input is sign-extended before the shift, so -1 does not shift to zero.
+        IntegerStamp stamp = IntegerStamp.create(Byte.SIZE);
+        ParameterNode input = new ParameterNode(0, StampPair.createSingle(stamp));
+        assertNarrowShiftEqualsZero(new UnsignedRightShiftNode(input, ConstantNode.forInt(Byte.SIZE)));
+    }
+
+    private void assertNarrowShiftEqualsZero(ShiftNode<?> shift) {
+        ConstantNode zero = ConstantNode.forIntegerStamp(shift.stamp(NodeView.DEFAULT), 0);
+        LogicNode comparison = IntegerEqualsNode.create(getConstantReflection(), getMetaAccess(), getInitialOptions(), Integer.SIZE,
+                        shift, zero, NodeView.DEFAULT);
+        Assert.assertTrue("Expected the narrow shift comparison to remain an equality: " + comparison, comparison instanceof IntegerEqualsNode);
     }
 
     @SuppressWarnings("unused") private static int field;

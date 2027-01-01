@@ -304,7 +304,8 @@ public final class IntegerEqualsNode extends CompareNode implements Canonicaliza
                     } else if (nonConstant instanceof SubNode || nonConstant instanceof XorNode) {
                         BinaryNode binaryNode = (BinaryNode) nonConstant;
                         return IntegerEqualsNode.create(constantReflection, metaAccess, options, smallestCompareWidth, binaryNode.getX(), binaryNode.getY(), view);
-                    } else if (nonConstant instanceof ShiftNode && nonConstant.stamp(view) instanceof IntegerStamp) {
+                    } else if (nonConstant instanceof ShiftNode<?> && nonConstantStamp.getBits() == nonConstant.getStackKind().getBitCount()) {
+                        // The masks below assume the shift stamp spans the full stack kind.
                         if (nonConstant instanceof LeftShiftNode) {
                             LeftShiftNode shift = (LeftShiftNode) nonConstant;
                             if (shift.getY().isConstant()) {
