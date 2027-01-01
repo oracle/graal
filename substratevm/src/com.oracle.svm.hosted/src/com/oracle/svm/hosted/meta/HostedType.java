@@ -371,6 +371,11 @@ public abstract class HostedType extends HostedElement implements SharedType, Dy
     }
 
     @Override
+    public int hashCode() {
+        return getName().hashCode();
+    }
+
+    @Override
     public AnalysisType getWrapped() {
         return wrapped;
     }
