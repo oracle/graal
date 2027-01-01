@@ -106,6 +106,7 @@ import jdk.graal.compiler.core.phases.MidTier;
 import jdk.graal.compiler.duplication.phases.PullThroughPhiPhase;
 import jdk.graal.compiler.loop.phases.CountedStripMiningReassociationPhase;
 import jdk.graal.compiler.loop.phases.LoopInversionPhase;
+import jdk.graal.compiler.loop.phases.LoopRangeCheckVersioningPhase;
 import jdk.graal.compiler.loop.phases.LoopRotationPhase;
 import jdk.graal.compiler.options.Option;
 import jdk.graal.compiler.options.OptionKey;
@@ -400,6 +401,7 @@ public class SubstrateOptions {
             disable(GraalOptions.FullUnroll, values);
             disable(GraalOptions.PartialUnroll, values);
             disable(LoopVectorizationPhase.Options.VectorizeLoops, values);
+            disable(LoopRangeCheckVersioningPhase.Options.LoopRangeCheckVersioning, values);
             disable(MidTier.Options.OptimisticAliasingAnalysis, values);
             disable(MidTier.Options.StripMineCountedLoops, values);
             disable(MidTier.Options.StripMineNonCountedLoops, values);

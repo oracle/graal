@@ -41,6 +41,7 @@ import jdk.graal.compiler.loop.phases.LoopInversionPhase;
 import jdk.graal.compiler.loop.phases.LoopPeelingPhase;
 import jdk.graal.compiler.loop.phases.LoopRotationPhase;
 import jdk.graal.compiler.loop.phases.LoopPredicationPhase;
+import jdk.graal.compiler.loop.phases.LoopRangeCheckVersioningPhase;
 import jdk.graal.compiler.loop.phases.OptimizeLoopAccessesPhase;
 import jdk.graal.compiler.loop.phases.RangeCheckEliminationPhase;
 import jdk.graal.compiler.loop.phases.LoopSafepointEliminationPhase;
@@ -483,6 +484,19 @@ public enum CEOptimization {
      * disabled with {@link GraalOptions#LoopPredication}.
      */
     LoopPredication(GraalOptions.LoopPredication, LoopPredicationPhase.class),
+
+    /**
+     * {@link LoopRangeCheckVersioningPhase} removes array bounds checks and loop-invariant checks
+     * from counted loops in code that cannot deoptimize, for example code compiled ahead of time
+     * by Native Image. It duplicates the loop: a version without the checks runs if tests in front
+     * of the loop prove that none of them fails, otherwise the original loop runs.
+     *
+     * This phase is enabled by default if loop vectorization is enabled
+     * ({@link jdk.graal.compiler.vector.phases.LoopVectorizationPhase.Options#VectorizeLoops}) and
+     * can be disabled with
+     * {@link jdk.graal.compiler.loop.phases.LoopRangeCheckVersioningPhase.Options#LoopRangeCheckVersioning}.
+     */
+    LoopRangeCheckVersioning(LoopRangeCheckVersioningPhase.Options.LoopRangeCheckVersioning, LoopRangeCheckVersioningPhase.class),
 
     /// [OptimizeLoopAccessesPhase] replaces eligible reads from loop memory phis with value phis,
     /// allowing the read to move out of the loop.
