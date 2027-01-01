@@ -24,6 +24,8 @@
  */
 package com.oracle.svm.core.c;
 
+import java.util.Comparator;
+
 import org.graalvm.collections.EconomicMap;
 import org.graalvm.collections.Equivalence;
 import org.graalvm.nativeimage.Platform;
@@ -41,7 +43,19 @@ import com.oracle.svm.shared.util.VMError;
  */
 public class CGlobalDataNonConstantRegistry {
 
-    private final EconomicMap<CGlobalDataImpl<?>, CGlobalDataInfo> cGlobalDataInfos = ImageHeapMap.create(Equivalence.IDENTITY, "cGlobalDataInfos");
+    private final EconomicMap<CGlobalDataImpl<?>, CGlobalDataInfo> cGlobalDataInfos = ImageHeapMap.create(Equivalence.IDENTITY, "cGlobalDataInfos", keyOrder());
+
+    /**
+     * {@link CGlobalDataImpl} has neither a hash code nor a string representation that is the same in
+     * every build. Therefore, order the entries by symbol name, or by the code location if they have
+     * no name.
+     */
+    @Platforms(Platform.HOSTED_ONLY.class)
+    static Comparator<CGlobalDataImpl<?>> keyOrder() {
+        Comparator<StackWalker.StackFrame> locationOrder = Comparator.comparing(StackWalker.StackFrame::toString).thenComparingInt(StackWalker.StackFrame::getByteCodeIndex);
+        return Comparator.comparing((CGlobalDataImpl<?> data) -> data.symbolName, Comparator.nullsLast(Comparator.naturalOrder())) //
+                        .thenComparing(data -> data.codeLocation, Comparator.nullsFirst(locationOrder));
+    }
 
     /**
      * Invoked at runtime via com.oracle.svm.hosted.c.CGlobalDataFeature#getCGlobalDataInfoMethod.
