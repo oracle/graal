@@ -88,15 +88,6 @@ class ThreadGroupIdAccessor {
 }
 
 @Platforms(Platform.HOSTED_ONLY.class)
-class ThreadIdRecomputation implements FieldValueTransformer {
-    @Override
-    public Object transform(Object receiver, Object originalValue) {
-        Thread thread = (Thread) receiver;
-        return JavaThreadsFeature.threadId(thread);
-    }
-}
-
-@Platforms(Platform.HOSTED_ONLY.class)
 class ThreadStatusRecomputation implements FieldValueTransformer {
     @Override
     public Object transform(Object receiver, Object originalValue) {
