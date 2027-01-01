@@ -43,7 +43,9 @@ import com.oracle.svm.shared.singletons.traits.BuiltinTraits.NoLayeredCallbacks;
 import com.oracle.svm.shared.singletons.traits.SingletonTraits;
 import com.oracle.svm.shared.util.ReflectionUtil;
 import com.oracle.svm.shared.util.VMError;
+import com.oracle.svm.util.GuestAccess;
 
+import jdk.vm.ci.meta.JavaConstant;
 import jdk.vm.ci.meta.ResolvedJavaMethod;
 
 @AutomaticallyRegisteredImageSingleton
@@ -89,6 +91,13 @@ public final class MethodRefSupport {
         Objects.requireNonNull(methodRef);
         Objects.requireNonNull(method);
         VMError.guarantee(MethodVariant.isOriginalMethod(method), "Only original method variants may be registered: %s", method);
+        /*
+         * Method references have no state of their own, so their identity hash code is derived
+         * from the kind of reference and the referenced method.
+         */
+        int hash = (31 * methodRef.getClass().getName().hashCode() + method.format("%H.%n(%P)%R").hashCode()) & 0x7fffffff;
+        JavaConstant constant = GuestAccess.get().getSnippetReflection().forObject(methodRef);
+        GuestAccess.get().getProviders().getConstantReflection().makeIdentityHashCode(constant, hash == 0 ? 1 : hash);
         methods.put(methodRef, method);
         return methodRef;
     }
