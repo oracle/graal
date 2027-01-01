@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2024, 2024, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2024, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -622,7 +622,12 @@ public final class VTableBuilder {
          * intersection of the slot sets for all implementation methods.
          */
         if (method.implementations.length > 0) {
-            EconomicSet<Integer> resultSlots = vtablesSlots.get(method.implementations[0]);
+            /*
+             * Intersect a copy: the sets in vtablesSlots record all slots of an implementation
+             * method and are needed for later methods.
+             */
+            EconomicSet<Integer> firstSlots = vtablesSlots.get(method.implementations[0]);
+            EconomicSet<Integer> resultSlots = firstSlots == null ? null : EconomicSet.create(firstSlots);
             for (HostedMethod impl : method.implementations) {
                 EconomicSet<Integer> implSlots = vtablesSlots.get(impl);
                 if (implSlots == null) {
