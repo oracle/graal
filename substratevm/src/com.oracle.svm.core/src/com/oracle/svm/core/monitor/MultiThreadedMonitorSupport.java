@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2016, 2017, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2016, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -37,6 +37,8 @@ import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.LockSupport;
 import java.util.concurrent.locks.ReentrantLock;
 
+import org.graalvm.nativeimage.CurrentIsolate;
+import org.graalvm.nativeimage.IsolateThread;
 import org.graalvm.nativeimage.Platform;
 import org.graalvm.nativeimage.Platforms;
 import org.graalvm.word.impl.BarrieredAccess;
@@ -52,6 +54,8 @@ import com.oracle.svm.core.jfr.events.JavaMonitorInflateEvent;
 import com.oracle.svm.core.monitor.JavaMonitorQueuedSynchronizer.JavaMonitorConditionObject;
 import com.oracle.svm.guest.staging.snippets.SubstrateForeignCallTarget;
 import com.oracle.svm.guest.staging.core.stack.StackOverflowCheck;
+import com.oracle.svm.guest.staging.core.threadlocal.FastThreadLocalFactory;
+import com.oracle.svm.guest.staging.core.threadlocal.FastThreadLocalInt;
 import com.oracle.svm.core.thread.JavaThreads;
 import com.oracle.svm.guest.staging.core.thread.ThreadStatus;
 import com.oracle.svm.core.thread.VMOperationControl;
@@ -86,9 +90,10 @@ import jdk.internal.misc.Unsafe;
  * {@code UniverseBuilder.getImmutableTypes()} for details.
  *
  * Synchronization on {@link String}, arrays, and other types not having a monitor slot fall back to
- * a monitor stored in {@link #additionalMonitors}. Synchronization of such objects is very slow and
- * not scaling well with more threads because the {@link #additionalMonitorsLock additional monitor
- * map lock} is a point of contention.
+ * a monitor stored in the {@link #stripes additional monitor maps}. Synchronization of such objects
+ * is slower than with a monitor slot because every access takes a map lock. The additional monitor
+ * map is split into {@link #STRIPE_COUNT} independent stripes (each with its own map and lock), so
+ * threads that synchronize on different objects without a monitor slot mostly use different locks.
  *
  * Since {@link DynamicHub} is also the {@link java.lang.Class} object at run time and static
  * synchronized methods in Java synchronize on the {@link Class} object, using the additional
@@ -112,10 +117,11 @@ public class MultiThreadedMonitorSupport extends MonitorSupport {
 
     /**
      * Types that are used to implement the secondary storage for monitor slots cannot themselves
-     * use the additionalMonitors map. That could result in recursive manipulation of the
-     * additionalMonitors map which could lead to table corruptions and double insertion of a
-     * monitor for the same object. Therefore, these types will always get a monitor slot. The
-     * boolean value specifies if the monitor slot is also needed for subtypes.
+     * use the additional monitor maps. That could result in recursive manipulation of a stripe's
+     * map, which could lead to table corruptions and double insertion of a monitor for the same
+     * object, or in taking a second stripe, which can deadlock. Therefore, these types will always
+     * get a monitor slot. The boolean value specifies if the monitor slot is also needed for
+     * subtypes.
      */
     @Platforms(Platform.HOSTED_ONLY.class)//
     public static final Map<Class<?>, Boolean> FORCE_MONITOR_SLOT_TYPES;
@@ -125,7 +131,7 @@ public class MultiThreadedMonitorSupport extends MonitorSupport {
             HashMap<Class<?>, Boolean> monitorTypes = new HashMap<>();
             /*
              * The com.oracle.svm.core.WeakIdentityHashMap used to model the
-             * com.oracle.svm.core.monitor.MultiThreadedMonitorSupport#additionalMonitors map uses
+             * com.oracle.svm.core.monitor.MultiThreadedMonitorSupport#stripes maps use
              * java.lang.ref.ReferenceQueue internally. The ReferenceQueue uses the inner static
              * class Lock for all its locking needs.
              */
@@ -193,8 +199,72 @@ public class MultiThreadedMonitorSupport extends MonitorSupport {
      * Secondary storage for monitor slots. Synchronized to prevent concurrent access and
      * modification.
      */
-    private final Map<Object, JavaMonitor> additionalMonitors = new WeakIdentityHashMap<>();
-    private final ReentrantLock additionalMonitorsLock = new ReentrantLock();
+    private final MonitorMapStripe[] stripes = createStripes();
+
+    /**
+     * Set to 1 while the current thread holds the lock of any stripe. A thread must never hold two
+     * stripes (or the same stripe twice): that would corrupt a map, and acquiring stripes in
+     * different orders in different threads would deadlock. One flag covers all stripes in constant
+     * time, instead of asking each stripe's lock whether the current thread holds it.
+     */
+    private static final FastThreadLocalInt stripeLockedTL = FastThreadLocalFactory.createInt("MultiThreadedMonitorSupport.stripeLocked");
+
+    /**
+     * Number of stripes of the additional monitor map, must be a power of two. Two different objects
+     * share a stripe with a chance of 1 in {@value}. The stripes are created with the singleton at
+     * image build time and live in the image heap, where each costs about 200 bytes because it
+     * starts with a small empty table.
+     */
+    public static final int STRIPE_COUNT = 64;
+    private static final int STRIPE_SHIFT = Integer.SIZE - Integer.numberOfTrailingZeros(STRIPE_COUNT);
+
+    /**
+     * One part of the secondary storage for monitors: a map and the lock that guards it. Stale weak
+     * entries of a map are removed on the next access of that same stripe.
+     */
+    private static final class MonitorMapStripe {
+        /** The monitors of the objects that map to this stripe, guarded by {@link #lock}. */
+        final WeakIdentityHashMap<Object, JavaMonitor> monitors = new WeakIdentityHashMap<>();
+        /** Guards {@link #monitors}. */
+        final ReentrantLock lock = new ReentrantLock();
+    }
+
+    /**
+     * Creates the stripes.
+     *
+     * @return a new array with {@link #STRIPE_COUNT} initialized stripes
+     */
+    private static MonitorMapStripe[] createStripes() {
+        MonitorMapStripe[] result = new MonitorMapStripe[STRIPE_COUNT];
+        for (int i = 0; i < result.length; i++) {
+            result[i] = new MonitorMapStripe();
+        }
+        return result;
+    }
+
+    /**
+     * Computes the stripe of an object from its identity hash code. The hash is multiplied by an odd
+     * constant derived from the golden ratio and the highest bits of the product are used. The map
+     * inside a stripe selects its bucket from the lowest bits of the hash, so the stripe and the
+     * bucket do not depend on the same bits and the buckets of a stripe stay evenly used.
+     *
+     * @param identityHash the value of {@link System#identityHashCode(Object)} of the object
+     * @return an index in the range 0 (inclusive) to {@link #STRIPE_COUNT} (exclusive)
+     */
+    public static int stripeIndex(int identityHash) {
+        return (identityHash * 0x9E3779B9) >>> STRIPE_SHIFT;
+    }
+
+    /**
+     * Returns the lock of a stripe. Only meant for tests that need to hold a stripe.
+     *
+     * @param index the stripe index, see {@link #stripeIndex(int)}
+     * @return the lock that guards the stripe
+     * @throws ArrayIndexOutOfBoundsException if the index is not a valid stripe index
+     */
+    public ReentrantLock getStripeLock(int index) {
+        return stripes[index].lock;
+    }
 
     @Override
     public int getParkedThreadStatus(Thread thread, boolean timed) {
@@ -558,30 +628,36 @@ public class MultiThreadedMonitorSupport extends MonitorSupport {
     }
 
     protected JavaMonitor getOrCreateMonitorFromMap(Object obj, boolean createIfNotExisting, MonitorInflationCause cause) {
-        VMError.guarantee(!additionalMonitorsLock.isHeldByCurrentThread(),
-                        "Recursive manipulation of the additionalMonitors map can lead to table corruptions and double insertion of a monitor for the same object");
+        IsolateThread thread = CurrentIsolate.getCurrentThread();
+        VMError.guarantee(stripeLockedTL.get(thread) == 0,
+                        "Recursive manipulation of the additional monitor maps can lead to table corruptions and double insertion of a monitor for the same object, or to a deadlock between stripes");
 
         /*
-         * Lock the monitor map and maybe add a monitor for this object. This serialization might be
-         * a scalability problem.
+         * Lock the stripe of the object and maybe add a monitor for this object. Only objects that
+         * map to the same stripe contend for the lock.
          */
-        additionalMonitorsLock.lock();
+        int identityHashCode = System.identityHashCode(obj);
+        MonitorMapStripe stripe = stripes[stripeIndex(identityHashCode)];
+        stripe.lock.lock();
+        stripeLockedTL.set(thread, 1);
         try {
-            JavaMonitor existingMonitor = additionalMonitors.get(obj);
+            /* The map does not compute the identity hash code again. */
+            JavaMonitor existingMonitor = stripe.monitors.getWithIdentityHashCode(obj, identityHashCode);
             if (existingMonitor != null || !createIfNotExisting) {
                 return existingMonitor;
             }
-            return createMonitorAndAddToMap(obj, cause);
+            return createMonitorAndAddToMap(stripe, obj, cause);
         } finally {
-            additionalMonitorsLock.unlock();
+            stripeLockedTL.set(thread, 0);
+            stripe.lock.unlock();
         }
     }
 
     @NeverInline("Prevent deadlocks in case of an OutOfMemoryError.")
-    private JavaMonitor createMonitorAndAddToMap(Object obj, MonitorInflationCause cause) {
+    private JavaMonitor createMonitorAndAddToMap(MonitorMapStripe stripe, Object obj, MonitorInflationCause cause) {
         long startTicks = JfrTicks.elapsedTicks();
         JavaMonitor newMonitor = newMonitorLock();
-        JavaMonitor previousEntry = additionalMonitors.put(obj, newMonitor);
+        JavaMonitor previousEntry = stripe.monitors.put(obj, newMonitor);
         VMError.guarantee(previousEntry == null, "Replaced monitor in secondary storage map");
         JavaMonitorInflateEvent.emit(obj, startTicks, cause);
         return newMonitor;
